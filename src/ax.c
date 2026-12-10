@@ -1,5 +1,8 @@
-/* Tabby - Sandbox Mode
- * Licensed under the zlib License; see LICENSE for the full text. */
+/* SPDX-License-Identifier: Zlib
+ * Sandbox Mode
+ *
+ * Part of libtabby, under the zlib licence. The full text is in LICENSE.
+ */
 
 /* Wii AX voice renderer. Behaviour follows SPEC-ax; section numbers in the comments refer to it.
  *

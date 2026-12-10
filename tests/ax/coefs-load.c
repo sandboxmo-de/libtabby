@@ -1,5 +1,8 @@
-/* Tabby - Sandbox Mode
- * Licensed under the zlib License; see LICENSE for the full text. */
+/* SPDX-License-Identifier: Zlib
+ * Sandbox Mode
+ *
+ * Part of libtabby, under the zlib licence. The full text is in LICENSE.
+ */
 
 /* Checks tabby_ax_src_coefs_from_be: reads a 4096-byte big-endian table (the probe's table
  * output) and expects it to load back as the built-in table. Also checks a few words by hand

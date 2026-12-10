@@ -1,6 +1,8 @@
 #!/bin/sh
-# Tabby - Sandbox Mode
-# Licensed under the zlib License; see LICENSE for the full text.
+# SPDX-License-Identifier: Zlib
+# Sandbox Mode
+#
+# Part of libtabby, under the zlib licence. The full text is in LICENSE.
 #
 # Gate 0 of SPEC-ax (14.2): checks a 4096-byte big-endian polyphase table against the hashes in
 # SPEC-ax 10.1, as a whole and set by set.
