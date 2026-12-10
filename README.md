@@ -20,10 +20,12 @@ Read them before opening anything outside this repository.
 
 | Path | What's there |
 |---|---|
-| `include/tabby/` | public headers: `version.h`, `config.h` |
+| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer) |
 | `src/` | library sources |
+| `tools/` | generators for the committed tables |
 | `config/` | example per-project build configurations |
 | `cleanroom/` | read-log template; read logs go in `cleanroom/logs/<area>/` |
+| `tests/ax/` | the AX renderer's table check, the black-box probe and its expected facts |
 | `tests/baselines/` | frozen baseline manifests (hashes only), the scripts that check them, and `DIFFERENCES.md` |
 
 ## Building
@@ -32,6 +34,7 @@ Read them before opening anything outside this repository.
 make            # builds libtabby.a with the default configuration
 make CC=... CFLAGS=...
 make TABBY_CONFIG=config/example-module-only.h
+make check      # builds the tests and runs them
 ```
 
 The library is C99 and builds with `-ffp-contract=off`, so floating-point results don't depend
