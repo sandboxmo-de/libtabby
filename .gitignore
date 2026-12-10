@@ -1,0 +1,3 @@
+libtabby.a
+*.o
+/build/
