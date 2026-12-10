@@ -159,3 +159,9 @@ Every source file starts like this:
 No copyrighted audio, modules, sound banks or game data, and no names of games or corpus files
 in committed text. Inputs are referred to by their sha256. The map from hashes to file names is
 kept privately, outside the repository.
+
+## OpenMPT test material (user decision, 2026-12-09)
+
+Implementers may read OpenMPT's wiki test-case pages and run the OpenMPT test modules from the
+references folder. Neither the modules nor any wiki text are copied into this repo; tests refer
+to the modules by hash.
