@@ -69,53 +69,83 @@ static int32_t adpcm_sample(int nibble, unsigned ps, const int16_t *coefs, int32
 
 /* ---- Sample reader (5) ---- */
 
+/* The per-sample helpers below are asked to inline. Each is called with a format or SRC mode
+ * that is a constant at the call site, so inlining folds the format switch away and keeps the
+ * reader's position and history in registers across the loop. */
+#if defined(__GNUC__) || defined(__clang__)
+#define ALWAYS_INLINE static inline __attribute__((always_inline))
+#else
+#define ALWAYS_INLINE static inline
+#endif
+
 struct reader {
 	struct tabby_ax_voice *v;
-	const struct tabby_ax_render_ctx *ctx;
+	const uint8_t *mem_base;
+	uint32_t mem1_mask, mem2_mask;
 	uint32_t start, end, cur;
-	uint16_t format;
 	int32_t yn1, yn2;
 	unsigned ps;
 	int stopped;
+	int16_t coefs[16];
 };
 
-static uint8_t mem_byte(const struct tabby_ax_render_ctx *ctx, uint32_t a)
+ALWAYS_INLINE uint8_t mem_byte(const struct reader *rd, uint32_t a)
 {
 	if (a & 0x10000000u)
-		return ctx->mem_base[(size_t)0x10000000u + (a & ctx->mem2_mask)];
-	return ctx->mem_base[a & ctx->mem1_mask];
+		return rd->mem_base[(size_t)0x10000000u + (a & rd->mem2_mask)];
+	return rd->mem_base[a & rd->mem1_mask];
 }
 
 static void reader_init(struct reader *rd, struct tabby_ax_voice *v,
                         const struct tabby_ax_render_ctx *ctx)
 {
 	rd->v = v;
-	rd->ctx = ctx;
+	rd->mem_base = ctx->mem_base;
+	rd->mem1_mask = ctx->mem1_mask;
+	rd->mem2_mask = ctx->mem2_mask;
 	rd->start = v->addr.loop_addr & 0x3fffffffu;
 	rd->end = v->addr.end_addr & 0x3fffffffu;
 	rd->cur = v->addr.cur_addr & 0xbfffffffu;
-	rd->format = v->addr.format;
 	rd->yn1 = v->adpcm.yn1;
 	rd->yn2 = v->adpcm.yn2;
 	rd->ps = v->adpcm.pred_scale & 0x7fu;
 	rd->stopped = 0;
+	memcpy(rd->coefs, v->adpcm.coefs, sizeof(rd->coefs));
 }
 
-static int32_t reader_read(struct reader *rd)
+/* The end event (5.4): an exact match only, so a voice already past it never loops. Kept out
+ * of line, since it runs once per loop or end of the sample. */
+static void reader_end(struct reader *rd)
 {
 	struct tabby_ax_voice *v = rd->v;
+
+	rd->cur = rd->start;
+	if (v->addr.loop_flag != 0) {
+		rd->ps = v->adpcm_loop.pred_scale & 0x7fu;
+		if (v->type != TABBY_AX_TYPE_STREAM) {
+			rd->yn1 = v->adpcm_loop.yn1;
+			rd->yn2 = v->adpcm_loop.yn2;
+		}
+	} else {
+		v->state = TABBY_AX_STATE_STOP;
+		rd->stopped = 1;
+	}
+}
+
+ALWAYS_INLINE int32_t reader_read(struct reader *rd, uint16_t format)
+{
 	uint32_t step = 2;
 	int32_t s = 0;
 
 	if (rd->stopped)
 		return 0;
 
-	switch (rd->format) {
+	switch (format) {
 	case TABBY_AX_FORMAT_ADPCM: {
-		uint8_t b = mem_byte(rd->ctx, rd->cur >> 1);
+		uint8_t b = mem_byte(rd, rd->cur >> 1);
 		int nibble = (rd->cur & 1) ? (b & 0xf) : (b >> 4);
 
-		s = adpcm_sample(nibble, rd->ps, v->adpcm.coefs, rd->yn1, rd->yn2);
+		s = adpcm_sample(nibble, rd->ps, rd->coefs, rd->yn1, rd->yn2);
 		rd->yn2 = rd->yn1;
 		rd->yn1 = s;
 		rd->cur++;
@@ -126,7 +156,7 @@ static int32_t reader_read(struct reader *rd)
 		} else if ((rd->end & 0xf) == 1 && rd->cur == rd->end - 1) {
 			rd->cur = rd->start;
 		} else if ((rd->cur & 0xf) == 0) {
-			rd->ps = mem_byte(rd->ctx, (rd->cur & ~(uint32_t)0xf) >> 1);
+			rd->ps = mem_byte(rd, (rd->cur & ~(uint32_t)0xf) >> 1);
 			rd->cur += 2;
 			step = 4;
 		}
@@ -134,7 +164,7 @@ static int32_t reader_read(struct reader *rd)
 	}
 	case TABBY_AX_FORMAT_PCM16: {
 		uint32_t a = rd->cur * 2;
-		uint16_t w = (uint16_t)(mem_byte(rd->ctx, a) << 8 | mem_byte(rd->ctx, a + 1));
+		uint16_t w = (uint16_t)(mem_byte(rd, a) << 8 | mem_byte(rd, a + 1));
 
 		s = w >= 0x8000 ? (int32_t)w - 0x10000 : (int32_t)w;
 		rd->yn2 = rd->yn1;
@@ -143,7 +173,7 @@ static int32_t reader_read(struct reader *rd)
 		break;
 	}
 	case TABBY_AX_FORMAT_PCM8: {
-		uint8_t b = mem_byte(rd->ctx, rd->cur);
+		uint8_t b = mem_byte(rd, rd->cur);
 
 		s = b >= 0x80 ? ((int32_t)b - 0x100) * 256 : (int32_t)b * 256;
 		rd->yn2 = rd->yn1;
@@ -156,82 +186,111 @@ static int32_t reader_read(struct reader *rd)
 		break;
 	}
 
-	/* End event (5.4): an exact match only, so a voice already past it never loops. */
-	if (rd->cur == rd->end + step - 1) {
-		rd->cur = rd->start;
-		if (v->addr.loop_flag != 0) {
-			rd->ps = v->adpcm_loop.pred_scale & 0x7fu;
-			if (v->type != TABBY_AX_TYPE_STREAM) {
-				rd->yn1 = v->adpcm_loop.yn1;
-				rd->yn2 = v->adpcm_loop.yn2;
-			}
-		} else {
-			v->state = TABBY_AX_STATE_STOP;
-			rd->stopped = 1;
-		}
-	}
+	if (rd->cur == rd->end + step - 1)
+		reader_end(rd);
 	rd->cur &= 0xbfffffffu;
 	return s;
 }
 
 /* ---- Rate conversion (6) ---- */
 
-static void push_window(int32_t w[4], int32_t s)
+#define SRC_MODE_POLYPHASE 0
+#define SRC_MODE_LINEAR    1
+#define SRC_MODE_NONE      2
+
+/* One block of output for a given format and SRC mode. Both are constants at every call, so
+ * each call becomes its own loop with the reader state in locals. */
+ALWAYS_INLINE void resample_block(struct reader *rdp, uint16_t format, int mode,
+                                  const int16_t *set, uint32_t ratio, int32_t w[4],
+                                  uint32_t *posp, int32_t *out, int count)
 {
-	w[0] = w[1];
-	w[1] = w[2];
-	w[2] = w[3];
-	w[3] = s;
+	struct reader rd = *rdp;
+	int32_t w0 = w[0], w1 = w[1], w2 = w[2], w3 = w[3];
+	uint32_t pos = *posp;
+	int i;
+
+	for (i = 0; i < count; i++) {
+		if (mode == SRC_MODE_NONE) {
+			int32_t s = reader_read(&rd, format);
+
+			w0 = w1;
+			w1 = w2;
+			w2 = w3;
+			w3 = s;
+			out[i] = s;
+			continue;
+		}
+		pos += ratio;
+		while (pos >= 0x10000u) {
+			int32_t s = reader_read(&rd, format);
+
+			w0 = w1;
+			w1 = w2;
+			w2 = w3;
+			w3 = s;
+			pos -= 0x10000u;
+		}
+		if (mode == SRC_MODE_POLYPHASE) {
+			const int16_t *c = set + 4 * (pos >> 9);
+			int64_t sum = (int64_t)w0 * c[0] + (int64_t)w1 * c[1]
+			            + (int64_t)w2 * c[2] + (int64_t)w3 * c[3];
+
+			out[i] = sat16(asr64(sum, 15));
+		} else {
+			/* Linear interpolation between the two oldest samples of the window. */
+			if (pos == 0)
+				out[i] = w0;
+			else
+				out[i] = (int32_t)asr64((int64_t)w0 * (int64_t)(0x10000u - pos)
+				                        + (int64_t)w1 * (int64_t)pos, 16);
+		}
+	}
+	w[0] = w0;
+	w[1] = w1;
+	w[2] = w2;
+	w[3] = w3;
+	*posp = pos;
+	*rdp = rd;
+}
+
+ALWAYS_INLINE void resample_mode(struct reader *rd, uint16_t format, int mode,
+                                 const int16_t *set, uint32_t ratio, int32_t w[4],
+                                 uint32_t *pos, int32_t *out, int count)
+{
+	switch (format) {
+	case TABBY_AX_FORMAT_ADPCM:
+		resample_block(rd, TABBY_AX_FORMAT_ADPCM, mode, set, ratio, w, pos, out, count);
+		break;
+	case TABBY_AX_FORMAT_PCM16:
+		resample_block(rd, TABBY_AX_FORMAT_PCM16, mode, set, ratio, w, pos, out, count);
+		break;
+	case TABBY_AX_FORMAT_PCM8:
+		resample_block(rd, TABBY_AX_FORMAT_PCM8, mode, set, ratio, w, pos, out, count);
+		break;
+	default:
+		resample_block(rd, 0xffffu, mode, set, ratio, w, pos, out, count);
+		break;
+	}
 }
 
 static void resample(struct tabby_ax_voice *v, const struct tabby_ax_render_ctx *ctx,
-                     struct reader *rd, int32_t *out, int count)
+                     struct reader *rd, uint16_t format, int32_t *out, int count)
 {
 	int32_t w[4];
 	uint32_t pos = v->src.cur_addr_frac;
-	int i, j;
+	uint32_t ratio = v->src.ratio;
+	int j;
 
 	for (j = 0; j < 4; j++)
 		w[j] = v->src.last_samples[j];
 
-	if (v->src_select == TABBY_AX_SRC_POLYPHASE && ctx->src_coefs != NULL) {
-		const int16_t *set = ctx->src_coefs + 512 * (v->coef_select & 3);
-
-		for (i = 0; i < count; i++) {
-			const int16_t *c;
-			int64_t sum;
-
-			pos += v->src.ratio;
-			while (pos >= 0x10000u) {
-				push_window(w, reader_read(rd));
-				pos -= 0x10000u;
-			}
-			c = set + 4 * (pos >> 9);
-			sum = (int64_t)w[0] * c[0] + (int64_t)w[1] * c[1]
-			    + (int64_t)w[2] * c[2] + (int64_t)w[3] * c[3];
-			out[i] = sat16(asr64(sum, 15));
-		}
-	} else if (v->src_select == TABBY_AX_SRC_POLYPHASE || v->src_select == TABBY_AX_SRC_LINEAR) {
-		/* Linear interpolation between the two oldest samples of the window. */
-		for (i = 0; i < count; i++) {
-			pos += v->src.ratio;
-			while (pos >= 0x10000u) {
-				push_window(w, reader_read(rd));
-				pos -= 0x10000u;
-			}
-			if (pos == 0)
-				out[i] = w[0];
-			else
-				out[i] = (int32_t)asr64((int64_t)w[0] * (int64_t)(0x10000u - pos)
-				                        + (int64_t)w[1] * (int64_t)pos, 16);
-		}
-	} else {
-		/* No conversion: one read per output, and the position stays put. */
-		for (i = 0; i < count; i++) {
-			out[i] = reader_read(rd);
-			push_window(w, out[i]);
-		}
-	}
+	if (v->src_select == TABBY_AX_SRC_POLYPHASE && ctx->src_coefs != NULL)
+		resample_mode(rd, format, SRC_MODE_POLYPHASE,
+		              ctx->src_coefs + 512 * (v->coef_select & 3), ratio, w, &pos, out, count);
+	else if (v->src_select == TABBY_AX_SRC_POLYPHASE || v->src_select == TABBY_AX_SRC_LINEAR)
+		resample_mode(rd, format, SRC_MODE_LINEAR, NULL, ratio, w, &pos, out, count);
+	else
+		resample_mode(rd, format, SRC_MODE_NONE, NULL, ratio, w, &pos, out, count);
 
 	for (j = 0; j < 4; j++)
 		v->src.last_samples[j] = (int16_t)w[j];
@@ -362,7 +421,7 @@ void tabby_ax_voice_render_part(struct tabby_ax_voice *v, const struct tabby_ax_
 		return;
 
 	reader_init(&rd, v, ctx);
-	resample(v, ctx, &rd, x, count);
+	resample(v, ctx, &rd, v->addr.format, x, count);
 	v->addr.cur_addr = rd.cur;
 	v->adpcm.yn1 = (int16_t)rd.yn1;
 	v->adpcm.yn2 = (int16_t)rd.yn2;
