@@ -571,14 +571,27 @@ static void dump_edges(struct out *o, const tabby_song_bank *b)
 	}
 	put(o, "[edge bass]\n", 12);
 	for (i = 1; i <= n; i++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(b, i);
 		const struct tabby_edge_bass *e = tabby_song_edge_bass(b, i);
+		/* TESTPLAN 3.11: for an 8-bit sample without a loop L (SPEC-song 9.3),
+		 * an override below the length equal to the widened data point isn't
+		 * printed */
+		const int quiet_same = !(s->flags & TABBY_SAMPLE_16BIT)
+			&& !((s->flags & TABBY_SAMPLE_LOOP) && s->loop_end > s->loop_start);
+		const int ch = (s->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
 		uint32_t k;
 
 		if (!e)
 			continue;
 		pf(o, "smp %u", (unsigned)i);
-		for (k = 0; k < e->count; k++)
-			pf(o, " %lu:%u:%d", (unsigned long)e->ov[k].frame, e->ov[k].channel, e->ov[k].value);
+		for (k = 0; k < e->count; k++) {
+			const struct tabby_edge_override *v = &e->ov[k];
+
+			if (quiet_same && v->frame < s->length && s->data
+			    && v->value == ((const int8_t *)s->data)[(size_t)v->frame * ch + v->channel] * 256)
+				continue;
+			pf(o, " %lu:%u:%d", (unsigned long)v->frame, v->channel, v->value);
+		}
 		put(o, "\n", 1);
 	}
 }

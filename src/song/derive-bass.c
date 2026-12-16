@@ -332,7 +332,10 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 		o->sweep = s->vib_rate;
 		o->depth = s->vib_depth;
 		o->rate = s->vib_speed;
-		o->silent = ruleset == TABBY_SONG_RULES_BASS18 && s->length == 2;
+		/* SPEC-song 14.2: length 0 or no data, AdLib, and under bass18 an IT
+		 * sample of exactly 2 frames */
+		o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB)
+			|| (ruleset == TABBY_SONG_RULES_BASS18 && s->length == 2);
 	}
 
 	/* instruments (11.6) */

@@ -285,6 +285,10 @@ def edge_bass(points, ch, bits, length, loop, sus, xm=False):
                     for j in range(1, k):
                         ov.append((length - j, c, tdiv(w(length - j, c) * j, k)))
     ov.sort(key=lambda t: (t[0], t[1]))
+    # TESTPLAN 3.11: for an 8-bit sample without a loop L, an override below the length that
+    # equals the widened data point isn't printed
+    if bits == 8 and not loop:
+        ov = [t for t in ov if not (t[0] < length and t[2] == w(t[0], t[1]))]
     return ' '.join('%d:%d:%d' % t for t in ov)
 
 
@@ -965,11 +969,12 @@ f = build(flags=0x09, smp=smps)
 blocks = []
 for rs in ('bass20', 'bass18'):
     blocks.append((rs, ['[derive bass]', 'samples 5'] +
-                   ['smp %d %d 0 64 -1 64 0 0 0 0' % (i + 1, bass_tune(c, rs)) for i, c in enumerate(speeds)]))
+                   ['smp %d %d 0 64 -1 64 0 0 0 0 silent' % (i + 1, bass_tune(c, rs))
+                    for i, c in enumerate(speeds)]))
 case('h54-tunes', f, blocks)
 f = build(flags=0x01, smp=smps)
 # without linear slides the tune is the C5 speed's 32 bits read as signed
-case('h54-tunes-hz', f, [('bass20', ['[derive bass]'] + ['smp %d %d 0 64 -1 64 0 0 0 0'
+case('h54-tunes-hz', f, [('bass20', ['[derive bass]'] + ['smp %d %d 0 64 -1 64 0 0 0 0 silent'
                                                           % (i + 1, c - (1 << 32) if c >= 1 << 31 else c)
                                                           for i, c in enumerate(speeds)])])
 
@@ -1111,6 +1116,30 @@ f = build(orders=[], ordnum=0)
 case('h67-orders-none', f, it_only(['[orders]', 'length 0', '[counts]', 'orders 0']))
 f = build(orders=[255] * 256)
 case('h67-orders-256', f, it_only(['[orders]', 'length 256', '[counts]', 'orders 0']))
+
+# 69: silent samples in [derive bass] (SPEC-song 14.2): length 0 or no data, AdLib, and under
+# bass18 an IT sample of exactly 2 frames; under it as under bass20
+f = build(smp=[({'flg': 1, 'length': 2}, s8([10, 20])), ({'flg': 1, 'length': 3}, s8([10, 20, 30])),
+               ({'name': b'empty'}, b''), ({'flg': 1 | 0x10, 'cvt': 64, 'length': 12}, bytes(12))])
+silent = {
+    'bass18': ['smp 1 * silent', '!smp 2 * silent', 'smp 3 * silent', 'smp 4 * silent'],
+    'bass20': ['!smp 1 * silent', '!smp 2 * silent', 'smp 3 * silent', 'smp 4 * silent'],
+    'it': ['!smp 1 * silent', '!smp 2 * silent', 'smp 3 * silent', 'smp 4 * silent'],
+}
+case('h69-silent', f, [(rs, ['[derive bass]'] + lines) for rs, lines in silent.items()])
+
+# 70: [edge bass] leaves out an 8-bit sample's overrides that equal its widened data point
+# below the length when it has no loop L (TESTPLAN 3.11): here the tail fade's 0 points. With a
+# loop, or 16-bit, every override prints.
+tail = [0] * 70 + [0, 0, 64, 0, 0, 0, 127]     # k = 63 < 77, so the fade runs
+f = build(smp=[({'flg': 1, 'length': len(tail)}, s8(tail)),
+               ({'flg': 1 | 2, 'length': len(tail)}, s16([p * 256 for p in tail])),
+               ({'flg': 1 | 0x10, 'length': 6, 'loopbeg': 0, 'loopend': 4}, s8([0, 0, 0, 0, 0, 0]))])
+e8 = edge_bass(tail, 1, 8, len(tail), None, None)
+e16 = edge_bass([p * 256 for p in tail], 1, 16, len(tail), None, None)
+assert len(e8.split()) < len(e16.split())    # the 8-bit line really leaves some out
+case('h70-edge-bass-print', f, it_only(['[edge bass]', 'smp 1 ' + e8, 'smp 2 ' + e16, 'smp 3 4:0:0 6:0:0',
+                                        '!smp 1 *75:0:0*', 'smp 2 *75:0:0*']))
 
 # 68: the dump's quoting: a quote and a backslash print as \x22 and \x5c (TESTPLAN 3)
 f = build(name=b'a"b\\c', smp=[({'name': b'q"'}, b'')])
