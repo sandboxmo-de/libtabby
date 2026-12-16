@@ -1,0 +1,5 @@
+@ it
+[samples]
+smp 1 len 0 loop 10 90 sus 0 0 * flags loop,pingpong * data -
+[edge it]
+!smp 1 *

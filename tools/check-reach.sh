@@ -16,7 +16,7 @@
 #    protector, fortified memcpy or assert's handler. bzero is allowed too: clang turns
 #    memset into it on Apple platforms. A static link has nothing left to import, so this
 #    only means something for a dynamic libc.
-# 3. No decode, sfx, stream or music object except decode-libc.o and sfx-libc.o calls the
+# 3. No decode, sfx, stream, music or song object except the -libc ones calls the
 #    libc heap, so a program that passes its own allocators never reaches malloc through the
 #    library.
 #
@@ -115,7 +115,8 @@ else
 	echo "ok   reach: imports: $("$NM" -u "$prog" | wc -l | tr -d ' ') symbols, all libc or libm"
 fi
 
-# The heap check covers the decode, sfx, stream and music objects the build has.
+# The heap check covers the decode, sfx, stream, music and song objects the build has. The song
+# model's objects are song.o, song-libc.o and the ones named in the last alternatives.
 heap=
 # nm -A prints "archive:member: symbol" (some nm versions write "archive[member]").
 for m in $("$NM" -A -u "$lib" 2>/dev/null | awk -v u="$under" '{
@@ -123,7 +124,8 @@ for m in $("$NM" -A -u "$lib" 2>/dev/null | awk -v u="$under" '{
 		if (sym != "malloc" && sym != "calloc" && sym != "realloc" && sym != "free") next
 		n = split($1, part, /[:\[\]]/)
 		print part[2]
-	}' | grep -E 'decode|sfx|stream|music' | sort -u); do
+	}' | grep -E 'decode|sfx|stream|music|song|^load-|^derive-|^edges\.|^reader\.|^samples\.|^text\.' |
+	sort -u); do
 	case "$m" in
 	*-libc.*) ;;
 	*) heap="$heap $m" ;;

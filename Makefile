@@ -48,6 +48,17 @@ src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
 
+# The structural dump of a module (TESTPLAN-song-loaders section 3), for comparing an import
+# with the reference's. Not part of all, since a cross build of the library needn't run it.
+DUMP_SRCS = tools/dump/song-dump.c tools/dump/sha256.c
+DUMP_HEADERS = tools/dump/song-dump.h tools/dump/sha256.h
+
+build/tabby-dump: tools/tabby-dump.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a
+	mkdir -p build
+	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tools/tabby-dump.c $(DUMP_SRCS) libtabby.a -lm
+
+tabby-dump: build/tabby-dump
+
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
 TESTDIR = build/test
@@ -149,6 +160,34 @@ $(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTD
 check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
+# The song model and the IT importer: unit cases, the synthetic IT files of
+# TESTPLAN-song-loaders 5.3 with their expected dump lines, the allocation-failure sweep over
+# them, and cut and damaged copies of them (fuzz-lite).
+$(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
+		libtabby.a -lm
+
+SONG_CASES = reader codepage compat_table sha256 tune macro_parse api vectors
+
+check-song: $(TESTDIR)/song-test build/tabby-dump
+	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
+
+check-song-oom: $(TESTDIR)/song-test
+	$(TESTDIR)/song-test oom tests/song/vectors/it
+
+check-song-fuzz: $(TESTDIR)/song-test
+	$(TESTDIR)/song-test fuzz tests/song/vectors/it
+
+# Regenerates the song model's code page tables and IT vectors and compares them with the
+# committed ones. Needs Python 3, so it isn't part of check.
+check-song-generated: | $(TESTDIR)
+	$(PYTHON) tools/gen-codepage-tables.py > $(TESTDIR)/codepage-tables.h
+	cmp $(TESTDIR)/codepage-tables.h src/song/codepage-tables.h
+	rm -rf $(TESTDIR)/it-vectors
+	$(PYTHON) tools/gen-it-vectors.py $(TESTDIR)/it-vectors > /dev/null
+	diff -r $(TESTDIR)/it-vectors tests/song/vectors/it
+	@echo "ok   song tables and IT vectors match their generators"
+
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
 # isn't part of check.
 PYTHON ?= python3
@@ -163,14 +202,15 @@ check-sfx-tables: | $(TESTDIR)
 # and libm.
 check-reach: libtabby.a | $(TESTDIR)
 	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX \
-		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM
+		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
+.PHONY: all clean tabby-dump check check-song check-song-oom check-song-fuzz check-song-generated \
+	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach

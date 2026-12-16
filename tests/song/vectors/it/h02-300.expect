@@ -1,0 +1,8 @@
+@ it
+[samples]
+count 255
+!smp 256 *
+[instruments]
+count 255
+[info]
+warnings it-copy-unset 0 limit-ignored 90

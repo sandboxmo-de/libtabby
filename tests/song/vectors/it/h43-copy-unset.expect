@@ -1,0 +1,7 @@
+@ it
+[patterns]
+!0 0 *
+0 1 C-5 000 .. .. .. ..
+1 1 C-5 000 .. .. .. ..
+[info]
+warnings it-copy-unset 1 *

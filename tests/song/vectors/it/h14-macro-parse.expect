@@ -1,0 +1,16 @@
+@ bass20
+[profile]
+itmacro bass
+[derive bass]
+sf0 1
+sf1 0
+sf2 1
+sf3 -
+z80 2 0
+z81 1 8
+z82 1 16
+z83 1 24
+z90 -
+@ it
+[profile]
+itmacro it

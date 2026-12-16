@@ -1,0 +1,11 @@
+@ it
+[channels]
+0 128 64 mute 160 80 0
+1 128 64 surround 100 64 0
+2 128 64 mute,surround 228 64 0
+3 256 64 - 70 64 0
+[derive bass]
+chn 0 128 64 0 1 0
+chn 1 s 64 0 0 0
+chn 2 s 64 0 1 0
+chn 3 255 64 0 0 0

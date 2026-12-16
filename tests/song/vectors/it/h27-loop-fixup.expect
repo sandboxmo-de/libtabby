@@ -1,0 +1,4 @@
+@ it
+[samples]
+smp 1 len 50 loop 10 50 sus 0 0 * flags loop *
+smp 2 len 50 loop 0 0 sus 5 50 * flags sus *

@@ -1,0 +1,5 @@
+@ it
+[instruments]
+volenv flags on nodes 25 loop 25 25 sus 3 3 0:10 15:11 25:12 35:13 45:14 55:15 65:16 75:17 85:18 95:19 105:20 115:21 125:22 135:23 145:24 155:25 165:26 175:27 185:28 195:29 205:30 215:31 225:32 235:33 245:34
+panenv flags on,loop nodes 2 loop 0 0 sus 0 0 0:0 20:64
+pitchenv flags on,filter nodes 2 loop 0 0 sus 0 0 0:32 10:32

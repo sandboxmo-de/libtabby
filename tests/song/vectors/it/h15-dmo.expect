@@ -1,0 +1,8 @@
+@ bass20
+[profile]
+itdmo 1
+[derive bass]
+flags *plugins,modplug
+@ it
+[profile]
+itdmo 0

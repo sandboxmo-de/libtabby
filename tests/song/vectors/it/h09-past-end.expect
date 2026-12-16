@@ -1,0 +1,12 @@
+@ it
+[instruments]
+ins 2 fade *
+[text]
+ins 1 name "first" *
+ins 2 name "second" *
+smp 1 name "smp one" *
+smp 2 name "smp two" *
+[patterns]
+pattern 0 rows 4 *
+pattern 1 rows 6 *
+0 1 D-5 000 .. .. .. ..

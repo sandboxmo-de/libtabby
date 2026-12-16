@@ -1,0 +1,14 @@
+@ it
+[song]
+speed 6
+tempo 31
+globalvol 128
+mixvol 128
+raw 0 10 200 200
+pansep 255
+[derive bass]
+level 28
+speed 0
+tempo 10
+globalvol 200
+separation 255
