@@ -1,18 +1,20 @@
 # Bundled decoders
 
-These are the MP3 and Vorbis decoders behind the decode call
+These are the MP3, Vorbis and FLAC decoders behind the decode call
 (docs/decode-api.md). See the comments at the top of
-src/decode/decode-mp3.c and src/decode/decode-vorbis.c for how they're
-built. They're the only third-party files in libtabby: minimp3 is CC0 and
-stb_vorbis is used under its public-domain option, so neither needs a
-notice in a program that links them. Each folder keeps its licence text.
+src/decode/decode-mp3.c, src/decode/decode-vorbis.c and
+src/decode/decode-flac.c for how they're built. They're the only
+third-party files in libtabby: minimp3 is CC0, stb_vorbis is used under its
+public-domain option and dr_flac under its public-domain option too (it
+also offers MIT-0), so none of them needs a notice in a program that links
+it. Each folder keeps its licence text.
 
 They're the same upstream versions, with the same changes, that libopenmpt
 0.8.9 bundles in its `include/minimp3` and `include/stb_vorbis` folders, so a
 sample decoded here comes out the same as it does in libopenmpt. The files
 are byte-for-byte copies of libopenmpt 0.8.9's copies. Neither file is
 compiled on its own: src/decode/decode-mp3.c and src/decode/decode-vorbis.c
-include them.
+include them. dr_flac comes from upstream directly (below).
 
 ## minimp3
 
@@ -51,3 +53,21 @@ include them.
 To check the files against upstream, fetch the two upstream files at the
 commits above and diff them; the minimp3 files should be identical and the
 stb_vorbis diff should show only the four `// OpenMPT` changes.
+
+## dr_flac
+
+- `dr_flac/dr_flac.h`, `dr_flac/LICENSE` (public domain, or MIT-0, your
+  choice; the licence file has both)
+- Upstream: https://github.com/mackron/dr_libs, tag `flac-0.13.4`
+  (commit 806ee9ada8ca9827b22f76827f739c290f37ba48), `dr_flac.h` v0.13.4,
+  dated 2026-10-31, and `LICENSE` at the same tag. Both files are byte for
+  byte what the tag holds.
+- sha256:
+  - `dr_flac.h` b8078eeb5d523502eb7964508cd7ec8450bc79d383bec90aa17fd9e2fefd9c24
+  - `LICENSE` dd1c647e6f767f8ff4b2dfae0fed314726600a01e0cf1ef556afddd5fa96ff15
+- It's a single header with its implementation behind
+  `DR_FLAC_IMPLEMENTATION`. src/decode/decode-flac.c defines that and the
+  options it needs before including it: no stdio, no Ogg, no SIMD, no
+  assertions, every function static, and `DRFLAC_MALLOC`, `_REALLOC` and
+  `_FREE` set to stubs that fail, so the file has no reference to the libc
+  heap. All of dr_flac's allocation goes through the caller's allocator.
