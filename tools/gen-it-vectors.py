@@ -327,6 +327,24 @@ COMPAT_ORDER = ['kPeriodsAreHertz', 'kITShortSampleRetrig', 'kITDoNotOverrideCha
                 'kITCompatGxxCarryPortaWithIns']
 
 
+def bass_flags(hflags, dmo=False):
+    """The BASS format flag word of SPEC-load-it 11.1, in SPEC-song appendix A's bits"""
+    f = 0x0100 | 0x0008                    # IT, not XM
+    if hflags & 8:
+        f |= 0x0001                        # linear slides
+    if hflags & 4:
+        f |= 0x0200                        # instruments
+    if not hflags & 0x20:
+        f |= 0x0400                        # Gxx shares E/F memory
+    if not hflags & 0x10:
+        f |= 0x0800                        # IT new effects
+    if hflags & 0x1000:
+        f |= 0x200000                      # extended filter range
+    if dmo:
+        f |= 0x100000 | 0x10000            # plugins, ModPlug
+    return f
+
+
 def compat_lines(v):
     cleared = {name for t, name in COMPAT if t >= v}
     return ['%s %d' % (n, 0 if n in cleared else 1) for n in COMPAT_ORDER]
@@ -452,10 +470,10 @@ case('h01-badid', b'IMPX' + b'\0' * 188, it_only(['[load]', 'result unsupported'
 case('h02-patnum241', build(pat=(), patnum=241), it_only(['[load]', 'result format-error']))
 case('h02-237', build(insnum=237, smpnum=237, flags=0x0D),
      it_only(['[samples]', 'count 237', SMP_DEFAULT % 237, '[instruments]', 'count 237',
-              'ins 237 absent', '[info]', '*limit-ignored 0']))
+              'ins 237 absent', '[info]', 'warning limit-ignored 0']))
 case('h02-300', build(insnum=300, smpnum=300, flags=0x0D),
      it_only(['[samples]', 'count 255', '!smp 256 *', '[instruments]', 'count 255',
-              '[info]', 'warnings it-copy-unset 0 limit-ignored 90']))
+              '[info]', 'warning it-copy-unset 0', 'warning limit-ignored 90']))
 
 # 3
 case('h03-name-nul', build(name=b'ab\0cd'), it_only(['[text]', 'title "ab cd"']))
@@ -507,11 +525,12 @@ case('h07-ordnum300', f, it_only(['[orders]', 'length 256', '[patterns]', 'patte
 # 8: history
 smp1 = ({'name': b'one'}, b'')
 f = build(special=2, after_tables=u16(100), smp=[smp1])
-case('h08-history-overlap', f, it_only(['[info]', 'history 0', '[samples]', 'count 1',
+case('h08-history-overlap', f, it_only(['[info]', '!history *', '[samples]', 'count 1',
                                         'smp 1 * origin it data -']))
 hist = u16(2) + u16(0x4A21) + u16(0x6000) + u32(1234) + u16(0) + u16(0) + u32(99)
 f = build(special=2, after_tables=hist, smp=[smp1])
-case('h08-history', f, it_only(['[info]', 'history 2', 'edit 0 4a21 6000 1234', 'edit 1 0000 0000 99']))
+case('h08-history', f, it_only(['[info]', 'history 0 4a21 6000 000004d2', 'history 1 0000 0000 00000063',
+                                '!history 2 *']))
 
 # 9: zero offsets and offsets past the end
 f = build(ins=[instrument_new(name=b'first')], smp=[smp1], pat=[pattern([[(0, {'note': 60})]] + [[]] * 63)],
@@ -531,8 +550,8 @@ offs = [base, 0x7FFFFFF0, base + 1108, 0x7FFFFFF0, base + 1108 + 160, 0x7FFFFFF0
 h = build(insnum=2, smpnum=2, patnum=2, ins_off=offs[0:2], smp_off=offs[2:4], pat_off=offs[4:6],
           flags=0x0D)
 case('h09-past-end', h + blob,
-     it_only(['[instruments]', 'ins 2 fade *', '[text]', 'ins 1 name "first" *', 'ins 2 name "second" *',
-              'smp 1 name "smp one" *', 'smp 2 name "smp two" *', '[patterns]', 'pattern 0 rows 4 *',
+     it_only(['[instruments]', 'ins 2 fade *', '[text]', 'ins 1 "first" ""', 'ins 2 "second" ""',
+              'smp 1 "smp one" ""', 'smp 2 "smp two" ""', '[patterns]', 'pattern 0 rows 4 *',
               'pattern 1 rows 6 *', '0 1 D-5 000 .. .. .. ..']))
 
 # 10..13: the MIDI table
@@ -574,15 +593,16 @@ case('h12-special3-only', f, [('it', ['[song]', 'flags linear', '[midi]', CUSTOM
 t = macro_table({9: b'F0F001z', 10: b'F0F0', 11: b'F0F0 0x1', 25: b'F0F00205', 26: b'F0F001',
                  27: b'F0F00080'})
 f = build(special=10, after_tables=u16(0) + t)
-case('h14-macro-parse', f, [('bass20', ['[profile]', 'itmacro bass', '[derive bass]', 'sf0 1',
-                                        'sf1 0', 'sf2 1', 'sf3 -', 'z80 2 0', 'z81 1 8', 'z82 1 16',
-                                        'z83 1 24', 'z90 -']),
+case('h14-macro-parse', f, [('bass20', ['[profile]', 'itmacro bass', '[derive bass]', 'sfx 0 1',
+                                        'sfx 1 0', 'sfx 2 1', 'sfx 3 -', 'zxx 0 2 0', 'zxx 1 1 8',
+                                        'zxx 2 1 16', 'zxx 3 1 24', 'zxx 16 -']),
                             ('it', ['[profile]', 'itmacro it'])])
 
 # 15: DMO chunks
 chunks = b'FX00' + u32(8) + b'OMXD\0\0\0\0'
 f = build(after_tables=u16(0) + chunks)
-case('h15-dmo', f, [('bass20', ['[profile]', 'itdmo 1', '[derive bass]', 'flags *plugins,modplug']),
+case('h15-dmo', f, [('bass20', ['[profile]', 'itdmo 1', '[derive bass]',
+                               'flags %08x' % bass_flags(0x09, dmo=True)]),
                     ('it', ['[profile]', 'itdmo 0'])])
 chunks = b'CNAM' + u32(4) + b'abcd' + b'XXXX' + u32(0) + b'FX01' + u32(8) + b'OMXD\0\0\0\0'
 f = build(after_tables=u16(0) + chunks)
@@ -631,7 +651,7 @@ case('h21-notemap', f, it_only(['[instruments]', 'notemap 00 01 02 03 04 05 *', 
 f = build(ins=[instrument_new(name=b'x')], flags=0x0D)
 f = f[:len(f) - 554 + 40]
 case('h22-header-short', f, it_only(['[instruments]', 'ins 1 fade 0 gvol 128 pan 128 setpan n nna 0 dct 0 dca 0 pps 0 ppc 60 *',
-                                     '[text]', 'ins 1 name "" file ""']))
+                                     '[text]', 'ins 1 "" ""']))
 f = build(ins=[instrument_new(name=b'x', ident=b'IMPX')], flags=0x0D)
 case('h22-wrong-id', f, it_only(['[instruments]', 'ins 1 fade 0 gvol 128 pan 128 setpan n *']))
 nm = [(119 - n, 2) for n in range(120)]
@@ -658,7 +678,7 @@ case('h23-old-layout', f, [('it', ['[instruments]',
                                    'ins 2 fade 640 * nna 0 dct 0 dca 0 *',
                                    'volenv flags on nodes 7 loop 0 0 sus 0 0 ' + n7,
                                    'volenv flags - nodes 25 loop 0 0 sus 0 0 ' + n25]),
-                           ('bass20', ['[derive bass]', 'fade 320 gvol 128 pan - nna 1 dct 1 dca 0 *'])])
+                           ('bass20', ['[derive bass]', 'ins 1 320 128 -1 1 1 0 0 61 0 0 0 0 0 0 0 0 0'])])
 
 # 24..33: samples
 def s8(points):
@@ -745,7 +765,7 @@ case('h28-encodings', f, it_only(['[samples]',
 # sample 2's data comes last, 1 byte short of what it needs
 f = build(smp=[({'name': b'next'}, b''), ({'flg': 1, 'length': 100}, b'\x05' * 99)])
 case('h29-short-8bit', f, it_only(['[samples]', data_line(2, 100, '-', it_points_hash([0] * 100, 8)),
-                                   'smp 1 * origin it data -', '[text]', 'smp 1 name "next" *']))
+                                   'smp 1 * origin it data -', '[text]', 'smp 1 "next" ""']))
 left = [100 * i for i in range(16)]
 f = build(smp=[({'flg': 1 | 2 | 4, 'length': 16, 'cvt': 1}, s16(left))])
 half = [p for pair in zip(left, [0] * 16) for p in pair]
@@ -875,7 +895,8 @@ case('h39-cut-header', f_hdr, it_only(['[samples]', data_line(1, 200, '-', it_po
 # 40..48: patterns
 f = build(orders=[0, 1], pat=[pattern([], nrows=0), pattern([[(0, {'note': 60})]], nrows=1000)])
 case('h40-rows', f, it_only(['[patterns]', 'pattern 0 rows 0 width 0 hash ' + EMPTY_SHA,
-                             'pattern 1 rows 1000 width 1 *', '[counts]', 'patterns 2', 'rows 0 1000']))
+                             'pattern 1 rows 1000 width 1 *', '[counts]', 'patterns 2',
+                             'rows 0 1000' + ' 0' * 14, 'rows' + ' 0' * 16]))
 f = build(pat=[pattern(None, packed=b'\x81\xff', nrows=64)])
 case('h41-cut-cell', f, it_only(['[patterns]', '0 0 === 255 .. -:ff .. ..']))
 packed = b'\xc1\x01' + u8(60) + b'\0' + b'\x41' + u8(62) + b'\0'
@@ -884,7 +905,7 @@ case('h42-channel-fold', f, it_only(['[patterns]', '0 0 C-5 000 .. .. .. ..', '1
 packed = b'\x81\x10' + b'\x82\x01' + u8(60) + b'\x00' + b'\x82\x10' + b'\x00'
 f = build(pat=[pattern(None, packed=packed, nrows=2)])
 case('h43-copy-unset', f, it_only(['[patterns]', '!0 0 *', '0 1 C-5 000 .. .. .. ..', '1 1 C-5 000 .. .. .. ..',
-                                   '[info]', 'warnings it-copy-unset 1 *']))
+                                   '[info]', 'warning it-copy-unset 1']))
 rows = [[(0, {'note': 60, 'vol': 125})], [(0, {'note': 60, 'vol': 213})], [(0, {'note': 60, 'vol': 64})],
         [(0, {'note': 60, 'vol': 203})]]
 f = build(pat=[pattern(rows)])
@@ -934,7 +955,7 @@ pans = [32, 0x80 + 32, 32] + [32] * 61
 f = build(chnpan=pans, pat=[pattern(rows + [[]] * 63)])
 case('h51-used-channels', f, [('bass20', ['[derive bass]', 'nch 2', 'channels 3', 'chn 0 * 64 0 0 0',
                                           'chn 1 * 64 1 1 0', 'chn 2 * 64 1 0 0',
-                                          '0 1 0 0 A:6', '0 2 61 1 vol:30 D:1', '!0 0 *'])])
+                                          '0 1 0 0 33:6', '0 2 61 1 15:30 34:1', '!0 0 *'])])
 f = build(orders=[0, 1, 254, 5, 255], pat=[pattern([[(0, {'note': 60})]] + [[]] * 63),
                                               pattern([[(0, {'note': 60})]] + [[]] * 63)])
 case('h53-bass-orders', f, [('bass20', ['[derive bass]', 'orders 2', 'patterns 2'])])
@@ -944,10 +965,12 @@ f = build(flags=0x09, smp=smps)
 blocks = []
 for rs in ('bass20', 'bass18'):
     blocks.append((rs, ['[derive bass]', 'samples 5'] +
-                   ['smp %d %d 0 64 - 64 0 0 0 0' % (i + 1, bass_tune(c, rs)) for i, c in enumerate(speeds)]))
+                   ['smp %d %d 0 64 -1 64 0 0 0 0' % (i + 1, bass_tune(c, rs)) for i, c in enumerate(speeds)]))
 case('h54-tunes', f, blocks)
 f = build(flags=0x01, smp=smps)
-case('h54-tunes-hz', f, [('bass20', ['[derive bass]'] + ['smp %d %d 0 64 - 64 0 0 0 0' % (i + 1, c)
+# without linear slides the tune is the C5 speed's 32 bits read as signed
+case('h54-tunes-hz', f, [('bass20', ['[derive bass]'] + ['smp %d %d 0 64 -1 64 0 0 0 0'
+                                                          % (i + 1, c - (1 << 32) if c >= 1 << 31 else c)
                                                           for i, c in enumerate(speeds)])])
 
 # 56..60: edge records
@@ -1007,6 +1030,91 @@ specs.append((16, 1, [5000, 20000, -32768], None, None))
 specs.append((8, 1, [127, -128], None, None))
 edge_case('h59-tail-fade', specs)
 edge_case('h60-empty-loop', [(8, 1, ramp(20, 8), (7, 7, False), None)])
+
+# ---------------------------------------------------------------------------------------------
+# Beyond the plan's list: the rules draft 5 settled
+
+# 61: a ping-pong bit counts only with its loop bit (SPEC-load-it 6.1)
+z = [0] * 50
+f = build(smp=[({'flg': 1 | 0x40 | 0x80, 'length': 50, 'loopbeg': 10, 'loopend': 40, 'susbeg': 5,
+                 'susend': 20}, s8(z)),
+               ({'flg': 1 | 0x10 | 0x80, 'length': 50, 'loopbeg': 10, 'loopend': 40}, s8(z)),
+               ({'flg': 1 | 0x20 | 0x40, 'length': 50, 'susbeg': 10, 'susend': 40}, s8(z))])
+case('h61-pingpong-without-loop', f, it_only(['[samples]', 'smp 1 * flags - *', 'smp 2 * flags loop *',
+                                             'smp 3 * flags sus *']))
+
+# 62: the blank-name bit reads 25 source bytes, past an embedded NUL (SPEC-song 16)
+blank = {'dfp': 0}
+f = build(smp=[(dict(blank, name=b'\0x'), b''), (dict(blank), b''),
+               (dict(blank, name=b' ' * 25 + b'x'), b'')])
+case('h62-blank-name', f, it_only(['[samples]', 'count 3', 'nonempty 1', '[text]', 'smp 1 "" ""',
+                                   'smp 3 "                         x" ""']))
+f = build(smp=[(dict(blank, name=b'\0\0\0 '), b''), (dict(blank), b'')])
+case('h62-blank-name-none', f, it_only(['[samples]', 'nonempty 0']))
+# An IT instrument that loads always has a MIDI program (0..255) and an old-layout one a
+# pitch-pan centre of 61, so neither is ever empty: the instrument side of the blank-name bit
+# and of the instrument-empty flags rule is checked in song-test's unit cases instead.
+
+# 64: rule 4's fingerprints and the code page each gives (SPEC-load-it 10.2, 10.4). The title's
+# 0x80 is a C cedilla in CP437 and a euro sign in Windows-1252.
+CP437, W1252 = 'title "Ç"', 'title "€"'
+openspc = dict(name=b'\x80', cwtv=0x0214, cmwt=0x0200, flags=9, special=0, hilight=(0, 0), gv=128,
+               mv=100, is_=1, sep=128, pwd=0, reserved=0)
+fingerprints = [
+    ('openspc', openspc, CP437),
+    ('modplug-100a5', dict(openspc, mv=48), W1252),
+    ('openmpt', dict(name=b'\x80', cwtv=0x5000), W1252),
+    ('openmpt-117', dict(name=b'\x80', cwtv=0x0888, cmwt=0x0888), W1252),
+    ('openmpt-11702', dict(name=b'\x80', cwtv=0x0300, cmwt=0x0300, orders=[0] + [255] * 255), W1252),
+    ('openmpt-11702-orders', dict(name=b'\x80', cwtv=0x0300, cmwt=0x0300), CP437),
+    ('modplug-compat', dict(name=b'\x80', cwtv=0x0217, cmwt=0x0200), W1252),
+    ('modplug-b33', dict(name=b'\x80', cwtv=0x0214, cmwt=0x0202), W1252),
+    ('chibi', dict(name=b'\x80', cwtv=0x0214, cmwt=0x0214, reserved=0x49424843), CP437),
+    ('cheese', dict(name=b'\x80', cwtv=0x0214, cmwt=0x0214, flags=4, special=1), CP437),
+    ('unknown', dict(name=b'\x80', cwtv=0x3000), CP437),
+]
+for tag, kw, title in fingerprints:
+    cp = 'windows-1252' if title == W1252 else 'cp437'
+    case('h64-fp-' + tag, build(**kw), it_only(['[profile]', 'codepage ' + cp, '[text]', title]))
+
+# 65: width 0 in a 16-bit block
+def width0_16(b):
+    b.put(7, 17)           # delta 7
+    b.put(0x100FF, 17)     # bit 16 set, low byte 0xFF: width 0
+    b.put(0xFF, 8)
+
+
+f = build(smp=[({'flg': 1 | 2 | 8, 'length': 10, 'cvt': 1}, block_of(width0_16))])
+case('h65-width-zero-16', f, it_only(['[samples]', data_line(1, 10, '16bit', it_points_hash([7] * 10, 16))]))
+f = build(smp=[({'flg': 1 | 2 | 8, 'length': 10, 'cvt': 5}, block_of(width0_16))])
+case('h65-width-zero-16-215', f, it_only(['[samples]', data_line(1, 10, '16bit', it_points_hash(
+    [(7 * (i + 1) + 32768) % 65536 - 32768 for i in range(10)], 16))]))
+
+# 66: an instrument in [derive bass], every line (SPEC-song appendix A's envelope bits)
+ins = instrument_new(dfp=32, notemap=[(n, 1) for n in range(120)],
+                     envs=[envelope(flg=7), envelope(flg=1, nodes=((-8, 0), (8, 50))),
+                           envelope(flg=0x81, nodes=((0, 0), (2, 100)))])
+f = build(ins=[ins], smp=[({'name': b's'}, b'')], flags=0x0D)
+case('h66-bass-instrument', f, [('bass20', [
+    '[derive bass]', 'flags %08x' % bass_flags(0x0D), 'instruments 1',
+    'ins 1 0 128 128 0 0 0 0 60 0 0 0 0 0 0 0 0 0',
+    'notes ' + ' '.join(str(n) for n in range(120)),
+    'samples ' + ' '.join('1' for n in range(120)),
+    'env 0 flags 07 nodes 2 sus 0 0 loop 0 0 0:64 100:64',
+    'env 1 flags 01 nodes 2 sus 0 0 loop 0 0 0:24 50:40',
+    'env 2 flags 11 nodes 2 sus 0 0 loop 0 0 0:1024 100:1088'])])
+
+# 67: an order list of nothing but 255 counts 0 orders (SPEC-song 7.4)
+f = build(orders=[255])
+case('h67-orders-empty', f, it_only(['[orders]', 'length 1', '[counts]', 'orders 0']))
+f = build(orders=[], ordnum=0)
+case('h67-orders-none', f, it_only(['[orders]', 'length 0', '[counts]', 'orders 0']))
+f = build(orders=[255] * 256)
+case('h67-orders-256', f, it_only(['[orders]', 'length 256', '[counts]', 'orders 0']))
+
+# 68: the dump's quoting: a quote and a backslash print as \x22 and \x5c (TESTPLAN 3)
+f = build(name=b'a"b\\c', smp=[({'name': b'q"'}, b'')])
+case('h68-quoting', f, it_only(['[text]', 'title "a\\x22b\\x5cc"', 'smp 1 "q\\x22" ""']))
 
 # ---------------------------------------------------------------------------------------------
 

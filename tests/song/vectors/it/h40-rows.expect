@@ -4,4 +4,5 @@ pattern 0 rows 0 width 0 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca4
 pattern 1 rows 1000 width 1 *
 [counts]
 patterns 2
-rows 0 1000
+rows 0 1000 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+rows 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0

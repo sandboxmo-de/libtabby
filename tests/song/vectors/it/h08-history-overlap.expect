@@ -1,6 +1,6 @@
 @ it
 [info]
-history 0
+!history *
 [samples]
 count 1
 smp 1 * origin it data -

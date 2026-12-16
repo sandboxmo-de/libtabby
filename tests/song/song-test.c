@@ -167,7 +167,7 @@ static int case_codepage(void)
 
 		sha256_init(&s);
 		for (b = 0; b < 256; b++) {
-			sprintf(line, "%02X %04X\n", b, (unsigned)tabby_song_codepoint((uint8_t)b, cp));
+			snprintf(line, sizeof(line), "%02X %04X\n", b, (unsigned)tabby_song_codepoint((uint8_t)b, cp));
 			sha256_update(&s, line, strlen(line));
 		}
 		sha256_hex(&s, h);
@@ -210,7 +210,7 @@ static int case_compat_table(void)
 	CHECK(n == 21);
 	sha256_init(&s);
 	for (i = 0; i < n; i++) {
-		sprintf(line, "%04X %s\n", t[i], tabby_song_compat_name(f[i]));
+		snprintf(line, sizeof(line), "%04X %s\n", t[i], tabby_song_compat_name(f[i]));
 		sha256_update(&s, line, strlen(line));
 	}
 	sha256_hex(&s, h);
@@ -262,6 +262,65 @@ static int case_macro_parse(void)
 	CHECK(tabby_bass_hex_number("+10") == 16);
 	CHECK(tabby_bass_hex_number("ffffffffffffffffffff") > 0x7F);
 	CHECK(tabby_bass_hex_number("-ffffffffffffffffffff") < 0);
+	return 0;
+}
+
+/* The counting rules of SPEC-song 16 on records built here */
+static int case_counting(void)
+{
+	struct tabby_song_instrument ins;
+	struct tabby_song_sample smp;
+
+	tabby_song_instrument_defaults(&ins);
+	CHECK(tabby_song_instrument_is_empty(&ins));
+	CHECK(tabby_song_instrument_is_empty(NULL));
+	ins.flags = TABBY_INS_SET_PAN;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.flags = TABBY_INS_FILTER;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.flags = TABBY_INS_ENV_CARRY << 8;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.flags = 0;
+	/* nodes past the second don't count; the node count, values and points do */
+	ins.env[0].ticks[2] = 300;
+	ins.env[0].values[2] = 20;
+	CHECK(tabby_song_instrument_is_empty(&ins));
+	ins.env[1].values[1] = 33;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.env[1].values[1] = 32;
+	ins.env[2].sustain_end = 1;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.env[2].sustain_end = 0;
+	/* the blank-name bit decides, not the stored name */
+	ins.name_blank = 0;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.name_blank = 1;
+	strcpy(ins.name, "x");
+	CHECK(tabby_song_instrument_is_empty(&ins));
+	ins.name[0] = 0;
+	ins.note_map[119] = 3;      /* the 120th entry isn't looked at */
+	ins.sample_map[119] = 9;
+	CHECK(tabby_song_instrument_is_empty(&ins));
+	ins.sample_map[118] = 1;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+	ins.sample_map[118] = 0;
+	ins.midi_program = 0;
+	CHECK(!tabby_song_instrument_is_empty(&ins));
+
+	tabby_song_sample_defaults(&smp);
+	CHECK(tabby_song_sample_is_empty(&smp));
+	smp.flags = TABBY_SAMPLE_PINGPONG | TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO | TABBY_SAMPLE_ADLIB;
+	CHECK(tabby_song_sample_is_empty(&smp));
+	smp.flags = TABBY_SAMPLE_PAN;
+	CHECK(!tabby_song_sample_is_empty(&smp));
+	smp.flags = 0;
+	smp.name_blank = 0;
+	CHECK(!tabby_song_sample_is_empty(&smp));
+	smp.name_blank = 1;
+	smp.tuning = TABBY_TUNING_XM;   /* any tuning form, as long as the C5 speed is 8363 */
+	CHECK(tabby_song_sample_is_empty(&smp));
+	smp.c5speed = 8364;
+	CHECK(!tabby_song_sample_is_empty(&smp));
 	return 0;
 }
 
@@ -385,6 +444,38 @@ static int case_api(void)
 	tabby_song_release(NULL);
 	tabby_song_bank_release(NULL);
 	CHECK(strcmp(tabby_song_error_string(TABBY_SONG_ERR_NOMEM), "out of memory") == 0);
+	CHECK(strcmp(tabby_song_omission_name(TABBY_SONG_OMIT_SAMPLE), "sample") == 0);
+	CHECK(tabby_song_omission_name(0) == NULL);
+	{
+		/* partial mode: the sample's data left out, the rest kept */
+		struct tabby_song p;
+
+		opt.out_of_memory = 7;
+		CHECK(tabby_song_import(f, n, &opt, &p) == TABBY_SONG_ERR_ARGUMENT);
+		opt.out_of_memory = TABBY_SONG_OOM_PARTIAL;
+		CHECK(tabby_song_import(f, n, &opt, &p) == TABBY_SONG_OK && p.omitted_count == 0);
+		tabby_song_release(&p);
+		/* the sample data is the first allocation the size of the points */
+		for (c.fail_at = 1; c.fail_at < 40; c.fail_at++) {
+			c.calls = 0;
+			c.fail_only_one = 1;
+			if (tabby_song_import(f, n, &opt, &p) != TABBY_SONG_OK)
+				continue;
+			if (p.omitted_count == 1 && p.omitted[0].kind == TABBY_SONG_OMIT_SAMPLE) {
+				s = tabby_song_bank_sample(p.bank, 1);
+				CHECK(p.omitted[0].index == 1 && p.omitted[0].bytes == 4);
+				CHECK(s->length == 4 && s->data == NULL);
+				CHECK(tabby_song_edge_it(p.bank, 1) == NULL);
+				tabby_song_release(&p);
+				break;
+			}
+			tabby_song_release(&p);
+		}
+		CHECK(c.fail_at < 40);
+		c.fail_at = 0;
+		c.fail_only_one = 0;
+		opt.out_of_memory = TABBY_SONG_OOM_FAIL;
+	}
 	CHECK(strcmp(tabby_song_command_name(TABBY_CMD_IT_LETTER('Q')), "Q") == 0);
 	CHECK(strcmp(tabby_song_command_name(TABBY_CMD_IT_VIBRATO_DEPTH), "h") == 0);
 	return 0;
@@ -556,7 +647,8 @@ static int run_expect(const char *dir, const struct vector *v, const unsigned ch
 			free(dump);
 			sscanf(line + 1, "%31s %7s", rs, flag);
 			r = tabby_song_dump_ruleset(rs);
-			dump = tabby_song_dump(data, size, r, strcmp(flag, "-s") == 0, NULL, NULL);
+			dump = tabby_song_dump(data, size, r, (strstr(line, " -s") ? TABBY_DUMP_STRUCTURE_ONLY : 0)
+				| (strstr(line, " -p") ? TABBY_DUMP_PARTIAL : 0), NULL, NULL);
 			strcpy(section, "");
 			if (!dump) {
 				printf("FAIL %s: the dump ran out of memory\n", v->name);
@@ -617,57 +709,212 @@ static int case_vectors(const char *dir)
 	return 0;
 }
 
-/* Every allocation of an import and its dump, failed in turn */
-static int oom_one(const char *name, const unsigned char *data, size_t size, int ruleset,
-	unsigned long *failed)
+/* Puts each omission of a partial import into the full import's model, the
+ * way the partial import leaves it (SPEC-song 3.2), and remakes the edge
+ * records for the import's rule set. */
+static void apply_omissions(struct tabby_song *full, const struct tabby_song_omission *om, uint32_t n)
+{
+	tabby_song_sequence *q = full->sequence;
+	tabby_song_instruments *ins = full->instruments;
+	tabby_song_bank *b = full->bank;
+	uint32_t k;
+
+	for (k = 0; k < n; k++) {
+		const uint32_t i = om[k].index;
+
+		switch (om[k].kind) {
+		case TABBY_SONG_OMIT_SAMPLE:
+			tabby_song_mem_free(&b->mem, (void *)b->samples[i - 1].data, b->data_size[i - 1]);
+			b->samples[i - 1].data = NULL;
+			b->data_size[i - 1] = 0;
+			break;
+		case TABBY_SONG_OMIT_PATTERN: {
+			struct tabby_song_pattern *pat = &q->patterns[i];
+
+			tabby_song_mem_free(&q->mem, pat->cells, sizeof(*pat->cells) * (size_t)pat->rows * pat->width);
+			pat->cells = NULL;
+			pat->width = 0;
+			break;
+		}
+		case TABBY_SONG_OMIT_INSTRUMENT:
+			tabby_song_mem_free(&ins->mem, ins->ins[i - 1], sizeof(*ins->ins[i - 1]));
+			ins->ins[i - 1] = NULL;
+			break;
+		case TABBY_SONG_OMIT_MESSAGE:
+			tabby_song_mem_free(&q->mem, q->message, q->message_size);
+			q->message = NULL;
+			q->message_len = q->message_size = 0;
+			break;
+		case TABBY_SONG_OMIT_HISTORY:
+			tabby_song_mem_free(&q->mem, q->history, sizeof(*q->history) * q->history_count);
+			q->history = NULL;
+			q->history_count = 0;
+			break;
+		}
+	}
+	tabby_song_bank_drop_edges(b);
+	tabby_song_bank_prepare(b, tabby_song_sequence_profile(q)->ruleset);
+}
+
+/* The dump without its "omitted" lines, in a new string */
+static char *without_omitted(const char *text)
+{
+	char *out = (char *)malloc(strlen(text) + 1), *w = out;
+	const char *p = text;
+
+	if (!out)
+		return NULL;
+	while (*p) {
+		const char *e = strchr(p, '\n');
+		size_t len = e ? (size_t)(e - p) + 1 : strlen(p);
+
+		if (strncmp(p, "omitted ", 8) != 0) {
+			memcpy(w, p, len);
+			w += len;
+		}
+		p += len;
+	}
+	*w = 0;
+	return out;
+}
+
+struct sweep {
+	unsigned long failed;      /* allocations failed in turn */
+	unsigned long omissions;   /* partial runs that ended ok with omissions */
+	unsigned long nomem;       /* partial runs that ended in nomem */
+};
+
+/* Every allocation of an import failed in turn, alone and with every one
+ * after it, in one out-of-memory mode (TESTPLAN 5.2). The dump runs after
+ * the import with the allocator no longer failing, so only the import's
+ * allocations are swept. */
+static int oom_one(const char *name, const unsigned char *data, size_t size, int ruleset, int partial,
+	struct sweep *sw)
 {
 	struct counting c;
 	struct tabby_song_allocator a = counting_allocator(&c);
-	unsigned long total, k;
-	int r, r_full, bad = 0;
-	char *full, *text;
+	struct tabby_song_options opt;
+	struct tabby_song song;
+	unsigned long total, k, nomem_alone = 0, essential_bound;
+	uint32_t i, with_data = 0;
+	int r_full, bad = 0;
+	char *full;
 
-	full = tabby_song_dump(data, size, ruleset, 0, &a, &r_full);
+	tabby_song_options_default(&opt);
+	opt.ruleset = ruleset;
+	opt.allocator = &a;
+	opt.out_of_memory = partial ? TABBY_SONG_OOM_PARTIAL : TABBY_SONG_OOM_FAIL;
+	r_full = tabby_song_import(data, size, &opt, &song);
 	total = c.calls;
-	*failed += total * 2;
-	if (!full || c.live != 0 || c.blocks != 0 || c.size_mismatch) {
-		printf("FAIL oom %s: the plain run leaked or failed\n", name);
+	if (r_full == TABBY_SONG_OK) {
+		if (song.omitted_count) {
+			printf("FAIL oom %s: the full import left something out\n", name);
+			bad = 1;
+		}
+		for (i = 1; i <= tabby_song_bank_count(song.bank); i++)
+			if (tabby_song_bank_sample(song.bank, i)->data)
+				with_data++;
+		full = tabby_song_dump_song(&song, &a, NULL);
+		tabby_song_release(&song);
+	} else {
+		full = NULL;
+	}
+	if (c.live != 0 || c.blocks != 0 || c.size_mismatch) {
+		printf("FAIL oom %s: the plain run leaked\n", name);
 		free(full);
 		return 1;
 	}
-	for (k = 1; k <= total + 1; k++) {
+	/* What a partial import can't do without: the three assets, the omission
+	 * list, the sample and instrument tables, the pattern slots, and the edge
+	 * records the import makes (a table and one block per sample with data) */
+	essential_bound = 8 + 1 + with_data;
+
+	for (k = 1; k <= total + 1 && !bad; k++) {
 		int only;
 
-		for (only = 0; only < 2; only++) {
+		for (only = 0; only < 2 && !bad; only++) {
+			char *text;
+			int r;
+
 			a = counting_allocator(&c);
 			c.fail_at = k;
 			c.fail_only_one = only;
-			text = tabby_song_dump(data, size, ruleset, 0, &a, &r);
-			if (!text) {
-				printf("FAIL oom %s: the dump itself failed\n", name);
-				return 1;
-			}
-			if (k <= total) {
-				if (r != TABBY_SONG_ERR_NOMEM || strcmp(text, "[load]\nresult nomem\n") != 0) {
+			r = tabby_song_import(data, size, &opt, &song);
+			c.fail_at = 0;
+			if (k > total) {
+				/* past the last allocation: the full result, no omissions */
+				if (r != r_full || (r == TABBY_SONG_OK && song.omitted_count)) {
+					printf("FAIL oom %s: a run past the last allocation differs\n", name);
+					bad = 1;
+				} else if (r == TABBY_SONG_OK) {
+					text = tabby_song_dump_song(&song, &a, NULL);
+					if (!text || !full || strcmp(text, full) != 0) {
+						printf("FAIL oom %s: a run past the last allocation dumps differently\n", name);
+						bad = 1;
+					}
+					free(text);
+				}
+			} else if (!partial) {
+				if (r != TABBY_SONG_ERR_NOMEM) {
 					printf("FAIL oom %s: allocation %lu of %lu failed%s and the result was %d\n",
 						name, k, total, only ? " (alone)" : "", r);
 					bad = 1;
 				}
-			} else if (r != r_full || strcmp(text, full) != 0) {
-				printf("FAIL oom %s: a run past the last allocation differs\n", name);
+			} else if (r == TABBY_SONG_ERR_NOMEM) {
+				sw->nomem++;
+				if (only)
+					nomem_alone++;
+			} else if (r != TABBY_SONG_OK || song.omitted_count == 0) {
+				printf("FAIL oom %s: partial, allocation %lu failed%s, result %d with %u omissions\n",
+					name, k, only ? " (alone)" : "", r, (unsigned)song.omitted_count);
 				bad = 1;
+			} else {
+				/* the dump equals the full import's with the omissions applied */
+				struct tabby_song ref;
+				struct counting c2;
+				struct tabby_song_allocator a2 = counting_allocator(&c2);
+				struct tabby_song_options o2 = opt;
+				char *got, *want = NULL, *stripped;
+
+				sw->omissions++;
+				got = tabby_song_dump_song(&song, &a, NULL);
+				o2.allocator = &a2;
+				if (tabby_song_import(data, size, &o2, &ref) == TABBY_SONG_OK) {
+					apply_omissions(&ref, song.omitted, song.omitted_count);
+					want = tabby_song_dump_song(&ref, &a2, NULL);
+					tabby_song_release(&ref);
+				}
+				stripped = got ? without_omitted(got) : NULL;
+				if (!stripped || !want || strcmp(stripped, want) != 0) {
+					printf("FAIL oom %s: partial, allocation %lu failed%s: the dump differs from the "
+						"full one with its omissions applied\n", name, k, only ? " (alone)" : "");
+					if (getenv("SONG_TEST_SHOW") && stripped && want) {
+						printf("--- got\n%s--- want\n%s", stripped, want);
+					}
+					bad = 1;
+				}
+				if (c2.live || c2.blocks || c2.size_mismatch) {
+					printf("FAIL oom %s: the reference import leaked\n", name);
+					bad = 1;
+				}
+				free(got);
+				free(want);
+				free(stripped);
 			}
+			if (r == TABBY_SONG_OK)
+				tabby_song_release(&song);
 			if (c.live != 0 || c.blocks != 0 || c.size_mismatch) {
 				printf("FAIL oom %s: allocation %lu: %lld bytes in %ld blocks left, size mismatch %d\n",
 					name, k, c.live, c.blocks, c.size_mismatch);
 				bad = 1;
 			}
-			free(text);
-			if (bad)
-				break;
 		}
-		if (bad)
-			break;
+	}
+	sw->failed += 2 * (total < k ? total : k);
+	if (partial && nomem_alone > essential_bound) {
+		printf("FAIL oom %s: partial: %lu single failures gave nomem, more than the %lu essential "
+			"allocations\n", name, nomem_alone, essential_bound);
+		bad = 1;
 	}
 	free(full);
 	return bad;
@@ -677,8 +924,10 @@ static int case_oom(const char *dir)
 {
 	struct vector *v;
 	int n = load_manifest(dir, &v), i, bad = 0, runs = 0;
-	unsigned long failed = 0;
+	struct sweep sw;
 	static const int rulesets[2] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20 };
+
+	memset(&sw, 0, sizeof(sw));
 
 	if (n <= 0)
 		return 1;
@@ -693,14 +942,15 @@ static int case_oom(const char *dir)
 		d = load_vector(dir, &v[i], &size);
 		if (!d)
 			continue;
-		for (r = 0; r < 2; r++) {
-			bad += oom_one(v[i].name, d, size, rulesets[r], &failed);
+		for (r = 0; r < 4; r++) {
+			bad += oom_one(v[i].name, d, size, rulesets[r & 1], r >> 1, &sw);
 			runs++;
 		}
 		free(d);
 	}
-	printf("%s oom: %d imports swept, %lu allocations failed in turn, %d failed\n", bad ? "FAIL" : "ok  ",
-		runs, failed, bad);
+	printf("%s oom: %d imports swept (fail and partial), %lu allocations failed in turn, partial: %lu "
+		"ok with omissions, %lu nomem; %d failed\n", bad ? "FAIL" : "ok  ", runs, sw.failed,
+		sw.omissions, sw.nomem, bad);
 	failures += bad;
 	free(v);
 	return 0;
@@ -731,7 +981,8 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 
 			a = counting_allocator(&c);
 			c.ceiling = FUZZ_CEILING;
-			text = tabby_song_dump(data, cut, k ? TABBY_SONG_RULES_BASS20 : TABBY_SONG_RULES_IT, 0,
+			text = tabby_song_dump(data, cut, k ? TABBY_SONG_RULES_BASS20 : TABBY_SONG_RULES_IT,
+				k ? TABBY_DUMP_PARTIAL : 0,
 				&a, &r);
 			free(text);
 			(*runs)++;
@@ -754,7 +1005,8 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 		}
 		a = counting_allocator(&c);
 		c.ceiling = FUZZ_CEILING;
-		text = tabby_song_dump(copy, size, i & 1 ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_IT, 0,
+		text = tabby_song_dump(copy, size, i & 1 ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_IT,
+			(i & 2) ? TABBY_DUMP_PARTIAL : 0,
 			&a, &r);
 		free(text);
 		(*runs)++;
@@ -821,6 +1073,8 @@ int main(int argc, char **argv)
 		case_macro_parse();
 	else if (strcmp(c, "api") == 0)
 		case_api();
+	else if (strcmp(c, "counting") == 0)
+		case_counting();
 	else if (strcmp(c, "vectors") == 0)
 		case_vectors(dir);
 	else if (strcmp(c, "oom") == 0)

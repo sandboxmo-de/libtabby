@@ -167,7 +167,7 @@ $(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEAD
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
 		libtabby.a -lm
 
-SONG_CASES = reader codepage compat_table sha256 tune macro_parse api vectors
+SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
@@ -177,6 +177,17 @@ check-song-oom: $(TESTDIR)/song-test
 
 check-song-fuzz: $(TESTDIR)/song-test
 	$(TESTDIR)/song-test fuzz tests/song/vectors/it
+
+# Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
+# fuzz case alone takes a minute or two this way.
+SAN_CFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+$(TESTDIR)/song-test-asan: tests/song/song-test.c $(SONG_SRCS) $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) \
+		| $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -Isrc/song -Itools/dump $(SAN_CFLAGS) -o $@ tests/song/song-test.c \
+		$(SONG_SRCS) src/version.c $(DUMP_SRCS) -lm
+
+check-song-asan: $(TESTDIR)/song-test-asan
+	for c in $(SONG_CASES) oom fuzz; do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
 
 # Regenerates the song model's code page tables and IT vectors and compares them with the
 # committed ones. Needs Python 3, so it isn't part of check.
@@ -212,5 +223,6 @@ clean:
 	rm -rf $(TESTDIR)
 
 .PHONY: all clean tabby-dump check check-song check-song-oom check-song-fuzz check-song-generated \
+	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach

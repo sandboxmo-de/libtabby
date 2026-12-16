@@ -2,7 +2,7 @@
 [profile]
 itdmo 1
 [derive bass]
-flags *plugins,modplug
+flags 00110d09
 @ it
 [profile]
 itdmo 0

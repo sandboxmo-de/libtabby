@@ -2,4 +2,4 @@
 [instruments]
 ins 1 fade 0 gvol 128 pan 128 setpan n nna 0 dct 0 dca 0 pps 0 ppc 60 *
 [text]
-ins 1 name "" file ""
+ins 1 "" ""

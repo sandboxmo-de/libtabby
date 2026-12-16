@@ -1,0 +1,7 @@
+@ it
+[samples]
+count 3
+nonempty 1
+[text]
+smp 1 "" ""
+smp 3 "                         x" ""

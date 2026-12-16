@@ -2,15 +2,15 @@
 [profile]
 itmacro bass
 [derive bass]
-sf0 1
-sf1 0
-sf2 1
-sf3 -
-z80 2 0
-z81 1 8
-z82 1 16
-z83 1 24
-z90 -
+sfx 0 1
+sfx 1 0
+sfx 2 1
+sfx 3 -
+zxx 0 2 0
+zxx 1 1 8
+zxx 2 1 16
+zxx 3 1 24
+zxx 16 -
 @ it
 [profile]
 itmacro it

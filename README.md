@@ -44,6 +44,7 @@ make TABBY_CONFIG=config/example-module-only.h
 make check      # builds the tests and runs them
 make check-ring-tsan   # the rings' producer-thread case under ThreadSanitizer
 make check-song-generated   # regenerates the song tables and IT vectors and compares (Python 3)
+make check-song-asan   # the song tests under AddressSanitizer and UndefinedBehaviorSanitizer
 ```
 
 or with CMake (3.16 or later):

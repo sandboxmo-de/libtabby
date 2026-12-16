@@ -5,4 +5,5 @@ count 255
 [instruments]
 count 255
 [info]
-warnings it-copy-unset 0 limit-ignored 90
+warning it-copy-unset 0
+warning limit-ignored 90

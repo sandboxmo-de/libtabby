@@ -6,4 +6,4 @@ smp 237 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 0 gvol 64 pan 0 rawpa
 count 237
 ins 237 absent
 [info]
-*limit-ignored 0
+warning limit-ignored 0
