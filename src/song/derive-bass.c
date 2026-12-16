@@ -310,7 +310,7 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 		struct tabby_bass_sample *o = &bs->samples[i];
 
 		o->tune = (st->flags & TABBY_SONG_LINEAR) ? tabby_bass_it_tune(s->c5speed, ruleset)
-			: (int32_t)s->c5speed;
+			: (int64_t)s->c5speed;
 		o->relnote = 0;
 		o->vol = imin(s->volume / 4, 64);
 		o->pan = (s->flags & TABBY_SAMPLE_PAN) ? (int)(s->pan > 255 ? 255 : s->pan) : -1;

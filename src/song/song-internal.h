@@ -266,7 +266,7 @@ struct tabby_bass_cell {
 };
 
 struct tabby_bass_sample {
-	int32_t tune;
+	int64_t tune;           /* a finetune, or a C5 speed in Hz up to 2^32 - 1 */
 	int relnote;
 	int vol, pan, gvol;     /* pan -1 for none */
 	int vibtype, sweep, depth, rate;
