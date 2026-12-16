@@ -32,6 +32,12 @@ comes back as `TABBY_DECODE_ERR_UNSUPPORTED`, except bare MP3 frames
 without an ID3v2 tag, which can't be told apart from other data without
 the MP3 reader and come back as `TABBY_DECODE_ERR_FORMAT`.
 
+The readers are shared with the streams in `tabby/stream.h`: each one
+decodes a block at a time from a byte source that is either memory or a
+window over a program's read and seek functions, and `tabby_decode()` runs
+a reader on memory until it ends. docs/stream-api.md describes that
+structure.
+
 ## What it reads
 
 The format comes from the first bytes of the data, never from a file name.
@@ -194,5 +200,9 @@ memory safety.
   the static library and checks that the link took nothing but libtabby
   objects and the C library, that no decode object but `decode-libc` calls
   the libc heap, and that the program runs.
+- `tests/stream/stream-test.c` checks that streamed decoding gives what
+  `tabby_decode()` gives, for every file, both rounding rules and both trim
+  settings.
 - `tools/gen-decode-vectors.py` remakes the MP3 and Vorbis vectors with
-  LAME and FFmpeg.
+  LAME and FFmpeg (and with `--stream`, the longer ones in
+  `tests/stream/stream-vectors.h`).

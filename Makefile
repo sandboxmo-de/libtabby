@@ -15,14 +15,16 @@ ifneq ($(TABBY_CONFIG),)
 TABBY_CFLAGS += -DTABBY_USER_CONFIG='"$(abspath $(TABBY_CONFIG))"'
 endif
 
-DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c \
+DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c \
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
 	src/decode/decode-vorbis.c
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS)
+STREAM_SRCS = src/stream/stream.c src/stream/music.c
+SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
-	include/tabby/decode.h include/tabby/sfx.h src/decode/decode-internal.h \
+	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h \
+	src/decode/decode-internal.h src/sfx/sfx-internal.h src/stream/stream-internal.h \
 	src/tabby-internal.h
 
 all: libtabby.a
@@ -91,6 +93,20 @@ check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check
 	$(TESTDIR)/sfx-test
 	sh tests/sfx/check-sfx.sh $(TESTDIR)/sfx-check $(TESTDIR)/sfx-check.txt
 
+# Streams and the music player. "fuzz" (cut and damaged files) runs on its own as the
+# fuzz-lite check.
+$(TESTDIR)/stream-test: tests/stream/stream-test.c tests/stream/stream-vectors.h tests/decode/decode-vectors.h \
+		include/tabby/stream.h src/stream/stream-internal.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ $< libtabby.a -lm
+
+STREAM_CASES = arguments equal seek window loop music_voice music_fade music_pause music_api allocator
+
+check-stream: $(TESTDIR)/stream-test
+	$(TESTDIR)/stream-test $(STREAM_CASES)
+
+check-stream-fuzz: $(TESTDIR)/stream-test
+	$(TESTDIR)/stream-test fuzz
+
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
 # isn't part of check.
 PYTHON ?= python3
@@ -105,13 +121,14 @@ check-sfx-tables: | $(TESTDIR)
 # and libm.
 check-reach: libtabby.a | $(TESTDIR)
 	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX \
-		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX
+		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM
 
-check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx check-reach
+check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx check-stream \
+	check-stream-fuzz check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
 .PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx \
-	check-sfx-tables check-reach
+	check-stream check-stream-fuzz check-sfx-tables check-reach

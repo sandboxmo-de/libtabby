@@ -339,3 +339,107 @@ int tabby_dec_out_finish(struct tabby_dec_out *o, struct tabby_pcm *pcm)
 	memset(o, 0, sizeof(*o));
 	return TABBY_DECODE_OK;
 }
+
+/* ------------------------------------------------------------------------ */
+/* the uncompressed formats' reader */
+
+/* frames converted per decode() call when streaming */
+#define RAW_BLOCK 1024
+
+static int raw_decode(struct tabby_dec_reader *r, struct tabby_dec_out *o)
+{
+	struct tabby_dec_raw *w = &r->raw;
+	const size_t fb = (size_t)w->bytes * r->channels;
+	uint32_t n = w->frames - w->pos;
+	const uint8_t *p;
+	size_t got;
+
+	if (!n) {
+		r->done = 1;
+		return TABBY_DECODE_OK;
+	}
+	if (o) {
+		if (n > o->cap - o->frames)
+			n = o->cap - o->frames;
+	} else if (n > r->block) {
+		n = r->block;
+	}
+
+	/* an io window holds a whole number of frames */
+	if (!r->src.mem && (size_t)n * fb > r->src.cap)
+		n = (uint32_t)(r->src.cap / fb);
+	p = tabby_dec_src_get(&r->src, w->data_off + (uint64_t)w->pos * fb, (size_t)n * fb, &got);
+	if (got / fb < n) {
+		n = (uint32_t)(got / fb);
+		if (!n) {
+			/* the io ended inside the data chunk */
+			r->truncated = 1;
+			r->done = 1;
+			return TABBY_DECODE_OK;
+		}
+	}
+	if (o)
+		tabby_dec_out_put_raw(o, p, n, w->codec, w->bytes, w->big_endian, r->c.rounding);
+	w->pos += n;
+	if (w->pos == w->frames)
+		r->done = 1;
+	return TABBY_DECODE_OK;
+}
+
+static int raw_seek(struct tabby_dec_reader *r, uint64_t target, uint64_t *at)
+{
+	struct tabby_dec_raw *w = &r->raw;
+
+	w->pos = target < w->frames ? (uint32_t)target : w->frames;
+	r->done = (w->pos == w->frames);
+	*at = w->pos;
+	return TABBY_DECODE_OK;
+}
+
+static void raw_close(struct tabby_dec_reader *r)
+{
+	(void)r;
+}
+
+static const struct tabby_dec_ops raw_ops = { raw_decode, raw_seek, raw_close };
+
+int tabby_dec_raw_open(struct tabby_dec_reader *r, uint64_t data_off, uint32_t frames, int codec,
+	int bytes, int channels, int big_endian)
+{
+	r->ops = &raw_ops;
+	r->codec = codec;
+	r->channels = channels;
+	r->frames = frames;
+	r->frames_exact = 1;
+	r->limit = frames;
+	r->block = RAW_BLOCK;
+	r->raw.data_off = data_off;
+	r->raw.frames = frames;
+	r->raw.pos = 0;
+	r->raw.codec = codec;
+	r->raw.bytes = bytes;
+	r->raw.big_endian = big_endian;
+	return TABBY_DECODE_OK;
+}
+
+int tabby_dec_raw_decode_all(struct tabby_dec_reader *r, struct tabby_pcm *pcm)
+{
+	struct tabby_dec_out o;
+	int e;
+
+	tabby_dec_out_init(&o, r->src.c, r->channels);
+	e = tabby_dec_out_reserve(&o, r->raw.frames, 1);
+	while (e == TABBY_DECODE_OK && !r->done)
+		e = raw_decode(r, &o);
+	if (e != TABBY_DECODE_OK) {
+		tabby_dec_out_release(&o);
+		return e;
+	}
+	e = tabby_dec_out_finish(&o, pcm);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	pcm->codec = r->codec;
+	pcm->rate = r->rate;
+	pcm->truncated = r->truncated;
+	return TABBY_DECODE_OK;
+}

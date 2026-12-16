@@ -36,7 +36,7 @@ void tabby_decode_options_default(struct tabby_decode_options *opt)
 	opt->allocator = NULL;
 }
 
-static int tabby_dec_setup(const struct tabby_decode_options *user, struct tabby_dec_ctx *c)
+int tabby_dec_setup(const struct tabby_decode_options *user, struct tabby_dec_ctx *c)
 {
 	struct tabby_decode_options opt;
 
@@ -65,8 +65,11 @@ static int tabby_dec_setup(const struct tabby_decode_options *user, struct tabby
 	return TABBY_DECODE_OK;
 }
 
-static int tabby_dec_detect(const uint8_t *d, size_t n)
+int tabby_dec_detect(struct tabby_dec_src *src)
 {
+	size_t n;
+	const uint8_t *d = tabby_dec_src_get(src, 0, 12, &n);
+
 	if (n >= 12 && (!memcmp(d, "RIFF", 4) || !memcmp(d, "RIFX", 4) || !memcmp(d, "RF64", 4))
 	    && !memcmp(d + 8, "WAVE", 4))
 		return TABBY_DECODE_FORMAT_WAV;
@@ -75,7 +78,7 @@ static int tabby_dec_detect(const uint8_t *d, size_t n)
 	if (n >= 4 && !memcmp(d, "OggS", 4))
 		return TABBY_DECODE_FORMAT_VORBIS;
 #if TABBY_HAS_DECODER(TABBY_DEC_MP3)
-	if (tabby_dec_mp3_detect(d, n))
+	if (tabby_dec_mp3_detect(src))
 		return TABBY_DECODE_FORMAT_MP3;
 #else
 	/* Without the MP3 reader only a leading ID3v2 tag can be recognised;
@@ -89,8 +92,8 @@ static int tabby_dec_detect(const uint8_t *d, size_t n)
 int tabby_decode_probe(const void *data, size_t size,
 	const struct tabby_decode_options *opt, struct tabby_decode_info *info)
 {
-	const uint8_t *d = data;
 	struct tabby_dec_ctx c;
+	struct tabby_dec_src src;
 	int r, format;
 
 	if (info)
@@ -100,20 +103,21 @@ int tabby_decode_probe(const void *data, size_t size,
 	r = tabby_dec_setup(opt, &c);
 	if (r != TABBY_DECODE_OK)
 		return r;
+	tabby_dec_src_memory(&src, &c, data, size);
 
-	format = tabby_dec_detect(d, size);
+	format = tabby_dec_detect(&src);
 	switch (format) {
 #if TABBY_HAS_DECODER(TABBY_DEC_WAV)
-	case TABBY_DECODE_FORMAT_WAV:    r = tabby_dec_wav_probe(d, size, &c, info); break;
+	case TABBY_DECODE_FORMAT_WAV:    r = tabby_dec_wav_probe(&src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_AU)
-	case TABBY_DECODE_FORMAT_AU:     r = tabby_dec_au_probe(d, size, &c, info); break;
+	case TABBY_DECODE_FORMAT_AU:     r = tabby_dec_au_probe(&src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_MP3)
-	case TABBY_DECODE_FORMAT_MP3:    r = tabby_dec_mp3_probe(d, size, &c, info); break;
+	case TABBY_DECODE_FORMAT_MP3:    r = tabby_dec_mp3_probe(&src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
-	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_probe(d, size, &c, info); break;
+	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_probe(&src, info); break;
 #endif
 	case TABBY_DECODE_FORMAT_UNKNOWN: r = TABBY_DECODE_ERR_FORMAT; break;
 	default:                         r = TABBY_DECODE_ERR_UNSUPPORTED; break;
@@ -129,8 +133,8 @@ int tabby_decode_probe(const void *data, size_t size,
 int tabby_decode(const void *data, size_t size,
 	const struct tabby_decode_options *opt, struct tabby_pcm *out)
 {
-	const uint8_t *d = data;
 	struct tabby_dec_ctx c;
+	struct tabby_dec_src src;
 	int r, format;
 
 	if (out)
@@ -140,20 +144,21 @@ int tabby_decode(const void *data, size_t size,
 	r = tabby_dec_setup(opt, &c);
 	if (r != TABBY_DECODE_OK)
 		return r;
+	tabby_dec_src_memory(&src, &c, data, size);
 
-	format = tabby_dec_detect(d, size);
+	format = tabby_dec_detect(&src);
 	switch (format) {
 #if TABBY_HAS_DECODER(TABBY_DEC_WAV)
-	case TABBY_DECODE_FORMAT_WAV:    r = tabby_dec_wav_decode(d, size, &c, out); break;
+	case TABBY_DECODE_FORMAT_WAV:    r = tabby_dec_wav_decode(&src, out); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_AU)
-	case TABBY_DECODE_FORMAT_AU:     r = tabby_dec_au_decode(d, size, &c, out); break;
+	case TABBY_DECODE_FORMAT_AU:     r = tabby_dec_au_decode(&src, out); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_MP3)
-	case TABBY_DECODE_FORMAT_MP3:    r = tabby_dec_mp3_decode(d, size, &c, out); break;
+	case TABBY_DECODE_FORMAT_MP3:    r = tabby_dec_mp3_decode(&src, out); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
-	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_decode(d, size, &c, out); break;
+	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_decode(&src, out); break;
 #endif
 	case TABBY_DECODE_FORMAT_UNKNOWN: r = TABBY_DECODE_ERR_FORMAT; break;
 	default:                         r = TABBY_DECODE_ERR_UNSUPPORTED; break;

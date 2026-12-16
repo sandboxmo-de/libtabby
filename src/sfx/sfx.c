@@ -24,6 +24,7 @@
 #include "tabby/sfx.h"
 
 #include "../tabby-internal.h"
+#include "sfx-internal.h"
 #include "sfx-tables.h"
 
 /* A sound's end as a 32.32 position, plus a step, has to fit in 63 bits,
@@ -513,6 +514,16 @@ int tabby_sfx_voice_status(const tabby_sfx *s, tabby_sfx_voice_id voice, uint32_
 	if (!v->playing)
 		return 0;
 	return TABBY_SFX_STATUS_PLAYING | (v->loop ? TABBY_SFX_STATUS_LOOPING : 0);
+}
+
+int tabby_sfx_voice_fixed_position(const tabby_sfx *s, tabby_sfx_voice_id voice, uint64_t *pos, uint64_t *step)
+{
+	const struct voice *v;
+
+	VOICE_OR_FAIL(v, s, voice);
+	*pos = v->pos;
+	*step = v->step;
+	return TABBY_SFX_OK;
 }
 
 /* ------------------------------------------------------------------------ */

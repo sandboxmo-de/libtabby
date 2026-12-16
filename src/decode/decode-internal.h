@@ -21,6 +21,9 @@ struct tabby_dec_ctx {
 	uint32_t max_frames;
 };
 
+/* Checks the options and fills in c (decode.c) */
+int tabby_dec_setup(const struct tabby_decode_options *user, struct tabby_dec_ctx *c);
+
 /* malloc() and free(), in their own object so that the readers themselves
  * never refer to the libc heap (decode-libc.c) */
 const struct tabby_decode_allocator *tabby_dec_libc_allocator(void);
@@ -77,17 +80,128 @@ static inline uint32_t tabby_dec_be32(const uint8_t *p)
 	return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3];
 }
 
+/* ------------------------------------------------------------------------ */
+/* where a reader's bytes come from */
+
+/* A caller's read and seek functions (tabby_stream_io in tabby/stream.h has
+ * the same shape) */
+struct tabby_dec_io {
+	size_t (*read)(void *user, void *buf, size_t size);
+	int (*seek)(void *user, uint64_t offset);
+	void *user;
+};
+
+/* The data a reader works on: either a block of memory, used in place, or
+ * a caller's io read through a window buffer. Readers only ever ask for
+ * byte ranges by offset, so the same reader code runs on both. */
+struct tabby_dec_src {
+	const struct tabby_dec_ctx *c;
+	uint64_t size;            /* bytes of data; shrinks if a read comes up short */
+	const uint8_t *mem;       /* the data, for a memory source */
+	struct tabby_dec_io io;   /* otherwise these */
+	uint8_t *buf;             /* the window */
+	size_t cap;               /* its size */
+	uint64_t win_off;         /* the offset of buf[0] in the data */
+	size_t win_len;           /* bytes in the window */
+	uint64_t io_pos;          /* where the io is, or UINT64_MAX if not known */
+	int short_read;           /* the io ended before size, or a seek failed */
+	int nomem;                /* the window couldn't grow */
+};
+
+/* the window an io source starts with, normally, and the most it grows to */
+#define TABBY_DEC_SRC_WINDOW (64 * 1024)
+#define TABBY_DEC_SRC_MAX_WINDOW (16 * 1024 * 1024)
+
+void tabby_dec_src_memory(struct tabby_dec_src *s, const struct tabby_dec_ctx *c, const uint8_t *d, size_t n);
+/* window is the buffer's starting size, at least 1 byte. Returns
+ * TABBY_DECODE_ERR_NOMEM if the window can't be allocated. */
+int tabby_dec_src_io(struct tabby_dec_src *s, const struct tabby_dec_ctx *c, const struct tabby_dec_io *io,
+	uint64_t size, size_t window);
+void tabby_dec_src_release(struct tabby_dec_src *s);
+
+/* Bytes [off, off + want) of the data, or as many of them as there are:
+ * stores the count in *got and returns a pointer that stays good until the
+ * next call on the source. *got is short only at the end of the data (or
+ * when an io window can't grow to want), and 0 past it. */
+const uint8_t *tabby_dec_src_get(struct tabby_dec_src *s, uint64_t off, size_t want, size_t *got);
+
+/* ------------------------------------------------------------------------ */
+/* readers: one open file of any format, for tabby_decode() and the streams */
+
+struct tabby_dec_reader;
+
+/* What a format's reader does after opening. decode() appends the next
+ * piece of audio to o (whose room it reserves itself, as tabby_decode()
+ * grows its buffer), or only counts it if o is NULL, and sets r->done at
+ * the end; a call may add nothing. seek() restarts the decoder so that the
+ * next decode() starts exactly at output frame *at, which is at or before
+ * target; the stream layer decodes and drops the rest. close() frees the
+ * reader's state. */
+struct tabby_dec_ops {
+	int (*decode)(struct tabby_dec_reader *r, struct tabby_dec_out *o);
+	int (*seek)(struct tabby_dec_reader *r, uint64_t target, uint64_t *at);
+	void (*close)(struct tabby_dec_reader *r);
+};
+
+/* the uncompressed formats' position, kept in the reader */
+struct tabby_dec_raw {
+	uint64_t data_off;        /* where the samples start */
+	uint32_t frames;
+	uint32_t pos;             /* the next frame */
+	int codec, bytes, big_endian;
+};
+
+struct tabby_dec_reader {
+	struct tabby_dec_ctx c;
+	struct tabby_dec_src src;
+	const struct tabby_dec_ops *ops;
+	void *state;
+	int format, codec, channels;
+	uint32_t rate;
+	uint64_t frames;          /* the length as the probe reports it */
+	int frames_exact;
+	uint64_t limit;           /* frames past this are dropped; UINT64_MAX for none */
+	int has_loop;
+	uint64_t loop_start, loop_end;
+	int loop_type;
+	uint32_t block;           /* the most frames one decode() call adds */
+	int done;                 /* decode() reached the end */
+	int truncated;            /* the data ended before the file said it would */
+	struct tabby_dec_raw raw;
+};
+
+/* The WAV and AU readers' shared part: samples of one of the PCM, float or
+ * G.711 codecs, `bytes` each, starting at data_off. raw_open fills in r's
+ * format fields; raw_decode_all decodes everything into pcm the way
+ * tabby_decode() always has, in one conversion. */
+int tabby_dec_raw_open(struct tabby_dec_reader *r, uint64_t data_off, uint32_t frames, int codec,
+	int bytes, int channels, int big_endian);
+int tabby_dec_raw_decode_all(struct tabby_dec_reader *r, struct tabby_pcm *pcm);
+
+/* The format of the data at the start of src */
+int tabby_dec_detect(struct tabby_dec_src *src);
+
+/* The readers' open calls: they read the headers through r->src (set up,
+ * with r->c, by the caller) and fill in the rest of r. On failure they free
+ * what they allocated. `index` asks for what seeking needs (the MP3 frame
+ * walk keeps every 16th frame's offset); tabby_decode() doesn't. */
+int tabby_dec_wav_open(struct tabby_dec_reader *r);
+int tabby_dec_au_open(struct tabby_dec_reader *r);
+int tabby_dec_mp3_open(struct tabby_dec_reader *r, int index);
+int tabby_dec_vorbis_open(struct tabby_dec_reader *r);
+
 /* The readers. probe fills info (already zeroed); decode fills pcm
- * (already zeroed) and frees everything it allocated on failure. */
-int tabby_dec_wav_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info);
-int tabby_dec_wav_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm);
-int tabby_dec_au_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info);
-int tabby_dec_au_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm);
-int tabby_dec_mp3_detect(const uint8_t *d, size_t n);
-int tabby_dec_mp3_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info);
-int tabby_dec_mp3_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm);
-int tabby_dec_vorbis_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info);
-int tabby_dec_vorbis_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm);
+ * (already zeroed) and frees everything it allocated on failure. Both run
+ * the same open and decode steps as the streams. */
+int tabby_dec_wav_probe(struct tabby_dec_src *src, struct tabby_decode_info *info);
+int tabby_dec_wav_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
+int tabby_dec_au_probe(struct tabby_dec_src *src, struct tabby_decode_info *info);
+int tabby_dec_au_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
+int tabby_dec_mp3_detect(struct tabby_dec_src *src);
+int tabby_dec_mp3_probe(struct tabby_dec_src *src, struct tabby_decode_info *info);
+int tabby_dec_mp3_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
+int tabby_dec_vorbis_probe(struct tabby_dec_src *src, struct tabby_decode_info *info);
+int tabby_dec_vorbis_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
 
 /* The same decoders without detection, tags or trimming, for a module
  * loader's compressed samples (MO3 keeps whole MP3 and Vorbis streams).

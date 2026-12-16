@@ -6,8 +6,8 @@
 
 /* A small program that uses the library the way a game would, for
  * tools/check-reach.sh to link and inspect. It touches every component that
- * the build turned on (TABBY_REACH_AX, TABBY_REACH_DECODE, TABBY_REACH_SFX) and prints one
- * line per call. */
+ * the build turned on (TABBY_REACH_AX, TABBY_REACH_DECODE, TABBY_REACH_SFX,
+ * TABBY_REACH_STREAM) and prints one line per call. */
 
 #include <stdio.h>
 #include <string.h>
@@ -93,6 +93,57 @@ static int reach_decode(const char *what, unsigned long bit, const void *d, size
 }
 #endif
 
+#ifdef TABBY_REACH_STREAM
+#include "tabby/stream.h"
+
+/* the Vorbis vector (or the WAV, in a build without Vorbis) streamed through
+ * the music player at 48 kHz */
+static int reach_stream(void)
+{
+	struct tabby_build_info bi;
+	struct tabby_music_options mo;
+	int32_t acc[2 * 256];
+	tabby_stream *s;
+	tabby_music *m;
+	tabby_music_id id;
+	struct tabby_music_status st;
+
+	memset(acc, 0, sizeof(acc));
+	tabby_music_options_default(&mo);
+	mo.rate = 48000;
+	tabby_build_info(&bi);
+	if ((bi.decoders & TABBY_DEC_VORBIS)
+		    ? tabby_stream_open_memory(&s, tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo), NULL) != TABBY_DECODE_OK
+		    : tabby_stream_open_memory(&s, reach_wav, sizeof(reach_wav), NULL) != TABBY_DECODE_OK) {
+		printf("stream failed to open\n");
+		return 1;
+	}
+	if (tabby_music_create(&m, &mo) != TABBY_SFX_OK) {
+		tabby_stream_close(s);
+		printf("music  failed\n");
+		return 1;
+	}
+	if (tabby_music_add(m, s, &id) != TABBY_SFX_OK) {
+		tabby_stream_close(s);
+		tabby_music_destroy(m);
+		printf("music  failed\n");
+		return 1;
+	}
+	if (tabby_music_play(m, id, (bi.decoders & TABBY_DEC_VORBIS) ? 1000 : 2, TABBY_STREAM_LOOP_WHOLE) != TABBY_SFX_OK
+	    || tabby_music_fade(m, id, 5000, 128, TABBY_MUSIC_FADE_KEEP) != TABBY_SFX_OK
+	    || tabby_music_mix_s32(m, acc, 256) != TABBY_SFX_OK
+	    || tabby_music_status(m, id, &st) != TABBY_SFX_OK) {
+		tabby_music_destroy(m);
+		printf("music  failed\n");
+		return 1;
+	}
+	printf("music  at frame %lu, volume %lu, last left %ld\n", (unsigned long)st.position,
+	       (unsigned long)st.volume, (long)acc[2 * 255]);
+	tabby_music_destroy(m);
+	return 0;
+}
+#endif
+
 int main(void)
 {
 	int fails = 0;
@@ -116,6 +167,9 @@ int main(void)
 #endif
 #ifdef TABBY_REACH_SFX
 	fails += reach_sfx();
+#endif
+#ifdef TABBY_REACH_STREAM
+	fails += reach_stream();
 #endif
 	return fails ? 1 : 0;
 }

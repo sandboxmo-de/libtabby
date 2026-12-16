@@ -4,7 +4,7 @@
 # Part of libtabby, under the MIT licence. The full text is in LICENSE.
 #
 # Package config for find_package(tabby). Components name the parts the installed library
-# was built with: ax, sfx, decode, and the decoders decode_wav, decode_au, decode_mp3 and
+# was built with: ax, sfx, decode, stream, and the decoders decode_wav, decode_au, decode_mp3 and
 # decode_vorbis, so find_package(tabby REQUIRED COMPONENTS decode_mp3) fails on a build
 # without MP3.
 
@@ -15,6 +15,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/tabbyTargets.cmake")
 set(tabby_ax_FOUND @TABBY_AX@)
 set(tabby_sfx_FOUND @TABBY_SFX@)
 set(tabby_decode_FOUND @TABBY_DECODE@)
+set(tabby_stream_FOUND @TABBY_STREAM@)
 set(tabby_decode_wav_FOUND @TABBY_DECODE_WAV@)
 set(tabby_decode_au_FOUND @TABBY_DECODE_AU@)
 set(tabby_decode_mp3_FOUND @TABBY_DECODE_MP3@)
