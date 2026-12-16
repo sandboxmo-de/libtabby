@@ -123,9 +123,9 @@ int tabby_stream_set_loop_points(tabby_stream *s, uint64_t start, uint64_t end);
 int tabby_stream_truncated(const tabby_stream *s);
 
 /* ------------------------------------------------------------------------ */
-/* Ring sources. A ring has one producer, a thread of the host's (a loader's
- * worker, say) that writes into it, and one consumer, the stream reading
- * it inside the stream and music calls. The two sides share only 32-bit
+/* Ring sources. A ring has one producer, a thread of the host's (an asset
+ * loader's worker, say) that writes into it, and one consumer, the stream
+ * reading it inside the stream and music calls. The two sides share only 32-bit
  * counters, each written by one side, so neither waits for the other and
  * neither takes a lock; nothing is allocated after the ring is made.
  * docs/stream-api.md has the memory-ordering contract.

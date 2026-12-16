@@ -21,8 +21,8 @@ the host calls, so the host can free or reuse the memory.
 The bank calls are pool calls, and they could have gone in `sfx.h`. They're
 in `asset.h` because the lifetime rule and the event ring aren't about the
 pool alone: the music player posts its underrun events to the same ring
-type (`tabby_music_set_event_ring()` in `stream.h`), and a host's loader
-deals with banks, events and rings together on its control thread. A
+type (`tabby_music_set_event_ring()` in `stream.h`), and a host's asset
+loader deals with banks, events and rings together on its control thread. A
 program that only plays sounds never includes it, and `sfx.h` stays the
 DirectSound-shaped API it was.
 
@@ -46,7 +46,7 @@ tabby_asset_release(pool, bank, TABBY_RELEASE_LET_FINISH, 0);
   dead once its bank is gone even when the slot comes back.
 - `tabby_sfx_bank_add_sound()` is `tabby_sfx_sound_from_pcm()` with copy 0:
   the pool reads the host's buffer in place. It takes bounded time and
-  allocates nothing, so a loader can add a bank's sounds one per install
+  allocates nothing, so an asset loader can add a bank's sounds one per install
   step. The bank adds up the sounds' bytes for the idle event.
 - `tabby_asset_retain()` adds a holder, `tabby_asset_release()` takes one
   away. Two parts of a host that both use a bank each hold it, and nothing
