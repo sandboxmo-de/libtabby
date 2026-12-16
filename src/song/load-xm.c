@@ -276,10 +276,8 @@ static int schism_patterns(struct xm *x)
 
 		tabby_rd_read(rd, &pack, 1);
 		if (x->h.version == 0x0102) {
-			uint8_t b;
-
-			tabby_rd_read(rd, &b, 1);
-			rows = (uint32_t)b + 1;
+			/* past the end the byte is -1, so 0 rows */
+			rows = (uint32_t)(tabby_rd_byte(rd) + 1);
 			hl += 1;
 		} else {
 			rows = tabby_rd_u16le(rd);
@@ -289,6 +287,7 @@ static int schism_patterns(struct xm *x)
 		if (rows == 0)
 			continue;
 		if (p >= 256) {
+			x->imp->q->warnings[TABBY_WARN_LIMIT_IGNORED]++;
 			tabby_rd_seek_rel(rd, n);
 			continue;
 		}
@@ -521,6 +520,7 @@ static void read_instrument_body(struct tabby_rd *rd, struct tabby_song_instrume
 	ins->vib_depth = f->vib[2];
 	ins->vib_rate = f->vib[3];
 	ins->fadeout = f->fadeout;
+	ins->xm_fadeout = f->fadeout;
 
 	fix_envelopes(ins);
 
@@ -601,7 +601,7 @@ static uint32_t read_sample_headers(struct xm *x, uint32_t n0, uint32_t m, int32
 		s->vib_rate = (uint8_t)vib[1];
 		s->vib_depth = (uint8_t)vib[2];
 		s->vib_speed = (uint8_t)vib[3];
-		s->origin = TABBY_SONG_FORMAT_XM;
+		s->xm_reached = 1;
 		tabby_rd_clear_limit_seek(rd);
 		x->schism.smp[n] = sample_print(s->raw_volume, s->finetune, s->raw_pan, s->relative_note);
 	}
@@ -643,7 +643,7 @@ static int schism_instruments(struct xm *x, int with_data)
 {
 	struct tabby_import *imp = x->imp;
 	struct tabby_rd *rd = &imp->rd;
-	uint32_t k, slots = x->h.instruments > 255 ? 255 : x->h.instruments;
+	uint32_t k;
 
 	x->next_sample = 1;
 	for (k = 1; k <= x->h.instruments; k++) {
@@ -661,7 +661,6 @@ static int schism_instruments(struct xm *x, int with_data)
 			tabby_rd_clear_limit(rd);
 			break;
 		}
-		(void)slots;
 		ins = tabby_import_instrument(imp, k);
 		if (!ins) {
 			if (imp->nomem)
@@ -685,11 +684,13 @@ static int schism_instruments(struct xm *x, int with_data)
 		z = (int32_t)tabby_rd_u32le(rd);
 		ins->name_blank = (uint8_t)blank25(name, 22);
 		tabby_song_to_utf8(name, until_nul(name, 22), TABBY_SONG_CP437, 0, ins->name, sizeof(ins->name));
+		ins->xm_reach = TABBY_SONG_XM_NO_HEADER;
 		if (m == 0) {
 			tabby_rd_clear_limit_seek(rd);
 			x->schism.ins[k] = facts_print(&f);
 			continue;
 		}
+		ins->xm_reach = TABBY_SONG_XM_HEADER;
 		read_instrument_body(rd, ins, &f, x->next_sample, size, vib);
 		f.first = (uint16_t)x->next_sample;
 		f.count = (uint16_t)m;
@@ -724,7 +725,7 @@ static int read_chunks(struct xm *x)
 	struct tabby_import *imp = x->imp;
 	struct tabby_rd *rd = &imp->rd;
 	tabby_song_sequence *q = imp->q;
-	uint64_t text_at = 0, midi_at = 0;
+	uint64_t text_at = 0, midi_at = 0, at;
 	uint32_t text_size = 0;
 	int have_text = 0, have_midi = 0;
 
@@ -736,16 +737,18 @@ static int read_chunks(struct xm *x)
 			break;
 		size = (uint32_t)sz[0] | ((uint32_t)sz[1] << 8) | ((uint32_t)sz[2] << 16)
 			| ((uint32_t)sz[3] << 24);
+		at = rd->pos;
+		if (tabby_rd_seek_rel(rd, size) != 0)
+			break;
+		/* seen only now that the seek past it worked */
 		if (memcmp(id, "text", 4) == 0) {
 			have_text = 1;
-			text_at = rd->pos;
+			text_at = at;
 			text_size = size;
 		} else if (memcmp(id, "MIDI", 4) == 0) {
 			have_midi = 1;
-			midi_at = rd->pos;
+			midi_at = at;
 		}
-		if (tabby_rd_seek_rel(rd, size) != 0)
-			break;
 		if (memcmp(id, "XTPM", 4) == 0)
 			break;
 	}
@@ -878,13 +881,36 @@ static int bass_walk(struct xm *x, int store, struct xm_prints *pr)
 		pos += (uint64_t)h + n;
 	}
 
-	/* instruments and their sample headers */
+	/* instruments and their sample headers: the walk's raw facts replace
+	 * Schism's, and whatever it doesn't reach is left empty */
+	for (k = 0; k < imp->ins->count; k++) {
+		struct tabby_song_instrument *ins = imp->ins->ins[k];
+
+		if (!ins)
+			continue;
+		memset(ins->xm_keymap, 0, sizeof(ins->xm_keymap));
+		if (ins->xm_env)
+			memset((void *)ins->xm_env, 0, sizeof(*ins->xm_env));
+		ins->vib_type = ins->vib_sweep = ins->vib_depth = ins->vib_rate = 0;
+		ins->xm_fadeout = 0;
+		ins->mute = -1;
+		ins->first_sample = ins->sample_count = 0;
+		ins->xm_reach = TABBY_SONG_XM_UNREACHED;
+	}
+	for (k = 0; k < imp->bank->count; k++) {
+		struct tabby_song_sample *sm = &imp->bank->samples[k];
+
+		sm->raw_volume = sm->raw_pan = 0;
+		sm->finetune = sm->relative_note = 0;
+		sm->xm_reached = 0;
+	}
 	abs = 1;
 	for (k = 1; k <= I; k++) {
 		struct tabby_song_instrument *ins = k <= imp->ins->count ? imp->ins->ins[k - 1] : NULL;
 		struct ins_facts f;
 		uint32_t s, m, j;
 		uint64_t y, size = 0;
+		int header;
 
 		if (pos + 29 > L)
 			break;
@@ -892,7 +918,8 @@ static int bass_walk(struct xm *x, int store, struct xm_prints *pr)
 		m = at16(d, pos + 27);
 		memset(&f, 0, sizeof(f));
 		f.mute = -1;
-		if (m > 0 && pos + 241 <= L) {
+		header = m > 0 && pos + 241 <= L;
+		if (header) {
 			const uint64_t xx = pos + 33;
 			int e2;
 
@@ -936,6 +963,7 @@ static int bass_walk(struct xm *x, int store, struct xm_prints *pr)
 					sm->finetune = (int8_t)d[at + 13];
 					sm->raw_pan = d[at + 15];
 					sm->relative_note = (int8_t)d[at + 16];
+					sm->xm_reached = 1;
 				}
 			}
 		}
@@ -948,10 +976,11 @@ static int bass_walk(struct xm *x, int store, struct xm_prints *pr)
 			ins->vib_sweep = f.vib[1];
 			ins->vib_depth = f.vib[2];
 			ins->vib_rate = f.vib[3];
-			ins->fadeout = f.fadeout;
+			ins->xm_fadeout = f.fadeout;
 			ins->mute = f.mute;
 			ins->first_sample = f.first;
 			ins->sample_count = f.count;
+			ins->xm_reach = header ? TABBY_SONG_XM_HEADER : TABBY_SONG_XM_NO_HEADER;
 		}
 		pos = y + 40 * (uint64_t)m + size;
 		abs += m;
@@ -1018,11 +1047,15 @@ int tabby_import_xm(struct tabby_import *imp)
 	} else {
 		if (schism_instruments(x, 0) != 0 || schism_patterns(x) != 0)
 			return TABBY_IMPORT_NOMEM;
-		for (i = 1; i <= x->last_sample; i++)
-			if (read_sample_data(x, i) != 0)
-				return TABBY_IMPORT_NOMEM;
+		/* above 0x0104 no data is read, and the headers' lengths stand (6.3) */
+		if (x->h.version < 0x0104)
+			for (i = 1; i <= x->last_sample; i++)
+				if (read_sample_data(x, i) != 0)
+					return TABBY_IMPORT_NOMEM;
 	}
 	imp->bank->count = x->last_sample;
+	for (i = 0; i < imp->bank->count; i++)
+		imp->bank->samples[i].origin = TABBY_SONG_FORMAT_XM;
 	if (imp->nomem)
 		return TABBY_IMPORT_NOMEM;
 	if (read_chunks(x) != 0)

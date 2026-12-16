@@ -222,6 +222,13 @@ enum {
 	TABBY_SONG_WALK_BASS_FAILED = 4, /* BASS's walk failed: Schism's values stay */
 };
 
+/* How far the walk that supplied an XM instrument's raw facts got with it */
+enum {
+	TABBY_SONG_XM_UNREACHED = 0,   /* never reached: no raw facts */
+	TABBY_SONG_XM_NO_HEADER = 1,   /* reached, header not read (no samples, or file too short) */
+	TABBY_SONG_XM_HEADER = 2,      /* header read */
+};
+
 struct tabby_song_profile {
 	int format;        /* TABBY_SONG_FORMAT_* */
 	int made_from;     /* MO3: the format it was made from; otherwise NONE */
@@ -473,6 +480,7 @@ struct tabby_song_sample {
 	uint8_t vib_type, vib_rate, vib_depth, vib_speed;
 	uint8_t adlib[12];
 	int origin;               /* TABBY_SONG_FORMAT_* of the file it came from */
+	uint8_t xm_reached;       /* XM: 1 when the walk supplying the raw bytes read this header */
 	char name[TABBY_SONG_TEXT_MAX];      /* UTF-8 */
 	char filename[TABBY_SONG_TEXT_MAX];
 	/* 1 when the first 25 bytes of the file's name field are all NUL or space,
@@ -543,6 +551,8 @@ struct tabby_song_instrument {
 	uint8_t vib_type, vib_sweep, vib_depth, vib_rate;  /* XM auto-vibrato */
 	uint16_t first_sample, sample_count;               /* XM sample range */
 	int16_t mute;              /* XM's mute byte, or -1 */
+	uint16_t xm_fadeout;       /* XM's fadeout as stored, what BASS reads */
+	uint8_t xm_reach;          /* TABBY_SONG_XM_*: how far the raw facts' walk got */
 	uint8_t xm_keymap[96];     /* XM's sample keymap bytes as stored */
 	const struct tabby_song_xm_envelopes *xm_env;  /* XM's raw envelopes, or NULL */
 	int layout;                /* TABBY_INS_LAYOUT_* (IT) */

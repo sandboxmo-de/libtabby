@@ -549,15 +549,17 @@ for ver in (0x0102, 0x0103, 0x0104, 0x0105):
     rl[1][0] = (49, 1, 0, 0, 0)
     pat = pattern(4, pack_cells(rl, 2), version=ver)
     f = xm(version=ver, channels=2, patterns=[pat], instruments=[ins])
+    # above 0x0104 no sample data is read; the header's length stands
+    data = 'data -' if ver > 0x0104 else 'data %s' % sha(bytes([1, 2, 3, 4]))
     lines = ['[song]', 'created %04x *' % ver,
              '[patterns]', 'pattern 0 rows 4 width 1 *', stored_line(1, 0, 49, 1, 0, 0, 0),
-             '[samples]', 'count 1', 'smp 1 len 4 * data %s' % sha(bytes([1, 2, 3, 4])),
+             '[samples]', 'count 1', 'smp 1 len 4 * origin xm ' + data,
              '[text]', 'smp 1 "s" ""', 'ins 1 "i" ""']
     # BASS's walk reads every version as the 0x0104 layout (C5), so only 0x0104 agrees
     case('x02-version-%04x' % ver, f, [
         ('it', lines),
         ('bass20', ['[profile]', 'xmwalk bass ' + ('same' if ver == 0x0104 else '*'), '[samples]',
-                    'smp 1 len 4 * data %s' % sha(bytes([1, 2, 3, 4]))])])
+                    'smp 1 len 4 * ' + data])])
 
 # 3: header size past the end, and 0
 f = bytearray(one_pattern({(0, 0): (49, 0, 0, 0, 0)}))
@@ -578,8 +580,8 @@ for n in (0, 1, 256, 300):
     first = ['%03d' % o for o in (ords + [255] * 256)[:16]]
     # song length 0 with patterns counts 1 for BASS; its one entry is whatever byte is at 80
     bl = min(n, 256) if n else 1
-    bords = [o if o < 3 else 3 for o in ([f[80 + i] for i in range(bl)] + [255] * 256)[:16]]
-    bords = bords[:bl] + [255] * (16 - bl) if bl < 16 else bords
+    # entries from the count on are 0
+    bords = ([o if o < 3 else 3 for o in f[80:80 + bl]] + [0] * 16)[:16]
     case('x04-songlen-%d' % n, f, [
         ('it', ['[orders]', 'length %d' % min(n, 256), ' '.join(first), '[counts]',
                 'orders %d' % min(n, 256)]),
@@ -590,7 +592,7 @@ f = xm(orders=ords, patterns=[pattern(64, b''), pattern(64, b'')], hsize=20 + 5)
 case('x04-order-markers', f, [
     ('it', ['[orders]', 'length 5', '000 240 254 255 001 255 *', '[derive it]', 'orders 5',
             '000 254 254 254 001 255 *', '[counts]', 'orders 5']),
-    ('bass20', ['[derive bass]', 'orders 5', '000 002 002 002 001 255 *'])])
+    ('bass20', ['[derive bass]', 'orders 5', '000 002 002 002 001 000 *'])])
 
 # restart: the rewrite puts B R into the final order's pattern (SPEC-song 14.3)
 for restart, name in ((0, '0'), (1, 'inside'), (5, 'past'), (300, '300')):
@@ -628,7 +630,7 @@ f = xm(channels=33, patterns=[pattern(64, b'')])
 case('x06-modplug-33ch', f, both(['[derive bass]', 'flags 00010001', 'nch 33', 'channels 33']))
 f = xm(flags=0, channels=32, patterns=[pattern(64, b'')])
 case('x06-plain', f, both(['[song]', 'flags instruments,oldfx,compatgxx', '[derive bass]',
-                           'flags 00000000', 'chn 31 128 64 1 0 0', 'chn 32 128 64 0 0 0']))
+                           'flags 00000000', 'chn 31 128 64 0 0 0', 'chn 32 128 64 0 0 0']))
 
 # ---------------------------------------------------------------------------------------------
 # Patterns (items 7..12)
@@ -692,9 +694,11 @@ case('x11-high-patterns', f, [
             'pattern 255 rows 1 width 1 *', '[derive it]', '239 254 254 255 *',
             '!pattern 240 *', '[counts]', 'patterns 240']),
     ('bass20', ['[profile]', 'xmwalk bass same', '[derive bass]', 'patterns 257',
-                'pattern 255 rows 1', 'pattern 256 rows 64', '!pattern 257 *', '239 240 255 255 *'])])
+                'pattern 255 rows 1', 'pattern 256 rows 64', '!pattern 257 *', '239 240 255 000 *'])])
 f = xm(channels=1, patterns=[pattern(1, b'\x80') for _ in range(257)])
-case('x11-257-patterns', f, [('it', ['[load]', 'result ok', '[derive bass]', 'unavailable']),
+# pattern 256 is skipped past the limit: one limit-ignored; a 0-row pattern isn't skipped, it's absent
+case('x11-257-patterns', f, [('it', ['[load]', 'result ok', '[derive bass]', 'unavailable',
+                                     '[info]', 'warning limit-ignored 1']),
                              ('bass20', ['[profile]', 'xmwalk bass failed', '[derive bass]',
                                          'unavailable'])])
 
@@ -1061,7 +1065,10 @@ case('x32-unknown', f, both(['[text]', 'message 5 %s' % sha(b'after')]))
 f = song_with([], after=chunk(b'XTPM', b'') + chunk(b'text', b'late'))
 case('x32-xtpm', f, both(['[text]', 'message 0 %s' % sha(b'')]))
 f = song_with([], after=chunk(b'text', b'cut', size=100))
-case('x32-past-end', f, both(['[text]', 'message 3 %s' % sha(b'cut')]))
+# a chunk running past the end is never seen
+case('x32-past-end', f, both(['[text]', 'message 0 %s' % sha(b'')]))
+f = song_with([], after=chunk(b'MIDI', bytes(10), size=4896))
+case('x32-midi-past-end', f, both(['[song]', 'flags instruments,linear,oldfx,compatgxx']))
 
 # ---------------------------------------------------------------------------------------------
 # Edge records (item 33): XM-origin ping-pong loops take frame loop end - 1
@@ -1075,6 +1082,50 @@ for n in (1, 2, 5):
     case('x33-pingpong-%d' % n, f, both([
         '[edge bass]', 'smp 1 ' + edge_bass(pts, 1, 8, len(pts), (1, 1 + n, True), None),
         'smp 2 ' + edge_bass([p * 100 for p in pts], 1, 16, len(pts), (1, 1 + n, True), None)]))
+
+# ---------------------------------------------------------------------------------------------
+# What BASS's walk reaches (SPEC-load-xm 9, 11.3, 11.4)
+
+def bass_ins_zero(k):
+    """the all-zero BASS instrument record"""
+    return 'ins %d' % k + ' 0' * 17
+
+
+# A sample length far past the end: Schism's reader stays put when the data is short and reads
+# instrument 2 straight after, while BASS's walk moves past the end and never reaches it.
+i1 = instrument(name=b'long', keymap=[0] * 96, samples=[(sample_header(length=100000, name=b'a'), b'')])
+i2 = instrument(name=b'two', keymap=[0] * 96, fade=300, vib=(1, 2, 3, 4),
+                samples=[smp([9, 8], vol=40, pan=99, fine=-16, rel=3, name=b'b')])
+f = song_with([i1, i2])
+case('x34-bass-unreached', f, [
+    ('it', ['[samples]', 'count 2', 'smp 2 len 2 * tune xm:3:-16:%d vol 160 rawvol 40 * rawpan 99 *' % c5speed(3, -16),
+            '[instruments]', 'ins 2 fade 300 *', 'autovib 1 2 3 4',
+            '[derive bass]', 'ins 2 300 128 -1 0 0 0 0 0 0 0 0 0 1 2 3 4 0',
+            'smp 2 %d 3 40 99 64 0 0 0 0' % bass_tune(-16)]),
+    ('bass20', ['[profile]', 'xmwalk bass differs',
+                '[samples]', 'count 2',
+                'smp 2 len 2 * tune xm:0:0:%d vol 160 rawvol 0 * rawpan 0 * origin xm *' % c5speed(3, -16),
+                '[instruments]', 'ins 2 fade 300 *', 'xmvol 0 0 0 0 0' + ' 0:0' * 12, 'autovib 0 0 0 0',
+                '[derive bass]', bass_ins_zero(2), 'smp 2 0 0 0 0 0 0 0 0 0'])])
+
+# The file ends inside the only instrument's header. Schism's walk reads on past the end, where
+# single-byte reads give the end marker (stored as 255) and wider reads give 0, so the raw
+# envelope counts, types and points and the sample's byte fields are all 255. BASS's walk
+# reaches the instrument without reading the header, and reaches no sample header.
+f = song_with([instrument(name=b'cut', nsamples=1, size=263, written=60)])
+case('x34-bass-no-header', f, [
+    ('it', ['[samples]', 'count 1', '[derive bass]', 'ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0',
+            'env 0 flags 07 nodes 12 sus 255 255 loop 255 255' + ' 0:0' * 12,
+            'smp 1 %d -1 64 255 64 0 0 0 0 *' % bass_tune(-1)]),
+    ('bass20', ['[profile]', 'xmwalk bass differs', '[samples]', 'count 1',
+                '[derive bass]', 'ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0',
+                'env 0 flags 00 nodes 0 sus 0 0 loop 0 0', 'env 1 flags 00 nodes 0 sus 0 0 loop 0 0',
+                'smp 1 0 0 0 0 0 0 0 0 0 *'])])
+
+# 0x0102: the row byte at the end of the file gives 0 rows, so the pattern is skipped
+f = xm(version=0x0102, channels=1, patterns=[pattern(1, b'', version=0x0102)[:5]])
+case('x35-0102-rows-at-end', f, [('it', ['[load]', 'result ok', '[patterns]', '!pattern 0 *']),
+                                 ('bass20', ['[profile]', 'xmwalk bass failed'])])
 
 # ---------------------------------------------------------------------------------------------
 

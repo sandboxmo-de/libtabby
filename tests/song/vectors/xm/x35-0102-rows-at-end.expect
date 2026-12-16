@@ -1,0 +1,8 @@
+@ it
+[load]
+result ok
+[patterns]
+!pattern 0 *
+@ bass20
+[profile]
+xmwalk bass failed

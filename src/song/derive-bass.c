@@ -503,7 +503,6 @@ int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *me
 	for (c = 0; c < 64; c++) {
 		bs->chn_pan[c] = 128;
 		bs->chn_vol[c] = 64;
-		bs->used[c] = c < st->channel_count;
 	}
 	/* the fork doesn't read the MIDI chunk for BASS (15, C4) */
 	{
@@ -516,7 +515,6 @@ int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *me
 	if (L0 == 0 && P != 0)
 		L0 = 1;
 	bs->order_count = (int)(L0 > 256 ? 256 : L0);
-	memset(bs->orders, 255, sizeof(bs->orders));
 	for (i = 0; i < (uint32_t)bs->order_count; i++)
 		bs->orders[i] = (uint8_t)(q->orders[i] < P ? q->orders[i] : P);
 	bs->restart = st->restart < L0 ? st->restart : 0;
@@ -562,12 +560,14 @@ int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *me
 		const struct tabby_song_sample *s = &bank->samples[i];
 		struct tabby_bass_sample *o = &bs->samples[i];
 
+		o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB);
+		if (!s->xm_reached)
+			continue;
 		o->vol = imin(s->raw_volume, 64);
 		o->tune = (int32_t)(uint8_t)(((uint8_t)s->finetune & 0xF8) ^ 0x80);
 		o->pan = s->raw_pan;
 		o->relnote = s->relative_note;
 		o->gvol = 64;
-		o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB);
 	}
 
 	/* instruments (11.3) */
@@ -586,16 +586,20 @@ int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *me
 		struct tabby_bass_instrument *o = &bs->instruments[i];
 		int n, e;
 
-		if (!in)
+		/* never reached: the all-zero record (SPEC-song 14.2) */
+		if (!in || in->xm_reach == TABBY_SONG_XM_UNREACHED)
 			continue;
 		o->present = 1;
 		for (n = 0; n < 120; n++)
 			o->note_map[n] = (uint8_t)n;
+		o->gvol = 128;
+		o->pan = -1;
+		/* reached without its header: everything else stays 0 */
+		if (in->xm_reach != TABBY_SONG_XM_HEADER)
+			continue;
 		for (n = 0; n < 96; n++)
 			o->sample_map[n] = in->xm_keymap[n] < in->sample_count
 				? (uint16_t)(in->first_sample + in->xm_keymap[n]) : 0;
-		o->gvol = 128;
-		o->pan = -1;
 		for (e = 0; e < 2; e++) {
 			struct tabby_bass_envelope *be = &o->env[e];
 			struct tabby_song_xm_envelope zero, *raw = &zero;
@@ -619,7 +623,7 @@ int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *me
 		o->sweep = in->vib_sweep;
 		o->depth = in->vib_depth;
 		o->rate = in->vib_rate;
-		o->fade = in->fadeout;
+		o->fade = in->xm_fadeout;
 		o->mute = in->mute == 1;
 	}
 	return TABBY_SONG_OK;

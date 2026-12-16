@@ -16,4 +16,4 @@ patterns 257
 pattern 255 rows 1
 pattern 256 rows 64
 !pattern 257 *
-239 240 255 255 *
+239 240 255 000 *
