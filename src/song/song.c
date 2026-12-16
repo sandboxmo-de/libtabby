@@ -116,6 +116,7 @@ void tabby_song_sample_defaults(struct tabby_song_sample *s)
 	s->tuning = TABBY_TUNING_HZ;
 	s->c5speed = 8363;
 	s->volume = 256;
+	s->raw_volume = 64;
 	s->global_volume = 64;
 	s->name_blank = 1;
 }

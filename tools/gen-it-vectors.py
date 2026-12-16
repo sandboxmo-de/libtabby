@@ -464,7 +464,7 @@ def it_only(lines):
     return [('it', lines)]
 
 
-SMP_DEFAULT = 'smp %d len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 0 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin - data -'
+SMP_DEFAULT = 'smp %d len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin - data -'
 
 # 1
 case('h01-short', b'IMPM' + b'\0' * 187, it_only(['[load]', 'result unsupported']))
@@ -1140,6 +1140,19 @@ e16 = edge_bass([p * 256 for p in tail], 1, 16, len(tail), None, None)
 assert len(e8.split()) < len(e16.split())    # the 8-bit line really leaves some out
 case('h70-edge-bass-print', f, it_only(['[edge bass]', 'smp 1 ' + e8, 'smp 2 ' + e16, 'smp 3 4:0:0 6:0:0',
                                         '!smp 1 *75:0:0*', 'smp 2 *75:0:0*']))
+
+# 71: an absent instrument still has a BASS record, all zero, and [derive bass] prints it like
+# any other (SPEC-song 14.2, TESTPLAN 3.13): instrument 1's offset is set to 0 after building
+f = bytearray(build(ins=[instrument_new(name=b'gone'), instrument_new(name=b'kept')],
+                    smp=[({'name': b's'}, b'')], flags=0x0D))
+ioff = 0xC0 + f[0x20] + 256 * f[0x21]
+f[ioff:ioff + 4] = bytes(4)
+zero_ins = ['ins 1 ' + ' '.join('0' for _ in range(17)), 'notes ' + ' '.join('0' for _ in range(120)),
+            'samples ' + ' '.join('0' for _ in range(120))]
+zero_env = ['env %d flags 00 nodes 0 sus 0 0 loop 0 0' % k for k in range(3)]
+case('h71-absent-bass', bytes(f), [(rs, ['[instruments]', 'ins 1 absent', '[derive bass]', 'instruments 2']
+                                    + zero_ins + zero_env + ['!ins * absent', 'ins 2 *'])
+                                   for rs in ('it', 'bass20', 'bass18')])
 
 # 68: the dump's quoting: a quote and a backslash print as \x22 and \x5c (TESTPLAN 3)
 f = build(name=b'a"b\\c', smp=[({'name': b'q"'}, b'')])

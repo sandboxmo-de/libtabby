@@ -688,10 +688,8 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 		const struct tabby_bass_instrument *in = &bs.instruments[i];
 		int k;
 
-		if (!in->present) {
-			pf(o, "ins %u absent\n", (unsigned)(i + 1));
-			continue;
-		}
+		/* an absent instrument's record is all zero and prints like any other
+		 * (SPEC-song 14.2) */
 		/* IT instruments have no auto-vibrato or mute byte: 0 for those */
 		pf(o, "ins %u %lu %d %d %d %d %d %d %d %d %d %d %d 0 0 0 0 0\n", (unsigned)(i + 1),
 			(unsigned long)in->fade, in->gvol, in->pan, in->nna, in->dct, in->dca, in->pps,
