@@ -20,12 +20,16 @@ Read them before opening anything outside this repository.
 
 | Path | What's there |
 |---|---|
-| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer) |
-| `src/` | library sources |
-| `tools/` | generators for the committed tables |
+| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3 and Vorbis to PCM) |
+| `src/` | library sources; `src/decode/` is the decode call |
+| `src/bundled/` | the vendored minimp3 (CC0) and stb_vorbis (public domain), byte for byte as released |
+| `tools/` | generators for the committed tables and test vectors, and the reach check |
 | `config/` | example per-project build configurations |
+| `docs/` | API documents (`decode-api.md`) |
 | `cleanroom/` | read-log template; read logs go in `cleanroom/logs/<area>/` |
 | `tests/ax/` | the AX renderer's table check, the black-box probe and its expected facts |
+| `tests/decode/` | the decode call's tests, vectors and expected hashes |
+| `tests/reach/` | the program the reach check links |
 | `tests/baselines/` | frozen baseline manifests (hashes only), the scripts that check them, and `DIFFERENCES.md` |
 
 ## Building
