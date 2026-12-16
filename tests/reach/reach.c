@@ -6,7 +6,7 @@
 
 /* A small program that uses the library the way a game would, for
  * tools/check-reach.sh to link and inspect. It touches every component that
- * the build turned on (TABBY_REACH_AX, TABBY_REACH_DECODE) and prints one
+ * the build turned on (TABBY_REACH_AX, TABBY_REACH_DECODE, TABBY_REACH_SFX) and prints one
  * line per call. */
 
 #include <stdio.h>
@@ -17,6 +17,34 @@
 
 #ifdef TABBY_REACH_AX
 #include "tabby/ax.h"
+#endif
+
+#ifdef TABBY_REACH_SFX
+#include "tabby/sfx.h"
+
+/* a pool with the default allocator, one looping voice, one block mixed */
+static int reach_sfx(void)
+{
+	static const int16_t pcm[4] = { 0, 8000, 0, -8000 };
+	int32_t acc[2 * 64];
+	tabby_sfx *s;
+	tabby_sfx_sound_id snd;
+	tabby_sfx_voice_id v;
+
+	memset(acc, 0, sizeof(acc));
+	if (tabby_sfx_create(&s, NULL) != TABBY_SFX_OK
+	    || tabby_sfx_sound_from_pcm(s, pcm, 4, 16, 1, 44100, 1, &snd) != TABBY_SFX_OK
+	    || tabby_sfx_voice_create(s, snd, &v) != TABBY_SFX_OK
+	    || tabby_sfx_voice_play(s, v, 1) != TABBY_SFX_OK
+	    || tabby_sfx_mix_s32(s, acc, 64) != TABBY_SFX_OK) {
+		printf("sfx    failed\n");
+		return 1;
+	}
+	printf("sfx    frame 1 left %ld, BASS volume at 50/100 %ld\n", (long)acc[2],
+	       (long)tabby_sfx_bass_attenuation(50, 100, TABBY_SFX_BASS20));
+	tabby_sfx_destroy(s);
+	return 0;
+}
 #endif
 
 #ifdef TABBY_REACH_DECODE
@@ -85,6 +113,9 @@ int main(void)
 	fails += reach_decode("au", TABBY_DEC_AU, reach_au, sizeof(reach_au));
 	fails += reach_decode("mp3", TABBY_DEC_MP3, tdv_cbr_mono, sizeof(tdv_cbr_mono));
 	fails += reach_decode("vorbis", TABBY_DEC_VORBIS, tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo));
+#endif
+#ifdef TABBY_REACH_SFX
+	fails += reach_sfx();
 #endif
 	return fails ? 1 : 0;
 }
