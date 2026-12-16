@@ -143,6 +143,8 @@ struct tabby_song_sequence {
 	struct tabby_song_pattern *patterns;
 	uint8_t macros[TABBY_SONG_MACROS * 32];
 	uint32_t warnings[TABBY_WARN_COUNT];
+	struct tabby_song_omission *omitted;     /* room for omitted_cap */
+	uint32_t omitted_count, omitted_cap;
 	tabby_song_instruments *ins;
 	tabby_song_bank *bank;
 };
@@ -187,7 +189,8 @@ struct tabby_import {
 	struct tabby_rd rd;
 	int ruleset;          /* TABBY_SONG_RULES_IT, _BASS20 or _BASS18 */
 	int structure_only;
-	int nomem;            /* sticky: an allocation failed */
+	int nomem;            /* sticky: an allocation failed that ends the import */
+	int partial;          /* TABBY_SONG_OOM_PARTIAL */
 	tabby_song_sequence *q;
 	tabby_song_instruments *ins;
 	tabby_song_bank *bank;
@@ -202,16 +205,32 @@ enum {
 	TABBY_IMPORT_NOMEM = 3,
 };
 
+/* Frees every edge record of the bank (for tests that change sample data) */
+void tabby_song_bank_drop_edges(tabby_song_bank *b);
+
 /* Allocation helpers that set imp->nomem on failure */
 void *tabby_import_alloc(struct tabby_import *imp, struct tabby_song_mem *m, size_t size);
+/* For something a partial import can leave out: zero-filled memory, or NULL
+ * without touching imp->nomem. The caller then calls tabby_import_omit. */
+void *tabby_import_try_alloc(struct tabby_song_mem *m, size_t size);
+/* Records that kind/index didn't fit. In fail mode this sets imp->nomem and
+ * returns -1; in partial mode it lists the omission and returns 0. */
+int tabby_import_omit(struct tabby_import *imp, int kind, uint32_t index, size_t bytes);
+/* Room in the omission list for n entries, allocated only in partial mode.
+ * Essential: -1 and imp->nomem when it fails. */
+int tabby_import_reserve_omissions(struct tabby_import *imp, uint32_t n);
 /* Sets the bank's sample count, every record at its defaults */
 int tabby_import_samples(struct tabby_import *imp, uint32_t count);
 int tabby_import_instrument_slots(struct tabby_import *imp, uint32_t count);
 struct tabby_song_instrument *tabby_import_instrument(struct tabby_import *imp, uint32_t n);
 int tabby_import_pattern_slots(struct tabby_import *imp, uint32_t slots);
-/* Allocates pattern p with rows rows and width channels per row, all empty */
+/* Allocates pattern p with rows rows and width channels per row, all empty.
+ * NULL with no cells when rows or width is 0, or when the cells didn't fit
+ * (then the pattern keeps its row count and the omission is recorded; check
+ * imp->nomem). */
 struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t p, uint32_t rows,
 	uint32_t width);
+/* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
 
 /* The shared sample reader (SPEC-song 8.5) */

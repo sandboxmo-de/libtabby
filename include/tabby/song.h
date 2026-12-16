@@ -102,7 +102,38 @@ struct tabby_song_options {
 	int untagged_mod;
 	/* NULL for malloc and free. Copied into each asset. */
 	const struct tabby_song_allocator *allocator;
+	/* What a failed allocation does: TABBY_SONG_OOM_FAIL fails the import;
+	 * TABBY_SONG_OOM_PARTIAL leaves out what didn't fit and reports each
+	 * omission in the result (SPEC-song 3.2). (FAIL) */
+	int out_of_memory;
 };
+
+enum {
+	TABBY_SONG_OOM_FAIL = 0,
+	TABBY_SONG_OOM_PARTIAL = 1,
+};
+
+/* What a partial import left out. A sample keeps its header and has no
+ * data; a pattern keeps its row count and has no cells; an instrument or a
+ * separately stored envelope set is absent; the message or edit history is
+ * empty. */
+enum {
+	TABBY_SONG_OMIT_SAMPLE = 1,
+	TABBY_SONG_OMIT_PATTERN,
+	TABBY_SONG_OMIT_INSTRUMENT,
+	TABBY_SONG_OMIT_ENVELOPE,
+	TABBY_SONG_OMIT_MESSAGE,
+	TABBY_SONG_OMIT_HISTORY,
+};
+
+struct tabby_song_omission {
+	int kind;              /* TABBY_SONG_OMIT_* */
+	uint32_t index;        /* sample, pattern or instrument number; 0 for message and history */
+	size_t bytes;          /* what the failed allocation asked for */
+};
+
+/* "sample", "pattern", "instrument", "envelope", "message", "history", or NULL */
+const char *tabby_song_omission_name(int kind);
 
 void tabby_song_options_default(struct tabby_song_options *opt);
 
@@ -115,6 +146,10 @@ struct tabby_song {
 	tabby_song_sequence *sequence;
 	tabby_song_instruments *instruments;
 	tabby_song_bank *bank;
+	/* A partial import's omissions, in the order the importer met them. The
+	 * list belongs to the sequence and lives as long as it does. */
+	const struct tabby_song_omission *omitted;
+	uint32_t omitted_count;
 };
 
 /* Imports a module. Detection tries the importers in a fixed order (MOD
@@ -122,7 +157,13 @@ struct tabby_song {
  * set), and the first that claims the file decides the result. On success
  * out holds the three assets, bound together, and the bank already has the
  * edge records for the import's rule set. On any error out is zeroed and
- * nothing the call allocated is left. opt may be NULL. */
+ * nothing the call allocated is left. opt may be NULL.
+ *
+ * In TABBY_SONG_OOM_PARTIAL mode only an allocation the import can't go on
+ * without gives TABBY_SONG_ERR_NOMEM: the asset objects, the song record and
+ * order list, the sample, instrument and pattern record tables, the omission
+ * list itself, and the edge records. Anything else that doesn't fit is left
+ * out and listed in out->omitted. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out);
 
@@ -408,6 +449,10 @@ struct tabby_song_sample {
 	int origin;               /* TABBY_SONG_FORMAT_* of the file it came from */
 	char name[TABBY_SONG_TEXT_MAX];      /* UTF-8 */
 	char filename[TABBY_SONG_TEXT_MAX];
+	/* 1 when the first 25 bytes of the file's name field are all NUL or space,
+	 * bytes after an embedded NUL included; the counting rules use this, not
+	 * name */
+	uint8_t name_blank;
 	/* length * channels points, 8-bit or 16-bit signed, interleaved; NULL
 	 * when there's no data */
 	const void *data;
@@ -464,6 +509,7 @@ struct tabby_song_instrument {
 	int layout;                /* TABBY_INS_LAYOUT_* (IT) */
 	char name[TABBY_SONG_TEXT_MAX];
 	char filename[TABBY_SONG_TEXT_MAX];
+	uint8_t name_blank;        /* as for samples */
 };
 
 /* Instruments are numbered 1..count; a number can be absent (NULL). */

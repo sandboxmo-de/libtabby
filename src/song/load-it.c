@@ -79,27 +79,59 @@ static size_t until_nul(const uint8_t *p, size_t n)
 /* ------------------------------------------------------------------------ */
 /* Tracker identification (SPEC-load-it 10) */
 
-/* Windows-1252 when the header matches a fingerprint Schism marks as ModPlug
- * or OpenMPT and no earlier rule matched */
-static int it_codepage(const struct it_header *h, int bero, uint32_t hist)
+/* Rule 4's fingerprints (SPEC-load-it 10.2), in the order they're tried */
+enum {
+	FP_OPENSPC = 1, FP_OPENMPT, FP_OPENMPT_117, FP_OPENMPT_11702, FP_MODPLUG_COMPAT,
+	FP_MODPLUG_100A5, FP_MODPLUG_B33, FP_CHIBI, FP_CHEESE, FP_NONE, FP_UNKNOWN,
+};
+
+static int it_fingerprint(const struct it_header *h)
 {
 	const uint32_t cwtv = h->cwtv, cmwt = h->cmwt;
 
-	if (bero || (cwtv >> 12) == 1)
-		return TABBY_SONG_CP437;
-	if ((cwtv >> 12) == 0 && hist != 0 && h->reserved != 0)
-		return TABBY_SONG_CP437;
+	if (cwtv == 0x0214 && cmwt == 0x0200 && h->flags == 9 && h->special == 0 && h->hilight[0] == 0
+	    && h->hilight[1] == 0 && h->insnum == 0 && h->patnum + 1 == h->ordnum && h->gv == 128
+	    && h->mv == 100 && h->is == 1 && h->sep == 128 && h->pwd == 0 && h->msglen == 0
+	    && h->msgoff == 0 && h->reserved == 0)
+		return FP_OPENSPC;
 	if ((cwtv >> 12) == 5)
-		return TABBY_SONG_WINDOWS1252;
+		return FP_OPENMPT;
 	if (cwtv == 0x0888 && cmwt == 0x0888 && h->reserved == 0)
-		return TABBY_SONG_WINDOWS1252;
+		return FP_OPENMPT_117;
 	if (cwtv == 0x0300 && cmwt == 0x0300 && h->reserved == 0 && h->ordnum == 256 && h->sep == 128
 	    && h->pwd == 0)
-		return TABBY_SONG_WINDOWS1252;
+		return FP_OPENMPT_11702;
 	if (cwtv == 0x0217 && cmwt == 0x0200 && h->reserved == 0)
+		return FP_MODPLUG_COMPAT;
+	if (cwtv == 0x0214 && cmwt == 0x0200 && h->reserved == 0)
+		return FP_MODPLUG_100A5;
+	if (cwtv == 0x0214 && cmwt == 0x0202 && h->reserved == 0)
+		return FP_MODPLUG_B33;
+	if (cwtv == 0x0214 && cmwt == 0x0214 && h->reserved == 0x49424843u)
+		return FP_CHIBI;
+	if (cwtv == 0x0214 && cmwt == 0x0214 && (h->flags & 0x10C6) == 4 && h->special <= 1
+	    && h->reserved == 0)
+		return FP_CHEESE;
+	return (cwtv >> 12) == 0 ? FP_NONE : FP_UNKNOWN;
+}
+
+/* Windows-1252 when rule 4 matched a fingerprint Schism marks as ModPlug or
+ * OpenMPT and no earlier rule matched (10.4) */
+static int it_codepage(const struct it_header *h, int bero, uint32_t hist)
+{
+	if (bero || (h->cwtv >> 12) == 1)
+		return TABBY_SONG_CP437;
+	if ((h->cwtv >> 12) == 0 && hist != 0 && h->reserved != 0)
+		return TABBY_SONG_CP437;
+	switch (it_fingerprint(h)) {
+	case FP_OPENMPT:
+	case FP_OPENMPT_117:
+	case FP_OPENMPT_11702:
+	case FP_MODPLUG_COMPAT:
+	case FP_MODPLUG_100A5:
+	case FP_MODPLUG_B33:
 		return TABBY_SONG_WINDOWS1252;
-	if (cwtv == 0x0214 && (cmwt == 0x0200 || cmwt == 0x0202) && h->reserved == 0)
-		return TABBY_SONG_WINDOWS1252;
+	}
 	return TABBY_SONG_CP437;
 }
 
@@ -162,9 +194,21 @@ static uint32_t schism_compat_flags(const struct it_header *h, int bero)
 /* ------------------------------------------------------------------------ */
 /* Instruments (SPEC-load-it 5) */
 
+/* The blank-name test of SPEC-song 16: the first 25 bytes of the field */
+static int blank25(const uint8_t *name)
+{
+	int i;
+
+	for (i = 0; i < 25; i++)
+		if (name[i] != 0 && name[i] != ' ')
+			return 0;
+	return 1;
+}
+
 static void set_names(struct tabby_song_instrument *ins, const uint8_t *name, size_t namelen,
 	const uint8_t *file, int cp)
 {
+	ins->name_blank = (uint8_t)blank25(name);
 	tabby_song_to_utf8(name, until_nul(name, namelen), cp, 0, ins->name, sizeof(ins->name));
 	tabby_song_to_utf8(file, until_nul(file, 12), cp, 0, ins->filename, sizeof(ins->filename));
 }
@@ -351,17 +395,21 @@ static void read_sample(struct tabby_import *imp, uint32_t n, const struct it_he
 	length = le32(w);
 	s->length = length;
 	s->global_volume = gvl;
-	if (flg & 0x10)
+	/* a ping-pong bit counts only with its loop bit (6.1) */
+	if (flg & 0x10) {
 		s->flags |= TABBY_SAMPLE_LOOP;
-	if (flg & 0x40)
-		s->flags |= TABBY_SAMPLE_PINGPONG;
-	if (flg & 0x20)
+		if (flg & 0x40)
+			s->flags |= TABBY_SAMPLE_PINGPONG;
+	}
+	if (flg & 0x20) {
 		s->flags |= TABBY_SAMPLE_SUSTAIN;
-	if (flg & 0x80)
-		s->flags |= TABBY_SAMPLE_SUS_PINGPONG;
+		if (flg & 0x80)
+			s->flags |= TABBY_SAMPLE_SUS_PINGPONG;
+	}
 	if (h->cwtv < 0x214)
 		flg &= (uint8_t)~4u;
 	tabby_song_to_utf8(name, until_nul(name, 26), cp, 0, s->name, sizeof(s->name));
+	s->name_blank = (uint8_t)blank25(name);
 	tabby_song_to_utf8(file, until_nul(file, 12), cp, 0, s->filename, sizeof(s->filename));
 	s->volume = (uint16_t)(vol * 4);
 	s->raw_volume = vol;
@@ -554,7 +602,9 @@ static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_son
 			cell->param[1] = prev[ch].param[1];
 			unset |= !(have[ch] & 8);
 		}
-		if (cells && unset)
+		/* counted on the first pass, which every pattern gets, so a pattern a
+		 * partial import leaves out still counts */
+		if (!cells && unset)
 			imp->q->warnings[TABBY_WARN_IT_COPY_UNSET]++;
 	}
 	return maxw;
@@ -573,12 +623,12 @@ static void read_pattern(struct tabby_import *imp, uint32_t p, uint32_t offset, 
 	tabby_rd_seek_rel(rd, 4);
 	mark = *rd;
 	width = unpack(imp, rows, NULL, 0, cwtv);
-	*rd = mark;
 	cells = tabby_import_pattern(imp, p, rows, width);
-	if (rows == 0 || width == 0)
-		return;
+	/* the first pass already left the reader where the second would; a
+	 * pattern without cells (empty, or left out) keeps it there */
 	if (!cells)
 		return;
+	*rd = mark;
 	unpack(imp, rows, cells, width, cwtv);
 }
 
@@ -744,6 +794,11 @@ int tabby_import_it(struct tabby_import *imp)
 			lowest = o;
 	}
 
+	/* a partial import can leave out the message, the history, and each
+	 * instrument, sample and pattern (SPEC-load-it 12) */
+	if (tabby_import_reserve_omissions(imp, 2 + nins + nsmp + h.patnum) != 0)
+		return TABBY_IMPORT_NOMEM;
+
 	/* edit history (4.3) */
 	if (h.special & 2) {
 		hist = tabby_rd_u16le(rd);
@@ -751,15 +806,22 @@ int tabby_import_it(struct tabby_import *imp)
 			hist = 0;
 	}
 	if (hist) {
-		q->history = (struct tabby_song_history_entry *)tabby_import_alloc(imp, &q->mem,
+		struct tabby_song_history_entry spare;
+
+		q->history = (struct tabby_song_history_entry *)tabby_import_try_alloc(&q->mem,
 			sizeof(*q->history) * hist);
-		if (!q->history)
+		if (q->history)
+			q->history_count = hist;
+		else if (tabby_import_omit(imp, TABBY_SONG_OMIT_HISTORY, 0, sizeof(*q->history) * hist) != 0)
 			return TABBY_IMPORT_NOMEM;
-		q->history_count = hist;
+		/* an omitted history is still read, into a spare entry, so the reader
+		 * ends where it would have */
 		for (i = 0; i < hist; i++) {
-			q->history[i].date = (uint16_t)tabby_rd_u16le(rd);
-			q->history[i].time = (uint16_t)tabby_rd_u16le(rd);
-			q->history[i].run_time = tabby_rd_u32le(rd);
+			struct tabby_song_history_entry *e = q->history ? &q->history[i] : &spare;
+
+			e->date = (uint16_t)tabby_rd_u16le(rd);
+			e->time = (uint16_t)tabby_rd_u16le(rd);
+			e->run_time = tabby_rd_u32le(rd);
 		}
 	}
 
@@ -815,8 +877,21 @@ int tabby_import_it(struct tabby_import *imp)
 				continue;
 			tabby_rd_seek(rd, insoff[i]);
 			ins = tabby_import_instrument(imp, i + 1);
-			if (!ins)
-				return TABBY_IMPORT_NOMEM;
+			if (!ins) {
+				struct tabby_song_instrument spare;
+
+				if (imp->nomem)
+					return TABBY_IMPORT_NOMEM;
+				/* left out by a partial import: read into a spare record so
+				 * the reader ends where it would have */
+				tabby_song_instrument_defaults(&spare);
+				ins = &spare;
+				if (h.cmwt >= 0x200)
+					read_instrument_new(rd, ins, cp);
+				else
+					read_instrument_old(rd, ins, cp);
+				continue;
+			}
 			if (h.cmwt >= 0x200)
 				read_instrument_new(rd, ins, cp);
 			else

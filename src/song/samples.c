@@ -33,12 +33,17 @@ int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n)
 {
 	tabby_song_bank *b = imp->bank;
 	struct tabby_song_sample *s = &b->samples[n - 1];
-	void *p = tabby_import_alloc(imp, &b->mem, 1);
+	void *p = tabby_import_try_alloc(&b->mem, 1);
 
 	s->flags |= TABBY_SAMPLE_ADLIB;
 	if (!p) {
-		s->length = 0;
-		return -1;
+		/* partial mode keeps the length the placeholder gives */
+		if (tabby_import_omit(imp, TABBY_SONG_OMIT_SAMPLE, n, 1) != 0) {
+			s->length = 0;
+			return -1;
+		}
+		s->length = 1;
+		return 0;
 	}
 	s->length = 1;
 	s->data = p;
@@ -83,12 +88,34 @@ static int16_t point16(const uint8_t *b, int big_endian, int encoding, uint16_t 
 	return (int16_t)v;
 }
 
+/* Reads n bytes and drops them, leaving the reader as one read of n bytes
+ * would */
+static void discard(struct tabby_rd *rd, uint64_t n)
+{
+	uint8_t buf[256];
+
+	do {
+		size_t k = n > sizeof(buf) ? sizeof(buf) : (size_t)n;
+
+		tabby_rd_read(rd, buf, k);
+		n -= k;
+	} while (n > 0 && !rd->end);
+}
+
 static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct tabby_sr_format *f)
 {
 	const int stereo = f->layout != TABBY_SR_MONO;
 	const int ch = stereo ? 2 : 1;
 	uint32_t i;
 	int c;
+
+	/* no data (a partial import left it out): move the reader as the reads
+	 * below would */
+	if (!data) {
+		if (tabby_rd_avail(rd, (uint64_t)len * (f->bits == 8 ? ch : 2)))
+			discard(rd, (uint64_t)len * ch * (f->bits / 8));
+		return;
+	}
 
 	if (f->bits == 8) {
 		int8_t *d = (int8_t *)data;
@@ -257,13 +284,15 @@ static void it_compressed_channel(struct tabby_rd *rd, void *data, int step, uin
 			if (sixteen) {
 				d1 = (uint16_t)(d1 + (uint32_t)delta);
 				d2 = (uint16_t)(d2 + d1);
-				((int16_t *)data)[(size_t)(done + produced) * step] =
-					(int16_t)(uint16_t)(it215 ? d2 : d1);
+				if (data)
+					((int16_t *)data)[(size_t)(done + produced) * step] =
+						(int16_t)(uint16_t)(it215 ? d2 : d1);
 			} else {
 				d1 = (uint8_t)(d1 + (uint32_t)delta);
 				d2 = (uint8_t)(d2 + d1);
-				((int8_t *)data)[(size_t)(done + produced) * step] =
-					(int8_t)(uint8_t)(it215 ? d2 : d1);
+				if (data)
+					((int8_t *)data)[(size_t)(done + produced) * step] =
+						(int8_t)(uint8_t)(it215 ? d2 : d1);
 			}
 			produced++;
 		}
@@ -292,13 +321,20 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 		s->flags |= TABBY_SAMPLE_STEREO;
 
 	bytes = (size_t)s->length * (stereo ? 2 : 1) * (f->bits == 16 ? 2 : 1);
-	data = tabby_import_alloc(imp, &b->mem, bytes);
+	data = tabby_import_try_alloc(&b->mem, bytes);
 	if (!data) {
-		s->length = 0;
-		return -1;
+		/* fail mode ends the import; partial mode keeps the header, length
+		 * and loop points included, without data (SPEC-song 8.5 step 4), and
+		 * still reads the stored data below with nowhere to put it, so the
+		 * reader ends where it would have */
+		if (tabby_import_omit(imp, TABBY_SONG_OMIT_SAMPLE, n, bytes) != 0) {
+			s->length = 0;
+			return -1;
+		}
+	} else {
+		s->data = data;
+		b->data_size[n - 1] = bytes;
 	}
-	s->data = data;
-	b->data_size[n - 1] = bytes;
 
 	if (f->encoding == TABBY_SR_IT214 || f->encoding == TABBY_SR_IT215) {
 		const int it215 = f->encoding == TABBY_SR_IT215;
@@ -306,7 +342,7 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 
 		if (stereo) {
 			it_compressed_channel(&imp->rd, data, 2, s->length, sixteen, it215);
-			it_compressed_channel(&imp->rd, sixteen ? (void *)((int16_t *)data + 1)
+			it_compressed_channel(&imp->rd, !data ? NULL : sixteen ? (void *)((int16_t *)data + 1)
 				: (void *)((int8_t *)data + 1), 2, s->length, sixteen, it215);
 		} else {
 			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
