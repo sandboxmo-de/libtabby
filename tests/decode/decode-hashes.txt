@@ -1,0 +1,12 @@
+cbr_mono      away trim 1: frames 5000, channels 1, rate 22050, s16 e6b7bb1c2fbcfaec, f32 441713e321221584
+cbr_mono      away trim 0: frames 6912, channels 1, rate 22050, s16 4c5b2cacd9a17c33, f32 47aff3d05c11540b
+cbr_mono      even trim 1: frames 5000, channels 1, rate 22050, s16 e6b7bb1c2fbcfaec, f32 441713e321221584
+cbr_mono      even trim 0: frames 6912, channels 1, rate 22050, s16 4c5b2cacd9a17c33, f32 47aff3d05c11540b
+vbr_stereo    away trim 1: frames 3000, channels 2, rate 22050, s16 05508058bc3ec5f1, f32 fee0163a22f78c73
+vbr_stereo    away trim 0: frames 5184, channels 2, rate 22050, s16 9994820f66dbe185, f32 ef3274551a864a1d
+vbr_stereo    even trim 1: frames 3000, channels 2, rate 22050, s16 05508058bc3ec5f1, f32 fee0163a22f78c73
+vbr_stereo    even trim 0: frames 5184, channels 2, rate 22050, s16 9994820f66dbe185, f32 ef3274551a864a1d
+vorbis_stereo away trim 1: frames 3008, channels 2, rate 22050, s16 0932a7767fecb8af, f32 f56c2483cd90891e
+vorbis_stereo away trim 0: frames 3008, channels 2, rate 22050, s16 0932a7767fecb8af, f32 f56c2483cd90891e
+vorbis_stereo even trim 1: frames 3008, channels 2, rate 22050, s16 50a29ac3da2553de, f32 f56c2483cd90891e
+vorbis_stereo even trim 0: frames 3008, channels 2, rate 22050, s16 50a29ac3da2553de, f32 f56c2483cd90891e

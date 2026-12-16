@@ -20,12 +20,17 @@ Read them before opening anything outside this repository.
 
 | Path | What's there |
 |---|---|
-| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer) |
-| `src/` | library sources |
-| `tools/` | generators for the committed tables |
+| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3 and Vorbis to PCM) |
+| `src/` | library sources; `src/decode/` is the decode call |
+| `src/bundled/` | the vendored minimp3 (CC0) and stb_vorbis (public domain), byte for byte as released |
+| `tools/` | generators for the committed tables and test vectors, and the reach check |
 | `config/` | example per-project build configurations |
+| `cmake/` | templates for the CMake build's config header and package config |
+| `docs/` | API documents (`decode-api.md`) |
 | `cleanroom/` | read-log template; read logs go in `cleanroom/logs/<area>/` |
 | `tests/ax/` | the AX renderer's table check, the black-box probe and its expected facts |
+| `tests/decode/` | the decode call's tests, vectors and expected hashes |
+| `tests/reach/` | the program the reach check links |
 | `tests/baselines/` | frozen baseline manifests (hashes only), the scripts that check them, and `DIFFERENCES.md` |
 
 ## Building
@@ -36,6 +41,37 @@ make CC=... CFLAGS=...
 make TABBY_CONFIG=config/example-module-only.h
 make check      # builds the tests and runs them
 ```
+
+or with CMake (3.16 or later):
+
+```
+cmake -B build-cmake && cmake --build build-cmake -j2 && ctest --test-dir build-cmake
+cmake -B build-wii -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Wii.cmake   # Wii, library only
+```
+
+The CMake build makes one static library, `tabby` (alias `tabby::tabby`). Its options are
+`TABBY_AX`, `TABBY_DECODE`, `TABBY_DECODE_WAV`, `TABBY_DECODE_AU`, `TABBY_DECODE_MP3`,
+`TABBY_DECODE_VORBIS` (all on), `TABBY_CONFIG` (a project header, as with make),
+`TABBY_BUILD_TESTS` and `TABBY_INSTALL` (on when libtabby is the top-level project). The
+effects pool isn't in libtabby yet, so `TABBY_SFX` stops the configure step if it's turned on.
+
+A project can use it from a subdirectory:
+
+```cmake
+set(TABBY_DECODE_AU OFF)          # optional: leave out what the project doesn't need
+add_subdirectory(third_party/libtabby)
+target_link_libraries(game PRIVATE tabby::tabby)
+```
+
+or install it and find it:
+
+```cmake
+find_package(tabby 0.0 REQUIRED COMPONENTS decode)
+target_link_libraries(game PRIVATE tabby::tabby)
+```
+
+The components are `ax`, `decode`, `decode_wav`, `decode_au`, `decode_mp3` and
+`decode_vorbis`.
 
 The library is C99 and builds with `-ffp-contract=off`, so floating-point results don't depend
 on whether the compiler fuses multiply-adds.

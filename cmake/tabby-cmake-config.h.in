@@ -1,0 +1,18 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ */
+
+/* Made by CMake from cmake/tabby-cmake-config.h.in and passed to the library's sources as
+ * TABBY_USER_CONFIG. It reads the project's own header first (the TABBY_CONFIG option), then
+ * fills in the decoder mask from the TABBY_DECODE_* options if that header didn't set one. */
+
+@TABBY_CONFIG_INCLUDE@
+
+#ifndef TABBY_DECODERS
+#define TABBY_DECODERS (@TABBY_DECODER_MASK@)
+#endif
+
+/* The readers this build compiled, as TABBY_DEC_* bits. */
+#define TABBY_BUILD_DECODERS @TABBY_DECODER_BITS@ul
