@@ -11,8 +11,8 @@
  * With no arguments every case runs; otherwise only the named ones.
  *
  * Every stream check compares against tabby_decode() on the same bytes,
- * which tests/decode checks on its own. The files are the MP3 and Vorbis
- * vectors from tests/decode and the longer ones in stream-vectors.h (all
+ * which tests/decode checks on its own. The files are the MP3, Vorbis and
+ * FLAC vectors from tests/decode and the longer ones in stream-vectors.h (all
  * made by tools/gen-decode-vectors.py from sines), and WAV and AU files
  * built here from a seeded generator. */
 
@@ -23,6 +23,7 @@
 #include "tabby/stream.h"
 
 #include "../decode/decode-vectors.h"
+#include "../decode/flac-vectors.h"
 #include "stream-vectors.h"
 #include "stream/stream-internal.h"
 
@@ -199,11 +200,11 @@ struct tst_file {
 	const char *name;
 	const uint8_t *d;
 	size_t n;
-	int compressed;   /* MP3 or Vorbis */
+	int compressed;   /* MP3, Vorbis or FLAC */
 };
 
 static struct tst_buf tst_built[4];
-static struct tst_file tst_files[16];
+static struct tst_file tst_files[32];
 static size_t tst_nfiles;
 
 static void tst_add(const char *name, const uint8_t *d, size_t n, int compressed)
@@ -217,6 +218,8 @@ static void tst_add(const char *name, const uint8_t *d, size_t n, int compressed
 
 static void tst_make_files(void)
 {
+	size_t k;
+
 	if (tst_nfiles)
 		return;
 	tst_built[0] = tst_wav(1, 16, 2, 22050, 20000, 1, 5000, 14999);
@@ -236,6 +239,8 @@ static void tst_make_files(void)
 	tst_add("mp3_lowrate", tsv_mp3_lowrate, sizeof(tsv_mp3_lowrate), 1);
 	tst_add("vorbis_pages", tsv_vorbis_pages, sizeof(tsv_vorbis_pages), 1);
 	tst_add("vorbis_split", tsv_vorbis_split, sizeof(tsv_vorbis_split), 1);
+	for (k = 0; k < ARRAY_SIZE(tdf_vectors); k++)
+		tst_add(tdf_vectors[k].name, tdf_vectors[k].data, tdf_vectors[k].size, 1);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -470,6 +475,7 @@ static testresult_t test_seek(void)
 			TST_CHECK(tabby_decode(tf->d, tf->n, &opt, &pcm) == TABBY_DECODE_OK);
 			for (use_io = 0; use_io <= 1; use_io++) {
 				tabby_stream *s;
+				struct tabby_stream_info si;
 				struct tst_io io;
 				const uint32_t stride = pcm.frames > 20000 ? 487 : 97;
 				uint64_t t;
@@ -485,7 +491,15 @@ static testresult_t test_seek(void)
 				    || tst_seek_check(s, &pcm, pcm.frames, 5, &seed, tf->name) != TST_PASS
 				    || tst_seek_check(s, &pcm, 0, 5, &seed, tf->name) != TST_PASS)
 					return TST_FAIL;
-				TST_CHECK(tabby_stream_seek(s, (uint64_t)pcm.frames + 1) == TABBY_DECODE_ERR_ARGUMENT);
+				/* past the end is refused when the length is exact, and stops at the
+				 * real end when it's an estimate or unknown */
+				TST_CHECK(tabby_stream_get_info(s, &si) == TABBY_DECODE_OK);
+				if (si.frames_exact) {
+					TST_CHECK(tabby_stream_seek(s, (uint64_t)pcm.frames + 1) == TABBY_DECODE_ERR_ARGUMENT);
+				} else {
+					TST_CHECK(tabby_stream_seek(s, (uint64_t)pcm.frames + 1) == TABBY_DECODE_OK);
+					TST_CHECK(tst_seek_check(s, &pcm, pcm.frames / 2, 5, &seed, tf->name) == TST_PASS);
+				}
 				/* random places, backwards and forwards, with longer reads */
 				for (k = 0; k < 40; k++)
 					if (tst_seek_check(s, &pcm, tst_rand(&seed) % pcm.frames, 1 + tst_rand(&seed) % 4000,
@@ -636,6 +650,7 @@ static testresult_t test_loop(void)
 		struct tabby_decode_options opt;
 		struct tabby_pcm pcm;
 		tabby_stream *s;
+		struct tabby_stream_info si;
 		struct tst_io io;
 		uint64_t a, b;
 		int k;
@@ -676,7 +691,9 @@ static testresult_t test_loop(void)
 		}
 
 		TST_CHECK(tabby_stream_set_loop_points(s, 5, 5) == TABBY_DECODE_ERR_ARGUMENT);
-		TST_CHECK(tabby_stream_set_loop_points(s, 0, (uint64_t)pcm.frames + 1) == TABBY_DECODE_ERR_ARGUMENT);
+		TST_CHECK(tabby_stream_get_info(s, &si) == TABBY_DECODE_OK);
+		if (si.frames_exact)
+			TST_CHECK(tabby_stream_set_loop_points(s, 0, (uint64_t)pcm.frames + 1) == TABBY_DECODE_ERR_ARGUMENT);
 		TST_CHECK(tabby_stream_set_loop(s, 7) == TABBY_DECODE_ERR_ARGUMENT);
 
 		/* off again: plays to the end */
@@ -801,8 +818,13 @@ static testresult_t test_music_voice(void)
 					uint32_t frame;
 					TST_CHECK(st.state == TABBY_MUSIC_PLAYING);
 					TST_CHECK(tabby_sfx_voice_status(pool, v, &frame) == (TABBY_SFX_STATUS_PLAYING | TABBY_SFX_STATUS_LOOPING));
-					TST_CHECK_MSG(st.position == frame, "%s: position %llu, the voice is at %lu", tf->name,
-						(unsigned long long)st.position, (unsigned long)frame);
+					/* a looping stream of unknown length can't say where in the loop
+					 * it is after its first turn */
+					struct tabby_stream_info si;
+					TST_CHECK(tabby_stream_get_info(s, &si) == TABBY_DECODE_OK);
+					if (si.frames_exact)
+						TST_CHECK_MSG(st.position == frame, "%s: position %llu, the voice is at %lu", tf->name,
+							(unsigned long long)st.position, (unsigned long)frame);
 				}
 				tabby_music_destroy(m);
 				tabby_sfx_destroy(pool);
