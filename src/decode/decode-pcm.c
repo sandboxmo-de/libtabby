@@ -299,6 +299,24 @@ void tabby_dec_out_put_planar(struct tabby_dec_out *o, float *const *in, uint32_
 	o->frames += n;
 }
 
+void tabby_dec_out_put_s32(struct tabby_dec_out *o, const int32_t *in, uint32_t n)
+{
+	const size_t count = (size_t)n * o->channels;
+	int16_t *s16 = o->s16 ? o->s16 + (size_t)o->frames * o->channels : NULL;
+	float *f32 = o->f32 ? o->f32 + (size_t)o->frames * o->channels : NULL;
+	size_t i;
+
+	for (i = 0; i < count; i++) {
+		const uint32_t u = (uint32_t)in[i];
+
+		if (s16)
+			s16[i] = tabby_dec_top16(u);
+		if (f32)
+			f32[i] = (float)(tabby_dec_signed32(u) / 2147483648.0);
+	}
+	o->frames += n;
+}
+
 void tabby_dec_out_put_interleaved(struct tabby_dec_out *o, const float *in, const int16_t *s16in, uint32_t n, int rounding)
 {
 	const size_t count = (size_t)n * o->channels;

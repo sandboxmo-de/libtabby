@@ -50,6 +50,7 @@ static int reach_sfx(void)
 #ifdef TABBY_REACH_DECODE
 #include "tabby/decode.h"
 #include "../decode/decode-vectors.h"
+#include "../decode/flac-vectors.h"
 
 /* a mono 16-bit WAV with four samples */
 static const unsigned char reach_wav[] = {
@@ -164,6 +165,7 @@ int main(void)
 	fails += reach_decode("au", TABBY_DEC_AU, reach_au, sizeof(reach_au));
 	fails += reach_decode("mp3", TABBY_DEC_MP3, tdv_cbr_mono, sizeof(tdv_cbr_mono));
 	fails += reach_decode("vorbis", TABBY_DEC_VORBIS, tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo));
+	fails += reach_decode("flac", TABBY_DEC_FLAC, tdf_noise8_mono, sizeof(tdf_noise8_mono));
 #endif
 #ifdef TABBY_REACH_SFX
 	fails += reach_sfx();

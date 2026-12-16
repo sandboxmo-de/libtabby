@@ -35,6 +35,7 @@ option(TABBY_DECODE_WAV "Decode RIFF WAVE files" ON)
 option(TABBY_DECODE_AU "Decode Sun/NeXT .au files" ON)
 option(TABBY_DECODE_MP3 "Decode MP3 files (vendored minimp3)" ON)
 option(TABBY_DECODE_VORBIS "Decode Ogg Vorbis files (vendored stb_vorbis)" ON)
+option(TABBY_DECODE_FLAC "Decode FLAC files (vendored dr_flac)" ON)
 option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs TABBY_DECODE and TABBY_SFX" ON)
 set(TABBY_CONFIG "" CACHE FILEPATH
@@ -83,6 +84,13 @@ if(TABBY_DECODE)
 		list(APPEND TABBY_DECODER_NAMES TABBY_DEC_VORBIS)
 		math(EXPR TABBY_DECODER_BITS "${TABBY_DECODER_BITS} | 8")
 		set_source_files_properties(src/decode/decode-vorbis.c PROPERTIES
+			COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-unused-function>")
+	endif()
+	if(TABBY_DECODE_FLAC)
+		list(APPEND TABBY_SOURCES src/decode/decode-flac.c)
+		list(APPEND TABBY_DECODER_NAMES TABBY_DEC_FLAC)
+		math(EXPR TABBY_DECODER_BITS "${TABBY_DECODER_BITS} | 16")
+		set_source_files_properties(src/decode/decode-flac.c PROPERTIES
 			COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-unused-function>")
 	endif()
 endif()
@@ -183,14 +191,14 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		endif()
 	endif()
 
-	# The decode cases build files of every format, so they need all four readers.
+	# The decode cases build files of every format, so they need all five readers.
 	if(TABBY_DECODE AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3
-	   AND TABBY_DECODE_VORBIS)
+	   AND TABBY_DECODE_VORBIS AND TABBY_DECODE_FLAC)
 		add_executable(tabby-decode-test tests/decode/decode-test.c)
 		set_target_properties(tabby-decode-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_link_libraries(tabby-decode-test PRIVATE tabby)
-		foreach(c wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis
-		          allocator)
+		foreach(c wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis flac
+		          error_string allocator)
 			add_test(NAME decode-${c} COMMAND tabby-decode-test ${c})
 		endforeach()
 		add_test(NAME decode-fuzz-lite COMMAND tabby-decode-test malformed)
@@ -224,7 +232,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 	endif()
 
 	# Like the decode cases, the stream cases use files of every format.
-	if(TABBY_STREAM AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3 AND TABBY_DECODE_VORBIS)
+	if(TABBY_STREAM AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3 AND TABBY_DECODE_VORBIS
+	   AND TABBY_DECODE_FLAC)
 		add_executable(tabby-stream-test tests/stream/stream-test.c)
 		set_target_properties(tabby-stream-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-stream-test PRIVATE src)
@@ -303,5 +312,9 @@ if(TABBY_INSTALL)
 	if(TABBY_DECODE_VORBIS AND TABBY_DECODE)
 		install(FILES src/bundled/stb_vorbis/LICENSE
 			DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tabby/stb_vorbis)
+	endif()
+	if(TABBY_DECODE_FLAC AND TABBY_DECODE)
+		install(FILES src/bundled/dr_flac/LICENSE
+			DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tabby/dr_flac)
 	endif()
 endif()

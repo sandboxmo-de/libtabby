@@ -5,7 +5,7 @@
 
 # The file decoder API
 
-`include/tabby/decode.h` turns a whole WAV, AU, MP3 or Ogg Vorbis file held
+`include/tabby/decode.h` turns a whole WAV, AU, MP3, Ogg Vorbis or FLAC file held
 in memory into interleaved PCM. It's meant for loading sound effects: the
 16-bit result is in the form the effects pool's
 `tabby_sfx_sound_from_pcm()` takes.
@@ -19,8 +19,8 @@ if (tabby_decode(data, size, NULL, &pcm) == TABBY_DECODE_OK) {
 }
 ```
 
-The code is in `src/decode/`, with the vendored minimp3 and stb_vorbis in
-`src/bundled/`. It was written in the Schism Tracker fork as a file of its
+The code is in `src/decode/`, with the vendored minimp3, stb_vorbis and
+dr_flac in `src/bundled/`. It was written in the Schism Tracker fork as a file of its
 own (fork commit 3977be19), from the public format descriptions named at
 the top of each file and without reference to the tracker's WAV and AU
 loaders, and moved here after a similarity scan against the fork's GPL
@@ -48,10 +48,12 @@ The format comes from the first bytes of the data, never from a file name.
 | AU | `.snd` | 1 (mu-law), 2-5 (8/16/24/32-bit linear), 6-7 (float 32/64), 27 (A-law) |
 | MP3 | an ID3v2 tag, or two MPEG audio frame headers in a row at the start | MPEG-1/2/2.5 layers I-III, through minimp3 |
 | Vorbis | `OggS` with a Vorbis identification header | everything stb_vorbis decodes, up to 16 channels |
+| FLAC | `fLaC` at the start of the data | native FLAC of 4 to 32 bits and 1 to 8 channels, through dr_flac |
 
 `RIFX`, `RF64`, other WAV format tags, other AU encodings and other codecs
-in Ogg (Opus, FLAC, Speex) come back as `TABBY_DECODE_ERR_UNSUPPORTED`.
-Anything else is `TABBY_DECODE_ERR_FORMAT`.
+in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`.
+Anything else is `TABBY_DECODE_ERR_FORMAT`. A FLAC file with an ID3v2 tag in
+front is taken for an MP3 file and fails as one; strip the tag first.
 
 ## Calls
 
@@ -64,6 +66,12 @@ Anything else is `TABBY_DECODE_ERR_FORMAT`.
 - `tabby_decode(data, size, opt, &pcm)` decodes everything.
 - `tabby_decode_free(&pcm)` frees the result and zeroes the struct. It's
   safe to call twice.
+
+`tabby_decode_error_string(code)` gives a fixed description of any code
+("no error", "out of memory", ...), or "unknown error" for a value it
+doesn't know. The strings are static. The stream calls return the same
+codes; the music player returns the effects pool's, which
+`tabby_sfx_error_string()` describes.
 
 Every call returns `TABBY_DECODE_OK` (0) or a negative error:
 `_ERR_ARGUMENT`, `_ERR_NOMEM`, `_ERR_FORMAT`, `_ERR_UNSUPPORTED`,
@@ -102,7 +110,8 @@ to mix them down itself.
 ## Conversions
 
 Integers keep their top 16 bits (24- and 32-bit samples are shifted right,
-not rounded); 8-bit WAV is offset binary, 8-bit AU signed. The float output
+not rounded; FLAC follows the same rule at every bit depth, so a 12-bit
+sample is shifted left and a 32-bit one right); 8-bit WAV is offset binary, 8-bit AU signed. The float output
 of an integer sample is the sample divided by 2^(bits-1) of its container.
 A-law and mu-law expand to the 16-bit values of ITU-T G.711's tables (end
 points +-32256 and +-32124).
@@ -124,6 +133,29 @@ away from zero), on its float output. minimp3 is built for its scalar code
 with fused multiply-adds off, so the 16-bit result is the same on every
 platform. With `mp3_trim` 0 it's every sample minimp3 makes, which is what
 an MO3 loader needs for its MP3 samples.
+
+## FLAC
+
+FLAC is lossless, so the samples are exactly what the encoder was given: the
+16-bit output is the top 16 bits of the sample left-justified in 32 bits, and
+the float output is the sample over 2^31 of that, exact for up to 24 bits and
+rounded to the nearest float at 32. `rounding` doesn't apply; nothing in a
+FLAC file is a float.
+
+The length comes from STREAMINFO. A file that leaves it at 0, as an encoder
+writing to a pipe does, has an unknown length: `info.frames_exact` is 0 and
+`info.frames` is 0, and `tabby_decode()` decodes until the data ends. A file
+that has fewer frames than STREAMINFO says comes back with `truncated` set.
+dr_flac checks the CRC of every frame header and frame, and a frame that fails
+ends the decode there. Seeks use the file's seek table if it has one and
+otherwise search by frame headers; both land on the exact frame.
+
+dr_flac is configured without its own heap, file functions, Ogg support,
+SIMD paths and assertions (see the comment at the top of
+`src/decode/decode-flac.c`); every block it asks for comes from the allocator
+in the options, in front of which the reader keeps the block's size so that
+`free()` gets it back. The reader also allocates one block of decoded samples
+(4096 frames of 32-bit values per channel).
 
 ## MP3 trimming
 
@@ -172,9 +204,10 @@ On some damaged pages stb_vorbis's push decoder returns without using any
 data, making any samples or setting an error, so a loop that waits for an
 error never ends. The reader stops as soon as a call makes no progress.
 
-Under UBSan, damaged setup headers also show a float-to-int conversion out
-of range in `lookup1_values()`; it's inside stb_vorbis and doesn't affect
-memory safety.
+Two undefined-behaviour reports that damaged files caused in stb_vorbis (a
+float-to-int conversion out of range in `lookup1_values()` and a signed left
+shift in the page CRC read) are fixed in the vendored copy; see
+`src/bundled/PATCHES.md`.
 
 ## Checks
 
@@ -182,7 +215,12 @@ memory safety.
   built in the test with the expected samples worked out independently,
   both rounding rules at the halfway points, loops, truncation, refusals,
   option checks, a failing allocator at every allocation, and the MP3 and
-  Vorbis vectors checked against the sine they were made from. `make
+  Vorbis vectors checked against the sine they were made from. The `flac`
+  case decodes the FLAC vectors (8 to 32 bits, 1 to 3 channels, with and
+  without a seek table, wasted bits, one with an unknown length) and checks
+  them against hashes of the source samples, and the noise ones against
+  the generator rewritten in C. `error_string` checks every code has a
+  string of its own. `make
   check-decode` and the CTest `decode-*` tests run them.
 - The `malformed` case is the fuzz-lite check (`make check-decode-fuzz`,
   CTest `decode-fuzz-lite`): the test files cut at every length up to 600
@@ -204,5 +242,7 @@ memory safety.
   `tabby_decode()` gives, for every file, both rounding rules and both trim
   settings.
 - `tools/gen-decode-vectors.py` remakes the MP3 and Vorbis vectors with
-  LAME and FFmpeg (and with `--stream`, the longer ones in
-  `tests/stream/stream-vectors.h`).
+  LAME and FFmpeg (with `--stream`, the longer ones in
+  `tests/stream/stream-vectors.h`, and with `--flac`, the FLAC ones in
+  `tests/decode/flac-vectors.h`, with the `flac` encoder and a small
+  encoder of its own for 12-bit audio).

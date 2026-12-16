@@ -4,7 +4,7 @@
  * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 
-/* Decoding WAV, AU, MP3 and Ogg Vorbis files to PCM: the public calls and
+/* Decoding WAV, AU, MP3, Ogg Vorbis and FLAC files to PCM: the public calls and
  * format detection.
  *
  * TABBY_DECODERS (tabby/config.h) picks the readers. A file in a format the
@@ -77,6 +77,8 @@ int tabby_dec_detect(struct tabby_dec_src *src)
 		return TABBY_DECODE_FORMAT_AU;
 	if (n >= 4 && !memcmp(d, "OggS", 4))
 		return TABBY_DECODE_FORMAT_VORBIS;
+	if (n >= 4 && !memcmp(d, "fLaC", 4))
+		return TABBY_DECODE_FORMAT_FLAC;
 #if TABBY_HAS_DECODER(TABBY_DEC_MP3)
 	if (tabby_dec_mp3_detect(src))
 		return TABBY_DECODE_FORMAT_MP3;
@@ -119,6 +121,9 @@ int tabby_decode_probe(const void *data, size_t size,
 #if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
 	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_probe(&src, info); break;
 #endif
+#if TABBY_HAS_DECODER(TABBY_DEC_FLAC)
+	case TABBY_DECODE_FORMAT_FLAC:   r = tabby_dec_flac_probe(&src, info); break;
+#endif
 	case TABBY_DECODE_FORMAT_UNKNOWN: r = TABBY_DECODE_ERR_FORMAT; break;
 	default:                         r = TABBY_DECODE_ERR_UNSUPPORTED; break;
 	}
@@ -160,6 +165,9 @@ int tabby_decode(const void *data, size_t size,
 #if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
 	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_decode(&src, out); break;
 #endif
+#if TABBY_HAS_DECODER(TABBY_DEC_FLAC)
+	case TABBY_DECODE_FORMAT_FLAC:   r = tabby_dec_flac_decode(&src, out); break;
+#endif
 	case TABBY_DECODE_FORMAT_UNKNOWN: r = TABBY_DECODE_ERR_FORMAT; break;
 	default:                         r = TABBY_DECODE_ERR_UNSUPPORTED; break;
 	}
@@ -185,6 +193,21 @@ void tabby_decode_free(struct tabby_pcm *pcm)
 	memset(pcm, 0, sizeof(*pcm));
 }
 
+const char *tabby_decode_error_string(int error)
+{
+	switch (error) {
+	case TABBY_DECODE_OK: return "no error";
+	case TABBY_DECODE_ERR_ARGUMENT: return "invalid argument";
+	case TABBY_DECODE_ERR_NOMEM: return "out of memory";
+	case TABBY_DECODE_ERR_FORMAT: return "unknown file format";
+	case TABBY_DECODE_ERR_UNSUPPORTED: return "unsupported encoding";
+	case TABBY_DECODE_ERR_CORRUPT: return "damaged file";
+	case TABBY_DECODE_ERR_TOO_LONG: return "too many frames";
+	case TABBY_DECODE_ERR_EMPTY: return "no audio in the file";
+	default: return "unknown error";
+	}
+}
+
 const char *tabby_decode_format_name(int format)
 {
 	switch (format) {
@@ -192,6 +215,7 @@ const char *tabby_decode_format_name(int format)
 	case TABBY_DECODE_FORMAT_AU:     return "AU";
 	case TABBY_DECODE_FORMAT_MP3:    return "MP3";
 	case TABBY_DECODE_FORMAT_VORBIS: return "Vorbis";
+	case TABBY_DECODE_FORMAT_FLAC:   return "FLAC";
 	default:                         return "unknown";
 	}
 }

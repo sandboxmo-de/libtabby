@@ -20,9 +20,9 @@ Read them before opening anything outside this repository.
 
 | Path | What's there |
 |---|---|
-| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3 and Vorbis to PCM), `sfx.h` (the sound-effects voice pool), `stream.h` (streamed decoding and the music player) |
+| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM), `sfx.h` (the sound-effects voice pool), `stream.h` (streamed decoding and the music player) |
 | `src/` | library sources; `src/decode/` is the decode call and the format readers, `src/sfx/` the effects pool with its generated tables, `src/stream/` streams and the music player |
-| `src/bundled/` | the vendored minimp3 (CC0) and stb_vorbis (public domain), byte for byte as released |
+| `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from two small fixes in stb_vorbis (`PATCHES.md`) |
 | `tools/` | generators for the committed tables and test vectors, and the reach check |
 | `config/` | example per-project build configurations |
 | `cmake/` | templates for the CMake build's config header and package config |
@@ -52,7 +52,7 @@ cmake -B build-wii -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Wii.cmake   # Wii, li
 
 The CMake build makes one static library, `tabby` (alias `tabby::tabby`). Its options are
 `TABBY_AX`, `TABBY_SFX`, `TABBY_DECODE`, `TABBY_DECODE_WAV`, `TABBY_DECODE_AU`,
-`TABBY_DECODE_MP3`, `TABBY_DECODE_VORBIS`, `TABBY_STREAM` (all on; `TABBY_STREAM` needs
+`TABBY_DECODE_MP3`, `TABBY_DECODE_VORBIS`, `TABBY_DECODE_FLAC`, `TABBY_STREAM` (all on; `TABBY_STREAM` needs
 `TABBY_DECODE` and `TABBY_SFX`), `TABBY_CONFIG` (a project header, as with
 make), `TABBY_BUILD_TESTS` and `TABBY_INSTALL` (on when libtabby is the top-level project).
 
@@ -71,8 +71,8 @@ find_package(tabby 0.0 REQUIRED COMPONENTS decode)
 target_link_libraries(game PRIVATE tabby::tabby)
 ```
 
-The components are `ax`, `sfx`, `decode`, `stream`, `decode_wav`, `decode_au`, `decode_mp3`
-and `decode_vorbis`.
+The components are `ax`, `sfx`, `decode`, `stream`, `decode_wav`, `decode_au`, `decode_mp3`,
+`decode_vorbis` and `decode_flac`.
 
 The library is C99 and builds with `-ffp-contract=off`, so floating-point results don't depend
 on whether the compiler fuses multiply-adds.

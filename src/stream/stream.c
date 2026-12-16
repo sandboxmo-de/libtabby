@@ -50,6 +50,9 @@ static int stream_open(tabby_stream *s)
 #if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
 	case TABBY_DECODE_FORMAT_VORBIS: e = tabby_dec_vorbis_open(r); break;
 #endif
+#if TABBY_HAS_DECODER(TABBY_DEC_FLAC)
+	case TABBY_DECODE_FORMAT_FLAC:   e = tabby_dec_flac_open(r); break;
+#endif
 	case TABBY_DECODE_FORMAT_UNKNOWN: e = TABBY_DECODE_ERR_FORMAT; break;
 	default:                         e = TABBY_DECODE_ERR_UNSUPPORTED; break;
 	}

@@ -418,6 +418,9 @@ int tabby_music_status(const tabby_music *m, tabby_music_id id, struct tabby_mus
 	if (tabby_stream_loop_info(mu->stream, &start, &end) && end != UINT64_MAX && end > start) {
 		while (p < (int64_t)start && tell >= start && tell <= end)
 			p += (int64_t)(end - start);
+		/* the frame at the end of a loop is the one at its start */
+		if (p == (int64_t)end)
+			p = (int64_t)start;
 	}
 	st->position = p < 0 ? 0 : (uint64_t)p;
 	return TABBY_SFX_OK;

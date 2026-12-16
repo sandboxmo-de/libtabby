@@ -17,7 +17,7 @@ endif
 
 DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c \
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
-	src/decode/decode-vorbis.c
+	src/decode/decode-vorbis.c src/decode/decode-flac.c
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
@@ -38,6 +38,8 @@ libtabby.a: $(OBJS)
 
 # stb_vorbis has a few helpers that only its pull API uses.
 src/decode/decode-vorbis.o: TABBY_CFLAGS += -Wno-unused-function
+src/decode/decode-flac.o: TABBY_CFLAGS += -Wno-unused-function
+src/decode/decode-flac.o: src/bundled/dr_flac/dr_flac.h
 src/decode/decode-mp3.o: src/bundled/minimp3/minimp3.h
 src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
@@ -69,10 +71,10 @@ check-ax-probe: $(TESTDIR)/ax-probe
 
 # The decode tests. "malformed" (every cut of the test files and 3600 random mutations) runs
 # on its own as the fuzz-lite check; the hashes must equal the fork's decoder at 3977be19.
-$(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
+$(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h tests/decode/flac-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
 
-DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis allocator
+DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis flac error_string allocator
 
 check-decode: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test $(DECODE_CASES)
@@ -95,7 +97,7 @@ check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check
 
 # Streams and the music player. "fuzz" (cut and damaged files) runs on its own as the
 # fuzz-lite check.
-$(TESTDIR)/stream-test: tests/stream/stream-test.c tests/stream/stream-vectors.h tests/decode/decode-vectors.h \
+$(TESTDIR)/stream-test: tests/stream/stream-test.c tests/stream/stream-vectors.h tests/decode/decode-vectors.h tests/decode/flac-vectors.h \
 		include/tabby/stream.h src/stream/stream-internal.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ $< libtabby.a -lm
 
