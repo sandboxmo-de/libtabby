@@ -59,7 +59,8 @@
 #define TABBY_DEC_AU      (1ul << 1)
 #define TABBY_DEC_MP3     (1ul << 2)   /* vendored minimp3 */
 #define TABBY_DEC_VORBIS  (1ul << 3)   /* vendored stb_vorbis */
-#define TABBY_DEC_ALL     ((1ul << 4) - 1)
+#define TABBY_DEC_FLAC    (1ul << 4)   /* vendored dr_flac */
+#define TABBY_DEC_ALL     ((1ul << 5) - 1)
 
 /* Rule sets. A preset names one of these plus its flags and constants. */
 #define TABBY_RS_IT          (1ul << 0)

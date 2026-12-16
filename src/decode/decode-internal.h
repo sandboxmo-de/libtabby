@@ -53,6 +53,10 @@ int tabby_dec_out_reserve(struct tabby_dec_out *o, uint32_t frames, int exact);
 void tabby_dec_out_put_planar(struct tabby_dec_out *o, float *const *in, uint32_t n, int rounding);
 /* Appends n interleaved float frames; s16 comes from s16in if given,
  * otherwise from the rounding rule */
+/* Appends n interleaved frames of 32-bit integers, left-justified: the
+ * 16-bit output is the top 16 bits and the float output is the value over
+ * 2^31 */
+void tabby_dec_out_put_s32(struct tabby_dec_out *o, const int32_t *in, uint32_t n);
 void tabby_dec_out_put_interleaved(struct tabby_dec_out *o, const float *in, const int16_t *s16in, uint32_t n, int rounding);
 /* Hands the buffers to pcm, or frees them if no frames were written
  * (returning TABBY_DECODE_ERR_EMPTY) */
@@ -189,6 +193,7 @@ int tabby_dec_wav_open(struct tabby_dec_reader *r);
 int tabby_dec_au_open(struct tabby_dec_reader *r);
 int tabby_dec_mp3_open(struct tabby_dec_reader *r, int index);
 int tabby_dec_vorbis_open(struct tabby_dec_reader *r);
+int tabby_dec_flac_open(struct tabby_dec_reader *r);
 
 /* The readers. probe fills info (already zeroed); decode fills pcm
  * (already zeroed) and frees everything it allocated on failure. Both run
@@ -202,6 +207,8 @@ int tabby_dec_mp3_probe(struct tabby_dec_src *src, struct tabby_decode_info *inf
 int tabby_dec_mp3_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
 int tabby_dec_vorbis_probe(struct tabby_dec_src *src, struct tabby_decode_info *info);
 int tabby_dec_vorbis_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
+int tabby_dec_flac_probe(struct tabby_dec_src *src, struct tabby_decode_info *info);
+int tabby_dec_flac_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm);
 
 /* The same decoders without detection, tags or trimming, for a module
  * loader's compressed samples (MO3 keeps whole MP3 and Vorbis streams).

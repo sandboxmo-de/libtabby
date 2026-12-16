@@ -4,14 +4,14 @@
  * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 
-/* Decoding WAV, AU, MP3 and Ogg Vorbis files to PCM. */
+/* Decoding WAV, AU, MP3, Ogg Vorbis and FLAC files to PCM. */
 
 #ifndef TABBY_DECODE_H_
 #define TABBY_DECODE_H_
 
 /* Turns a whole sound file held in memory into interleaved PCM. The format
  * comes from the data itself (RIFF/WAVE, Sun/NeXT .snd, an ID3 tag or MPEG
- * frame sync, OggS), never from a file name. The result is 16-bit signed
+ * frame sync, OggS, fLaC), never from a file name. The result is 16-bit signed
  * samples in the machine's byte order, which is what
  * tabby_sfx_sound_from_pcm() takes, and 32-bit float samples if asked for.
  *
@@ -51,6 +51,7 @@ enum tabby_decode_format {
 	TABBY_DECODE_FORMAT_AU,
 	TABBY_DECODE_FORMAT_MP3,
 	TABBY_DECODE_FORMAT_VORBIS,
+	TABBY_DECODE_FORMAT_FLAC,
 };
 
 /* How the samples are stored in the file */
@@ -67,6 +68,7 @@ enum tabby_decode_codec {
 	TABBY_DECODE_CODEC_ALAW,    /* G.711 A-law */
 	TABBY_DECODE_CODEC_MPEG,    /* MPEG-1/2/2.5 layer I, II or III */
 	TABBY_DECODE_CODEC_VORBIS,
+	TABBY_DECODE_CODEC_FLAC,    /* any FLAC bit depth from 4 to 32 */
 };
 
 /* What to do with a float sample when it becomes 16-bit. Both clamp to
@@ -165,7 +167,7 @@ int tabby_decode(const void *data, size_t size,
  * zeroed struct and on NULL. */
 void tabby_decode_free(struct tabby_pcm *pcm);
 
-/* "WAV", "AU", "MP3", "Vorbis" or "unknown" */
+/* "WAV", "AU", "MP3", "Vorbis", "FLAC" or "unknown" */
 const char *tabby_decode_format_name(int format);
 
 #ifdef __cplusplus

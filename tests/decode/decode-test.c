@@ -11,7 +11,9 @@
  * With no arguments every case runs; otherwise only the named ones. The
  * "hashes" case prints a hash of every sample the MP3 and Vorbis vectors
  * decode to, under each rounding and trim setting, and the test scripts
- * compare that against tests/decode/decode-hashes.txt. */
+ * compare that against tests/decode/decode-hashes.txt. The FLAC vectors in
+ * flac-vectors.h are lossless, so the "flac" case checks them sample for
+ * sample against the signals that were encoded. */
 
 /* WAV and AU files are built here for every encoding the readers take, with
  * the expected samples worked out from the values that went in. The MP3 and
@@ -26,6 +28,7 @@
 #include "tabby/decode.h"
 
 #include "decode-vectors.h"
+#include "flac-vectors.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -39,6 +42,16 @@ typedef enum { TDT_PASS, TDT_FAIL } testresult_t;
 	do { \
 		if (!(cond)) { \
 			printf("%s:%d: failed: %s\n", __FILE__, __LINE__, #cond); \
+			return TDT_FAIL; \
+		} \
+	} while (0)
+
+#define TDT_CHECK_MSG(cond, ...) \
+	do { \
+		if (!(cond)) { \
+			printf("%s:%d: failed: %s: ", __FILE__, __LINE__, #cond); \
+			printf(__VA_ARGS__); \
+			printf("\n"); \
 			return TDT_FAIL; \
 		} \
 	} while (0)
@@ -1001,6 +1014,8 @@ static testresult_t test_tabby_decode_allocator(void)
 		{ tdv_cbr_mono, sizeof(tdv_cbr_mono) },
 		{ tdv_vbr_stereo, sizeof(tdv_vbr_stereo) },
 		{ tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo) },
+		{ tdf_sine16_st, sizeof(tdf_sine16_st) },
+		{ tdf_unknown_len, sizeof(tdf_unknown_len) },
 	};
 	size_t f;
 
@@ -1091,14 +1106,15 @@ static testresult_t test_tabby_decode_malformed(void)
 	uint8_t data[TDT_FRAMES * 2 * 8];
 	int16_t s16[TDT_FRAMES * 2];
 	float f32[TDT_FRAMES * 2];
-	struct tdt_buf bases[6];
+	struct tdt_buf bases[9];
 	struct tdt_wav w;
 	struct tdt_alloc a;
 	uint32_t seed = 0x5eed1234;
 	size_t n;
 	int b, m;
 
-	/* the bases: WAV with a loop, extensible float WAV, AU, and the vectors */
+	/* the bases: WAV with a loop, extensible float WAV, AU, and the vectors (the
+	 * FLAC ones are cut at the same steps, and damaged) */
 	memset(&w, 0, sizeof(w));
 	w.smpl = 1; w.loop_start = 3; w.loop_last = 40;
 	tdt_s16_wav(&bases[0], &w, data, 100);
@@ -1115,9 +1131,15 @@ static testresult_t test_tabby_decode_malformed(void)
 	tdt_bytes(&bases[4], tdv_vbr_stereo, sizeof(tdv_vbr_stereo));
 	tdt_init(&bases[5]);
 	tdt_bytes(&bases[5], tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo));
+	tdt_init(&bases[6]);
+	tdt_bytes(&bases[6], tdf_sine24_st, sizeof(tdf_sine24_st));
+	tdt_init(&bases[7]);
+	tdt_bytes(&bases[7], tdf_noise8_mono, sizeof(tdf_noise8_mono));
+	tdt_init(&bases[8]);
+	tdt_bytes(&bases[8], tdf_unknown_len, sizeof(tdf_unknown_len));
 
 	/* every prefix of the small files, and a spread of them for the big ones */
-	for (b = 0; b < 6; b++) {
+	for (b = 0; b < 9; b++) {
 		for (n = 0; n <= bases[b].n; n += (n < 600 || bases[b].n < 1000) ? 1 : 37) {
 			testresult_t t;
 			memset(&a, 0, sizeof(a));
@@ -1131,7 +1153,7 @@ static testresult_t test_tabby_decode_malformed(void)
 
 	/* mutations: a few bytes changed, mostly in the headers, sometimes cut */
 	for (m = 0; m < 3600; m++) {
-		struct tdt_buf *base = &bases[m % 6];
+		struct tdt_buf *base = &bases[m % 9];
 		uint8_t *d = malloc(base->n);
 		int changes = 1 + (int)(tdt_rand(&seed) % 8), k;
 		testresult_t t;
@@ -1161,7 +1183,7 @@ static testresult_t test_tabby_decode_malformed(void)
 		}
 	}
 
-	for (b = 0; b < 6; b++)
+	for (b = 0; b < 9; b++)
 		free(bases[b].d);
 	return TDT_PASS;
 }
@@ -1222,8 +1244,128 @@ static testresult_t test_tabby_decode_hashes(void)
 	return TDT_PASS;
 }
 
+
 /* ------------------------------------------------------------------------ */
-/* error strings */
+/* FLAC */
+
+/* The seeded noise the generator (tools/gen-decode-vectors.py) put in the
+ * 'n' and 'w' vectors, as the s16 and float values the library has to give.
+ * Noise is written in the generator as an integer function of the LCG, so
+ * it can be made here again. */
+static uint32_t tdt_flac_lcg(uint32_t *x)
+{
+	*x = (*x * 1103515245u + 12345u) & 0x7FFFFFFFu;
+	return *x >> 8;
+}
+
+static testresult_t tdt_flac_noise_check(const struct tdf_vector *v, const struct tabby_pcm *pcm)
+{
+	uint32_t x = v->seed;
+	size_t i, n = (size_t)v->frames * v->channels;
+
+	for (i = 0; i < n; i++) {
+		int32_t value;
+		float f;
+
+		if (v->kind == 'n')
+			value = (int32_t)(tdt_flac_lcg(&x) % (1u << v->bits)) - (int32_t)(1u << (v->bits - 1));
+		else
+			value = ((int32_t)(tdt_flac_lcg(&x) % 4096) - 2048) * 16;
+		/* a 16-bit sample is itself, an 8-bit one is shifted up */
+		TDT_CHECK(pcm->s16[i] == value * (1 << (16 - v->bits)));
+		f = (float)((double)value / (double)(1 << (v->bits - 1)));
+		TDT_CHECK(pcm->f32[i] == f);
+	}
+	return TDT_PASS;
+}
+
+static testresult_t test_tabby_decode_flac(void)
+{
+	size_t k, i;
+
+	TDT_CHECK(!strcmp(tabby_decode_format_name(TABBY_DECODE_FORMAT_FLAC), "FLAC"));
+	for (k = 0; k < ARRAY_SIZE(tdf_vectors); k++) {
+		const struct tdf_vector *v = &tdf_vectors[k];
+		struct tabby_decode_options opt;
+		struct tabby_decode_info info;
+		struct tabby_pcm pcm, only;
+		uint64_t h16 = UINT64_C(0xcbf29ce484222325), h32 = h16;
+		int rounding;
+
+		/* probe */
+		TDT_CHECK(tabby_decode_probe(v->data, v->size, NULL, &info) == TABBY_DECODE_OK);
+		TDT_CHECK(info.format == TABBY_DECODE_FORMAT_FLAC && info.codec == TABBY_DECODE_CODEC_FLAC);
+		TDT_CHECK(info.channels == v->channels && info.rate == v->rate);
+		TDT_CHECK(info.frames_exact == v->length_known);
+		TDT_CHECK(info.frames == (v->length_known ? v->frames : 0));
+		TDT_CHECK(!info.has_loop);
+
+		/* decode, both outputs */
+		tdt_options(&opt, 0);
+		TDT_CHECK(tabby_decode(v->data, v->size, &opt, &pcm) == TABBY_DECODE_OK);
+		TDT_CHECK_MSG(pcm.frames == v->frames, "%s: %lu frames", v->name, (unsigned long)pcm.frames);
+		TDT_CHECK(pcm.format == TABBY_DECODE_FORMAT_FLAC && pcm.codec == TABBY_DECODE_CODEC_FLAC);
+		TDT_CHECK(pcm.channels == v->channels && pcm.rate == v->rate && !pcm.truncated && !pcm.has_loop);
+		for (i = 0; i < (size_t)pcm.frames * pcm.channels; i++) {
+			uint32_t bits;
+			memcpy(&bits, &pcm.f32[i], 4);
+			h16 = tdt_fnv(h16, (uint16_t)pcm.s16[i], 2);
+			h32 = tdt_fnv(h32, bits, 4);
+		}
+		TDT_CHECK_MSG(h16 == v->hash_s16, "%s: s16 hash %016llx", v->name, (unsigned long long)h16);
+		TDT_CHECK_MSG(h32 == v->hash_f32, "%s: f32 hash %016llx", v->name, (unsigned long long)h32);
+		if (v->kind != 's') {
+			testresult_t t = tdt_flac_noise_check(v, &pcm);
+			if (t != TDT_PASS) {
+				printf("  %s\n", v->name);
+				return t;
+			}
+		}
+
+		/* each output alone, and the rounding rule doesn't matter */
+		for (rounding = 0; rounding <= 1; rounding++) {
+			opt.rounding = rounding;
+			opt.outputs = TABBY_DECODE_OUTPUT_S16;
+			TDT_CHECK(tabby_decode(v->data, v->size, &opt, &only) == TABBY_DECODE_OK);
+			TDT_CHECK(only.s16 && !only.f32);
+			TDT_CHECK(!memcmp(only.s16, pcm.s16, (size_t)pcm.frames * pcm.channels * 2));
+			tabby_decode_free(&only);
+			opt.outputs = TABBY_DECODE_OUTPUT_F32;
+			TDT_CHECK(tabby_decode(v->data, v->size, &opt, &only) == TABBY_DECODE_OK);
+			TDT_CHECK(!only.s16 && only.f32);
+			TDT_CHECK(!memcmp(only.f32, pcm.f32, (size_t)pcm.frames * pcm.channels * 4));
+			tabby_decode_free(&only);
+		}
+
+		/* a result longer than max_frames */
+		tdt_options(&opt, 0);
+		opt.max_frames = v->frames - 1;
+		TDT_CHECK(tabby_decode(v->data, v->size, &opt, &only) == TABBY_DECODE_ERR_TOO_LONG);
+		TDT_CHECK(!only.s16 && !only.f32);
+		tabby_decode_free(&pcm);
+
+		/* cut in half: the frames that are there, and marked truncated if
+		 * the file said how long it was */
+		TDT_CHECK(tabby_decode(v->data, v->size / 2, NULL, &only) == TABBY_DECODE_OK);
+		TDT_CHECK(only.frames > 0 && only.frames < v->frames);
+		TDT_CHECK(only.truncated == v->length_known);
+		tabby_decode_free(&only);
+	}
+
+	/* what isn't FLAC: only the magic number is checked up front */
+	{
+		struct tabby_pcm pcm;
+		uint8_t d[64];
+
+		memset(d, 0, sizeof(d));
+		memcpy(d, "fLaC", 4);
+		TDT_CHECK(tabby_decode(d, 4, NULL, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		TDT_CHECK(tabby_decode(d, sizeof(d), NULL, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		memcpy(d, "flaC", 4);
+		TDT_CHECK(tabby_decode(d, sizeof(d), NULL, &pcm) == TABBY_DECODE_ERR_FORMAT);
+	}
+	return TDT_PASS;
+}
 
 static testresult_t test_tabby_decode_error_string(void)
 {
@@ -1258,6 +1400,7 @@ static const struct {
 	{ "arguments", test_tabby_decode_arguments },
 	{ "mp3", test_tabby_decode_mp3 },
 	{ "vorbis", test_tabby_decode_vorbis },
+	{ "flac", test_tabby_decode_flac },
 	{ "error_string", test_tabby_decode_error_string },
 	{ "allocator", test_tabby_decode_allocator },
 	{ "malformed", test_tabby_decode_malformed },

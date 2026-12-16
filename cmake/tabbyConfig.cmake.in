@@ -4,8 +4,8 @@
 # Part of libtabby, under the MIT licence. The full text is in LICENSE.
 #
 # Package config for find_package(tabby). Components name the parts the installed library
-# was built with: ax, sfx, decode, stream, and the decoders decode_wav, decode_au, decode_mp3 and
-# decode_vorbis, so find_package(tabby REQUIRED COMPONENTS decode_mp3) fails on a build
+# was built with: ax, sfx, decode, stream, and the decoders decode_wav, decode_au, decode_mp3,
+# decode_vorbis and decode_flac, so find_package(tabby REQUIRED COMPONENTS decode_mp3) fails on a build
 # without MP3.
 
 @PACKAGE_INIT@
@@ -20,11 +20,13 @@ set(tabby_decode_wav_FOUND @TABBY_DECODE_WAV@)
 set(tabby_decode_au_FOUND @TABBY_DECODE_AU@)
 set(tabby_decode_mp3_FOUND @TABBY_DECODE_MP3@)
 set(tabby_decode_vorbis_FOUND @TABBY_DECODE_VORBIS@)
+set(tabby_decode_flac_FOUND @TABBY_DECODE_FLAC@)
 if(NOT tabby_decode_FOUND)
 	set(tabby_decode_wav_FOUND OFF)
 	set(tabby_decode_au_FOUND OFF)
 	set(tabby_decode_mp3_FOUND OFF)
 	set(tabby_decode_vorbis_FOUND OFF)
+	set(tabby_decode_flac_FOUND OFF)
 endif()
 
 check_required_components(tabby)
