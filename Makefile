@@ -21,7 +21,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c
+	src/song/edges.c src/song/load-it.c src/song/derive-bass.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \

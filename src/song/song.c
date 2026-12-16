@@ -871,7 +871,7 @@ struct importer {
 /* Detection order (SPEC-song 5.2). Importers this build doesn't have yet are
  * left out, which is what an excluded format does anyway. */
 static const struct importer importers[] = {
-	{ 0, TABBY_SONG_FORMAT_NONE, NULL },
+	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, tabby_import_it },
 };
 
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
@@ -911,7 +911,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		struct tabby_import imp;
 		int r, ruleset;
 
-		if (!im->fn || !(formats & im->fmt))
+		if (!(formats & im->fmt))
 			continue;
 		ruleset = o.ruleset;
 		if (ruleset == TABBY_SONG_RULES_DEFAULT)
