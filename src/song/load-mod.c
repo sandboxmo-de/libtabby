@@ -79,7 +79,7 @@ static int schism_tag(const uint8_t *t, uint32_t *channels, int *alt, int *flt8)
 }
 
 /* BASS's tag table: the channel count, or 0 for no tag */
-static uint32_t bass_tag(const uint8_t *t)
+uint32_t tabby_mod_bass_tag(const uint8_t *t)
 {
 	if (!memcmp(t, "M.K.", 4) || !memcmp(t, "M!K!", 4) || !memcmp(t, "M&K!", 4)
 	    || !memcmp(t, "FLT4", 4) || !memcmp(t, "NSMS", 4) || !memcmp(t, "N.T.", 4))
@@ -280,13 +280,22 @@ static int read_sample_data(struct mod *m)
 	return 0;
 }
 
+/* The model keeps the table's entries below the song length; every later
+ * entry, and every entry from 128 on, is 255 (3.1). The bytes past the
+ * length still count for H and N_B, which are worked out from the table. */
+static void store_orders(tabby_song_sequence *q, const uint8_t *table, uint32_t length)
+{
+	memset(q->orders, 255, sizeof(q->orders));
+	memcpy(q->orders, table, length < 128 ? length : 128);
+	q->order_length = length;
+}
+
 /* ------------------------------------------------------------------------ */
 /* BASS's walk (7) */
 
-/* 1 when the walk would succeed on the file */
-static int bass_walk_ok(const struct tabby_rd *rd)
+int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned byte950)
 {
-	return rd->len >= 1084 && bass_tag(rd->d + 1080) != 0 && rd->d[950] != 0 && rd->d[950] <= 128;
+	return file_length >= 1084 && tabby_mod_bass_tag(tag) != 0 && byte950 >= 1 && byte950 <= 128;
 }
 
 /* Reads the walk's orders and patterns into the model; patterns are stored
@@ -297,7 +306,7 @@ static int bass_walk(struct mod *m, int store)
 	tabby_song_sequence *q = imp->q;
 	const uint8_t *d = imp->rd.d;
 	const uint64_t L = imp->rd.len;
-	const uint32_t cb = bass_tag(d + 1080), width = cb > 64 ? 64 : cb;
+	const uint32_t cb = tabby_mod_bass_tag(d + 1080), width = cb > 64 ? 64 : cb;
 	uint32_t i, nb = 0, p;
 
 	for (i = 0; i < 128; i++)
@@ -327,9 +336,7 @@ static int bass_walk(struct mod *m, int store)
 		m->bass_print[p] = h;
 	}
 	if (store) {
-		memset(q->orders, 255, sizeof(q->orders));
-		memcpy(q->orders, d + 952, 128);
-		q->order_length = d[950];
+		store_orders(q, d + 952, d[950]);
 		q->settings.raw_song_length = d[950];
 		q->settings.restart = d[951];
 		q->settings.channel_count = (uint8_t)width;
@@ -446,7 +453,7 @@ static int import(struct tabby_import *imp, int untagged)
 	tabby_song_sequence *q = imp->q;
 	struct mod ms, *m = &ms;
 	uint8_t title[20], hdr[2], table[128];
-	uint32_t i, schism_length, schism_channels;
+	uint32_t i, schism_length, schism_channels, schism_count;
 	uint8_t schism_orders[256];
 	int r, bass_ok = 0, bass_only;
 	size_t n;
@@ -459,14 +466,14 @@ static int import(struct tabby_import *imp, int untagged)
 	r = scan(m, rd, untagged);
 	if (r != TABBY_IMPORT_OK)
 		return r;
-	bass_only = !m->tagged && bass_tag(m->tag) != 0;
+	bass_only = !m->tagged && tabby_mod_bass_tag(m->tag) != 0;
 
 	q->profile.format = TABBY_SONG_FORMAT_MOD;
 	q->profile.codepage = TABBY_SONG_CP437;
 	q->profile.mod_walk = TABBY_SONG_WALK_SCHISM;
-	q->mod_bass_ok = bass_walk_ok(rd);
+	q->mod_byte950 = rd->len > 950 ? rd->d[950] : 0;
 	if (imp->ruleset != TABBY_SONG_RULES_IT)
-		bass_ok = q->mod_bass_ok;
+		bass_ok = tabby_mod_bass_walk_ok(rd->len, m->tag, q->mod_byte950);
 	m->store_patterns = !bass_ok;
 
 	/* a partial import can leave out each pattern and sample's data (10) */
@@ -490,9 +497,7 @@ static int import(struct tabby_import *imp, int untagged)
 	if (tabby_rd_read(rd, table, 128) != 128)
 		return TABBY_IMPORT_NOT_MINE;
 
-	q->order_length = hdr[0];
-	memset(q->orders, 255, sizeof(q->orders));
-	memcpy(q->orders, m->table, 128);
+	store_orders(q, m->table, hdr[0]);
 	q->settings.raw_song_length = hdr[0];
 	q->settings.restart = hdr[1];
 	q->settings.channel_count = (uint8_t)m->channels;
@@ -511,6 +516,12 @@ static int import(struct tabby_import *imp, int untagged)
 	/* song values (6.1) and the facts */
 	q->settings.flags = TABBY_SONG_OLD_EFFECTS | TABBY_SONG_COMPAT_GXX;
 	q->settings.pan_separation = 64;
+	/* MOD has no header fields for these, so the raw values repeat the
+	 * stored ones (SPEC-song 7.1) */
+	q->settings.raw_speed = (uint16_t)q->settings.speed;
+	q->settings.raw_tempo = (uint16_t)q->settings.tempo;
+	q->settings.raw_global_volume = (uint16_t)q->settings.global_volume;
+	q->settings.raw_mixing_volume = (uint8_t)q->settings.mixing_volume;
 	memcpy(q->facts, m->tag, 4);
 	q->facts_len = 4;
 
@@ -524,10 +535,12 @@ static int import(struct tabby_import *imp, int untagged)
 
 			memcpy(schism_orders, q->orders, 256);
 			schism_length = q->order_length;
+			schism_count = q->settings.raw_pattern_count;
 			if (bass_walk(m, 1) != 0)
 				return TABBY_IMPORT_NOMEM;
 			same = !bass_only && schism_channels == q->settings.channel_count
 				&& schism_length == q->order_length
+				&& schism_count == q->settings.raw_pattern_count
 				&& memcmp(schism_orders, q->orders, 256) == 0
 				&& memcmp(m->schism_print, m->bass_print, sizeof(m->bass_print)) == 0;
 			q->profile.mod_walk = same ? TABBY_SONG_WALK_BASS_SAME : TABBY_SONG_WALK_BASS_DIFFERS;

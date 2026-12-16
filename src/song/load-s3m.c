@@ -205,14 +205,16 @@ static size_t until_nul(const uint8_t *p, size_t n)
 	return i;
 }
 
-/* Sample n's 80-byte header (5.1). Returns the data parapointer. */
+/* Sample n's header (5.1). Only its first 73 bytes are read, through the
+ * end of the 25 name bytes, so the reader ends at the header's start + 73.
+ * Returns the data parapointer. */
 static uint32_t read_sample_header(struct tabby_import *imp, uint32_t n, unsigned *gus)
 {
 	struct tabby_song_sample *s = &imp->bank->samples[n - 1];
-	uint8_t b[80];
+	uint8_t b[73];
 	uint32_t memseg;
 
-	tabby_rd_read(&imp->rd, b, 80);
+	tabby_rd_read(&imp->rd, b, sizeof(b));
 	tabby_song_to_utf8(b + 1, until_nul(b + 1, 12), TABBY_SONG_CP437, 0, s->filename,
 		sizeof(s->filename));
 	tabby_song_to_utf8(b + 48, until_nul(b + 48, 25), TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
@@ -473,10 +475,8 @@ int tabby_import_s3m(struct tabby_import *imp)
 
 		if ((s->flags & TABBY_SAMPLE_ADLIB) || s->length == 0)
 			continue;
-		if (imp->structure_only) {
-			tabby_song_loop_fixup(s);
+		if (imp->structure_only)
 			continue;
-		}
 		tabby_rd_seek(rd, (int64_t)memseg[i] * 16);
 		f.bits = (s->flags & TABBY_SAMPLE_16BIT) ? 16 : 8;
 		f.layout = (s->flags & TABBY_SAMPLE_STEREO) ? TABBY_SR_STEREO_SPLIT : TABBY_SR_MONO;

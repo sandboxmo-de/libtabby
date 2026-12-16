@@ -5,6 +5,8 @@ length 128
 restart 0
 [derive it]
 orders 128
+[derive bass]
+orders 128
 @ bass20
 [profile]
 modwalk bass same

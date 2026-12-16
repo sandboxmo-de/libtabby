@@ -337,12 +337,15 @@ case('m02-15-short', f[:-1], both(['[load]', 'result unsupported']))
 f = mod(tag=b'FLT8', songlen=2, table=[0, 2], patterns=[pattern(4, {(0, 0): cell(428, 1)}),
                                                         pattern(4, {(0, 3): cell(856, 2)}),
                                                         pattern(4), pattern(4)])
-case('m03-flt8-even', f, [('it', ['[orders]', 'length 2', '000 001 000 *', '[patterns]',
+case('m03-flt8-even', f, [('it', ['[orders]', 'length 2', '000 001 255 *', '[patterns]',
                                   'pattern 0 rows 64 width 8 *', '0 0 p1ac 001 .. .. .. ..',
                                   '0 7 p358 002 .. .. .. ..', 'pattern 1 rows 64 width 0 *',
                                   '[channels]', '7 * 64 - 0 64 0', '8 128 64 mute 0 64 0'])])
 f = mod(tag=b'FLT8', songlen=1, table=[0, 0, 3], patterns=[pattern(4)] * 4)
-case('m03-flt8-odd', f, [('it', ['[orders]', '000 000 003 *', '[channels]', '3 * 64 - 0 64 0',
+# the odd entry sits past the song length: the model drops it but it still counts for H and the
+# Startrekker check
+case('m03-flt8-odd', f, [('it', ['[orders]', '000 255 255 *', '[patterns]', 'pattern 3 rows 64 *',
+                                 '[channels]', '3 * 64 - 0 64 0',
                                  '4 128 64 mute 0 64 0'])])
 
 # 4: WOW
@@ -362,7 +365,9 @@ for sl in (0, 1, 128, 129, 255):
     lines = ['[orders]', 'length %d' % sl, '[song]', 'restart 0']
     ok = 1 <= sl <= 128
     case('m05-songlen-%d' % sl, f, [
-        ('it', lines + ['[derive it]', 'orders %d' % min(sl, 128) if sl else 'orders 0']),
+        # under it the BASS player applies the same header tests (SPEC-load-mod 7)
+        ('it', lines + ['[derive it]', 'orders %d' % min(sl, 128) if sl else 'orders 0',
+                        '[derive bass]', 'orders %d' % sl if ok else 'unavailable']),
         ('bass20', ['[profile]', 'modwalk bass %s' % ('same' if ok else 'failed')]
          + (['[derive bass]', 'orders %d' % sl] if ok else ['[derive bass]', 'unavailable']))])
 for rst in (0, 1, H - 1, H, 127, 128):
@@ -377,14 +382,16 @@ for rst in (0, 1, H - 1, H, 127, 128):
 
 # 6: order bytes
 f = mod(songlen=3, table=[240, 254, 255, 240, 254, 255, 1], patterns=[pattern(4)] * 2)
-case('m06-markers', f, [('it', ['[orders]', 'length 3', '240 254 255 240 254 255 001 000 *',
+# the model keeps only the entries below the song length (SPEC-load-mod 3.1)
+case('m06-markers', f, [('it', ['[orders]', 'length 3', '240 254 255 255 255 *',
                                 '[derive it]', 'orders 3', '254 254 254 255 255 *']),
                         ('bass20', ['[derive bass]', 'orders 3', '240 254 255 000 000 *'])])
 f = mod(songlen=1, table=[255] * 128, patterns=[pattern(4)])
-# BASS's walk wants 256 patterns but only pattern 0 fits, the one Schism reads too
+# BASS's walk counts 256 patterns where Schism counts 1, so the walks differ even though only
+# pattern 0 fits (SPEC-load-mod 7)
 case('m06-all-255', f, [('it', ['[orders]', '255 255 255 *', '[patterns]', 'pattern 0 rows 64 *',
                                 '!pattern 1 *']),
-                        ('bass20', ['[profile]', 'modwalk bass same'])])
+                        ('bass20', ['[profile]', 'modwalk bass differs'])])
 
 # ---------------------------------------------------------------------------------------------
 # Samples (items 7..10)
@@ -398,7 +405,7 @@ hdrs.append(smp(b'zero', 0, rs=1, rl=4))
 datas = [b'', b'\x01\x02', bytes(0x1FFFE), b'\x05\x06\x07\x08', b'\x05\x06\x07\x08', b'\x05\x06\x07\x08']
 datas += [bytes(8)] * 6 + [bytes(8)] + [b'']
 f = mod(samples=hdrs, patterns=[pattern(4)], data=b''.join(datas))
-lines = ['[samples]', 'count 31',
+lines = ['[song]', 'raw 6 125 128 48', '[samples]', 'count 31',
          'smp 1 len 0 *', 'smp 2 len 2 *', 'smp 3 len 131070 *',
          'smp 4 * vol 256 rawvol 64 *', 'smp 5 * vol 256 rawvol 65 *', 'smp 6 * vol 256 rawvol 255 *']
 for i, rl in enumerate((0, 1, 2, 0x7FFF, 0x8000, 0xFFFF)):

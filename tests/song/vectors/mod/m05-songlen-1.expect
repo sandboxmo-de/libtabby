@@ -5,6 +5,8 @@ length 1
 restart 0
 [derive it]
 orders 1
+[derive bass]
+orders 1
 @ bass20
 [profile]
 modwalk bass same

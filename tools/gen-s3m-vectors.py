@@ -531,16 +531,19 @@ lines += ['smp 5 len 8 loop 0 0 sus 0 0 * flags - *', 'smp 6 len 8 loop 2 8 sus 
           'smp 7 len 8 loop 2 6 sus 0 0 * flags - *', '[derive bass]']
 for i, v in enumerate((0, 64, 65, 255)):
     lines.append('smp %d 8363 0 %d -1 64 0 0 0 0' % (i + 1, min(v, 64)))
+# structure-only reads no data, so the loop fix-up doesn't run (SPEC-song 8.8)
 case('s09-volume-loops', f, all3(lines) + [('it -s', [
-    '[samples]', 'smp 1 len 1 * data -', 'smp 5 len 8 loop 0 0 sus 0 0 * flags - *',
-    'smp 6 len 8 loop 2 8 sus 0 0 * flags loop *'])])
+    '[samples]', 'smp 1 len 1 * data -', 'smp 5 len 8 loop 5 5 sus 0 0 * flags loop *',
+    'smp 6 len 8 loop 2 20 sus 0 0 * flags loop *'])])
 
 # a data pointer past the end: the data is read from where the last header read stopped, which
-# here is the end of the only header, where the file puts these bytes
+# is byte 73 of the only header (SPEC-load-s3m 5.1), the last thing in the file before these bytes
 data_after = bytes([0x80 + k for k in range(6)])
 f = bytearray(s3m(samples=[sample(type=1, length=6, memseg=0x10000, data=b'')], patterns=[]))
+hstart = len(f) - 80
 f += data_after
-case('s10-memseg-past-end', bytes(f), all3(['[samples]', 'smp 1 len 6 * data %s' % sha(bytes(b ^ 0x80 for b in data_after))]))
+case('s10-memseg-past-end', bytes(f), all3(['[samples]', 'smp 1 len 6 * data %s'
+                                            % sha(bytes(b ^ 0x80 for b in f[hstart + 73:hstart + 79]))]))
 # a header parapointer past the end: the header is read straight after the parapointer table
 hdr = sample_header(sample(type=1, length=2, name=b'here'), 0)
 f = s3m(samples=[sample(type=1, para=0xFFF0)], tail=b'', patterns=[])
@@ -606,7 +609,7 @@ for start in range(0, len(rows), 64):
     one_pattern_case('s14-commands-%d' % (start // 64), rows[start:start + 64],
                      rulesets=('it', 'bass20', 'bass18'))
 special = [(3, 0x0A), (3, 0x19), (3, 0xFF), (22, 0x40), (22, 0x80), (22, 0xFF),
-           (24, 0x00), (24, 0x40), (24, 0x7F), (24, 0x80), (24, 0xA4)]
+           (24, 0x00), (24, 0x10), (24, 0x40), (24, 0x7F), (24, 0x80), (24, 0xA4)]
 one_pattern_case('s14-cvx', [[(0, None, None, None, e, p)] for e, p in special])
 
 # 15: SD0, SC0, SAx
@@ -643,6 +646,13 @@ case('s17-orders-fallback', f, all3(['[orders]', 'length 3', '005 200 255 *', '[
 for flags, cwtv, bits in ((0x10, 0x1320, 0x1a), (0x40, 0x1320, 0x0e), (0, 0x1300, 0x0e)):
     f = s3m(flags=flags, cwtv=cwtv, patterns=[pattern([])])
     case('s18-flags-%02x-%04x' % (flags, cwtv), f, all3(['[derive bass]', 'flags %08x' % bits]))
+
+# files shorter than 96 bytes still load, but the BASS player refuses them under every rule set
+# (SPEC-load-s3m 8.1); 96 bytes is enough
+f = s3m(patterns=[])
+for n in (80, 95, 96):
+    case('s19-length-%d' % n, f[:n], all3(['[load]', 'result ok', '[derive bass]',
+                                           'unavailable' if n < 96 else 'flags *']))
 
 # ---------------------------------------------------------------------------------------------
 

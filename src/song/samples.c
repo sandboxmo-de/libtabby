@@ -387,6 +387,8 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 	} else {
 		read_pcm(&imp->rd, data, s->length, f);
 	}
-	tabby_song_loop_fixup(s);
+	/* SPEC-song 8.8: only a sample whose data was allocated */
+	if (data)
+		tabby_song_loop_fixup(s);
 	return 0;
 }

@@ -1050,6 +1050,16 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		}
 
 		imp.bank->codepage = imp.ins->codepage = imp.q->profile.codepage;
+		imp.q->file_length = size;
+		/* SPEC-song 8.1: every record 1..N carries the importing format,
+		 * whether its header was read or not */
+		{
+			uint32_t k;
+
+			for (k = 0; k < imp.bank->count; k++)
+				if (imp.bank->samples[k].origin == TABBY_SONG_FORMAT_NONE)
+					imp.bank->samples[k].origin = im->format;
+		}
 		if (tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {
 			assets_destroy(&imp);
 			return TABBY_SONG_ERR_NOMEM;

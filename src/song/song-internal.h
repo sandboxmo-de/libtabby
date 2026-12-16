@@ -145,7 +145,11 @@ struct tabby_song_sequence {
 	size_t facts_len;
 	struct tabby_song_history_entry *history;
 	uint32_t history_count;
-	int mod_bass_ok;        /* MOD: BASS's walk would succeed on the file */
+	/* Format facts the BASS player tests that aren't part of the facts run
+	 * the dump prints: the file's length, and for MOD the song length byte
+	 * at 950 (0 when the file is shorter) */
+	uint64_t file_length;
+	uint8_t mod_byte950;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	uint8_t macros[TABBY_SONG_MACROS * 32];
@@ -271,6 +275,11 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+/* BASS's channel count for a MOD tag, 0 for one it doesn't accept */
+uint32_t tabby_mod_bass_tag(const uint8_t *tag);
+/* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
+ * tag at 1080 and the song length byte at 950 */
+int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned byte950);
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5

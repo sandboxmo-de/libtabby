@@ -1,6 +1,8 @@
 @ it
 [orders]
-000 000 003 *
+000 255 255 *
+[patterns]
+pattern 3 rows 64 *
 [channels]
 3 * 64 - 0 64 0
 4 128 64 mute 0 64 0

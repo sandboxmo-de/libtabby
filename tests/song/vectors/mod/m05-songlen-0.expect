@@ -5,6 +5,8 @@ length 0
 restart 0
 [derive it]
 orders 0
+[derive bass]
+unavailable
 @ bass20
 [profile]
 modwalk bass failed

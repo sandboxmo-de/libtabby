@@ -1,7 +1,7 @@
 @ it
 [orders]
 length 2
-000 001 000 *
+000 001 255 *
 [patterns]
 pattern 0 rows 64 width 8 *
 0 0 p1ac 001 .. .. .. ..

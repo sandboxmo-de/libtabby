@@ -4,7 +4,7 @@ length 10
 001 002 003 004 005 000 000 000 000 000 255 255 255 255 255 255
 [samples]
 count 1
-smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin - data -
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin it data -
 [instruments]
 ins 1 absent
 [patterns]

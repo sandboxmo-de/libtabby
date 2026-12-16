@@ -713,13 +713,9 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 		return TABBY_SONG_ERR_NOMEM;
 	}
 	if (format == TABBY_SONG_FORMAT_MOD) {
-		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest of the 128
-		 * table entries below 240 */
-		uint32_t h = 0;
-
-		for (i = 0; i < 128; i++)
-			if (q->orders[i] < 240 && q->orders[i] > h)
-				h = q->orders[i];
+		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest pattern of
+		 * 3.2, which the importer keeps as the pattern count H + 1 */
+		const uint32_t h = q->settings.raw_pattern_count ? q->settings.raw_pattern_count - 1u : 0;
 		if (q->settings.restart != 0 && q->settings.restart < h
 		    && restart_rewrite(s, q->settings.restart) != 0) {
 			tabby_itr_free(s);

@@ -6,4 +6,4 @@ pattern 0 rows 64 *
 !pattern 1 *
 @ bass20
 [profile]
-modwalk bass same
+modwalk bass differs

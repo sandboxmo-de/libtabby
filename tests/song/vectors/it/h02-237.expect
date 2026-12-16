@@ -1,7 +1,7 @@
 @ it
 [samples]
 count 237
-smp 237 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin - data -
+smp 237 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin it data -
 [instruments]
 count 237
 ins 237 absent

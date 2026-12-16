@@ -464,7 +464,8 @@ def it_only(lines):
     return [('it', lines)]
 
 
-SMP_DEFAULT = 'smp %d len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin - data -'
+# an untouched record: SPEC-song 8.1's defaults, with the importing format as its origin
+SMP_DEFAULT = 'smp %d len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin it data -'
 
 # 1
 case('h01-short', b'IMPM' + b'\0' * 187, it_only(['[load]', 'result unsupported']))

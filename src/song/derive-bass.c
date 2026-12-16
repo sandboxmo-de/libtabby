@@ -766,10 +766,11 @@ int tabby_bass_available(const tabby_song_sequence *q)
 	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_IT:
 	case TABBY_SONG_FORMAT_S3M:
-		return 1;
+		/* SPEC-load-s3m 8.1 */
+		return q->file_length >= 96;
 	case TABBY_SONG_FORMAT_MOD:
-		/* the file facts BASS's walk fails on decide under every rule set */
-		return q->mod_bass_ok;
+		/* the same header tests as BASS's walk, under every rule set */
+		return q->facts_len >= 4 && tabby_mod_bass_walk_ok(q->file_length, q->facts, q->mod_byte950);
 	case TABBY_SONG_FORMAT_XM:
 		/* an `it` import has no walk result; the header facts the walk
 		 * fails on still decide */

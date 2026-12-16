@@ -720,7 +720,13 @@ static int case_vectors(const char *dir)
 /* Puts each omission of a partial import into the full import's model, the
  * way the partial import leaves it (SPEC-song 3.2), and remakes the edge
  * records for the import's rule set. */
-static void apply_omissions(struct tabby_song *full, const struct tabby_song_omission *om, uint32_t n)
+/* part is the partial import. A sample left without data keeps the loop
+ * fields its header gave (SPEC-song 8.8), which the full import has already
+ * fixed up, so those come from part, and only when the fix-up turns them
+ * into exactly what the full import holds; otherwise the full import's stay
+ * and the dumps differ. */
+static void apply_omissions(struct tabby_song *full, const struct tabby_song *part,
+	const struct tabby_song_omission *om, uint32_t n)
 {
 	tabby_song_sequence *q = full->sequence;
 	tabby_song_instruments *ins = full->instruments;
@@ -731,11 +737,27 @@ static void apply_omissions(struct tabby_song *full, const struct tabby_song_omi
 		const uint32_t i = om[k].index;
 
 		switch (om[k].kind) {
-		case TABBY_SONG_OMIT_SAMPLE:
-			tabby_song_mem_free(&b->mem, (void *)b->samples[i - 1].data, b->data_size[i - 1]);
-			b->samples[i - 1].data = NULL;
+		case TABBY_SONG_OMIT_SAMPLE: {
+			struct tabby_song_sample *s = &b->samples[i - 1];
+			const struct tabby_song_sample *h = &part->bank->samples[i - 1];
+			struct tabby_song_sample fixed = *h;
+
+			tabby_song_mem_free(&b->mem, (void *)s->data, b->data_size[i - 1]);
+			s->data = NULL;
 			b->data_size[i - 1] = 0;
+			if (h->length > 0)
+				tabby_song_loop_fixup(&fixed);
+			if (fixed.loop_start == s->loop_start && fixed.loop_end == s->loop_end
+			    && fixed.sustain_start == s->sustain_start && fixed.sustain_end == s->sustain_end
+			    && fixed.flags == s->flags) {
+				s->loop_start = h->loop_start;
+				s->loop_end = h->loop_end;
+				s->sustain_start = h->sustain_start;
+				s->sustain_end = h->sustain_end;
+				s->flags = h->flags;
+			}
 			break;
+		}
 		case TABBY_SONG_OMIT_PATTERN: {
 			struct tabby_song_pattern *pat = &q->patterns[i];
 
@@ -899,7 +921,7 @@ static int oom_one(const char *name, const unsigned char *data, size_t size, int
 				got = tabby_song_dump_song(&song, &a, NULL);
 				o2.allocator = &a2;
 				if (tabby_song_import(data, size, &o2, &ref) == TABBY_SONG_OK) {
-					apply_omissions(&ref, song.omitted, song.omitted_count);
+					apply_omissions(&ref, &song, song.omitted, song.omitted_count);
 					want = tabby_song_dump_song(&ref, &a2, NULL);
 					tabby_song_release(&ref);
 				}
