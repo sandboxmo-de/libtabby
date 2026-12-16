@@ -20,18 +20,18 @@ Read them before opening anything outside this repository.
 
 | Path | What's there |
 |---|---|
-| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM), `sfx.h` (the sound-effects voice pool), `stream.h` (streamed decoding and the music player) |
-| `src/` | library sources; `src/decode/` is the decode call and the format readers, `src/sfx/` the effects pool with its generated tables, `src/stream/` streams and the music player |
+| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player) |
+| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player; `src/tabby-atomic.h` has the atomics the rings use |
 | `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from two small fixes in stb_vorbis (`PATCHES.md`) |
 | `tools/` | generators for the committed tables and test vectors, and the reach check |
 | `config/` | example per-project build configurations |
 | `cmake/` | templates for the CMake build's config header and package config |
-| `docs/` | API documents (`decode-api.md`, `sfx-api.md`, `stream-api.md`) |
+| `docs/` | API documents (`decode-api.md`, `sfx-api.md`, `stream-api.md`, `assets.md`) |
 | `cleanroom/` | the read-log template; the logs themselves are kept in a private companion repo |
 | `tests/ax/` | the AX renderer's table check, the black-box probe and its expected facts |
-| `tests/decode/` | the decode call's tests, vectors and expected hashes |
-| `tests/sfx/` | the effects pool's unit cases, `sfx-check` and its expected output |
-| `tests/stream/` | the stream and music player tests and their longer MP3 and Vorbis vectors |
+| `tests/decode/` | the decode calls' tests, vectors and expected hashes |
+| `tests/sfx/` | the effects pool's unit cases, the bank and event cases, `sfx-check` and its expected output |
+| `tests/stream/` | the stream, ring and music player tests and their longer MP3 and Vorbis vectors |
 | `tests/reach/` | the program the reach check links |
 
 ## Building
@@ -41,6 +41,7 @@ make            # builds libtabby.a with the default configuration
 make CC=... CFLAGS=...
 make TABBY_CONFIG=config/example-module-only.h
 make check      # builds the tests and runs them
+make check-ring-tsan   # the rings' producer-thread case under ThreadSanitizer
 ```
 
 or with CMake (3.16 or later):
