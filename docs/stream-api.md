@@ -6,7 +6,7 @@
 # The stream and music API
 
 `include/tabby/stream.h` has two parts. A `tabby_stream` decodes a WAV,
-AU, MP3 or Ogg Vorbis file a block at a time, reading through the
+AU, MP3, Ogg Vorbis or FLAC file a block at a time, reading through the
 program's own read and seek functions or from memory, so a long piece of
 music never has to be decoded whole. A `tabby_music` player takes streams
 and mixes them into the program's accumulator with per-music and global
@@ -81,6 +81,9 @@ stream gives what `tabby_decode()` gives, bit for bit, and the hashes in
   short.
 - Vorbis: stb_vorbis's push API, given pages from the source and more
   data whenever it asks for more.
+- FLAC: dr_flac, reading through callbacks that hand out the source's
+  bytes by offset, 4096 frames per block. Opening reads the metadata, which
+  gives the length (0 means unknown, and then `frames_exact` is 0).
 
 ## Streams
 
@@ -151,6 +154,12 @@ moves within it.
   stream's last page is never used to restart, since stb_vorbis trims
   that page by a count that is only right after it has seen an earlier
   page end.
+
+- FLAC asks dr_flac to seek to the frame: it goes to the nearest seek table
+  entry if the file has a table, otherwise it searches by frame headers,
+  and decodes the rest of the FLAC frame it lands in. The result is exact.
+  If dr_flac can't seek (a damaged file), the stream goes back to the start
+  and decodes on.
 
 Seeking past the end of a stream whose length is exact is
 `TABBY_DECODE_ERR_ARGUMENT`. A stream whose length is an estimate stops
@@ -303,7 +312,8 @@ from a seeded generator. The longer vectors include an 8 kHz MP3 whose
 bit reservoir reaches back several frames, a 24 kHz one whose reservoir
 reaches back 13 frames, an MP3 without a LAME tag, Vorbis with a page
 every 200 ms, and Vorbis whose pages were split so that most start
-inside a packet.
+inside a packet. The FLAC vectors from `tests/decode/flac-vectors.h` are
+in the list too, which brings them into every case below.
 
 | case | checks |
 |---|---|
@@ -312,20 +322,18 @@ inside a packet.
 | `seek` | seeks to every 97th or 487th frame, the ends and 40 random frames, each followed by a read checked against `tabby_decode()`; seeks late in a compressed file don't go back to the start |
 | `window` | the same through io windows of 1 byte to 20 KB, and over two repeated MP3 streams and a WAV bigger than the normal window |
 | `loop` | the whole stream, the file's loop, random loop points including one frame: every frame after `end - 1` is `start`'s, over several turns |
-| `music_voice` | the player against a pool voice playing the decoded file, as above, and the reported position |
+| `music_voice` | the player against a pool voice playing the decoded file, as above, and the reported position (not compared for a looping stream of unknown length, which can't say where its loop ends after the first turn) |
 | `music_fade` | fades in, out and between levels are monotonic and end on the exact steady level, the global volume multiplies, stop and pause at the end of a fade |
 | `music_pause` | a pause in the middle of a fade, at two output rates, gives the same samples as no pause |
 | `music_api` | IDs, slots, refusals, a start offset near the end and the end of the stream |
 | `allocator` | every allocation failing in turn while opening, nothing leaked, nothing allocated while reading, seeking, looping or mixing |
 | `fuzz` | the fuzz-lite check (`make check-stream-fuzz`, CTest `stream-fuzz-lite`): every file cut at every length up to 600 bytes and in steps after, opened from memory (and compared with `tabby_decode()` of the same bytes), through an io, and through an io that claims the full size; 150 random mutations of each; all read, seeked and looped |
 
-Under AddressSanitizer and UndefinedBehaviorSanitizer the tests are
-clean except for two reports inside the vendored stb_vorbis: the
-float-to-int conversion in `lookup1_values()` that docs/decode-api.md
-already mentions, and a left shift of a byte into the sign bit when its
-page search reads a CRC (`(data[i+25] << 24)`), which the Vorbis seek
-reaches. Neither affects memory safety; to run the sanitizers past them,
-add `-fno-sanitize=shift-base,float-cast-overflow`.
+Under AddressSanitizer and UndefinedBehaviorSanitizer (built with
+`-fsanitize=address,undefined,float-cast-overflow`) the decode and stream
+tests, fuzz-lite included, are clean. The two reports stb_vorbis used to
+give on damaged files are fixed in the vendored copy
+(`src/bundled/PATCHES.md`).
 
 `tools/check-reach.sh` covers the stream and music objects too: the
 reach program plays a Vorbis stream through the player, and no stream or

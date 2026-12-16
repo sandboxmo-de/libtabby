@@ -4,7 +4,7 @@
  * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 
-/* Streamed music: WAV, AU, MP3 and Ogg Vorbis decoded a block at a time,
+/* Streamed music: WAV, AU, MP3, Ogg Vorbis and FLAC decoded a block at a time,
  * and a music player that mixes such streams into a program's own mix. */
 
 #ifndef TABBY_STREAM_H_

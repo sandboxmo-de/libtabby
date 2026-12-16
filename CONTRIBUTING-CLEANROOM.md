@@ -37,7 +37,7 @@ the read log is the record that the rules were kept.
 - From the BASS decomp project: `specs/` and the crafted test modules in `tests/`. Pin the spec
   commit in the read log.
 - Permissively licensed sources, to understand behaviour: libopenmpt (BSD-3), OpenGOAL (ISC),
-  minimp3 (CC0), stb_vorbis (MIT or public domain), CORE-MATH (MIT), ymfm (BSD-3, as a test
+  minimp3 (CC0), stb_vorbis (MIT or public domain), dr_flac (public domain or MIT-0), CORE-MATH (MIT), ymfm (BSD-3, as a test
   reference only), and the tracker references that the reference list marks as readable
   (Impulse Tracker's released source and documentation, ft2-clone, pt2-clone, OpenMPT's test
   cases where their licence allows).
@@ -47,8 +47,8 @@ the read log is the record that the rules were kept.
 Reading a permissive source doesn't mean copying from it. libtabby is MIT only: code ported from
 a BSD or ISC source would bring a notice that games have to reproduce, so code isn't ported from
 those either. Write it fresh from the spec. The vendored decoders (minimp3 under CC0, stb_vorbis
-under its public-domain option) are the only third-party files in the tree, and they stay byte
-for byte as released.
+and dr_flac under their public-domain options) are the only third-party files in the tree, and
+they stay as released, apart from the fixes listed in `src/bundled/PATCHES.md`.
 
 ## What implementers never open
 
