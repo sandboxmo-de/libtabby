@@ -820,6 +820,7 @@ static int oom_one(const char *name, const unsigned char *data, size_t size, int
 
 	tabby_song_options_default(&opt);
 	opt.ruleset = ruleset;
+	opt.untagged_mod = 1;
 	opt.allocator = &a;
 	opt.out_of_memory = partial ? TABBY_SONG_OOM_PARTIAL : TABBY_SONG_OOM_FAIL;
 	r_full = tabby_song_import(data, size, &opt, &song);

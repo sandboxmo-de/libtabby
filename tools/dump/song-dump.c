@@ -213,6 +213,8 @@ static void dump_profile(struct out *o, const tabby_song_sequence *q)
 	}
 	if (pr->format == TABBY_SONG_FORMAT_XM)
 		pf(o, "xmwalk %s\n", walk_name(pr->xm_walk));
+	if (pr->format == TABBY_SONG_FORMAT_MOD)
+		pf(o, "modwalk %s\n", walk_name(pr->mod_walk));
 	if (pr->format == TABBY_SONG_FORMAT_S3M) {
 		pf(o, "s3mrule %s\n", pr->s3m_rule == TABBY_SONG_S3MRULE_1X ? "1x" : "20");
 		pf(o, "s3mnote %s\n", pr->s3m_note == TABBY_SONG_S3MNOTE_IGNORED ? "ignored" : "fade");
@@ -246,6 +248,8 @@ static void dump_song(struct out *o, const tabby_song_sequence *q)
 			(unsigned long)st->created[2]);
 	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_S3M)
 		pf(o, " %04x", (unsigned)st->created[0]);
+	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MOD)
+		put(o, " 0", 2);
 	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_XM) {
 		pf(o, " %04x ", (unsigned)st->created[0]);
 		hex_bytes(o, st->created_bytes, (size_t)st->created_bytes_count);
@@ -995,6 +999,8 @@ char *tabby_song_dump(const void *data, size_t size, int ruleset, int flags,
 	tabby_song_options_default(&opt);
 	opt.ruleset = ruleset;
 	opt.structure_only = (flags & TABBY_DUMP_STRUCTURE_ONLY) != 0;
+	/* Schism tries the 15-sample MOD reading last, and the dump follows it */
+	opt.untagged_mod = 1;
 	opt.out_of_memory = (flags & TABBY_DUMP_PARTIAL) ? TABBY_SONG_OOM_PARTIAL : TABBY_SONG_OOM_FAIL;
 	opt.allocator = alloc;
 	r = tabby_song_import(data, size, &opt, &song);

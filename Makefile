@@ -21,7 +21,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/derive-bass.c src/song/derive-it.c
+	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/derive-bass.c src/song/derive-it.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
@@ -168,11 +168,11 @@ $(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEAD
 		libtabby.a -lm
 
 SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
-SONG_VECTORS = it xm s3m
+SONG_VECTORS = it xm s3m mod
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
-	for v in xm s3m; do $(TESTDIR)/song-test vectors tests/song/vectors/$$v || exit 1; done
+	for v in xm s3m mod; do $(TESTDIR)/song-test vectors tests/song/vectors/$$v || exit 1; done
 
 check-song-oom: $(TESTDIR)/song-test
 	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test oom tests/song/vectors/$$v || exit 1; done
@@ -190,7 +190,7 @@ $(TESTDIR)/song-test-asan: tests/song/song-test.c $(SONG_SRCS) $(DUMP_SRCS) $(DU
 
 check-song-asan: $(TESTDIR)/song-test-asan
 	for c in $(SONG_CASES) oom fuzz; do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
-	for v in xm s3m; do for c in vectors oom fuzz; do \
+	for v in xm s3m mod; do for c in vectors oom fuzz; do \
 		$(TESTDIR)/song-test-asan $$c tests/song/vectors/$$v || exit 1; done; done
 
 # Regenerates the song model's code page tables and vectors and compares them with the
@@ -207,6 +207,9 @@ check-song-generated: | $(TESTDIR)
 	rm -rf $(TESTDIR)/s3m-vectors
 	$(PYTHON) tools/gen-s3m-vectors.py $(TESTDIR)/s3m-vectors > /dev/null
 	diff -r $(TESTDIR)/s3m-vectors tests/song/vectors/s3m
+	rm -rf $(TESTDIR)/mod-vectors
+	$(PYTHON) tools/gen-mod-vectors.py $(TESTDIR)/mod-vectors > /dev/null
+	diff -r $(TESTDIR)/mod-vectors tests/song/vectors/mod
 	@echo "ok   song tables and vectors match their generators"
 
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it

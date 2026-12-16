@@ -1,0 +1,9 @@
+@ it
+[load]
+result ok
+format mod
+[samples]
+count 15
+[channels]
+3 * 64 - 0 64 0
+4 128 64 mute 0 64 0

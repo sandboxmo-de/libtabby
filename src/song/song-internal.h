@@ -145,6 +145,7 @@ struct tabby_song_sequence {
 	size_t facts_len;
 	struct tabby_song_history_entry *history;
 	uint32_t history_count;
+	int mod_bass_ok;        /* MOD: BASS's walk would succeed on the file */
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	uint8_t macros[TABBY_SONG_MACROS * 32];
@@ -261,11 +262,15 @@ int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n);
 int tabby_import_it(struct tabby_import *imp);
 int tabby_import_xm(struct tabby_import *imp);
 int tabby_import_s3m(struct tabby_import *imp);
+int tabby_import_mod(struct tabby_import *imp);     /* tagged */
+int tabby_import_mod15(struct tabby_import *imp);   /* untagged allowed */
 /* 1 when the importer would claim the file: its header reads in full and
  * passes the format's tests. Detection asks before allocating anything. */
 int tabby_probe_it(const void *data, size_t size);
 int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
+int tabby_probe_mod(const void *data, size_t size);
+int tabby_probe_mod15(const void *data, size_t size);
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
@@ -337,6 +342,9 @@ void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *
  * setting byte, gus the sample headers' GUS address word */
 void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
 	struct tabby_itr_cell *out);
+/* A MOD period's IT-rules note (SPEC-load-mod 6.3) */
+uint16_t tabby_mod_it_note(uint32_t period);
+void tabby_itr_mod_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out);
 /* The S3M GUS address word from the format facts */
 unsigned tabby_s3m_gus(const tabby_song_sequence *q);
 /* The dump's mnemonics for the IT-rules types, or NULL */
@@ -473,6 +481,8 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+int tabby_bass_derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 /* 1 when the BASS player can start on the content (TESTPLAN 3.1,
  * "unavailable") */

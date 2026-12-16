@@ -6,7 +6,8 @@
 
 /* What the BASS-rules player derives when it starts (SPEC-song 14.2): from
  * an IT import by SPEC-load-it 11.1 and 11.3 to 11.6, from an XM import by
- * SPEC-load-xm 11, from an S3M import by SPEC-load-s3m 8. The player itself doesn't exist yet; the structural dump
+ * SPEC-load-xm 11, from an S3M import by SPEC-load-s3m 8, from a MOD import
+ * by SPEC-load-mod 8. The player itself doesn't exist yet; the structural dump
  * prints this. */
 
 #include <math.h>
@@ -653,6 +654,111 @@ int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *m
 	return TABBY_SONG_OK;
 }
 
+/* ------------------------------------------------------------------------ */
+/* MOD (SPEC-load-mod 8) */
+
+/* BASS's note for a MOD period: 0 for none */
+static int mod_bass_note(uint32_t period)
+{
+	if (period == 0)
+		return 0;
+	return (int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1;
+}
+
+int tabby_bass_derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *bs)
+{
+	const struct tabby_song_settings *st = &q->settings;
+	const tabby_song_bank *bank = q->bank;
+	const uint32_t length = st->raw_song_length, width = st->channel_count;
+	uint32_t p, i;
+	int c;
+
+	memset(bs, 0, sizeof(*bs));
+	bs->mem = mem;
+
+	/* song (8.2) */
+	bs->flags = TABBY_BF_MOD | TABBY_BF_NOT_XM;
+	bs->speed = 6;
+	bs->tempo = 125;
+	bs->globalvol = 64;
+	bs->level = 0;
+	bs->separation = 128;
+	bs->nch = st->channel_count;
+	bs->channels = st->channel_count;
+	bs->order_count = (int)length;
+	for (i = 0; i < length && i < 256; i++)
+		bs->orders[i] = q->orders[i];
+	bs->restart = st->restart < 127 && st->restart < length ? st->restart : 0;
+	for (c = 0; c < 64; c++) {
+		bs->chn_pan[c] = ((c & 3) == 0 || (c & 3) == 3) ? 64 : 192;
+		bs->chn_vol[c] = 64;
+	}
+	{
+		uint8_t dflt[TABBY_SONG_MACROS * 32];
+
+		tabby_song_default_macros(dflt);
+		macro_summary(dflt, bs);
+	}
+
+	/* cells (8.3), for every present pattern */
+	bs->pattern_count = st->raw_pattern_count;
+	for (p = 0; p < q->pattern_slots && p < TABBY_BASS_PATTERNS; p++) {
+		const struct tabby_song_pattern *pat = &q->patterns[p];
+		uint32_t r;
+
+		if (pat->rows <= 0)
+			continue;
+		bs->rows[p] = (uint32_t)pat->rows;
+		bs->cells[p] = (struct tabby_bass_cell *)tabby_song_mem_zalloc(mem,
+			sizeof(struct tabby_bass_cell) * (size_t)pat->rows * 64);
+		if (!bs->cells[p]) {
+			bs->rows[p] = 0;
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		for (r = 0; r < (uint32_t)pat->rows; r++)
+			for (c = 0; c < (int)width; c++) {
+				struct tabby_bass_cell *out = &bs->cells[p][r * 64 + (uint32_t)c];
+				struct tabby_song_cell cell;
+
+				tabby_song_cell_get(q, p, r, (uint32_t)c, &cell);
+				out->note = (uint8_t)mod_bass_note(cell.note);
+				out->instrument = (uint8_t)cell.instrument;
+				if (cell.type[1] >= TABBY_CMD_MOD_FX && cell.type[1] <= TABBY_CMD_MOD_FX + 15)
+					xm_effect_cmd(out, (int)(cell.type[1] - TABBY_CMD_MOD_FX), cell.param[1]);
+			}
+	}
+
+	/* samples (8.4): always 31 */
+	bs->samples = (struct tabby_bass_sample *)tabby_song_mem_zalloc(mem, sizeof(*bs->samples) * 31);
+	if (!bs->samples) {
+		tabby_bass_free(bs);
+		return TABBY_SONG_ERR_NOMEM;
+	}
+	bs->sample_count = 31;
+	for (i = 0; i < 31; i++) {
+		const struct tabby_song_sample *s = i < bank->count ? &bank->samples[i] : NULL;
+		struct tabby_bass_sample *o = &bs->samples[i];
+		int f = 0, vol = 0;
+
+		if (q->facts_len >= 66) {
+			f = q->facts[4 + 2 * i];
+			vol = q->facts[5 + 2 * i];
+		} else if (s) {
+			f = s->mod_finetune;
+			vol = s->raw_volume;
+		}
+		o->tune = ((f & 15) ^ 8) * 16;
+		o->relnote = 0;
+		o->vol = vol;
+		o->pan = -1;
+		o->gvol = 64;
+		o->silent = !s || s->length == 0 || s->data == NULL;
+	}
+	return TABBY_SONG_OK;
+}
+
 int tabby_bass_available(const tabby_song_sequence *q)
 {
 	const struct tabby_song_settings *st = &q->settings;
@@ -661,6 +767,9 @@ int tabby_bass_available(const tabby_song_sequence *q)
 	case TABBY_SONG_FORMAT_IT:
 	case TABBY_SONG_FORMAT_S3M:
 		return 1;
+	case TABBY_SONG_FORMAT_MOD:
+		/* the file facts BASS's walk fails on decide under every rule set */
+		return q->mod_bass_ok;
 	case TABBY_SONG_FORMAT_XM:
 		/* an `it` import has no walk result; the header facts the walk
 		 * fails on still decide */
@@ -836,6 +945,8 @@ int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_so
 		return tabby_bass_derive_xm(q, mem, out);
 	case TABBY_SONG_FORMAT_S3M:
 		return tabby_bass_derive_s3m(q, mem, out);
+	case TABBY_SONG_FORMAT_MOD:
+		return tabby_bass_derive_mod(q, mem, out);
 	}
 	memset(out, 0, sizeof(*out));
 	return TABBY_SONG_ERR_UNSUPPORTED;

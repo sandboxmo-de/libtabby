@@ -960,6 +960,7 @@ typedef int (*probe_fn)(const void *data, size_t size);
 struct importer {
 	unsigned long fmt;
 	int format;
+	int untagged;    /* the 15-sample MOD importer, tried only on request */
 	probe_fn probe;
 	importer_fn fn;
 };
@@ -967,9 +968,11 @@ struct importer {
 /* Detection order (SPEC-song 5.2). Importers this build doesn't have yet are
  * left out, which is what an excluded format does anyway. */
 static const struct importer importers[] = {
-	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, tabby_probe_s3m, tabby_import_s3m },
-	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, tabby_probe_xm, tabby_import_xm },
-	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, tabby_probe_it, tabby_import_it },
+	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 0, tabby_probe_mod, tabby_import_mod },
+	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, tabby_probe_s3m, tabby_import_s3m },
+	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, tabby_probe_xm, tabby_import_xm },
+	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, tabby_probe_it, tabby_import_it },
+	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, tabby_probe_mod15, tabby_import_mod15 },
 };
 
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
@@ -1011,7 +1014,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		struct tabby_import imp;
 		int r, ruleset;
 
-		if (!(formats & im->fmt) || !im->probe(data, size))
+		if (!(formats & im->fmt) || (im->untagged && !o.untagged_mod) || !im->probe(data, size))
 			continue;
 		ruleset = o.ruleset;
 		if (ruleset == TABBY_SONG_RULES_DEFAULT)

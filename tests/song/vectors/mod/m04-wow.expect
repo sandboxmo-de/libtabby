@@ -1,0 +1,10 @@
+@ it
+[channels]
+7 * 64 - 0 64 0
+8 128 64 mute 0 64 0
+@ bass20
+[profile]
+modwalk bass differs
+[channels]
+3 * 64 - 0 64 0
+4 128 64 mute 0 64 0

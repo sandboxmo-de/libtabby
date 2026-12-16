@@ -11,6 +11,7 @@
  * its importer spec. The player itself doesn't exist yet; the counts and the
  * structural dump use this. */
 
+#include <math.h>
 #include <string.h>
 
 #include "song-internal.h"
@@ -414,6 +415,49 @@ static void it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out
 }
 
 /* ------------------------------------------------------------------------ */
+/* MOD cells (SPEC-load-mod 6.3) */
+
+uint16_t tabby_mod_it_note(uint32_t period)
+{
+	double n;
+
+	if (period < 14)
+		return TABBY_NOTE_NONE;
+	n = 12.0 * log2(13696.0 / (double)period);
+	n = n >= 0 ? floor(n + 0.5) : ceil(n - 0.5);
+	return (uint16_t)((int)n + 1);
+}
+
+void tabby_itr_mod_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
+{
+	struct cmd e;
+	int q = in->param[1], n;
+
+	memset(out, 0, sizeof(*out));
+	out->note = tabby_mod_it_note(in->note);
+	out->instrument = in->instrument;
+	if (in->type[1] < TABBY_CMD_MOD_FX || in->type[1] > TABBY_CMD_MOD_FX + 15) {
+		out->fp = (uint8_t)q;
+		return;
+	}
+	n = (int)(in->type[1] - TABBY_CMD_MOD_FX);
+	/* MOD's no-op strip: 1, 2 and A with 0, and E1x, E2x, EAx, EBx with x 0 */
+	if ((q == 0 && (n == 1 || n == 2 || n == 10))
+	    || (n == 14 && (q & 15) == 0 && ((q >> 4) == 1 || (q >> 4) == 2 || (q >> 4) == 10 || (q >> 4) == 11)))
+		return;
+	if (n == 12) {
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = (uint8_t)imin(q, 64);
+		return;
+	}
+	e = xm_effect(n, q);
+	if (n == 15)
+		e.c = q < 0x21 ? FX('A') : FX('T');
+	out->ft = (uint8_t)e.c;
+	out->fp = (uint8_t)e.p;
+}
+
+/* ------------------------------------------------------------------------ */
 /* S3M cells (SPEC-load-s3m 6.1) */
 
 void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
@@ -621,6 +665,14 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 				s->orders[i] = 255;
 			else if (s->orders[i] >= 240)
 				s->orders[i] = 254;
+	} else if (format == TABBY_SONG_FORMAT_MOD) {
+		/* SPEC-load-mod 6.2: skip markers over 0..127, then 255 from the
+		 * stored length on */
+		for (i = 0; i < 128; i++)
+			if (s->orders[i] >= 240)
+				s->orders[i] = 254;
+		for (i = q->order_length; i < 256; i++)
+			s->orders[i] = 255;
 	}
 
 	/* cells */
@@ -644,6 +696,8 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 		for (k = 0; k < n; k++) {
 			if (format == TABBY_SONG_FORMAT_XM)
 				tabby_itr_xm_cell(&sp->cells[k], &dp->cells[k], &s->dropped);
+			else if (format == TABBY_SONG_FORMAT_MOD)
+				tabby_itr_mod_cell(&sp->cells[k], &dp->cells[k]);
 			else if (format == TABBY_SONG_FORMAT_S3M)
 				tabby_itr_s3m_cell(&sp->cells[k], q->channels[k % sp->width].setting, gus,
 					&dp->cells[k]);
@@ -657,6 +711,20 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 	    && restart_rewrite(s, q->settings.restart) != 0) {
 		tabby_itr_free(s);
 		return TABBY_SONG_ERR_NOMEM;
+	}
+	if (format == TABBY_SONG_FORMAT_MOD) {
+		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest of the 128
+		 * table entries below 240 */
+		uint32_t h = 0;
+
+		for (i = 0; i < 128; i++)
+			if (q->orders[i] < 240 && q->orders[i] > h)
+				h = q->orders[i];
+		if (q->settings.restart != 0 && q->settings.restart < h
+		    && restart_rewrite(s, q->settings.restart) != 0) {
+			tabby_itr_free(s);
+			return TABBY_SONG_ERR_NOMEM;
+		}
 	}
 	return TABBY_SONG_OK;
 }

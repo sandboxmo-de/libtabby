@@ -1,0 +1,24 @@
+@ it
+[load]
+result ok
+format mod
+[samples]
+count 31
+[channels]
+39 * 64 - 0 64 0
+40 128 64 mute 0 64 0
+[profile]
+modwalk schism
+@ bass20
+[load]
+result ok
+format mod
+[samples]
+count 31
+[channels]
+39 * 64 - 0 64 0
+40 128 64 mute 0 64 0
+[profile]
+modwalk bass failed
+[derive bass]
+unavailable

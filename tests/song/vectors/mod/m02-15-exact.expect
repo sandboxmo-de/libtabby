@@ -1,0 +1,12 @@
+@ it
+[load]
+result ok
+format mod
+[samples]
+count 15
+@ bass20
+[load]
+result ok
+format mod
+[samples]
+count 15

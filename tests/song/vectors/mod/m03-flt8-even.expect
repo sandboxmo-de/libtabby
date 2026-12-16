@@ -1,0 +1,12 @@
+@ it
+[orders]
+length 2
+000 001 000 *
+[patterns]
+pattern 0 rows 64 width 8 *
+0 0 p1ac 001 .. .. .. ..
+0 7 p358 002 .. .. .. ..
+pattern 1 rows 64 width 0 *
+[channels]
+7 * 64 - 0 64 0
+8 128 64 mute 0 64 0

@@ -1,0 +1,42 @@
+@ it
+[samples]
+count 31
+smp 1 len 0 *
+smp 2 len 2 *
+smp 3 len 131070 *
+smp 4 * vol 256 rawvol 64 *
+smp 5 * vol 256 rawvol 65 *
+smp 6 * vol 256 rawvol 255 *
+smp 7 len 8 loop 0 0 * flags - *
+smp 8 len 8 loop 0 2 * flags - *
+smp 9 len 8 loop 0 4 * flags loop *
+smp 10 len 8 loop 0 8 * flags loop *
+smp 11 len 8 loop 0 0 * flags - *
+smp 12 len 8 loop 0 8 * flags loop *
+smp 13 len 8 loop 4 8 * flags loop *
+smp 14 len 0 loop 2 10 * flags loop *
+[derive bass]
+samples 31
+smp 5 * 65 -1 64 *
+smp 6 * 255 -1 64 *
+@ bass20
+[samples]
+count 31
+smp 1 len 0 *
+smp 2 len 2 *
+smp 3 len 131070 *
+smp 4 * vol 256 rawvol 64 *
+smp 5 * vol 256 rawvol 65 *
+smp 6 * vol 256 rawvol 255 *
+smp 7 len 8 loop 0 0 * flags - *
+smp 8 len 8 loop 0 2 * flags - *
+smp 9 len 8 loop 0 4 * flags loop *
+smp 10 len 8 loop 0 8 * flags loop *
+smp 11 len 8 loop 0 0 * flags - *
+smp 12 len 8 loop 0 8 * flags loop *
+smp 13 len 8 loop 4 8 * flags loop *
+smp 14 len 0 loop 2 10 * flags loop *
+[derive bass]
+samples 31
+smp 5 * 65 -1 64 *
+smp 6 * 255 -1 64 *

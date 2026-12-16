@@ -21,7 +21,7 @@ Read them before opening anything outside this repository.
 | Path | What's there |
 |---|---|
 | `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers) |
-| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the IT, XM and S3M importers and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
+| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the IT, XM, S3M and MOD importers and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
 | `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from two small fixes in stb_vorbis (`PATCHES.md`) |
 | `tools/` | generators for the committed tables and test vectors, the reach check, and `tabby-dump` (the song model's structural dump; `make tabby-dump` builds it as `build/tabby-dump`) |
 | `config/` | example per-project build configurations |
@@ -32,7 +32,7 @@ Read them before opening anything outside this repository.
 | `tests/decode/` | the decode calls' tests, vectors and expected hashes |
 | `tests/sfx/` | the effects pool's unit cases, the bank and event cases, `sfx-check` and its expected output |
 | `tests/stream/` | the stream, ring and music player tests and their longer MP3 and Vorbis vectors |
-| `tests/song/` | the song model's unit cases, the synthetic IT, XM and S3M files and their expected dump lines (written by the `tools/gen-*-vectors.py` scripts), the allocation-failure sweep and fuzz-lite |
+| `tests/song/` | the song model's unit cases, the synthetic IT, XM, S3M and MOD files and their expected dump lines (written by the `tools/gen-*-vectors.py` scripts), the allocation-failure sweep and fuzz-lite |
 | `tests/reach/` | the program the reach check links |
 
 ## Building

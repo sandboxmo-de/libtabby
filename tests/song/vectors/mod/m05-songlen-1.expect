@@ -1,0 +1,12 @@
+@ it
+[orders]
+length 1
+[song]
+restart 0
+[derive it]
+orders 1
+@ bass20
+[profile]
+modwalk bass same
+[derive bass]
+orders 1

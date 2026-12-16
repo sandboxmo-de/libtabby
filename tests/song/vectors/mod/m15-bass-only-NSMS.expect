@@ -1,0 +1,51 @@
+@ it
+[load]
+result ok
+[profile]
+modwalk schism
+[song]
+facts 4e534d53
+[samples]
+count 15
+@ bass20
+[load]
+result ok
+[profile]
+modwalk bass differs
+[song]
+facts 4e534d530003010402050306040705080609070a080b090c0a0d0b0e0c0f0d100e110f121013111412151316141715181619171a181b191c1a1d1b1e1c1f1d201e21
+[samples]
+count 15
+[derive bass]
+samples 31
+smp 1 128 0 3 -1 64 0 0 0 0 silent
+smp 2 144 0 4 -1 64 0 0 0 0 silent
+smp 3 160 0 5 -1 64 0 0 0 0 silent
+smp 4 176 0 6 -1 64 0 0 0 0 silent
+smp 5 192 0 7 -1 64 0 0 0 0 silent
+smp 6 208 0 8 -1 64 0 0 0 0 silent
+smp 7 224 0 9 -1 64 0 0 0 0 silent
+smp 8 240 0 10 -1 64 0 0 0 0 silent
+smp 9 0 0 11 -1 64 0 0 0 0 silent
+smp 10 16 0 12 -1 64 0 0 0 0 silent
+smp 11 32 0 13 -1 64 0 0 0 0 silent
+smp 12 48 0 14 -1 64 0 0 0 0 silent
+smp 13 64 0 15 -1 64 0 0 0 0 silent
+smp 14 80 0 16 -1 64 0 0 0 0 silent
+smp 15 96 0 17 -1 64 0 0 0 0 silent
+smp 16 112 0 18 -1 64 0 0 0 0 silent
+smp 17 128 0 19 -1 64 0 0 0 0 silent
+smp 18 144 0 20 -1 64 0 0 0 0 silent
+smp 19 160 0 21 -1 64 0 0 0 0 silent
+smp 20 176 0 22 -1 64 0 0 0 0 silent
+smp 21 192 0 23 -1 64 0 0 0 0 silent
+smp 22 208 0 24 -1 64 0 0 0 0 silent
+smp 23 224 0 25 -1 64 0 0 0 0 silent
+smp 24 240 0 26 -1 64 0 0 0 0 silent
+smp 25 0 0 27 -1 64 0 0 0 0 silent
+smp 26 16 0 28 -1 64 0 0 0 0 silent
+smp 27 32 0 29 -1 64 0 0 0 0 silent
+smp 28 48 0 30 -1 64 0 0 0 0 silent
+smp 29 64 0 31 -1 64 0 0 0 0 silent
+smp 30 80 0 32 -1 64 0 0 0 0 silent
+smp 31 96 0 33 -1 64 0 0 0 0 silent
