@@ -1223,6 +1223,28 @@ static testresult_t test_tabby_decode_hashes(void)
 }
 
 /* ------------------------------------------------------------------------ */
+/* error strings */
+
+static testresult_t test_tabby_decode_error_string(void)
+{
+	int e;
+
+	TDT_CHECK(!strcmp(tabby_decode_error_string(TABBY_DECODE_OK), "no error"));
+	/* every code has a string of its own */
+	for (e = TABBY_DECODE_ERR_EMPTY; e < 0; e++) {
+		int f;
+
+		TDT_CHECK(strcmp(tabby_decode_error_string(e), "unknown error") != 0);
+		for (f = e + 1; f <= 0; f++)
+			TDT_CHECK(strcmp(tabby_decode_error_string(e), tabby_decode_error_string(f)) != 0);
+	}
+	TDT_CHECK(!strcmp(tabby_decode_error_string(1), "unknown error"));
+	TDT_CHECK(!strcmp(tabby_decode_error_string(-8), "unknown error"));
+	TDT_CHECK(!strcmp(tabby_decode_error_string(-99999), "unknown error"));
+	return TDT_PASS;
+}
+
+/* ------------------------------------------------------------------------ */
 
 static const struct {
 	const char *name;
@@ -1236,6 +1258,7 @@ static const struct {
 	{ "arguments", test_tabby_decode_arguments },
 	{ "mp3", test_tabby_decode_mp3 },
 	{ "vorbis", test_tabby_decode_vorbis },
+	{ "error_string", test_tabby_decode_error_string },
 	{ "allocator", test_tabby_decode_allocator },
 	{ "malformed", test_tabby_decode_malformed },
 	{ "hashes", test_tabby_decode_hashes },

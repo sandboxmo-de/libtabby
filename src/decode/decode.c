@@ -185,6 +185,21 @@ void tabby_decode_free(struct tabby_pcm *pcm)
 	memset(pcm, 0, sizeof(*pcm));
 }
 
+const char *tabby_decode_error_string(int error)
+{
+	switch (error) {
+	case TABBY_DECODE_OK: return "no error";
+	case TABBY_DECODE_ERR_ARGUMENT: return "invalid argument";
+	case TABBY_DECODE_ERR_NOMEM: return "out of memory";
+	case TABBY_DECODE_ERR_FORMAT: return "unknown file format";
+	case TABBY_DECODE_ERR_UNSUPPORTED: return "unsupported encoding";
+	case TABBY_DECODE_ERR_CORRUPT: return "damaged file";
+	case TABBY_DECODE_ERR_TOO_LONG: return "too many frames";
+	case TABBY_DECODE_ERR_EMPTY: return "no audio in the file";
+	default: return "unknown error";
+	}
+}
+
 const char *tabby_decode_format_name(int format)
 {
 	switch (format) {

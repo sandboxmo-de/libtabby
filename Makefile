@@ -72,7 +72,7 @@ check-ax-probe: $(TESTDIR)/ax-probe
 $(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
 
-DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis allocator
+DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis error_string allocator
 
 check-decode: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test $(DECODE_CASES)

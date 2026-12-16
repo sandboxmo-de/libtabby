@@ -40,6 +40,11 @@ enum {
 	TABBY_DECODE_ERR_EMPTY = -7,       /* a valid file with no audio in it */
 };
 
+/* A fixed, human-readable description of a return code ("no error",
+ * "out of memory", ...), or "unknown error" for any other value. The strings
+ * are static. The stream calls return these codes too. */
+const char *tabby_decode_error_string(int error);
+
 enum tabby_decode_format {
 	TABBY_DECODE_FORMAT_UNKNOWN = 0,
 	TABBY_DECODE_FORMAT_WAV,
