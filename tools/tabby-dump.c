@@ -7,11 +7,13 @@
 /* tabby-dump: prints the structural dump of a module (TESTPLAN-song-loaders
  * section 3) as libtabby imports it.
  *
- *   tabby-dump [-r it|bass20|bass18] [-s] FILE
+ *   tabby-dump [-r it|bass20|bass18] [-s] [-p] FILE
  *
  * -r picks the import rule set (default: the format's own default), -s
- * imports structure only. The exit status is 0 when the dump was printed,
- * whatever the import's result, and 1 for a usage or file error. */
+ * imports structure only, -p imports in the partial out-of-memory mode. The
+ * exit status is 0 when the dump was printed, whatever the import's result,
+ * and 1 for a usage or file error, or when a cell holds a type the dump has
+ * no name for (TESTPLAN 3.6). */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,13 +56,13 @@ static unsigned char *read_file(const char *path, size_t *size)
 
 static int usage(void)
 {
-	fprintf(stderr, "usage: tabby-dump [-r it|bass20|bass18] [-s] FILE\n");
+	fprintf(stderr, "usage: tabby-dump [-r it|bass20|bass18] [-s] [-p] FILE\n");
 	return 1;
 }
 
 int main(int argc, char **argv)
 {
-	int ruleset = TABBY_SONG_RULES_DEFAULT, structure_only = 0, i;
+	int ruleset = TABBY_SONG_RULES_DEFAULT, flags = 0, i, result;
 	const char *path = NULL;
 	unsigned char *data;
 	size_t size = 0;
@@ -72,7 +74,9 @@ int main(int argc, char **argv)
 			if (ruleset < 0)
 				return usage();
 		} else if (strcmp(argv[i], "-s") == 0) {
-			structure_only = 1;
+			flags |= TABBY_DUMP_STRUCTURE_ONLY;
+		} else if (strcmp(argv[i], "-p") == 0) {
+			flags |= TABBY_DUMP_PARTIAL;
 		} else if (argv[i][0] == '-' || path) {
 			return usage();
 		} else {
@@ -86,8 +90,12 @@ int main(int argc, char **argv)
 		fprintf(stderr, "tabby-dump: can't read %s\n", path);
 		return 1;
 	}
-	text = tabby_song_dump(data, size, ruleset, structure_only, NULL, NULL);
+	text = tabby_song_dump(data, size, ruleset, flags, NULL, &result);
 	free(data);
+	if (!text && result == TABBY_SONG_DUMP_UNNAMED) {
+		fprintf(stderr, "tabby-dump: a cell holds a type the dump has no name for\n");
+		return 1;
+	}
 	if (!text) {
 		fprintf(stderr, "tabby-dump: out of memory\n");
 		return 1;
