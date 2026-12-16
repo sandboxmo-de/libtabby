@@ -1,7 +1,7 @@
-/* SPDX-License-Identifier: Zlib
- * Sandbox Mode
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the zlib licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 
 /* Example project configuration: a game that plays IT and MO3 music under the BASS 2.0 rules

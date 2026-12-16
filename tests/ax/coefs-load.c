@@ -1,7 +1,7 @@
-/* SPDX-License-Identifier: Zlib
- * Sandbox Mode
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the zlib licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 
 /* Checks tabby_ax_src_coefs_from_be: reads a 4096-byte big-endian table (the probe's table

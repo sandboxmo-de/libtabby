@@ -1,7 +1,7 @@
 # Clean-room process
 
 libtabby replaces GPL code (Schism Tracker's loaders, song model, player and mixer, and a port
-of Dolphin's AX voice) with zlib code that produces the same output. These rules are how we keep
+of Dolphin's AX voice) with MIT code that produces the same output. These rules are how we keep
 the GPL text out while matching its behaviour bit for bit. They apply to every session, human or
 model, that writes code, specs or tests for this repository.
 
@@ -44,7 +44,7 @@ the read log is the record that the rules were kept.
 - Public documentation: format descriptions such as ITTECH.TXT and the XM, S3M and MOD format
   texts, psx-spx, Microsoft's DirectSound documentation, RFCs and similar.
 
-Reading a permissive source doesn't mean copying from it. libtabby is zlib only: code ported from
+Reading a permissive source doesn't mean copying from it. libtabby is MIT only: code ported from
 a BSD or ISC source would bring a notice that games have to reproduce, so code isn't ported from
 those either. Write it fresh from the spec. The vendored decoders (minimp3 under CC0, stb_vorbis
 under its public-domain option) are the only third-party files in the tree, and they stay byte
@@ -147,10 +147,10 @@ entries. Anyone, including an agent, can propose one.
 Every source file starts like this:
 
 ```c
-/* SPDX-License-Identifier: Zlib
- * Sandbox Mode
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the zlib licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 ```
 

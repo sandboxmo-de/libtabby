@@ -7,7 +7,7 @@
  *   ./ax-probe table > table.bin      4096 bytes, big-endian, like dsp_coef.bin
  *   ./ax-probe facts                  text, one fact per line
  *
- * zlib licence; written from the public header only. */
+ * MIT licence; written from the public header only. */
 
 #include <stdint.h>
 #include <stdio.h>
