@@ -253,7 +253,7 @@ static void tdf_close(struct tabby_dec_reader *r)
 	r->state = NULL;
 }
 
-static const struct tabby_dec_ops tdf_ops = { tdf_decode_op, tdf_seek_op, tdf_close };
+static const struct tabby_dec_ops tdf_ops = { tdf_decode_op, tdf_seek_op, tdf_close, NULL };
 
 int tabby_dec_flac_open(struct tabby_dec_reader *r)
 {
@@ -303,6 +303,10 @@ int tabby_dec_flac_open(struct tabby_dec_reader *r)
 	r->frames_exact = total != 0;
 	r->limit = total ? total : UINT64_MAX;
 	r->block = TDF_BLOCK;
+	/* A block of TDF_BLOCK frames, stored verbatim at the widest sample,
+	 * from up to two FLAC frames, plus dr_flac's read cache */
+	r->audio_off = t->f->firstFLACFramePosInBytes;
+	r->lookahead = (uint64_t)TDF_BLOCK * t->f->channels * 4 * 2 + 2 * DR_FLAC_BUFFER_SIZE;
 	return TABBY_DECODE_OK;
 
 fail:

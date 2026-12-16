@@ -25,7 +25,13 @@
  * tabby_sfx_bass_attenuation(), BASS's curve for this. A fade moves the
  * level in a straight line and sets the voice's volume every FADE_STEP
  * frames of the fade, counted from its start, so the result doesn't depend
- * on how the program splits its mix calls. */
+ * on how the program splits its mix calls.
+ *
+ * A stream on a ring can come up short before its end (an underrun). The
+ * player then mixes only the output frames whose ring frames are all there,
+ * leaves the rest of that mix silent with the voice and any fade where they
+ * are, posts one TABBY_EVENT_UNDERRUN, and carries on from the same point on
+ * a later mix once the data has come. */
 
 #include <string.h>
 
@@ -63,6 +69,7 @@ struct music {
 	uint64_t fade_len, fade_t;
 	int fade_then;
 	int32_t cb;              /* the voice's volume as last set */
+	int starved;             /* in an underrun, its event posted */
 };
 
 struct tabby_music {
@@ -71,6 +78,7 @@ struct tabby_music {
 	uint32_t global;
 	struct music *slots;
 	uint32_t count;
+	struct tabby_event_ring *events;
 };
 
 /* malloc() and free(), for a player made without an allocator (sfx-libc.c) */
@@ -237,6 +245,7 @@ int tabby_music_add(tabby_music *m, tabby_stream *stream, tabby_music_id *id)
 	mu->cb = TABBY_SFX_VOLUME_MAX;
 	mu->play_abs = mu->fill_abs = 0;
 	mu->have_end = 0;
+	mu->starved = 0;
 	*id = ((uint32_t)mu->generation << 16) | (uint32_t)(mu - m->slots + 1);
 	return TABBY_SFX_OK;
 }
@@ -292,6 +301,7 @@ int tabby_music_play(tabby_music *m, tabby_music_id id, uint64_t start, int loop
 	mu->play_abs = mu->fill_abs = 0;
 	mu->have_end = 0;
 	mu->ended = 0;
+	mu->starved = 0;
 	(void)tabby_sfx_voice_set_position(mu->pool, mu->voice, 0);
 	(void)tabby_sfx_voice_play(mu->pool, mu->voice, 1);
 	mu->state = TABBY_MUSIC_PLAYING;
@@ -449,6 +459,8 @@ static int music_fill(struct music *mu, uint64_t need)
 		if (e != TABBY_DECODE_OK)
 			return e;
 		mu->fill_abs += got;
+		if (got < n && tabby_stream_underrun(mu->stream))
+			return TABBY_DECODE_OK; /* the rest isn't in its ring yet */
 		if (got < n) {
 			const uint32_t last = (uint32_t)((mu->fill_abs + RING_FRAMES - 1) % RING_FRAMES);
 			const uint32_t next = (uint32_t)(mu->fill_abs % RING_FRAMES);
@@ -477,7 +489,7 @@ static void music_mix(tabby_music *m, struct music *mu, int32_t *acc, uint32_t f
 	while (done < frames && mu->state == TABBY_MUSIC_PLAYING) {
 		uint64_t pos, step, frac, need, newpos, delta, sum, max_n;
 		uint32_t n = frames - done;
-		int ending = 0;
+		int ending = 0, starving = 0;
 
 		(void)tabby_sfx_voice_fixed_position(mu->pool, mu->voice, &pos, &step);
 		frac = pos & 0xFFFFFFFFu;
@@ -503,6 +515,19 @@ static void music_mix(tabby_music *m, struct music *mu, int32_t *acc, uint32_t f
 		if (music_fill(mu, need) != TABBY_DECODE_OK) {
 			music_stop_now(mu, 1);
 			break;
+		}
+		if (!mu->have_end && mu->fill_abs < need) {
+			/* an underrun: only the frames that read no further than
+			 * the last one there, frac + (k - 1) * step < (avail - 1) << 32 */
+			const uint64_t avail = mu->fill_abs - mu->play_abs;
+			uint64_t k = 0;
+
+			if (avail >= 2 && ((avail - 1) << 32) > frac)
+				k = (((avail - 1) << 32) - frac + step - 1) / step;
+			if (k < n) {
+				n = (uint32_t)k;
+				starving = 1;
+			}
 		}
 		if (mu->have_end) {
 			/* the frames it plays before it reaches the end */
@@ -547,7 +572,24 @@ static void music_mix(tabby_music *m, struct music *mu, int32_t *acc, uint32_t f
 			if (mu->state == TABBY_MUSIC_PLAYING)
 				music_stop_now(mu, 1);
 		}
+		if (starving) {
+			if (!mu->starved && m->events)
+				(void)tabby_event_post(m->events, TABBY_EVENT_UNDERRUN,
+					((uint32_t)mu->generation << 16) | (uint32_t)(mu - m->slots + 1), 0, 0, 0);
+			mu->starved = 1;
+			break; /* the rest of this mix is silent */
+		}
+		if (n)
+			mu->starved = 0;
 	}
+}
+
+int tabby_music_set_event_ring(tabby_music *m, struct tabby_event_ring *ring)
+{
+	if (!m)
+		return TABBY_SFX_ERR_ARGUMENT;
+	m->events = ring;
+	return TABBY_SFX_OK;
 }
 
 int tabby_music_mix_s32(tabby_music *m, int32_t *acc, uint32_t frames)

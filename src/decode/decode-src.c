@@ -49,6 +49,26 @@ void tabby_dec_src_release(struct tabby_dec_src *s)
 	s->win_len = 0;
 }
 
+void tabby_dec_src_forget(struct tabby_dec_src *s)
+{
+	s->win_off = 0;
+	s->win_len = 0;
+	s->io_pos = UINT64_MAX;
+}
+
+void tabby_dec_src_skip(struct tabby_dec_src *s, uint64_t skip)
+{
+	if (skip > s->size)
+		skip = s->size;
+	s->size -= skip;
+	if (s->mem) {
+		s->mem += skip;
+		return;
+	}
+	s->base += skip;
+	tabby_dec_src_forget(s);
+}
+
 /* Makes the buffer at least `want` bytes, keeping the window's contents */
 static int src_grow(struct tabby_dec_src *s, size_t want)
 {
@@ -127,9 +147,10 @@ const uint8_t *tabby_dec_src_get(struct tabby_dec_src *s, uint64_t off, size_t w
 		size_t n;
 
 		if (s->io_pos != at) {
-			if (!s->io.seek || s->io.seek(s->io.user, at) != 0) {
+			if (!s->io.seek || s->io.seek(s->io.user, at + s->base) != 0) {
 				s->io_pos = UINT64_MAX;
-				src_cut(s, at);
+				if (!s->nonblocking)
+					src_cut(s, at);
 				break;
 			}
 			s->io_pos = at;
@@ -138,6 +159,8 @@ const uint8_t *tabby_dec_src_get(struct tabby_dec_src *s, uint64_t off, size_t w
 		if (n > (size_t)fill - s->win_len)
 			n = 0; /* a read that claims more than it was asked for counts as failing */
 		if (!n) {
+			if (s->nonblocking)
+				break; /* the rest isn't in the ring yet */
 			s->io_pos = UINT64_MAX;
 			src_cut(s, at);
 			break;
@@ -147,5 +170,7 @@ const uint8_t *tabby_dec_src_get(struct tabby_dec_src *s, uint64_t off, size_t w
 	}
 
 	*got = want < s->win_len ? want : s->win_len;
+	if (*got < want)
+		s->starved |= s->nonblocking;
 	return *got ? s->buf : NULL;
 }

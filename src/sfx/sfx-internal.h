@@ -12,6 +12,12 @@
 
 #include "tabby/sfx.h"
 
+/* Posts an event if there's room (1), or counts it as dropped (0). The
+ * producer side only. */
+struct tabby_event_ring;
+int tabby_event_post(struct tabby_event_ring *r, uint32_t type, uint32_t id, uint32_t asset, uint32_t detail,
+	uint64_t bytes);
+
 /* A voice's whole 32.32 position and its step, as the mix uses them */
 int tabby_sfx_voice_fixed_position(const tabby_sfx *s, tabby_sfx_voice_id voice, uint64_t *pos, uint64_t *step);
 

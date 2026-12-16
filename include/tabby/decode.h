@@ -170,6 +170,118 @@ void tabby_decode_free(struct tabby_pcm *pcm);
 /* "WAV", "AU", "MP3", "Vorbis", "FLAC" or "unknown" */
 const char *tabby_decode_format_name(int format);
 
+/* ------------------------------------------------------------------------ */
+/* Sources: a file in memory or behind a caller's read and seek functions */
+
+/* read() copies up to size bytes from the current position into buf and
+ * returns how many; fewer than asked is fine, 0 means the end or an error.
+ * seek() moves to offset bytes from the start and returns 0, or anything
+ * else if it can't. The same shape as tabby_stream_io in tabby/stream.h. */
+struct tabby_decode_io {
+	size_t (*read)(void *user, void *buf, size_t size);
+	int (*seek)(void *user, uint64_t offset);
+	void *user;
+};
+
+/* Either data (the whole file, size bytes, valid and unchanged while it's
+ * in use) or io with data NULL. An io source reads through a 64 KB window
+ * taken from the allocator in the options. */
+struct tabby_decode_source {
+	const void *data;
+	const struct tabby_decode_io *io;
+	uint64_t size;
+};
+
+/* tabby_decode_probe() on either kind of source */
+int tabby_decode_probe_source(const struct tabby_decode_source *src,
+	const struct tabby_decode_options *opt, struct tabby_decode_info *info);
+
+/* Walks an MP3 file's frame headers and side information and decodes
+ * nothing. *frames is the length tabby_decode() gives with the same
+ * options (mp3_trim included), and *exact is 1 when every frame header
+ * followed the one before to the end of the data, which is when the walk
+ * can promise that; 0 means a damaged or free-format file, where it's an
+ * estimate. The probe runs the same walk on MP3 files. Returns
+ * TABBY_DECODE_ERR_FORMAT for anything that isn't MP3. */
+int tabby_decode_scan_mp3_length(const struct tabby_decode_source *src,
+	const struct tabby_decode_options *opt, uint32_t *frames, int *exact);
+
+/* ------------------------------------------------------------------------ */
+/* Budgeted decoding: the same result as tabby_decode(), into the caller's
+ * buffer, a step at a time */
+
+/* Where the samples go: frames * channels interleaved samples in s16
+ * and/or f32 (one may be NULL; outputs in the options is ignored). Size it
+ * from tabby_decode_probe(): info.frames and info.channels. */
+struct tabby_decode_dest {
+	int16_t *s16;
+	float *f32;
+	uint32_t frames;       /* room for this many */
+	int channels;          /* must be the file's */
+};
+
+/* A decode in progress. It lives in the caller's memory; the reader's own
+ * state (the MP3 decoder, stb_vorbis's buffer, dr_flac's, an io window)
+ * comes from the allocator in the options, as tabby_decode()'s does.
+ * Don't move or copy it between tabby_decode_begin() and _end(). */
+#define TABBY_DECODE_CTX_SIZE 1024
+struct tabby_decode_ctx {
+	union {
+		unsigned char bytes[TABBY_DECODE_CTX_SIZE];
+		uint64_t align_u64;
+		void *align_ptr;
+		double align_double;
+	} opaque_;
+};
+
+/* What a decode produced. The format fields are known after begin;
+ * frames is the count written to dest, final once the decode is done. */
+struct tabby_decode_result {
+	int format, codec, channels;
+	uint32_t rate;
+	uint32_t frames;
+	int truncated;         /* as tabby_pcm.truncated */
+	int has_loop;
+	uint32_t loop_start, loop_end;
+	int loop_type;
+};
+
+/* Opens the file and reads its headers, as the probe does; nothing is
+ * decoded. ctx is set up whatever happens, so tabby_decode_end() is always
+ * safe on it. opt may be NULL. */
+int tabby_decode_begin(struct tabby_decode_ctx *ctx, const struct tabby_decode_source *src,
+	const struct tabby_decode_options *opt, const struct tabby_decode_dest *dest);
+
+/* Decodes at least one codec unit (an MP3 frame, a Vorbis packet, a FLAC
+ * block of up to 4096 frames, or 1024 frames of WAV or AU) and goes on
+ * until it has made max_frames or more, or the file ends; *done is then 1.
+ * 0 for max_frames means one unit. A file longer than dest ends the decode
+ * with TABBY_DECODE_ERR_TOO_LONG once the full length is known, with dest
+ * filled. After an error or done, further steps return the same. */
+int tabby_decode_step(struct tabby_decode_ctx *ctx, uint32_t max_frames, int *done);
+
+/* The frames written to dest so far */
+uint32_t tabby_decode_frames_written(const struct tabby_decode_ctx *ctx);
+
+/* Frees the reader's state and, if res isn't NULL, fills it in. Safe to
+ * call at any point after begin, and twice. */
+void tabby_decode_end(struct tabby_decode_ctx *ctx, struct tabby_decode_result *res);
+
+/* ------------------------------------------------------------------------ */
+/* Cache files */
+
+#define TABBY_DECODE_WAV_HEADER_BYTES 44
+
+/* Writes the 44-byte header of a 16-bit PCM WAV file holding `frames`
+ * frames of `channels` interleaved channels at `rate` Hz: RIFF, a 16-byte
+ * fmt chunk and the data chunk's header, all little-endian. The samples
+ * follow it as little-endian 16-bit values. The WAV reader takes such a
+ * file on its direct path: no conversion but the byte order, and seeks
+ * that go straight to the frame. Returns TABBY_DECODE_ERR_ARGUMENT for
+ * channels outside 1 to TABBY_DECODE_MAX_CHANNELS, a rate of 0, or a data
+ * size that doesn't fit the header's 32 bits. */
+int tabby_decode_write_wav_header(uint8_t *buf44, uint32_t frames, int channels, uint32_t rate);
+
 #ifdef __cplusplus
 }
 #endif

@@ -15,17 +15,17 @@ ifneq ($(TABBY_CONFIG),)
 TABBY_CFLAGS += -DTABBY_USER_CONFIG='"$(abspath $(TABBY_CONFIG))"'
 endif
 
-DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c \
+DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c src/decode/decode-step.c \
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
 	src/decode/decode-vorbis.c src/decode/decode-flac.c
-SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c
-STREAM_SRCS = src/stream/stream.c src/stream/music.c
+SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
+STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
-	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h \
+	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	src/decode/decode-internal.h src/sfx/sfx-internal.h src/stream/stream-internal.h \
-	src/tabby-internal.h
+	src/tabby-internal.h src/tabby-atomic.h
 
 all: libtabby.a
 
@@ -83,6 +83,17 @@ check-decode: $(TESTDIR)/decode-test
 check-decode-fuzz: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test malformed
 
+# Budgeted decoding, the MP3 length scan, the WAV cache header and formats
+# behind an ID3v2 tag
+$(TESTDIR)/step-test: tests/decode/step-test.c tests/decode/decode-vectors.h tests/decode/flac-vectors.h \
+		tests/stream/stream-vectors.h include/tabby/decode.h include/tabby/stream.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
+
+STEP_CASES = step_equal step_budget step_dest step_arguments scan_mp3 wav_cache id3_flac
+
+check-step: $(TESTDIR)/step-test
+	$(TESTDIR)/step-test $(STEP_CASES)
+
 # The effects pool: its unit cases, and sfx-check, whose output (three mix hashes and the
 # voices' status lines) must equal tests/sfx/sfx-check-expected.txt.
 $(TESTDIR)/sfx-test: tests/sfx/sfx-test.c src/sfx/sfx-tables.h include/tabby/sfx.h libtabby.a | $(TESTDIR)
@@ -91,8 +102,14 @@ $(TESTDIR)/sfx-test: tests/sfx/sfx-test.c src/sfx/sfx-tables.h include/tabby/sfx
 $(TESTDIR)/sfx-check: tests/sfx/sfx-check.c include/tabby/sfx.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a
 
-check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check
+# Effects banks and the event ring
+$(TESTDIR)/asset-test: tests/sfx/asset-test.c src/sfx/sfx-tables.h include/tabby/sfx.h include/tabby/asset.h \
+		libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ $< libtabby.a -lm
+
+check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check $(TESTDIR)/asset-test
 	$(TESTDIR)/sfx-test
+	$(TESTDIR)/asset-test
 	sh tests/sfx/check-sfx.sh $(TESTDIR)/sfx-check $(TESTDIR)/sfx-check.txt
 
 # Streams and the music player. "fuzz" (cut and damaged files) runs on its own as the
@@ -108,6 +125,26 @@ check-stream: $(TESTDIR)/stream-test
 
 check-stream-fuzz: $(TESTDIR)/stream-test
 	$(TESTDIR)/stream-test fuzz
+
+# Streams on PCM and byte rings, with a producer thread in the stress case (pthreads)
+$(TESTDIR)/ring-test: tests/stream/ring-test.c tests/stream/stream-vectors.h tests/decode/decode-vectors.h \
+		tests/decode/flac-vectors.h include/tabby/stream.h include/tabby/asset.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ $< libtabby.a -lm
+
+RING_CASES = arguments pcm_stream byte_stream music_equal underrun stress
+
+check-ring: $(TESTDIR)/ring-test
+	$(TESTDIR)/ring-test $(RING_CASES)
+
+# The stress case again with the library and the test built under ThreadSanitizer. Needs a
+# compiler and platform with TSan, so it isn't part of check.
+TSAN_CFLAGS = -O1 -g -fsanitize=thread
+$(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Wno-unused-function -Isrc -DRT_THREADS $(TSAN_CFLAGS) -pthread -o $@ \
+		tests/stream/ring-test.c $(SRCS) -lm
+
+check-ring-tsan: $(TESTDIR)/ring-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
 # isn't part of check.
@@ -125,12 +162,12 @@ check-reach: libtabby.a | $(TESTDIR)
 	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX \
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM
 
-check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx check-stream \
-	check-stream-fuzz check-reach
+check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
+	check-stream-fuzz check-ring check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx \
-	check-stream check-stream-fuzz check-sfx-tables check-reach
+.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
+	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach

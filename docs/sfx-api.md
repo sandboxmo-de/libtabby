@@ -59,6 +59,7 @@ tabby_sfx_destroy(s);
 | `max_voices` | voice slots, 1-65535 | 64 |
 | `behaviour` | `TABBY_SFX_DSOUND`, the only one so far | `TABBY_SFX_DSOUND` |
 | `interpolation` | `TABBY_SFX_INTERP_NEAREST` or `_LINEAR` | `_LINEAR` |
+| `max_banks` | effects bank slots (`docs/assets.md`), 0-65535 | 0 |
 
 The rate is fixed for the pool's life. The consumer it was written for runs
 at 22050, 44100 or 48000 Hz, and the tests cover those three. The struct
@@ -69,7 +70,8 @@ defaults.
 Every slot, sound and voice, is allocated in `tabby_sfx_create()` from the
 allocator in the options: about 40 bytes a sound,
 60 a voice and 8 more per slot for the free lists and the list of playing
-voices, so the default pool takes under 16 KB. The only other allocation is
+voices, so the default pool takes under 16 KB. Bank slots, when
+`max_banks` asks for them, take 36 bytes each. The only other allocation is
 the copy `tabby_sfx_sound_from_pcm()` makes when asked to.
 
 `allocator` in the options points to a `struct tabby_sfx_allocator`,
@@ -166,6 +168,17 @@ stopped at the sound's length (one past the last frame) until it's moved,
 played again or freed.
 
 `tabby_sfx_voices_playing()` counts the voices playing now.
+
+## Banks and events
+
+`tabby/asset.h` groups sounds the pool reads in place into banks, with a
+reference count and a release that lets their voices finish, fades them or
+stops them, and gives the pool an event ring that says when a voice ended
+and when a bank's memory is no longer read. `docs/assets.md` describes it.
+Sounds made with `tabby_sfx_sound_from_pcm()` and voices the program stops
+itself behave exactly as before, and a pool with no banks and no event ring
+gives the same output; the sfx-check hashes are unchanged. A bank's sound
+can't be freed on its own (`TABBY_SFX_ERR_ARGUMENT`); it goes with the bank.
 
 ## Mixing
 
@@ -521,6 +534,9 @@ first sfx commit, devkitPPC with GCC 16).
 - the caller's allocator: every block comes from it and goes back with its
   size, a failure at each allocation in turn leaves nothing behind, and an
   allocator missing a function is refused.
+
+`tests/sfx/asset-test.c` (`make check-sfx`, CTest `asset-*`) has the bank
+and event cases listed in `docs/assets.md`.
 
 ### sfx-check
 
