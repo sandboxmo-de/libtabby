@@ -1,0 +1,9 @@
+@ it
+[derive it]
+000 001 002 255 *
+pattern 2 rows 2 width 1 *
+1 0 ... 000 .. B:01
+!0 0 *
+[counts]
+orders 3
+rows 2 2 2 0 *

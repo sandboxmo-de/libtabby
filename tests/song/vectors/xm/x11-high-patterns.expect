@@ -1,0 +1,19 @@
+@ it
+[patterns]
+pattern 239 rows 1 width 1 *
+pattern 240 rows 1 width 1 *
+pattern 255 rows 1 width 1 *
+[derive it]
+239 254 254 255 *
+!pattern 240 *
+[counts]
+patterns 240
+@ bass20
+[profile]
+xmwalk bass same
+[derive bass]
+patterns 257
+pattern 255 rows 1
+pattern 256 rows 64
+!pattern 257 *
+239 240 255 255 *

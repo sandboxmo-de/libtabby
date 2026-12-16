@@ -1,0 +1,7 @@
+@ it
+[patterns]
+pattern 0 rows 2 width 1 *
+1 0 C-5 *
+@ bass20
+[load]
+result ok

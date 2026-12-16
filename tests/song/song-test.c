@@ -600,12 +600,20 @@ static int load_manifest(const char *dir, struct vector **out)
 	return n;
 }
 
+/* A vector folder is named after its files' extension: vectors/it holds .it files */
+static const char *vector_extension(const char *dir)
+{
+	const char *slash = strrchr(dir, '/');
+
+	return slash && slash[1] ? slash + 1 : dir;
+}
+
 static unsigned char *load_vector(const char *dir, const struct vector *v, size_t *size)
 {
 	char path[1024], h[65];
 	unsigned char *d;
 
-	snprintf(path, sizeof(path), "%s/%s.it", dir, v->name);
+	snprintf(path, sizeof(path), "%s/%s.%s", dir, v->name, vector_extension(dir));
 	d = read_file(path, size);
 	if (!d) {
 		printf("FAIL can't read %s\n", path);
@@ -737,8 +745,18 @@ static void apply_omissions(struct tabby_song *full, const struct tabby_song_omi
 			break;
 		}
 		case TABBY_SONG_OMIT_INSTRUMENT:
+			if (ins->ins[i - 1])
+				tabby_song_mem_free(&ins->mem, (void *)ins->ins[i - 1]->xm_env,
+					sizeof(*ins->ins[i - 1]->xm_env));
 			tabby_song_mem_free(&ins->mem, ins->ins[i - 1], sizeof(*ins->ins[i - 1]));
 			ins->ins[i - 1] = NULL;
+			break;
+		case TABBY_SONG_OMIT_ENVELOPE:
+			if (ins->ins[i - 1]) {
+				tabby_song_mem_free(&ins->mem, (void *)ins->ins[i - 1]->xm_env,
+					sizeof(*ins->ins[i - 1]->xm_env));
+				ins->ins[i - 1]->xm_env = NULL;
+			}
 			break;
 		case TABBY_SONG_OMIT_MESSAGE:
 			tabby_song_mem_free(&q->mem, q->message, q->message_size);

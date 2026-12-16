@@ -1,0 +1,6 @@
+@ it
+[instruments]
+ins 1 * midi 32768 prog 127 bank -1 *
+@ bass20
+[instruments]
+ins 1 * midi 32768 prog 127 bank -1 *

@@ -674,6 +674,15 @@ static void bass_walk(struct tabby_import *imp, const struct it_header *h)
 
 /* ------------------------------------------------------------------------ */
 
+int tabby_probe_it(const void *data, size_t size)
+{
+	struct tabby_rd rd;
+	struct it_header h;
+
+	tabby_rd_init(&rd, data, size);
+	return read_header(&rd, &h) == 0;
+}
+
 int tabby_import_it(struct tabby_import *imp)
 {
 	struct tabby_rd *rd = &imp->rd;

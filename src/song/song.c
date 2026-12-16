@@ -93,6 +93,28 @@ const char *tabby_song_compat_name(int n)
 const char *tabby_song_command_name(unsigned type)
 {
 	static const char *const itvol[10] = { "v", "p", "a", "b", "c", "d", "e", "f", "g", "h" };
+	static const char *const xmvol[11] = {
+		"xv", "xd", "xu", "xfd", "xfu", "xs", "xh", "xp", "xl", "xr", "xg",
+	};
+	/* "x00" to "xff", four bytes each */
+	static const char xmfx[] =
+		"x00\0x01\0x02\0x03\0x04\0x05\0x06\0x07\0x08\0x09\0x0a\0x0b\0x0c\0x0d\0x0e\0x0f\0"
+		"x10\0x11\0x12\0x13\0x14\0x15\0x16\0x17\0x18\0x19\0x1a\0x1b\0x1c\0x1d\0x1e\0x1f\0"
+		"x20\0x21\0x22\0x23\0x24\0x25\0x26\0x27\0x28\0x29\0x2a\0x2b\0x2c\0x2d\0x2e\0x2f\0"
+		"x30\0x31\0x32\0x33\0x34\0x35\0x36\0x37\0x38\0x39\0x3a\0x3b\0x3c\0x3d\0x3e\0x3f\0"
+		"x40\0x41\0x42\0x43\0x44\0x45\0x46\0x47\0x48\0x49\0x4a\0x4b\0x4c\0x4d\0x4e\0x4f\0"
+		"x50\0x51\0x52\0x53\0x54\0x55\0x56\0x57\0x58\0x59\0x5a\0x5b\0x5c\0x5d\0x5e\0x5f\0"
+		"x60\0x61\0x62\0x63\0x64\0x65\0x66\0x67\0x68\0x69\0x6a\0x6b\0x6c\0x6d\0x6e\0x6f\0"
+		"x70\0x71\0x72\0x73\0x74\0x75\0x76\0x77\0x78\0x79\0x7a\0x7b\0x7c\0x7d\0x7e\0x7f\0"
+		"x80\0x81\0x82\0x83\0x84\0x85\0x86\0x87\0x88\0x89\0x8a\0x8b\0x8c\0x8d\0x8e\0x8f\0"
+		"x90\0x91\0x92\0x93\0x94\0x95\0x96\0x97\0x98\0x99\0x9a\0x9b\0x9c\0x9d\0x9e\0x9f\0"
+		"xa0\0xa1\0xa2\0xa3\0xa4\0xa5\0xa6\0xa7\0xa8\0xa9\0xaa\0xab\0xac\0xad\0xae\0xaf\0"
+		"xb0\0xb1\0xb2\0xb3\0xb4\0xb5\0xb6\0xb7\0xb8\0xb9\0xba\0xbb\0xbc\0xbd\0xbe\0xbf\0"
+		"xc0\0xc1\0xc2\0xc3\0xc4\0xc5\0xc6\0xc7\0xc8\0xc9\0xca\0xcb\0xcc\0xcd\0xce\0xcf\0"
+		"xd0\0xd1\0xd2\0xd3\0xd4\0xd5\0xd6\0xd7\0xd8\0xd9\0xda\0xdb\0xdc\0xdd\0xde\0xdf\0"
+		"xe0\0xe1\0xe2\0xe3\0xe4\0xe5\0xe6\0xe7\0xe8\0xe9\0xea\0xeb\0xec\0xed\0xee\0xef\0"
+		"xf0\0xf1\0xf2\0xf3\0xf4\0xf5\0xf6\0xf7\0xf8\0xf9\0xfa\0xfb\0xfc\0xfd\0xfe\0xff\0";
+	static const char modfx[] = "m0\0m1\0m2\0m3\0m4\0m5\0m6\0m7\0m8\0m9\0ma\0mb\0mc\0md\0me\0mf";
 	static const char *const letters[26] = {
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
 		"N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
@@ -104,6 +126,12 @@ const char *tabby_song_command_name(unsigned type)
 		return itvol[type - TABBY_CMD_IT_VOLUME];
 	if (type >= TABBY_CMD_IT_A && type <= TABBY_CMD_IT_Z)
 		return letters[type - TABBY_CMD_IT_A];
+	if (type >= TABBY_CMD_XM_VOLUME && type <= TABBY_CMD_XM_TONE_PORTAMENTO)
+		return xmvol[type - TABBY_CMD_XM_VOLUME];
+	if (type >= TABBY_CMD_XM_FX && type <= TABBY_CMD_XM_FX + 255)
+		return xmfx + 4 * (type - TABBY_CMD_XM_FX);
+	if (type >= TABBY_CMD_MOD_FX && type <= TABBY_CMD_MOD_FX + 15)
+		return modfx + 3 * (type - TABBY_CMD_MOD_FX);
 	return NULL;
 }
 
@@ -191,8 +219,8 @@ static void bank_destroy(tabby_song_bank *b)
 	if (b->samples) {
 		for (i = 0; i < b->count; i++)
 			tabby_song_mem_free(&m, (void *)b->samples[i].data, b->data_size[i]);
-		tabby_song_mem_free(&m, b->samples, sizeof(*b->samples) * b->count);
-		tabby_song_mem_free(&m, b->data_size, sizeof(*b->data_size) * b->count);
+		tabby_song_mem_free(&m, b->samples, sizeof(*b->samples) * b->cap);
+		tabby_song_mem_free(&m, b->data_size, sizeof(*b->data_size) * b->cap);
 	}
 	m.a.free(m.a.user, b, sizeof(*b));
 }
@@ -204,8 +232,11 @@ static void instruments_destroy(tabby_song_instruments *s)
 	uint32_t i;
 
 	if (s->ins) {
-		for (i = 0; i < s->count; i++)
+		for (i = 0; i < s->count; i++) {
+			if (s->ins[i])
+				tabby_song_mem_free(&m, (void *)s->ins[i]->xm_env, sizeof(*s->ins[i]->xm_env));
 			tabby_song_mem_free(&m, s->ins[i], sizeof(*s->ins[i]));
+		}
 		tabby_song_mem_free(&m, s->ins, sizeof(*s->ins) * s->count);
 	}
 	m.a.free(m.a.user, s, sizeof(*s));
@@ -586,6 +617,19 @@ int tabby_song_counts(const tabby_song_sequence *q, struct tabby_song_counts *ou
 	if (!q || !out)
 		return TABBY_SONG_ERR_ARGUMENT;
 	memset(out, 0, sizeof(*out));
+	if (q->profile.format != TABBY_SONG_FORMAT_IT) {
+		/* the IT-rules form, after the restart rewrite (SPEC-song 15). The
+		 * scratch copy goes through the sequence's allocator and is gone
+		 * again before this returns. */
+		struct tabby_song_mem mem = q->mem;
+		struct tabby_itr_song itr;
+
+		if (tabby_itr_derive(q, &mem, &itr) != TABBY_SONG_OK)
+			return TABBY_SONG_ERR_NOMEM;
+		tabby_itr_counts(&itr, out);
+		tabby_itr_free(&itr);
+		goto assets;
+	}
 	for (i = 0; i < 256; i++)
 		if (q->orders[i] != 255)
 			last = (int)i;
@@ -611,6 +655,7 @@ int tabby_song_counts(const tabby_song_sequence *q, struct tabby_song_counts *ou
 			}
 		}
 	}
+assets:
 	out->samples = tabby_song_sample_count_rule(q->bank);
 	out->instruments = tabby_song_instrument_count_rule(q->ins);
 	if (q->bank)
@@ -746,7 +791,7 @@ int tabby_import_samples(struct tabby_import *imp, uint32_t count)
 		b->samples = NULL;
 		return -1;
 	}
-	b->count = count;
+	b->count = b->cap = count;
 	for (i = 0; i < count; i++)
 		tabby_song_sample_defaults(&b->samples[i]);
 	return 0;
@@ -908,17 +953,20 @@ static void assets_destroy(struct tabby_import *imp)
 }
 
 typedef int (*importer_fn)(struct tabby_import *imp);
+typedef int (*probe_fn)(const void *data, size_t size);
 
 struct importer {
 	unsigned long fmt;
 	int format;
+	probe_fn probe;
 	importer_fn fn;
 };
 
 /* Detection order (SPEC-song 5.2). Importers this build doesn't have yet are
  * left out, which is what an excluded format does anyway. */
 static const struct importer importers[] = {
-	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, tabby_import_it },
+	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, tabby_probe_xm, tabby_import_xm },
+	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, tabby_probe_it, tabby_import_it },
 };
 
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
@@ -960,7 +1008,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		struct tabby_import imp;
 		int r, ruleset;
 
-		if (!(formats & im->fmt))
+		if (!(formats & im->fmt) || !im->probe(data, size))
 			continue;
 		ruleset = o.ruleset;
 		if (ruleset == TABBY_SONG_RULES_DEFAULT)

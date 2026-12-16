@@ -96,6 +96,7 @@ struct tabby_song_bank {
 	struct tabby_song_mem mem;
 	int format, codepage;
 	uint32_t count;
+	uint32_t cap;                         /* records allocated; at least count */
 	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */
 	size_t *data_size;                    /* bytes of each sample's data */
 	unsigned edges;                       /* TABBY_EDGES_* */
@@ -253,6 +254,81 @@ void tabby_song_loop_fixup(struct tabby_song_sample *s);
 int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n);
 
 int tabby_import_it(struct tabby_import *imp);
+int tabby_import_xm(struct tabby_import *imp);
+/* 1 when the importer would claim the file: its header reads in full and
+ * passes the format's tests. Detection asks before allocating anything. */
+int tabby_probe_it(const void *data, size_t size);
+int tabby_probe_xm(const void *data, size_t size);
+
+/* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
+#define TABBY_SR_ADPCM 5
+
+/* ------------------------------------------------------------------------ */
+/* The IT-rules form (SPEC-song 14.1) */
+
+/* Volume-column types: IT's, numbered as TABBY_CMD_IT_VOLUME..VIBRATO_DEPTH,
+ * and three from XM IT has no letter for */
+enum {
+	TABBY_ITR_VOL_NONE = 0,
+	TABBY_ITR_VOL_VOLUME = TABBY_CMD_IT_VOLUME,
+	TABBY_ITR_VOL_PAN = TABBY_CMD_IT_PAN,
+	TABBY_ITR_VOL_FINE_UP = TABBY_CMD_IT_FINE_VOLUME_UP,
+	TABBY_ITR_VOL_FINE_DOWN = TABBY_CMD_IT_FINE_VOLUME_DOWN,
+	TABBY_ITR_VOL_SLIDE_UP = TABBY_CMD_IT_VOLUME_SLIDE_UP,
+	TABBY_ITR_VOL_SLIDE_DOWN = TABBY_CMD_IT_VOLUME_SLIDE_DOWN,
+	TABBY_ITR_VOL_PITCH_DOWN = TABBY_CMD_IT_PITCH_DOWN,
+	TABBY_ITR_VOL_PITCH_UP = TABBY_CMD_IT_PITCH_UP,
+	TABBY_ITR_VOL_TONE_PORTAMENTO = TABBY_CMD_IT_TONE_PORTAMENTO,
+	TABBY_ITR_VOL_VIBRATO_DEPTH = TABBY_CMD_IT_VIBRATO_DEPTH,
+	TABBY_ITR_VOL_VIBRATO_SPEED,
+	TABBY_ITR_VOL_PAN_SLIDE_LEFT,
+	TABBY_ITR_VOL_PAN_SLIDE_RIGHT,
+};
+
+/* Effect types: the IT letters and the IT-rules types IT has no letter for */
+enum {
+	TABBY_ITR_FX_NONE = 0,
+	TABBY_ITR_FX_A = 1,
+	TABBY_ITR_FX_Z = 26,
+	TABBY_ITR_FX_SET_VOLUME,
+	TABBY_ITR_FX_KEY_OFF,
+	TABBY_ITR_FX_ENV_POS,
+	TABBY_ITR_FX_NOTE_SLIDE_UP,
+	TABBY_ITR_FX_NOTE_SLIDE_DOWN,
+	TABBY_ITR_FX_NOOP,
+};
+
+struct tabby_itr_cell {
+	uint16_t note, instrument;
+	uint8_t vt, vp, ft, fp;
+};
+
+struct tabby_itr_pattern {
+	int32_t rows;          /* -1 absent */
+	uint32_t width;
+	struct tabby_itr_cell *cells;
+};
+
+struct tabby_itr_song {
+	struct tabby_song_mem *mem;
+	uint8_t orders[256];
+	struct tabby_itr_pattern pat[240];
+	int dropped;           /* XM commands the conversion dropped */
+};
+
+/* Derives the IT-rules form, restart rewrite included. 0 or
+ * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
+int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s);
+void tabby_itr_free(struct tabby_itr_song *s);
+int tabby_itr_cell_empty(const struct tabby_itr_cell *c);
+/* The counts of SPEC-song 15 and 16 that read the cells and orders */
+void tabby_itr_counts(const struct tabby_itr_song *s, struct tabby_song_counts *out);
+/* One stored XM cell in IT-rules form (SPEC-load-xm 10.2); *dropped counts
+ * a command that didn't fit */
+void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out, int *dropped);
+/* The dump's mnemonics for the IT-rules types, or NULL */
+const char *tabby_itr_volume_name(int vt);
+const char *tabby_itr_effect_name(int ft);
 
 /* ------------------------------------------------------------------------ */
 /* What the BASS player derives from an IT import (SPEC-load-it 11) */
@@ -324,6 +400,7 @@ struct tabby_bass_instrument {
 	struct tabby_bass_envelope env[3];
 	uint32_t fade;
 	int gvol, pan, nna, dct, dca, pps, ppc, vswing, pswing, cutoff, reso;
+	int vibtype, sweep, depth, rate, mute;
 };
 
 /* BASS format flag word (SPEC-song appendix A) */
@@ -349,6 +426,9 @@ struct tabby_bass_instrument {
 #define TABBY_BE_FILTER  0x10u
 #define TABBY_BE_CARRY   0x20u
 
+/* 256 XM patterns and the extra empty one */
+#define TABBY_BASS_PATTERNS 257
+
 struct tabby_bass_song {
 	struct tabby_song_mem *mem;
 	unsigned flags;
@@ -365,8 +445,8 @@ struct tabby_bass_song {
 	int zxx_kind[128];       /* -1 none */
 	int zxx_value[128];
 	uint32_t pattern_count;
-	uint32_t rows[240];
-	struct tabby_bass_cell *cells[240];   /* rows * 64, or NULL */
+	uint32_t rows[TABBY_BASS_PATTERNS];
+	struct tabby_bass_cell *cells[TABBY_BASS_PATTERNS];   /* rows * 64, or NULL */
 	uint32_t sample_count;
 	struct tabby_bass_sample *samples;
 	uint32_t instrument_count;
@@ -376,6 +456,15 @@ struct tabby_bass_song {
 /* Derives into out (which keeps a pointer to mem for the free). 0 or
  * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
 int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+/* 1 when the BASS player can start on the content (TESTPLAN 3.1,
+ * "unavailable") */
+int tabby_bass_available(const tabby_song_sequence *q);
+/* By the sequence's source format. TABBY_SONG_ERR_UNSUPPORTED for a format
+ * without a derivation yet. */
+int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 void tabby_bass_free(struct tabby_bass_song *bs);
 /* The BASS IT finetune of a C5 speed (SPEC-load-it 11.5) */

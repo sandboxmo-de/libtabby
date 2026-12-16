@@ -4,9 +4,10 @@
  * Part of libtabby, under the MIT licence. The full text is in LICENSE.
  */
 
-/* What the BASS-rules player derives from an IT import when it starts
- * (SPEC-load-it 11.1 and 11.3 to 11.6, SPEC-song 14.2). The player itself
- * doesn't exist yet; the structural dump prints this. */
+/* What the BASS-rules player derives when it starts (SPEC-song 14.2): from
+ * an IT import by SPEC-load-it 11.1 and 11.3 to 11.6, from an XM import by
+ * SPEC-load-xm 11. The player itself doesn't exist yet; the structural dump
+ * prints this. */
 
 #include <math.h>
 #include <string.h>
@@ -85,7 +86,7 @@ static void slot_text(const uint8_t *slot, char *out)
 	out[i] = 0;
 }
 
-static void macro_summary(const tabby_song_sequence *q, struct tabby_bass_song *bs)
+static void macro_summary(const uint8_t *macros, struct tabby_bass_song *bs)
 {
 	char t[33];
 	int i;
@@ -97,7 +98,7 @@ static void macro_summary(const tabby_song_sequence *q, struct tabby_bass_song *
 		bs->zxx_value[i] = i < 16 ? i * 8 : 0;
 	}
 	for (i = 0; i < 16; i++) {
-		slot_text(q->macros + 32 * (9 + i), t);
+		slot_text(macros + 32 * (9 + i), t);
 		if (strncmp(t, "F0F0", 4) == 0) {
 			long n = tabby_bass_hex_number(t + 4);
 
@@ -105,7 +106,7 @@ static void macro_summary(const tabby_song_sequence *q, struct tabby_bass_song *
 		}
 	}
 	for (i = 0; i < 128; i++) {
-		slot_text(q->macros + 32 * (25 + i), t);
+		slot_text(macros + 32 * (25 + i), t);
 		if (strlen(t) > 6 && strncmp(t, "F0F00", 5) == 0 && t[5] >= '0' && t[5] <= '2') {
 			long n = tabby_bass_hex_number(t + 6);
 
@@ -199,7 +200,7 @@ void tabby_bass_free(struct tabby_bass_song *bs)
 
 	if (!bs->mem)
 		return;
-	for (p = 0; p < 240; p++)
+	for (p = 0; p < TABBY_BASS_PATTERNS; p++)
 		tabby_song_mem_free(bs->mem, bs->cells[p], sizeof(*bs->cells[p]) * (size_t)bs->rows[p] * 64);
 	tabby_song_mem_free(bs->mem, bs->samples, sizeof(*bs->samples) * bs->sample_count);
 	tabby_song_mem_free(bs->mem, bs->instruments, sizeof(*bs->instruments) * bs->instrument_count);
@@ -246,7 +247,7 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 		bs->dropped[c] = (ch->raw_pan & 128) != 0;
 	}
 
-	macro_summary(q, bs);
+	macro_summary(q->macros, bs);
 
 	/* channels, orders and rows (11.4) */
 	bs->pattern_count = tabby_song_pattern_count_rule(q);
@@ -398,4 +399,241 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 		o->reso = in->resonance;
 	}
 	return TABBY_SONG_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* XM (SPEC-load-xm 11) */
+
+/* The BASS commands of XM effects 0..35 with parameter q; 0 adds nothing */
+static void xm_effect_cmd(struct tabby_bass_cell *out, int e, int q)
+{
+	static const uint8_t cmd[36] = {
+		0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C,   /* 0..9 */
+		0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12,                           /* A..F */
+		0x16, 0x17, 0, 0, 0x18, 0x19, 0, 0, 0, 0x1A,                 /* G..P */
+		0, 0x1C, 0, 0x13, 0, 0, 0, 0, 0, 0,                           /* Q..Z */
+	};
+
+	if (e < 0 || e > 35)
+		return;
+	if (e == 0 && q == 0)
+		return;
+	if (e == 33) {   /* X */
+		if ((q >> 4) == 1)
+			add_cmd(out, 0x1D, q & 15);
+		else if ((q >> 4) == 2)
+			add_cmd(out, 0x1E, q & 15);
+		return;
+	}
+	if (cmd[e])
+		add_cmd(out, cmd[e], q);
+}
+
+static void xm_cell(const struct tabby_song_cell *c, struct tabby_bass_cell *out)
+{
+	const int x = c->param[0];
+
+	memset(out, 0, sizeof(*out));
+	if (c->note >= 13 && c->note <= 108)
+		out->note = (uint8_t)(c->note - 12);
+	else if (c->note == TABBY_NOTE_OFF)
+		out->note = TABBY_BASS_NOTE_OFF;
+	out->instrument = (uint8_t)c->instrument;
+	switch (c->type[0]) {
+	case TABBY_CMD_XM_VOLUME: add_cmd(out, 0x0F, x); break;
+	case TABBY_CMD_XM_VOLUME_SLIDE_DOWN: add_cmd(out, 0x14, x); break;
+	case TABBY_CMD_XM_VOLUME_SLIDE_UP: add_cmd(out, 0x14, x * 16); break;
+	case TABBY_CMD_XM_FINE_VOLUME_DOWN: add_cmd(out, 0x15, x); break;
+	case TABBY_CMD_XM_FINE_VOLUME_UP: add_cmd(out, 0x15, x * 16); break;
+	case TABBY_CMD_XM_VIBRATO_SPEED: add_cmd(out, 0x1F, x); break;
+	case TABBY_CMD_XM_VIBRATO: add_cmd(out, 0x20, x); break;
+	case TABBY_CMD_XM_PAN: add_cmd(out, 0x0B, x * 16); break;
+	case TABBY_CMD_XM_PAN_SLIDE_LEFT: add_cmd(out, 0x1B, x); break;
+	case TABBY_CMD_XM_PAN_SLIDE_RIGHT: add_cmd(out, 0x1B, x * 16); break;
+	case TABBY_CMD_XM_TONE_PORTAMENTO: add_cmd(out, 0x06, x * 16); break;
+	default: break;
+	}
+	if (c->type[1] >= TABBY_CMD_XM_FX && c->type[1] <= TABBY_CMD_XM_FX + 255)
+		xm_effect_cmd(out, (int)(c->type[1] - TABBY_CMD_XM_FX), c->param[1]);
+}
+
+int tabby_bass_available(const tabby_song_sequence *q)
+{
+	const struct tabby_song_settings *st = &q->settings;
+
+	switch (q->profile.format) {
+	case TABBY_SONG_FORMAT_IT:
+		return 1;
+	case TABBY_SONG_FORMAT_XM:
+		/* an `it` import has no walk result; the header facts the walk
+		 * fails on still decide */
+		if (q->profile.xm_walk == TABBY_SONG_WALK_BASS_FAILED)
+			return 0;
+		return st->channel_count >= 1 && st->raw_pattern_count <= 256
+			&& st->raw_instrument_count <= 255;
+	}
+	return 0;
+}
+
+int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *bs)
+{
+	const struct tabby_song_settings *st = &q->settings;
+	const tabby_song_bank *bank = q->bank;
+	const tabby_song_instruments *iset = q->ins;
+	const uint32_t P = st->raw_pattern_count;
+	uint32_t L0 = st->raw_song_length, p, i, S, I;
+	int c;
+
+	memset(bs, 0, sizeof(*bs));
+	bs->mem = mem;
+
+	/* song (11.1) */
+	if (st->flags & TABBY_SONG_LINEAR)
+		bs->flags |= TABBY_BF_LINEAR;
+	if (memcmp(st->created_bytes, "FastTracker v 2.00  ", 20) == 0 || st->channel_count > 32)
+		bs->flags |= TABBY_BF_MODPLUG;
+	bs->speed = st->raw_speed;
+	bs->tempo = st->raw_tempo;
+	bs->globalvol = 64;
+	bs->level = 0;
+	bs->separation = 128;
+	bs->nch = st->channel_count;
+	bs->channels = st->channel_count;
+	for (c = 0; c < 64; c++) {
+		bs->chn_pan[c] = 128;
+		bs->chn_vol[c] = 64;
+		bs->used[c] = c < st->channel_count;
+	}
+	/* the fork doesn't read the MIDI chunk for BASS (15, C4) */
+	{
+		uint8_t dflt[TABBY_SONG_MACROS * 32];
+
+		tabby_song_default_macros(dflt);
+		macro_summary(dflt, bs);
+	}
+
+	if (L0 == 0 && P != 0)
+		L0 = 1;
+	bs->order_count = (int)(L0 > 256 ? 256 : L0);
+	memset(bs->orders, 255, sizeof(bs->orders));
+	for (i = 0; i < (uint32_t)bs->order_count; i++)
+		bs->orders[i] = (uint8_t)(q->orders[i] < P ? q->orders[i] : P);
+	bs->restart = st->restart < L0 ? st->restart : 0;
+
+	/* cells (11.2): patterns 0..P - 1 and the extra empty pattern P */
+	bs->pattern_count = P + 1;
+	for (p = 0; p <= P && p < TABBY_BASS_PATTERNS; p++) {
+		int32_t rows = p < P ? tabby_song_pattern_rows(q, p) : 64;
+		size_t r;
+
+		if (rows <= 0)
+			rows = 64;
+		bs->rows[p] = (uint32_t)rows;
+		bs->cells[p] = (struct tabby_bass_cell *)tabby_song_mem_zalloc(mem,
+			sizeof(struct tabby_bass_cell) * (size_t)rows * 64);
+		if (!bs->cells[p]) {
+			bs->rows[p] = 0;
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		if (p == P)
+			continue;
+		for (r = 0; r < (size_t)rows; r++)
+			for (c = 0; c < st->channel_count; c++) {
+				struct tabby_song_cell cell;
+
+				tabby_song_cell_get(q, p, (uint32_t)r, (uint32_t)c, &cell);
+				xm_cell(&cell, &bs->cells[p][r * 64 + c]);
+			}
+	}
+
+	/* samples (11.4) */
+	S = tabby_song_sample_count_rule(bank);
+	if (S) {
+		bs->samples = (struct tabby_bass_sample *)tabby_song_mem_zalloc(mem, sizeof(*bs->samples) * S);
+		if (!bs->samples) {
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		bs->sample_count = S;
+	}
+	for (i = 0; i < S; i++) {
+		const struct tabby_song_sample *s = &bank->samples[i];
+		struct tabby_bass_sample *o = &bs->samples[i];
+
+		o->vol = imin(s->raw_volume, 64);
+		o->tune = (int32_t)(uint8_t)(((uint8_t)s->finetune & 0xF8) ^ 0x80);
+		o->pan = s->raw_pan;
+		o->relnote = s->relative_note;
+		o->gvol = 64;
+		o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB);
+	}
+
+	/* instruments (11.3) */
+	I = st->raw_instrument_count;
+	if (I) {
+		bs->instruments = (struct tabby_bass_instrument *)tabby_song_mem_zalloc(mem,
+			sizeof(*bs->instruments) * I);
+		if (!bs->instruments) {
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		bs->instrument_count = I;
+	}
+	for (i = 0; i < I; i++) {
+		const struct tabby_song_instrument *in = i < iset->count ? iset->ins[i] : NULL;
+		struct tabby_bass_instrument *o = &bs->instruments[i];
+		int n, e;
+
+		if (!in)
+			continue;
+		o->present = 1;
+		for (n = 0; n < 120; n++)
+			o->note_map[n] = (uint8_t)n;
+		for (n = 0; n < 96; n++)
+			o->sample_map[n] = in->xm_keymap[n] < in->sample_count
+				? (uint16_t)(in->first_sample + in->xm_keymap[n]) : 0;
+		o->gvol = 128;
+		o->pan = -1;
+		for (e = 0; e < 2; e++) {
+			struct tabby_bass_envelope *be = &o->env[e];
+			struct tabby_song_xm_envelope zero, *raw = &zero;
+			int k;
+
+			memset(&zero, 0, sizeof(zero));
+			if (in->xm_env)
+				raw = (struct tabby_song_xm_envelope *)&in->xm_env->env[e];
+			be->flags = ((raw->type & 1) ? TABBY_BE_ON : 0) | ((raw->type & 2) ? TABBY_BE_SUSTAIN : 0)
+				| ((raw->type & 4) ? TABBY_BE_LOOP : 0);
+			be->nodes = raw->count < 2 ? 1 : imin(raw->count, 12);
+			be->sustain_start = be->sustain_end = raw->sustain;
+			be->loop_start = raw->loop_start;
+			be->loop_end = raw->loop_end;
+			for (k = 0; k < 12; k++) {
+				be->ticks[k] = raw->ticks[k];
+				be->values[k] = (int16_t)raw->values[k];
+			}
+		}
+		o->vibtype = in->vib_type;
+		o->sweep = in->vib_sweep;
+		o->depth = in->vib_depth;
+		o->rate = in->vib_rate;
+		o->fade = in->fadeout;
+		o->mute = in->mute == 1;
+	}
+	return TABBY_SONG_OK;
+}
+
+int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out)
+{
+	switch (q->profile.format) {
+	case TABBY_SONG_FORMAT_IT:
+		return tabby_bass_derive_it(q, ruleset, mem, out);
+	case TABBY_SONG_FORMAT_XM:
+		return tabby_bass_derive_xm(q, mem, out);
+	}
+	memset(out, 0, sizeof(*out));
+	return TABBY_SONG_ERR_UNSUPPORTED;
 }

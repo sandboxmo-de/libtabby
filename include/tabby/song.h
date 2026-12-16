@@ -216,6 +216,10 @@ enum {
 	TABBY_SONG_ITMACRO_IT = 1,       /* the table read where Impulse Tracker reads it */
 	TABBY_SONG_ITMACRO_BASS = 2,     /* the 4896 bytes BASS finds */
 	TABBY_SONG_ITMACRO_DEFAULT = 3,  /* BASS finds none: IT's default table */
+	TABBY_SONG_WALK_SCHISM = 1,      /* XM and MOD: Schism's walk for everything */
+	TABBY_SONG_WALK_BASS_SAME = 2,   /* BASS's walk, and it agreed with Schism's */
+	TABBY_SONG_WALK_BASS_DIFFERS = 3,
+	TABBY_SONG_WALK_BASS_FAILED = 4, /* BASS's walk failed: Schism's values stay */
 };
 
 struct tabby_song_profile {
@@ -226,6 +230,8 @@ struct tabby_song_profile {
 	int it_note;       /* TABBY_SONG_ITNOTE_* */
 	int it_macro;      /* TABBY_SONG_ITMACRO_* */
 	int it_dmo;        /* 1 when BASS's chunk walk found a DMO plugin */
+	int xm_walk;       /* TABBY_SONG_WALK_* */
+	int mod_walk;      /* TABBY_SONG_WALK_* */
 };
 
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
@@ -285,7 +291,7 @@ struct tabby_song_settings {
 	uint16_t global_volume;           /* 0..510 */
 	uint8_t mixing_volume;
 	uint8_t pan_separation;
-	uint8_t restart;                  /* XM and MOD restart position, as stored */
+	uint16_t restart;                 /* XM and MOD restart position, as stored */
 	uint8_t channel_count;            /* XM's and MOD's stored count; 0 for other formats */
 	uint16_t raw_speed;               /* the header fields before any clamp */
 	uint16_t raw_tempo;
@@ -300,6 +306,9 @@ struct tabby_song_settings {
 	 * Reserved. */
 	uint32_t created[3];
 	int created_count;
+	/* Created-with bytes: XM's 20 tracker-name bytes, MO3's VERS chunk */
+	uint8_t created_bytes[32];
+	int created_bytes_count;
 };
 
 const struct tabby_song_settings *tabby_song_sequence_settings(const tabby_song_sequence *q);
@@ -370,11 +379,28 @@ enum {
 	TABBY_CMD_IT_PITCH_UP,
 	TABBY_CMD_IT_TONE_PORTAMENTO,
 	TABBY_CMD_IT_VIBRATO_DEPTH,
+	/* XM's volume column, parameter the low nibble except for set volume */
+	TABBY_CMD_XM_VOLUME = 0x11,         /* set volume, byte - 0x10 */
+	TABBY_CMD_XM_VOLUME_SLIDE_DOWN,
+	TABBY_CMD_XM_VOLUME_SLIDE_UP,
+	TABBY_CMD_XM_FINE_VOLUME_DOWN,
+	TABBY_CMD_XM_FINE_VOLUME_UP,
+	TABBY_CMD_XM_VIBRATO_SPEED,
+	TABBY_CMD_XM_VIBRATO,
+	TABBY_CMD_XM_PAN,
+	TABBY_CMD_XM_PAN_SLIDE_LEFT,
+	TABBY_CMD_XM_PAN_SLIDE_RIGHT,
+	TABBY_CMD_XM_TONE_PORTAMENTO,
 	/* IT effects A..Z: TABBY_CMD_IT_A + (letter - 'A') */
 	TABBY_CMD_IT_A = 0x101,
 	TABBY_CMD_IT_Z = 0x11A,
+	/* XM effects by number, 0..255: 0..35 are FT2's 0..9, A..Z */
+	TABBY_CMD_XM_FX = 0x200,
+	/* ProTracker effects 0..F */
+	TABBY_CMD_MOD_FX = 0x300,
 };
 #define TABBY_CMD_IT_LETTER(c) (TABBY_CMD_IT_A + ((c) - 'A'))
+#define TABBY_CMD_XM_EFFECT(n) (TABBY_CMD_XM_FX + (n))
 
 /* The dump's mnemonic for a command type ("v", "A", ...), or NULL for an
  * unknown type. */
@@ -487,6 +513,17 @@ enum { TABBY_ENV_VOLUME = 0, TABBY_ENV_PAN, TABBY_ENV_PITCH };
 
 enum { TABBY_INS_LAYOUT_NEW = 0, TABBY_INS_LAYOUT_OLD = 1 };
 
+/* XM's envelopes as the file stores them, before any fix-up: volume, then
+ * pan */
+struct tabby_song_xm_envelope {
+	uint16_t ticks[12], values[12];
+	uint8_t count, type;
+	uint8_t sustain, loop_start, loop_end;
+};
+struct tabby_song_xm_envelopes {
+	struct tabby_song_xm_envelope env[2];
+};
+
 struct tabby_song_instrument {
 	uint8_t note_map[120];
 	uint16_t sample_map[120];  /* 0 none; may name a sample past the bank's count */
@@ -506,6 +543,8 @@ struct tabby_song_instrument {
 	uint8_t vib_type, vib_sweep, vib_depth, vib_rate;  /* XM auto-vibrato */
 	uint16_t first_sample, sample_count;               /* XM sample range */
 	int16_t mute;              /* XM's mute byte, or -1 */
+	uint8_t xm_keymap[96];     /* XM's sample keymap bytes as stored */
+	const struct tabby_song_xm_envelopes *xm_env;  /* XM's raw envelopes, or NULL */
 	int layout;                /* TABBY_INS_LAYOUT_* (IT) */
 	char name[TABBY_SONG_TEXT_MAX];
 	char filename[TABBY_SONG_TEXT_MAX];

@@ -102,6 +102,41 @@ static void discard(struct tabby_rd *rd, uint64_t n)
 	} while (n > 0 && !rd->end);
 }
 
+/* ModPlug ADPCM (SPEC-load-mod 5.4): a 16-step table, then 4-bit codes,
+ * low nibble first. data may be NULL. */
+static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len)
+{
+	const uint64_t n = ((uint64_t)len + 1) / 2;
+	int8_t table[16];
+	uint8_t buf[256];
+	uint64_t done = 0;
+	uint32_t at = 0;
+	int8_t v = 0;
+
+	if (!tabby_rd_avail(rd, n + 16))
+		return;
+	if (!data) {
+		discard(rd, n + 16);
+		return;
+	}
+	tabby_rd_read(rd, table, 16);
+	while (done < n) {
+		const size_t k = n - done > sizeof(buf) ? sizeof(buf) : (size_t)(n - done);
+		size_t i;
+
+		tabby_rd_read(rd, buf, k);
+		for (i = 0; i < k; i++) {
+			v = (int8_t)(uint8_t)((uint8_t)v + (uint8_t)table[buf[i] & 15]);
+			if (at < len)
+				data[at++] = v;
+			v = (int8_t)(uint8_t)((uint8_t)v + (uint8_t)table[buf[i] >> 4]);
+			if (at < len)
+				data[at++] = v;
+		}
+		done += k;
+	}
+}
+
 static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct tabby_sr_format *f)
 {
 	const int stereo = f->layout != TABBY_SR_MONO;
@@ -347,6 +382,8 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 		} else {
 			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
 		}
+	} else if (f->encoding == TABBY_SR_ADPCM) {
+		read_adpcm(&imp->rd, (int8_t *)data, s->length);
 	} else {
 		read_pcm(&imp->rd, data, s->length, f);
 	}

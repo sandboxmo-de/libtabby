@@ -189,6 +189,16 @@ static void slot_text(struct out *o, unsigned type, unsigned param)
 
 /* ------------------------------------------------------------------------ */
 
+static const char *walk_name(int w)
+{
+	switch (w) {
+	case TABBY_SONG_WALK_BASS_SAME: return "bass same";
+	case TABBY_SONG_WALK_BASS_DIFFERS: return "bass differs";
+	case TABBY_SONG_WALK_BASS_FAILED: return "bass failed";
+	}
+	return "schism";
+}
+
 static void dump_profile(struct out *o, const tabby_song_sequence *q)
 {
 	const struct tabby_song_profile *pr = tabby_song_sequence_profile(q);
@@ -201,6 +211,8 @@ static void dump_profile(struct out *o, const tabby_song_sequence *q)
 			: pr->it_macro == TABBY_SONG_ITMACRO_DEFAULT ? "default" : "it");
 		pf(o, "itdmo %d\n", pr->it_dmo ? 1 : 0);
 	}
+	if (pr->format == TABBY_SONG_FORMAT_XM)
+		pf(o, "xmwalk %s\n", walk_name(pr->xm_walk));
 }
 
 static void dump_song(struct out *o, const tabby_song_sequence *q)
@@ -228,7 +240,10 @@ static void dump_song(struct out *o, const tabby_song_sequence *q)
 	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_IT && st->created_count == 3)
 		pf(o, " %04x %04x %08lx", (unsigned)st->created[0], (unsigned)st->created[1],
 			(unsigned long)st->created[2]);
-	else if (st->created_count == 0)
+	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_XM) {
+		pf(o, " %04x ", (unsigned)st->created[0]);
+		hex_bytes(o, st->created_bytes, (size_t)st->created_bytes_count);
+	} else if (st->created_count == 0)
 		put(o, " -", 2);
 	else {
 		int i;
@@ -433,8 +448,20 @@ static void env_line(struct out *o, const char *name, const struct tabby_song_en
 	put(o, "\n", 1);
 }
 
+static void xm_env_line(struct out *o, const char *name, const struct tabby_song_xm_envelope *e)
+{
+	int i;
+
+	pf(o, "%s %u %u %u %u %u", name, e->count, e->type, e->sustain, e->loop_start, e->loop_end);
+	for (i = 0; i < 12; i++)
+		pf(o, " %u:%u", e->ticks[i], e->values[i]);
+	put(o, "\n", 1);
+}
+
 static void dump_instruments(struct out *o, const tabby_song_instruments *s)
 {
+	int format = tabby_song_instruments_format(s, NULL);
+
 	static const char *const envnames[3] = { "volenv", "panenv", "pitchenv" };
 	uint32_t i, n = tabby_song_instruments_count(s);
 
@@ -454,7 +481,7 @@ static void dump_instruments(struct out *o, const tabby_song_instruments *s)
 			(in->flags & TABBY_INS_SET_PAN) ? "y" : "n", in->nna, in->dct, in->dca, in->pps,
 			in->ppc, in->vol_swing, in->pan_swing, in->cutoff, in->resonance,
 			(unsigned long)in->midi_channel_mask, (long)in->midi_program, (long)in->midi_bank,
-			in->layout == TABBY_INS_LAYOUT_OLD ? "old" : "new");
+			format != TABBY_SONG_FORMAT_IT ? "-" : in->layout == TABBY_INS_LAYOUT_OLD ? "old" : "new");
 		if (in->mute < 0)
 			put(o, "-\n", 2);
 		else
@@ -472,6 +499,13 @@ static void dump_instruments(struct out *o, const tabby_song_instruments *s)
 			if (e == TABBY_ENV_PITCH)
 				f |= in->flags & TABBY_INS_FILTER;
 			env_line(o, envnames[e], &in->env[e], f, e == TABBY_ENV_PITCH);
+		}
+		if (format == TABBY_SONG_FORMAT_XM) {
+			if (in->xm_env) {
+				xm_env_line(o, "xmvol", &in->xm_env->env[0]);
+				xm_env_line(o, "xmpan", &in->xm_env->env[1]);
+			}
+			pf(o, "autovib %u %u %u %u\n", in->vib_type, in->vib_sweep, in->vib_depth, in->vib_rate);
 		}
 	}
 }
@@ -619,7 +653,7 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 	int c;
 
 	put(o, "[derive bass]\n", 14);
-	if (tabby_song_sequence_profile(q)->format != TABBY_SONG_FORMAT_IT) {
+	if (!tabby_bass_available(q)) {
 		put(o, "unavailable\n", 12);
 		return 0;
 	}
@@ -627,8 +661,15 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 		ruleset = TABBY_SONG_RULES_BASS20;
 	mem.a = *a;
 	mem.bytes = 0;
-	if (tabby_bass_derive_it(q, ruleset, &mem, &bs) != TABBY_SONG_OK)
+	switch (tabby_bass_derive(q, ruleset, &mem, &bs)) {
+	case TABBY_SONG_OK:
+		break;
+	case TABBY_SONG_ERR_UNSUPPORTED:
+		put(o, "unavailable\n", 12);
+		return 0;
+	default:
 		return -1;
+	}
 
 	pf(o, "flags %08lx\n", (unsigned long)bs.flags);
 	pf(o, "level %d\nnch %d\nchannels %d\nspeed %d\ntempo %d\nglobalvol %d\nseparation %d\n"
@@ -656,7 +697,7 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 			pf(o, "zxx %d %d %d\n", c, bs.zxx_kind[c], bs.zxx_value[c]);
 	}
 	pf(o, "patterns %u\n", (unsigned)bs.pattern_count);
-	for (p = 0; p < 240; p++) {
+	for (p = 0; p < TABBY_BASS_PATTERNS; p++) {
 		uint32_t r;
 
 		if (!bs.rows[p])
@@ -690,10 +731,10 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 
 		/* an absent instrument's record is all zero and prints like any other
 		 * (SPEC-song 14.2) */
-		/* IT instruments have no auto-vibrato or mute byte: 0 for those */
-		pf(o, "ins %u %lu %d %d %d %d %d %d %d %d %d %d %d 0 0 0 0 0\n", (unsigned)(i + 1),
+		pf(o, "ins %u %lu %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", (unsigned)(i + 1),
 			(unsigned long)in->fade, in->gvol, in->pan, in->nna, in->dct, in->dca, in->pps,
-			in->ppc, in->vswing, in->pswing, in->cutoff, in->reso);
+			in->ppc, in->vswing, in->pswing, in->cutoff, in->reso, in->vibtype, in->sweep,
+			in->depth, in->rate, in->mute);
 		put(o, "notes", 5);
 		for (k = 0; k < 120; k++)
 			pf(o, " %u", in->note_map[k]);
@@ -708,16 +749,80 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 	return 0;
 }
 
-static void dump_counts(struct out *o, const tabby_song_sequence *q)
+/* TESTPLAN 3.12: the IT-rules form, after the restart rewrite */
+static int dump_derive_it(struct out *o, const tabby_song_sequence *q, const struct tabby_itr_song *itr)
+{
+	struct tabby_song_counts c;
+	uint32_t p;
+
+	put(o, "[derive it]\n", 12);
+	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_IT) {
+		put(o, "same\n", 5);
+		return 0;
+	}
+	memset(&c, 0, sizeof(c));
+	tabby_itr_counts(itr, &c);
+	pf(o, "orders %u\n", (unsigned)c.orders);
+	order_lines(o, itr->orders);
+	for (p = 0; p < 240; p++) {
+		const struct tabby_itr_pattern *pat = &itr->pat[p];
+		struct out cells;
+		uint32_t r, width = 0;
+		char h[65];
+
+		if (pat->rows < 0)
+			continue;
+		memset(&cells, 0, sizeof(cells));
+		for (r = 0; r < (uint32_t)pat->rows; r++) {
+			uint32_t ch;
+
+			for (ch = 0; ch < pat->width; ch++) {
+				const struct tabby_itr_cell *cell = &pat->cells[(size_t)r * pat->width + ch];
+				const char *vn = tabby_itr_volume_name(cell->vt), *fn = tabby_itr_effect_name(cell->ft);
+				char nb[16];
+
+				if (tabby_itr_cell_empty(cell))
+					continue;
+				if (ch + 1 > width)
+					width = ch + 1;
+				note_name(nb, sizeof(nb), cell->note, TABBY_SONG_FORMAT_IT);
+				if (nb[0] == '?' || !vn || !fn)
+					o->unnamed = 1;
+				pf(&cells, "%u %u %s %03u ", (unsigned)r, (unsigned)ch, nb, cell->instrument);
+				if (cell->vt == 0 && cell->vp == 0)
+					put(&cells, "..", 2);
+				else
+					pf(&cells, "%s:%02x", vn ? vn : "?", cell->vp);
+				if (cell->ft == 0 && cell->fp == 0)
+					put(&cells, " ..\n", 4);
+				else
+					pf(&cells, " %s:%02x\n", fn ? fn : "?", cell->fp);
+			}
+		}
+		if (cells.failed)
+			o->failed = 1;
+		sha256_of(cells.buf ? cells.buf : "", cells.len, h);
+		pf(o, "pattern %u rows %d width %u hash %s\n", (unsigned)p, (int)pat->rows, (unsigned)width, h);
+		if (cells.len)
+			put(o, cells.buf, cells.len);
+		free(cells.buf);
+	}
+	return 0;
+}
+
+static void dump_counts(struct out *o, const tabby_song_sequence *q, const struct tabby_itr_song *itr)
 {
 	struct tabby_song_counts c;
 	uint32_t p;
 
 	tabby_song_counts(q, &c);
+	if (tabby_song_sequence_profile(q)->format != TABBY_SONG_FORMAT_IT)
+		tabby_itr_counts(itr, &c);
 	pf(o, "[counts]\norders %u\npatterns %u\nchannels %u\nadlib %d\n", (unsigned)c.orders,
 		(unsigned)c.patterns, (unsigned)c.channels, c.adlib ? 1 : 0);
 	for (p = 0; p < 240; p++) {
-		int32_t rows = tabby_song_pattern_rows(q, p);
+		int32_t rows = tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_IT
+			? tabby_song_pattern_rows(q, p) : itr->pat[p].rows;
 
 		if (p % 16 == 0)
 			put(o, "rows", 4);
@@ -740,8 +845,7 @@ static void dump_info(struct out *o, const tabby_song_sequence *q)
 	pf(o, "warning it-copy-unset %lu\n", (unsigned long)q->warnings[TABBY_WARN_IT_COPY_UNSET]);
 	pf(o, "warning limit-ignored %lu\n", (unsigned long)q->warnings[TABBY_WARN_LIMIT_IGNORED]);
 	pf(o, "warning s3m-double-entry 0\nwarning mo3-cell-overflow 0\n");
-	pf(o, "bassread %s\n", tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_IT
-		? "it" : "other");
+	pf(o, "bassread %s\n", format_name(tabby_song_sequence_profile(q)->format));
 }
 
 static void dump_text(struct out *o, const tabby_song_sequence *q)
@@ -807,6 +911,8 @@ char *tabby_song_dump_song(struct tabby_song *song, const struct tabby_song_allo
 {
 	const tabby_song_sequence *q = song->sequence;
 	const struct tabby_song_allocator *a = alloc ? alloc : tabby_song_libc_allocator();
+	struct tabby_song_mem itr_mem;
+	struct tabby_itr_song itr;
 	struct out o;
 	uint32_t i;
 
@@ -838,16 +944,24 @@ char *tabby_song_dump_song(struct tabby_song *song, const struct tabby_song_allo
 		return result_only(TABBY_SONG_ERR_NOMEM);
 	}
 	dump_edges(&o, song->bank);
-	put(&o, "[derive it]\n", 12);
-	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_IT)
-		put(&o, "same\n", 5);
-	if (dump_derive_bass(&o, q, a) != 0) {
+	itr_mem.a = *a;
+	itr_mem.bytes = 0;
+	if (tabby_itr_derive(q, &itr_mem, &itr) != TABBY_SONG_OK) {
 		free(o.buf);
 		if (result)
 			*result = TABBY_SONG_ERR_NOMEM;
 		return result_only(TABBY_SONG_ERR_NOMEM);
 	}
-	dump_counts(&o, q);
+	dump_derive_it(&o, q, &itr);
+	if (dump_derive_bass(&o, q, a) != 0) {
+		tabby_itr_free(&itr);
+		free(o.buf);
+		if (result)
+			*result = TABBY_SONG_ERR_NOMEM;
+		return result_only(TABBY_SONG_ERR_NOMEM);
+	}
+	dump_counts(&o, q, &itr);
+	tabby_itr_free(&itr);
 	dump_info(&o, q);
 	dump_text(&o, q);
 	if (o.unnamed) {

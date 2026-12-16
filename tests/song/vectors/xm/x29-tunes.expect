@@ -1,0 +1,26 @@
+@ it
+[samples]
+smp 1 * tune xm:-48:-128:493 *
+smp 2 * tune xm:0:-1:8359 *
+smp 3 * tune xm:71:127:534990 *
+smp 4 * tune xm:0:0:8363 *
+smp 5 * tune xm:-12:5:4190 *
+[derive bass]
+smp 1 0 -48 64 128 64 0 0 0 0
+smp 2 120 0 64 128 64 0 0 0 0
+smp 3 248 71 64 128 64 0 0 0 0
+smp 4 128 0 64 128 64 0 0 0 0
+smp 5 128 -12 64 128 64 0 0 0 0
+@ bass20
+[samples]
+smp 1 * tune xm:-48:-128:493 *
+smp 2 * tune xm:0:-1:8359 *
+smp 3 * tune xm:71:127:534990 *
+smp 4 * tune xm:0:0:8363 *
+smp 5 * tune xm:-12:5:4190 *
+[derive bass]
+smp 1 0 -48 64 128 64 0 0 0 0
+smp 2 120 0 64 128 64 0 0 0 0
+smp 3 248 71 64 128 64 0 0 0 0
+smp 4 128 0 64 128 64 0 0 0 0
+smp 5 128 -12 64 128 64 0 0 0 0

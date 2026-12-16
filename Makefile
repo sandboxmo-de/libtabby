@@ -21,7 +21,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-it.c src/song/derive-bass.c
+	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/derive-bass.c src/song/derive-it.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
@@ -160,23 +160,25 @@ $(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTD
 check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
-# The song model and the IT importer: unit cases, the synthetic IT files of
-# TESTPLAN-song-loaders 5.3 with their expected dump lines, the allocation-failure sweep over
-# them, and cut and damaged copies of them (fuzz-lite).
+# The song model and its importers: unit cases, the synthetic files of TESTPLAN-song-loaders
+# 5.3 (IT) and 6.2 (XM) with their expected dump lines, the allocation-failure sweep over them,
+# and cut and damaged copies of them (fuzz-lite).
 $(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
 		libtabby.a -lm
 
 SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
+SONG_VECTORS = it xm
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
+	$(TESTDIR)/song-test vectors tests/song/vectors/xm
 
 check-song-oom: $(TESTDIR)/song-test
-	$(TESTDIR)/song-test oom tests/song/vectors/it
+	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test oom tests/song/vectors/$$v || exit 1; done
 
 check-song-fuzz: $(TESTDIR)/song-test
-	$(TESTDIR)/song-test fuzz tests/song/vectors/it
+	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
 
 # Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
 # fuzz case alone takes a minute or two this way.
@@ -188,8 +190,9 @@ $(TESTDIR)/song-test-asan: tests/song/song-test.c $(SONG_SRCS) $(DUMP_SRCS) $(DU
 
 check-song-asan: $(TESTDIR)/song-test-asan
 	for c in $(SONG_CASES) oom fuzz; do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
+	for c in vectors oom fuzz; do $(TESTDIR)/song-test-asan $$c tests/song/vectors/xm || exit 1; done
 
-# Regenerates the song model's code page tables and IT vectors and compares them with the
+# Regenerates the song model's code page tables and vectors and compares them with the
 # committed ones. Needs Python 3, so it isn't part of check.
 check-song-generated: | $(TESTDIR)
 	$(PYTHON) tools/gen-codepage-tables.py > $(TESTDIR)/codepage-tables.h
@@ -197,7 +200,10 @@ check-song-generated: | $(TESTDIR)
 	rm -rf $(TESTDIR)/it-vectors
 	$(PYTHON) tools/gen-it-vectors.py $(TESTDIR)/it-vectors > /dev/null
 	diff -r $(TESTDIR)/it-vectors tests/song/vectors/it
-	@echo "ok   song tables and IT vectors match their generators"
+	rm -rf $(TESTDIR)/xm-vectors
+	$(PYTHON) tools/gen-xm-vectors.py $(TESTDIR)/xm-vectors > /dev/null
+	diff -r $(TESTDIR)/xm-vectors tests/song/vectors/xm
+	@echo "ok   song tables and vectors match their generators"
 
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
 # isn't part of check.
