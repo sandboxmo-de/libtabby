@@ -1,0 +1,15 @@
+@ it
+[profile]
+source mo3 s3m
+[song]
+flags instruments,oldfx
+@ bass20
+[profile]
+source mo3 s3m
+[song]
+flags instruments,oldfx
+@ bass18
+[profile]
+source mo3 s3m
+[song]
+flags instruments,oldfx

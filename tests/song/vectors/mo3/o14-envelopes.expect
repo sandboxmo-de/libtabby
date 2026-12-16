@@ -1,0 +1,12 @@
+@ it
+[instruments]
+volenv flags on nodes 4 * 0:64 10:32 11:16 20:0
+pitchenv flags on nodes 2 * 0:0 4:64
+@ bass20
+[instruments]
+volenv flags on nodes 4 * 0:64 10:32 11:16 20:0
+pitchenv flags on nodes 2 * 0:0 4:64
+@ bass18
+[instruments]
+volenv flags on nodes 4 * 0:64 10:32 11:16 20:0
+pitchenv flags on nodes 2 * 0:0 4:64

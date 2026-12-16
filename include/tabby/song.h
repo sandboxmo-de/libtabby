@@ -224,6 +224,10 @@ enum {
 	TABBY_SONG_S3MRULE_1X = 2,       /* by BASS 1.x's rule */
 	TABBY_SONG_S3MNOTE_FADE = 1,     /* S3M notes past B-9 are note fade */
 	TABBY_SONG_S3MNOTE_IGNORED = 2,  /* they're the ignored note */
+	TABBY_SONG_MO3VORBIS_SCHISM = 1, /* MO3 Vorbis points rounded half away, in the sample's width */
+	TABBY_SONG_MO3VORBIS_RNE = 2,    /* 16-bit, rounded half to even */
+	TABBY_SONG_MO3MP3_SCHISM = 1,    /* MO3 MP3 info frames handled as libopenmpt does */
+	TABBY_SONG_MO3MP3_BASS = 2,      /* as BASS does */
 };
 
 /* How far the walk that supplied an XM instrument's raw facts got with it */
@@ -245,6 +249,8 @@ struct tabby_song_profile {
 	int mod_walk;      /* TABBY_SONG_WALK_* */
 	int s3m_rule;      /* TABBY_SONG_S3MRULE_* */
 	int s3m_note;      /* TABBY_SONG_S3MNOTE_* */
+	int mo3_vorbis;    /* TABBY_SONG_MO3VORBIS_* */
+	int mo3_mp3;       /* TABBY_SONG_MO3MP3_* */
 };
 
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
@@ -417,6 +423,9 @@ enum {
 	TABBY_CMD_XM_FX = 0x200,
 	/* ProTracker effects 0..F */
 	TABBY_CMD_MOD_FX = 0x300,
+	/* MO3 track commands by number, 0..255, which already name the effect
+	 * and the format it came from */
+	TABBY_CMD_MO3 = 0x400,
 };
 #define TABBY_CMD_IT_LETTER(c) (TABBY_CMD_IT_A + ((c) - 'A'))
 #define TABBY_CMD_XM_EFFECT(n) (TABBY_CMD_XM_FX + (n))
@@ -484,6 +493,11 @@ struct tabby_song_sample {
 	uint8_t mod_alt;          /* MOD, the alternative finetune rule */
 	uint32_t mo3_word;        /* MO3 */
 	int8_t mo3_transpose;
+	uint8_t mo3_record[41];   /* MO3: the sample record as stored */
+	uint8_t mo3_shared;       /* MO3: 1 when the record is followed by a shared-header index */
+	int16_t mo3_shared_index;
+	uint8_t mo3_xm;           /* MO3: XM origin for the edge records (the not-XM flag is clear) */
+	int made_from;            /* MO3: the format the file was made from; otherwise NONE */
 	uint16_t volume;          /* 0..1020, IT's scale times 4 */
 	uint8_t raw_volume;
 	uint8_t global_volume;
@@ -572,6 +586,12 @@ struct tabby_song_instrument {
 	char filename[TABBY_SONG_TEXT_MAX];
 	uint8_t name_blank;        /* as for samples */
 };
+
+/* MO3 keeps each instrument's 826-byte record as stored, in sample mode
+ * too, where the instrument itself is absent. NULL for other formats or past
+ * the count. */
+#define TABBY_SONG_MO3_INSTRUMENT_RECORD 826
+const uint8_t *tabby_song_instruments_mo3_record(const tabby_song_instruments *s, uint32_t n);
 
 /* Instruments are numbered 1..count; a number can be absent (NULL). */
 uint32_t tabby_song_instruments_count(const tabby_song_instruments *s);

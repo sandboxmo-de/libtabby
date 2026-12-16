@@ -234,6 +234,8 @@ static void instruments_destroy(tabby_song_instruments *s)
 	tabby_song_bank *bank = s->bank;
 	uint32_t i;
 
+	if (s->mo3_records)
+		tabby_song_mem_free(&m, s->mo3_records, (size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * s->count);
 	if (s->ins) {
 		for (i = 0; i < s->count; i++) {
 			if (s->ins[i])
@@ -263,6 +265,8 @@ static void sequence_destroy(tabby_song_sequence *q)
 		}
 		tabby_song_mem_free(&m, q->patterns, sizeof(*q->patterns) * q->pattern_slots);
 	}
+	if (q->tracks.block)
+		tabby_song_mem_free(&m, q->tracks.block, q->tracks.block_bytes);
 	tabby_song_mem_free(&m, q->message, q->message_size);
 	tabby_song_mem_free(&m, q->history, sizeof(*q->history) * q->history_count);
 	tabby_song_mem_free(&m, q->omitted, sizeof(*q->omitted) * q->omitted_cap);
@@ -465,9 +469,22 @@ void tabby_song_cell_get(const tabby_song_sequence *q, uint32_t pattern, uint32_
 	if (!q || pattern >= q->pattern_slots)
 		return;
 	p = &q->patterns[pattern];
-	if (p->rows < 0 || row >= (uint32_t)p->rows || channel >= p->width || !p->cells)
+	if (p->rows < 0 || row >= (uint32_t)p->rows)
+		return;
+	if (q->tracks.block) {
+		tabby_mo3_cell(q, pattern, row, channel, out);
+		return;
+	}
+	if (channel >= p->width || !p->cells)
 		return;
 	*out = p->cells[(size_t)row * p->width + channel];
+}
+
+const uint8_t *tabby_song_instruments_mo3_record(const tabby_song_instruments *s, uint32_t n)
+{
+	if (!s || !s->mo3_records || n < 1 || n > s->count)
+		return NULL;
+	return s->mo3_records + (size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * (n - 1);
 }
 
 int tabby_song_cell_empty(const struct tabby_song_cell *c)
@@ -972,6 +989,7 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, tabby_probe_s3m, tabby_import_s3m },
 	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, tabby_probe_xm, tabby_import_xm },
 	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, tabby_probe_it, tabby_import_it },
+	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, tabby_probe_mo3, tabby_import_mo3 },
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, tabby_probe_mod15, tabby_import_mod15 },
 };
 

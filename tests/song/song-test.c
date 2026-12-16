@@ -745,6 +745,17 @@ static void apply_omissions(struct tabby_song *full, const struct tabby_song *pa
 			tabby_song_mem_free(&b->mem, (void *)s->data, b->data_size[i - 1]);
 			s->data = NULL;
 			b->data_size[i - 1] = 0;
+			if (q->profile.format == TABBY_SONG_FORMAT_MO3) {
+				/* an MO3 sample's length and flags come from its decoded stream, so
+				 * one left without data keeps its header's */
+				s->length = h->length;
+				s->flags = h->flags;
+				s->loop_start = h->loop_start;
+				s->loop_end = h->loop_end;
+				s->sustain_start = h->sustain_start;
+				s->sustain_end = h->sustain_end;
+				break;
+			}
 			if (h->length > 0)
 				tabby_song_loop_fixup(&fixed);
 			if (fixed.loop_start == s->loop_start && fixed.loop_end == s->loop_end
@@ -764,6 +775,11 @@ static void apply_omissions(struct tabby_song *full, const struct tabby_song *pa
 			tabby_song_mem_free(&q->mem, pat->cells, sizeof(*pat->cells) * (size_t)pat->rows * pat->width);
 			pat->cells = NULL;
 			pat->width = 0;
+			/* an MO3 import leaves out its one tracks block, so every pattern goes together */
+			if (q->tracks.block) {
+				tabby_song_mem_free(&q->mem, q->tracks.block, q->tracks.block_bytes);
+				memset(&q->tracks, 0, sizeof(q->tracks));
+			}
 			break;
 		}
 		case TABBY_SONG_OMIT_INSTRUMENT:
@@ -869,6 +885,9 @@ static int oom_one(const char *name, const unsigned char *data, size_t size, int
 	 * list, the sample and instrument tables, the pattern slots, and the edge
 	 * records the import makes (a table and one block per sample with data) */
 	essential_bound = 8 + 1 + with_data;
+	/* MO3 adds the unpacked music data and the instrument record table (SPEC-load-mo3 11) */
+	if (size >= 3 && memcmp(data, "MO3", 3) == 0)
+		essential_bound += 2;
 
 	for (k = 1; k <= total + 1 && !bad; k++) {
 		int only;
@@ -905,6 +924,8 @@ static int oom_one(const char *name, const unsigned char *data, size_t size, int
 				sw->nomem++;
 				if (only)
 					nomem_alone++;
+			} else if (r != TABBY_SONG_OK && r == r_full) {
+				/* a file the full import refuses: a partial one still finds the damage */
 			} else if (r != TABBY_SONG_OK || song.omitted_count == 0) {
 				printf("FAIL oom %s: partial, allocation %lu failed%s, result %d with %u omissions\n",
 					name, k, only ? " (alone)" : "", r, (unsigned)song.omitted_count);
@@ -1035,7 +1056,9 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 			}
 		}
 	}
-	for (i = 0; i < 300 && !bad && size; i++) {
+	/* a damaged byte in a big MO3 file can turn into tens of thousands of
+	 * patterns, so big files get fewer damaged runs */
+	for (i = 0; i < (size > 100000 ? 30 : 300) && !bad && size; i++) {
 		int m, r;
 		char *text;
 

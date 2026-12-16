@@ -343,6 +343,33 @@ static int byte0(struct tabby_rd *rd)
 	return b < 0 ? 0 : b;
 }
 
+void tabby_xm_autovib(const uint8_t raw[4], int vib[4])
+{
+	static const int types8[8] = {
+		TABBY_VIB_SINE, TABBY_VIB_SQUARE, TABBY_VIB_RAMP_DOWN, TABBY_VIB_RAMP_DOWN,
+		TABBY_VIB_RANDOM, TABBY_VIB_SINE, TABBY_VIB_SINE, TABBY_VIB_SINE,
+	};
+	const int depth = raw[2] > 32 ? 32 : raw[2];
+	const int rate = raw[3] > 64 ? 64 : raw[3];
+	int64_t sweep = raw[1];
+
+	if (rate || depth) {
+		if (sweep == 0) {
+			sweep = 255;
+		} else {
+			sweep = ((int64_t)depth * 256 + sweep / 2) / sweep;
+			if (sweep > 255)
+				sweep = 255;
+			if (sweep < 0)
+				sweep = 0;
+		}
+	}
+	vib[0] = types8[raw[0] & 7];
+	vib[1] = (int)sweep;
+	vib[2] = depth;
+	vib[3] = rate;
+}
+
 static uint8_t clamp_node(int v, int nodes)
 {
 	return (uint8_t)(v < 0 ? 0 : v > nodes ? nodes : v);
@@ -384,7 +411,7 @@ static void loop_fix(struct tabby_song_envelope *env, int sustain_on)
 	}
 }
 
-static void fix_envelopes(struct tabby_song_instrument *ins)
+void tabby_xm_fix_envelopes(struct tabby_song_instrument *ins)
 {
 	struct tabby_song_envelope *ve = &ins->env[TABBY_ENV_VOLUME], *pe = &ins->env[TABBY_ENV_PAN];
 	const unsigned P = 4 * TABBY_ENV_PAN;
@@ -490,31 +517,7 @@ static void read_instrument_body(struct tabby_rd *rd, struct tabby_song_instrume
 	}
 
 	/* the samples' auto-vibrato (5.2) */
-	{
-		static const int types8[8] = {
-			TABBY_VIB_SINE, TABBY_VIB_SQUARE, TABBY_VIB_RAMP_DOWN, TABBY_VIB_RAMP_DOWN,
-			TABBY_VIB_RANDOM, TABBY_VIB_SINE, TABBY_VIB_SINE, TABBY_VIB_SINE,
-		};
-		const int depth = f->vib[2] > 32 ? 32 : f->vib[2];
-		const int rate = f->vib[3] > 64 ? 64 : f->vib[3];
-		int64_t sweep = f->vib[1];
-
-		if (rate || depth) {
-			if (sweep == 0) {
-				sweep = 255;
-			} else {
-				sweep = ((int64_t)depth * 256 + sweep / 2) / sweep;
-				if (sweep > 255)
-					sweep = 255;
-				if (sweep < 0)
-					sweep = 0;
-			}
-		}
-		vib[0] = types8[f->vib[0] & 7];
-		vib[1] = (int)sweep;
-		vib[2] = depth;
-		vib[3] = rate;
-	}
+	tabby_xm_autovib(f->vib, vib);
 	ins->vib_type = f->vib[0];
 	ins->vib_sweep = f->vib[1];
 	ins->vib_depth = f->vib[2];
@@ -522,7 +525,7 @@ static void read_instrument_body(struct tabby_rd *rd, struct tabby_song_instrume
 	ins->fadeout = f->fadeout;
 	ins->xm_fadeout = f->fadeout;
 
-	fix_envelopes(ins);
+	tabby_xm_fix_envelopes(ins);
 
 	enabled = byte0(rd);
 	tabby_rd_read(rd, &chan, 1);

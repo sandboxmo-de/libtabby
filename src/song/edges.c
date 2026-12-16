@@ -135,7 +135,7 @@ static uint32_t bass_overrides(const struct tabby_song_sample *s, struct tabby_e
 	const int ch = channels_of(s);
 	const int lp = (s->flags & TABBY_SAMPLE_LOOP) && s->loop_end > s->loop_start;
 	const int up = (s->flags & TABBY_SAMPLE_SUSTAIN) && s->sustain_end > s->sustain_start;
-	const int xm = s->origin == TABBY_SONG_FORMAT_XM;
+	const int xm = s->origin == TABBY_SONG_FORMAT_XM || s->mo3_xm;
 	const uint32_t len = s->length;
 	/* overrides per channel; at most 64 each, collected then merged by frame */
 	struct tabby_edge_override tmp[2][64];

@@ -1,0 +1,15 @@
+@ it
+[samples]
+smp 1 len 100 * data cd00e292c5970d3c5e2f0ffa5171e555bc46bfc4faddfb4a418b6840b86e79a3
+[info]
+warning mo3-silenced-samples 1
+@ bass20
+[samples]
+smp 1 len 100 * data cd00e292c5970d3c5e2f0ffa5171e555bc46bfc4faddfb4a418b6840b86e79a3
+[info]
+warning mo3-silenced-samples 1
+@ bass18
+[samples]
+smp 1 len 100 * data cd00e292c5970d3c5e2f0ffa5171e555bc46bfc4faddfb4a418b6840b86e79a3
+[info]
+warning mo3-silenced-samples 1

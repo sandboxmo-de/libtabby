@@ -1,0 +1,18 @@
+@ it
+[patterns]
+pattern 0 rows 64 width 1 * tracks 0 7
+0 0 01:30
+1 0 01:30
+!0 1 *
+@ bass20
+[patterns]
+pattern 0 rows 64 width 1 * tracks 0 7
+0 0 01:30
+1 0 01:30
+!0 1 *
+@ bass18
+[patterns]
+pattern 0 rows 64 width 1 * tracks 0 7
+0 0 01:30
+1 0 01:30
+!0 1 *

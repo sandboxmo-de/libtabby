@@ -109,6 +109,7 @@ struct tabby_song_instruments {
 	struct tabby_song_mem mem;
 	int format, codepage;
 	uint32_t count;
+	uint8_t *mo3_records;                 /* MO3: count * 826 bytes, or NULL */
 	struct tabby_song_instrument **ins;   /* count pointers; NULL for absent */
 	tabby_song_bank *bank;
 };
@@ -117,6 +118,19 @@ struct tabby_song_pattern {
 	int32_t rows;        /* -1 absent */
 	uint32_t width;      /* channels stored per row, 0..64 */
 	struct tabby_song_cell *cells;  /* rows * width, or NULL */
+};
+
+/* MO3's tracks form (SPEC-song 7.5, SPEC-load-mo3 5.1), in one block:
+ * the track starts, the track number of each (pattern, channel), then the
+ * track bytes as the file has them */
+struct tabby_mo3_tracks {
+	void *block;
+	size_t block_bytes;
+	uint32_t count;       /* tracks */
+	uint32_t *start;      /* count + 1 offsets into data */
+	uint16_t *map;        /* pattern_slots * width track numbers */
+	uint32_t width;       /* channels kept per pattern, min(channels, 64) */
+	uint8_t *data;
 };
 
 /* The longest format facts: MO3's header */
@@ -128,6 +142,9 @@ enum {
 	TABBY_WARN_LIMIT_IGNORED,
 	TABBY_WARN_S3M_DOUBLE_ENTRY,
 	TABBY_WARN_S3M_TRUNCATED,   /* patterns cut short by the end of the file */
+	TABBY_WARN_MO3_CELL_OVERFLOW,  /* track commands past an entry's fourth slot */
+	TABBY_WARN_MO3_SILENCED,       /* samples left silent */
+	TABBY_WARN_MO3_ORDERS,         /* order entries past 256 */
 	TABBY_WARN_COUNT
 };
 
@@ -152,6 +169,7 @@ struct tabby_song_sequence {
 	uint8_t mod_byte950;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
+	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
 	uint8_t macros[TABBY_SONG_MACROS * 32];
 	uint32_t warnings[TABBY_WARN_COUNT];
 	struct tabby_song_omission *omitted;     /* room for omitted_cap */
@@ -275,6 +293,20 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_mo3(struct tabby_import *imp);
+int tabby_probe_mo3(const void *data, size_t size);
+/* The cell accessor's view of an MO3 entry (SPEC-load-mo3 5.3) */
+void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
+	struct tabby_song_cell *out);
+/* The track entry covering (p, row, ch): 1 with its commands, or 0 when no
+ * entry covers the row. *declared is the entry's command count, *whole the
+ * commands the track holds in full (fewer when it's cut short). */
+int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
+	const uint8_t **cmds, unsigned *declared, unsigned *whole);
+/* XM's envelope fix-ups (SPEC-load-xm 5.3) and auto-vibrato conversion
+ * (5.2), shared with MO3 files made from XM */
+void tabby_xm_fix_envelopes(struct tabby_song_instrument *ins);
+void tabby_xm_autovib(const uint8_t raw[4], int vib[4]);
 /* BASS's channel count for a MOD tag, 0 for one it doesn't accept */
 uint32_t tabby_mod_bass_tag(const uint8_t *tag);
 /* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the

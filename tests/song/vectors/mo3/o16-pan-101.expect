@@ -1,0 +1,9 @@
+@ it
+[samples]
+smp 1 * gvol 64 pan 0 rawpan 1 flags - *
+@ bass20
+[samples]
+smp 1 * gvol 64 pan 0 rawpan 1 flags - *
+@ bass18
+[samples]
+smp 1 * gvol 64 pan 0 rawpan 1 flags - *

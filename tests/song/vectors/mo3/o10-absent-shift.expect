@@ -1,0 +1,21 @@
+@ it
+[patterns]
+!pattern 0 *
+!pattern 1 *
+pattern 2 rows 4 width 2 * tracks 0 1
+0 0 01:30
+0 1 01:32
+@ bass20
+[patterns]
+!pattern 0 *
+!pattern 1 *
+pattern 2 rows 4 width 2 * tracks 0 1
+0 0 01:30
+0 1 01:32
+@ bass18
+[patterns]
+!pattern 0 *
+!pattern 1 *
+pattern 2 rows 4 width 2 * tracks 0 1
+0 0 01:30
+0 1 01:32
