@@ -1,0 +1,12 @@
+@ it
+[samples]
+smp 1 len 6 * data 83224ea1ef08165c43a27d28043ec2f081c2035a8200aeffedbb1e972e7c3d0e
+smp 2 len 6 * flags 16bit * data bb23388008b82a6b466ad1f553d4a504989dc8413a24905e42ca136d33846f8d
+@ bass20
+[samples]
+smp 1 len 6 * data 83224ea1ef08165c43a27d28043ec2f081c2035a8200aeffedbb1e972e7c3d0e
+smp 2 len 6 * flags 16bit * data bb23388008b82a6b466ad1f553d4a504989dc8413a24905e42ca136d33846f8d
+@ bass18
+[samples]
+smp 1 len 6 * data 83224ea1ef08165c43a27d28043ec2f081c2035a8200aeffedbb1e972e7c3d0e
+smp 2 len 6 * flags 16bit * data bb23388008b82a6b466ad1f553d4a504989dc8413a24905e42ca136d33846f8d

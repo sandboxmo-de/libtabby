@@ -1,0 +1,20 @@
+@ it
+[patterns]
+0 0 C-5 001 v:1e S:d0 .. ..
+1 0 C-5 001 v:1e S:c0 .. ..
+[derive it]
+!0 0 *
+1 0 C-5 001 v:1e ..
+[derive bass]
+!0 0 *
+1 0 61 1 15:30
+@ bass20
+[patterns]
+0 0 C-5 001 v:1e S:d0 .. ..
+1 0 C-5 001 v:1e S:c0 .. ..
+[derive it]
+!0 0 *
+1 0 C-5 001 v:1e ..
+[derive bass]
+!0 0 *
+1 0 61 1 15:30

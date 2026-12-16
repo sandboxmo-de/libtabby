@@ -1,0 +1,48 @@
+@ it
+[load]
+result ok
+[song]
+flags oldfx
+speed 6
+tempo 255
+globalvol 128
+mixvol 127
+raw 6 255 64 255
+[orders]
+length 1
+000 255 *
+[channels]
+0 56 64 - 0 64 0
+31 56 64 - 0 64 0
+@ bass20
+[load]
+result ok
+[song]
+flags oldfx
+speed 6
+tempo 255
+globalvol 128
+mixvol 127
+raw 6 255 64 255
+[orders]
+length 1
+000 255 *
+[channels]
+0 56 64 - 0 64 0
+31 56 64 - 0 64 0
+@ bass18
+[load]
+result ok
+[song]
+flags oldfx
+speed 6
+tempo 255
+globalvol 128
+mixvol 127
+raw 6 255 64 255
+[orders]
+length 1
+000 255 *
+[channels]
+0 56 64 - 0 64 0
+31 56 64 - 0 64 0

@@ -1,0 +1,15 @@
+@ it
+[samples]
+count 255
+[info]
+warning limit-ignored 0
+@ bass20
+[samples]
+count 255
+[info]
+warning limit-ignored 0
+@ bass18
+[samples]
+count 255
+[info]
+warning limit-ignored 0

@@ -1,0 +1,47 @@
+@ it
+[samples]
+smp 1 * vol 0 rawvol 0 *
+smp 2 * vol 256 rawvol 64 *
+smp 3 * vol 260 rawvol 65 *
+smp 4 * vol 1020 rawvol 255 *
+smp 5 len 8 loop 0 0 sus 0 0 * flags - *
+smp 6 len 8 loop 2 8 sus 0 0 * flags loop *
+smp 7 len 8 loop 2 6 sus 0 0 * flags - *
+[derive bass]
+smp 1 8363 0 0 -1 64 0 0 0 0
+smp 2 8363 0 64 -1 64 0 0 0 0
+smp 3 8363 0 64 -1 64 0 0 0 0
+smp 4 8363 0 64 -1 64 0 0 0 0
+@ bass20
+[samples]
+smp 1 * vol 0 rawvol 0 *
+smp 2 * vol 256 rawvol 64 *
+smp 3 * vol 260 rawvol 65 *
+smp 4 * vol 1020 rawvol 255 *
+smp 5 len 8 loop 0 0 sus 0 0 * flags - *
+smp 6 len 8 loop 2 8 sus 0 0 * flags loop *
+smp 7 len 8 loop 2 6 sus 0 0 * flags - *
+[derive bass]
+smp 1 8363 0 0 -1 64 0 0 0 0
+smp 2 8363 0 64 -1 64 0 0 0 0
+smp 3 8363 0 64 -1 64 0 0 0 0
+smp 4 8363 0 64 -1 64 0 0 0 0
+@ bass18
+[samples]
+smp 1 * vol 0 rawvol 0 *
+smp 2 * vol 256 rawvol 64 *
+smp 3 * vol 260 rawvol 65 *
+smp 4 * vol 1020 rawvol 255 *
+smp 5 len 8 loop 0 0 sus 0 0 * flags - *
+smp 6 len 8 loop 2 8 sus 0 0 * flags loop *
+smp 7 len 8 loop 2 6 sus 0 0 * flags - *
+[derive bass]
+smp 1 8363 0 0 -1 64 0 0 0 0
+smp 2 8363 0 64 -1 64 0 0 0 0
+smp 3 8363 0 64 -1 64 0 0 0 0
+smp 4 8363 0 64 -1 64 0 0 0 0
+@ it -s
+[samples]
+smp 1 len 1 * data -
+smp 5 len 8 loop 0 0 sus 0 0 * flags - *
+smp 6 len 8 loop 2 8 sus 0 0 * flags loop *

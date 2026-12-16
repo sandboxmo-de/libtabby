@@ -6,7 +6,7 @@
 
 /* What the BASS-rules player derives when it starts (SPEC-song 14.2): from
  * an IT import by SPEC-load-it 11.1 and 11.3 to 11.6, from an XM import by
- * SPEC-load-xm 11. The player itself doesn't exist yet; the structural dump
+ * SPEC-load-xm 11, from an S3M import by SPEC-load-s3m 8. The player itself doesn't exist yet; the structural dump
  * prints this. */
 
 #include <math.h>
@@ -457,12 +457,209 @@ static void xm_cell(const struct tabby_song_cell *c, struct tabby_bass_cell *out
 		xm_effect_cmd(out, (int)(c->type[1] - TABBY_CMD_XM_FX), c->param[1]);
 }
 
+/* ------------------------------------------------------------------------ */
+/* S3M (SPEC-load-s3m 8) */
+
+/* The IT-rules cell at (p, r, c), back in the stored cell's IT types */
+static void s3m_itr_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint32_t c,
+	unsigned gus, struct tabby_song_cell *out)
+{
+	struct tabby_song_cell stored;
+	struct tabby_itr_cell t;
+
+	tabby_song_cell_get(q, p, r, c, &stored);
+	tabby_itr_s3m_cell(&stored, q->channels[c].setting, gus, &t);
+	memset(out, 0, sizeof(*out));
+	out->note = t.note;
+	out->instrument = t.instrument;
+	out->type[0] = t.vt;
+	out->param[0] = t.vp;
+	out->type[1] = t.ft >= TABBY_ITR_FX_A && t.ft <= TABBY_ITR_FX_Z
+		? (uint16_t)(TABBY_CMD_IT_A + (t.ft - TABBY_ITR_FX_A)) : TABBY_CMD_NONE;
+	out->param[1] = t.fp;
+}
+
+int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *bs)
+{
+	const struct tabby_song_settings *st = &q->settings;
+	const tabby_song_bank *bank = q->bank;
+	const unsigned gus = tabby_s3m_gus(q);
+	const int rule1x = q->profile.s3m_rule == TABBY_SONG_S3MRULE_1X;
+	const unsigned hflags = q->facts_len >= 2 ? (unsigned)(q->facts[0] | (q->facts[1] << 8)) : 0;
+	uint32_t p, i, S, P;
+	int c, last, first_used;
+
+	memset(bs, 0, sizeof(*bs));
+	bs->mem = mem;
+
+	/* song (8.1) */
+	bs->flags = TABBY_BF_S3M | TABBY_BF_NOT_XM;
+	if ((hflags & 0x40) || st->created[0] == 0x1300)
+		bs->flags |= TABBY_BF_FAST_SLIDES;
+	if (hflags & 0x10)
+		bs->flags |= TABBY_BF_AMIGA;
+	bs->globalvol = st->raw_global_volume;
+	bs->speed = st->raw_speed;
+	bs->tempo = st->raw_tempo;
+	bs->level = 0;
+	bs->separation = 128;
+	bs->restart = 0;
+	{
+		uint8_t dflt[TABBY_SONG_MACROS * 32];
+
+		tabby_song_default_macros(dflt);
+		macro_summary(dflt, bs);
+	}
+
+	/* channel pans and volumes (8.2) */
+	for (c = 0; c < 32; c++) {
+		const struct tabby_song_channel *ch = &q->channels[c];
+
+		if (ch->raw_pan & 0x20)
+			bs->chn_pan[c] = (ch->raw_pan & 15) * 17;
+		else if (!(st->raw_mixing_volume & 0x80))
+			bs->chn_pan[c] = 128;
+		else
+			bs->chn_pan[c] = (ch->setting & 0x7F) < 8 ? 51 : 204;
+		bs->chn_vol[c] = 64;
+		bs->dropped[c] = ch->setting >= 16;
+		bs->dropfx[c] = rule1x && ch->setting >= 16;
+	}
+
+	/* used channels (8.3) */
+	P = tabby_song_pattern_count_rule(q);
+	for (p = 0; p < P && p < q->pattern_slots; p++) {
+		uint32_t r;
+
+		if (q->patterns[p].rows < 0)
+			continue;
+		for (r = 0; r < (uint32_t)q->patterns[p].rows; r++)
+			for (c = 0; c < 32; c++) {
+				const int s = q->channels[c].setting;
+				struct tabby_song_cell cell;
+
+				s3m_itr_cell(q, p, r, (uint32_t)c, gus, &cell);
+				if ((cell.note != TABBY_NOTE_NONE || cell.instrument != 0) && s < 16)
+					bs->used[c] = 1;
+				if (cell.type[1] != TABBY_CMD_NONE && (rule1x ? s < 16 : s != 255))
+					bs->used[c] = 1;
+			}
+	}
+	last = -1;
+	first_used = -1;
+	for (c = 0; c < 64; c++)
+		if (bs->used[c]) {
+			bs->nch++;
+			last = c;
+			if (first_used < 0)
+				first_used = c;
+		}
+	bs->channels = last < 0 ? 1 : last + 1;
+
+	/* orders and rows (8.4) */
+	memcpy(bs->orders, q->orders, 256);
+	last = -1;
+	for (i = 0; i < 256; i++) {
+		const uint32_t e = q->orders[i];
+
+		if (e < P || (e < 200 && e < q->pattern_slots && q->patterns[e].rows >= 0))
+			last = (int)i;
+	}
+	bs->order_count = last + 1;
+	if (bs->order_count == 0) {
+		bs->orders[0] = 0;
+		bs->order_count = 1;
+	}
+
+	/* cells (8.5) */
+	bs->pattern_count = P;
+	for (p = 0; p < P && p < q->pattern_slots; p++) {
+		uint32_t r;
+
+		if (q->patterns[p].rows < 0)
+			continue;
+		bs->rows[p] = 64;
+		bs->cells[p] = (struct tabby_bass_cell *)tabby_song_mem_zalloc(mem,
+			sizeof(struct tabby_bass_cell) * 64 * 64);
+		if (!bs->cells[p]) {
+			bs->rows[p] = 0;
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		for (r = 0; r < 64; r++)
+			for (c = 0; c < 32; c++) {
+				struct tabby_bass_cell *out = &bs->cells[p][r * 64 + c];
+				struct tabby_song_cell cell;
+				int pan = -1;
+
+				if (!bs->used[c])
+					continue;
+				s3m_itr_cell(q, p, r, (uint32_t)c, gus, &cell);
+				if (bs->dropfx[c]) {
+					cell.type[1] = TABBY_CMD_NONE;
+					cell.param[1] = 0;
+				}
+				/* 1.x: set volumes from unused PCM channels land on the
+				 * first used channel, the last one found winning */
+				if (rule1x && c == first_used) {
+					int k;
+
+					for (k = 0; k < 32; k++) {
+						struct tabby_song_cell other;
+
+						if (q->channels[k].setting >= 16 || (bs->used[k] && k != first_used))
+							continue;
+						s3m_itr_cell(q, p, r, (uint32_t)k, gus, &other);
+						if (other.type[0] == TABBY_CMD_IT_VOLUME) {
+							cell.type[0] = other.type[0];
+							cell.param[0] = other.param[0];
+						}
+					}
+				}
+				/* BASS reads S3M pans on 0..128 */
+				if (cell.type[1] == TABBY_CMD_IT_LETTER('X')) {
+					pan = imin(2 * cell.param[1], 255);
+					cell.type[1] = TABBY_CMD_NONE;
+				}
+				derive_cell(&cell, bs->dropped[c], out);
+				if (pan >= 0)
+					add_cmd(out, TABBY_BASS_SET_PAN, pan);
+			}
+	}
+
+	/* samples (8.6) */
+	S = tabby_song_sample_count_rule(bank);
+	if (S) {
+		bs->samples = (struct tabby_bass_sample *)tabby_song_mem_zalloc(mem, sizeof(*bs->samples) * S);
+		if (!bs->samples) {
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		bs->sample_count = S;
+	}
+	for (i = 0; i < S; i++) {
+		const struct tabby_song_sample *s = &bank->samples[i];
+		struct tabby_bass_sample *o = &bs->samples[i];
+
+		o->tune = s->c5speed > 0x7FFFFFFFu ? -(int32_t)(0xFFFFFFFFu - s->c5speed) - 1
+			: (int32_t)s->c5speed;
+		o->relnote = 0;
+		o->vol = imin(s->raw_volume, 64);
+		o->pan = -1;
+		o->gvol = 64;
+		o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB);
+	}
+	return TABBY_SONG_OK;
+}
+
 int tabby_bass_available(const tabby_song_sequence *q)
 {
 	const struct tabby_song_settings *st = &q->settings;
 
 	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_IT:
+	case TABBY_SONG_FORMAT_S3M:
 		return 1;
 	case TABBY_SONG_FORMAT_XM:
 		/* an `it` import has no walk result; the header facts the walk
@@ -637,6 +834,8 @@ int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_so
 		return tabby_bass_derive_it(q, ruleset, mem, out);
 	case TABBY_SONG_FORMAT_XM:
 		return tabby_bass_derive_xm(q, mem, out);
+	case TABBY_SONG_FORMAT_S3M:
+		return tabby_bass_derive_s3m(q, mem, out);
 	}
 	memset(out, 0, sizeof(*out));
 	return TABBY_SONG_ERR_UNSUPPORTED;

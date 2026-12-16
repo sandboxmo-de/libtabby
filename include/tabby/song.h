@@ -220,6 +220,10 @@ enum {
 	TABBY_SONG_WALK_BASS_SAME = 2,   /* BASS's walk, and it agreed with Schism's */
 	TABBY_SONG_WALK_BASS_DIFFERS = 3,
 	TABBY_SONG_WALK_BASS_FAILED = 4, /* BASS's walk failed: Schism's values stay */
+	TABBY_SONG_S3MRULE_20 = 1,       /* S3M used channels by BASS 2.0's rule */
+	TABBY_SONG_S3MRULE_1X = 2,       /* by BASS 1.x's rule */
+	TABBY_SONG_S3MNOTE_FADE = 1,     /* S3M notes past B-9 are note fade */
+	TABBY_SONG_S3MNOTE_IGNORED = 2,  /* they're the ignored note */
 };
 
 /* How far the walk that supplied an XM instrument's raw facts got with it */
@@ -239,6 +243,8 @@ struct tabby_song_profile {
 	int it_dmo;        /* 1 when BASS's chunk walk found a DMO plugin */
 	int xm_walk;       /* TABBY_SONG_WALK_* */
 	int mod_walk;      /* TABBY_SONG_WALK_* */
+	int s3m_rule;      /* TABBY_SONG_S3MRULE_* */
+	int s3m_note;      /* TABBY_SONG_S3MNOTE_* */
 };
 
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
@@ -401,6 +407,12 @@ enum {
 	/* IT effects A..Z: TABBY_CMD_IT_A + (letter - 'A') */
 	TABBY_CMD_IT_A = 0x101,
 	TABBY_CMD_IT_Z = 0x11A,
+	/* S3M commands whose parameter means something other than IT's; every
+	 * other S3M command is stored as the IT letter */
+	TABBY_CMD_S3M_VOLUME = 0x120,       /* volume byte out of range, the byte as parameter */
+	TABBY_CMD_S3M_C,                    /* pattern break, row in BCD */
+	TABBY_CMD_S3M_V,                    /* set global volume, 0..64 */
+	TABBY_CMD_S3M_X,                    /* set pan, 0..128, 0xA4 surround */
 	/* XM effects by number, 0..255: 0..35 are FT2's 0..9, A..Z */
 	TABBY_CMD_XM_FX = 0x200,
 	/* ProTracker effects 0..F */

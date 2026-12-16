@@ -414,6 +414,74 @@ static void it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out
 }
 
 /* ------------------------------------------------------------------------ */
+/* S3M cells (SPEC-load-s3m 6.1) */
+
+void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
+	struct tabby_itr_cell *out)
+{
+	const int p = in->param[1];
+
+	out->note = in->note;
+	out->instrument = in->instrument;
+	out->vt = 0;
+	out->vp = 0;
+	if (in->type[0] == TABBY_CMD_IT_VOLUME || in->type[0] == TABBY_CMD_IT_PAN) {
+		out->vt = (uint8_t)in->type[0];
+		out->vp = in->param[0];
+	} else if (in->type[0] == TABBY_CMD_S3M_VOLUME) {
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = 64;
+	}
+
+	out->fp = (uint8_t)p;
+	switch (in->type[1]) {
+	case TABBY_CMD_S3M_C:
+		out->ft = TABBY_ITR_FX_A + ('C' - 'A');
+		out->fp = (uint8_t)((p >> 4) * 10 + (p & 15));
+		break;
+	case TABBY_CMD_S3M_V:
+		out->ft = TABBY_ITR_FX_A + ('V' - 'A');
+		out->fp = (uint8_t)(2 * p);
+		break;
+	case TABBY_CMD_S3M_X:
+		if (p == 0xA4) {
+			out->ft = TABBY_ITR_FX_A + ('S' - 'A');
+			out->fp = 0x91;
+		} else {
+			out->ft = TABBY_ITR_FX_A + ('X' - 'A');
+			out->fp = (uint8_t)(p > 0x7F ? 0xFF : 2 * p);
+		}
+		break;
+	default:
+		out->ft = in->type[1] >= TABBY_CMD_IT_A && in->type[1] <= TABBY_CMD_IT_Z
+			? (uint8_t)(TABBY_ITR_FX_A + (in->type[1] - TABBY_CMD_IT_A)) : TABBY_ITR_FX_NONE;
+		break;
+	}
+
+	if (out->ft == TABBY_ITR_FX_A + ('S' - 'A')) {
+		const int r = out->fp, t = setting & 0x7F;
+
+		if (r == 0xD0) {
+			memset(out, 0, sizeof(*out));
+		} else if (r == 0xC0) {
+			out->ft = TABBY_ITR_FX_NONE;
+			out->fp = 0;
+		} else if (r >= 0xA0 && r <= 0xAF) {
+			if (gus > 1 || t >= 16 || r >= 0xA8) {
+				out->ft = TABBY_ITR_FX_NONE;
+			} else if (r >= 0xA4) {
+				out->fp = 0x88;
+			} else {
+				/* A0 and A2 put a right channel on the right, A1 and A3 swap */
+				const int right = (t & 8) != 0;
+
+				out->fp = (uint8_t)((((r & 1) == 0) == right) ? 0x8C : 0x83);
+			}
+		}
+	}
+}
+
+/* ------------------------------------------------------------------------ */
 
 void tabby_itr_free(struct tabby_itr_song *s)
 {
@@ -537,6 +605,7 @@ static int restart_rewrite(struct tabby_itr_song *s, uint32_t R)
 int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s)
 {
 	const int format = q->profile.format;
+	const unsigned gus = tabby_s3m_gus(q);
 	uint32_t p, i;
 
 	memset(s, 0, sizeof(*s));
@@ -575,6 +644,9 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 		for (k = 0; k < n; k++) {
 			if (format == TABBY_SONG_FORMAT_XM)
 				tabby_itr_xm_cell(&sp->cells[k], &dp->cells[k], &s->dropped);
+			else if (format == TABBY_SONG_FORMAT_S3M)
+				tabby_itr_s3m_cell(&sp->cells[k], q->channels[k % sp->width].setting, gus,
+					&dp->cells[k]);
 			else
 				it_cell(&sp->cells[k], &dp->cells[k]);
 		}

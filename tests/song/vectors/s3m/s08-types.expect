@@ -1,0 +1,51 @@
+@ it
+[samples]
+count 9
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:1234 vol 256 rawvol 64 gvol 64 * flags - vib sine 0 0 0 adlib - origin s3m data -
+smp 2 len 2 * tune hz:0 * data a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222
+smp 3 len 1 * tune hz:8363 * flags adlib * adlib 0102030405060708090a0b0c origin s3m data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 4 len 1 * tune hz:1000 *
+smp 5 len 1 * tune hz:65535 *
+smp 6 len 1 * tune hz:8363 *
+smp 7 len 0 * data -
+smp 8 len 0 * data -
+smp 9 len 2 * tune hz:4294967295 *
+[derive bass]
+samples 9
+smp 2 0 0 64 -1 64 0 0 0 0
+smp 3 8363 0 64 -1 64 0 0 0 0 silent
+smp 9 -1 0 64 -1 64 0 0 0 0
+@ bass20
+[samples]
+count 9
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:1234 vol 256 rawvol 64 gvol 64 * flags - vib sine 0 0 0 adlib - origin s3m data -
+smp 2 len 2 * tune hz:0 * data a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222
+smp 3 len 1 * tune hz:8363 * flags adlib * adlib 0102030405060708090a0b0c origin s3m data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 4 len 1 * tune hz:1000 *
+smp 5 len 1 * tune hz:65535 *
+smp 6 len 1 * tune hz:8363 *
+smp 7 len 0 * data -
+smp 8 len 0 * data -
+smp 9 len 2 * tune hz:4294967295 *
+[derive bass]
+samples 9
+smp 2 0 0 64 -1 64 0 0 0 0
+smp 3 8363 0 64 -1 64 0 0 0 0 silent
+smp 9 -1 0 64 -1 64 0 0 0 0
+@ bass18
+[samples]
+count 9
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:1234 vol 256 rawvol 64 gvol 64 * flags - vib sine 0 0 0 adlib - origin s3m data -
+smp 2 len 2 * tune hz:0 * data a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222
+smp 3 len 1 * tune hz:8363 * flags adlib * adlib 0102030405060708090a0b0c origin s3m data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 4 len 1 * tune hz:1000 *
+smp 5 len 1 * tune hz:65535 *
+smp 6 len 1 * tune hz:8363 *
+smp 7 len 0 * data -
+smp 8 len 0 * data -
+smp 9 len 2 * tune hz:4294967295 *
+[derive bass]
+samples 9
+smp 2 0 0 64 -1 64 0 0 0 0
+smp 3 8363 0 64 -1 64 0 0 0 0 silent
+smp 9 -1 0 64 -1 64 0 0 0 0

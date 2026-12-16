@@ -119,10 +119,15 @@ struct tabby_song_pattern {
 	struct tabby_song_cell *cells;  /* rows * width, or NULL */
 };
 
+/* The longest format facts: MO3's header */
+#define TABBY_FACTS_MAX 422
+
 /* Importer warning counters, for the dump's [info] section */
 enum {
 	TABBY_WARN_IT_COPY_UNSET = 0,
 	TABBY_WARN_LIMIT_IGNORED,
+	TABBY_WARN_S3M_DOUBLE_ENTRY,
+	TABBY_WARN_S3M_TRUNCATED,   /* patterns cut short by the end of the file */
 	TABBY_WARN_COUNT
 };
 
@@ -136,7 +141,7 @@ struct tabby_song_sequence {
 	uint32_t order_length;
 	char *message;
 	size_t message_len, message_size;
-	uint8_t *facts;
+	uint8_t facts[TABBY_FACTS_MAX];
 	size_t facts_len;
 	struct tabby_song_history_entry *history;
 	uint32_t history_count;
@@ -255,10 +260,12 @@ int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n);
 
 int tabby_import_it(struct tabby_import *imp);
 int tabby_import_xm(struct tabby_import *imp);
+int tabby_import_s3m(struct tabby_import *imp);
 /* 1 when the importer would claim the file: its header reads in full and
  * passes the format's tests. Detection asks before allocating anything. */
 int tabby_probe_it(const void *data, size_t size);
 int tabby_probe_xm(const void *data, size_t size);
+int tabby_probe_s3m(const void *data, size_t size);
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
@@ -326,6 +333,12 @@ void tabby_itr_counts(const struct tabby_itr_song *s, struct tabby_song_counts *
 /* One stored XM cell in IT-rules form (SPEC-load-xm 10.2); *dropped counts
  * a command that didn't fit */
 void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out, int *dropped);
+/* An S3M cell's IT-rules form (SPEC-load-s3m 6.1); setting is the channel's
+ * setting byte, gus the sample headers' GUS address word */
+void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
+	struct tabby_itr_cell *out);
+/* The S3M GUS address word from the format facts */
+unsigned tabby_s3m_gus(const tabby_song_sequence *q);
 /* The dump's mnemonics for the IT-rules types, or NULL */
 const char *tabby_itr_volume_name(int vt);
 const char *tabby_itr_effect_name(int ft);
@@ -458,6 +471,8 @@ struct tabby_bass_song {
 int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 /* 1 when the BASS player can start on the content (TESTPLAN 3.1,
  * "unavailable") */

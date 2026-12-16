@@ -108,7 +108,7 @@ endif()
 
 if(TABBY_SONG)
 	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
-		src/song/samples.c src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/derive-bass.c
+		src/song/samples.c src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/derive-bass.c
 		src/song/derive-it.c)
 endif()
 
@@ -300,8 +300,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		foreach(c reader codepage compat_table sha256 tune macro_parse counting api vectors oom fuzz)
 			add_test(NAME song-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/it)
 		endforeach()
-		foreach(c vectors oom fuzz)
-			add_test(NAME song-xm-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/xm)
+		foreach(v xm s3m)
+			foreach(c vectors oom fuzz)
+				add_test(NAME song-${v}-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
+			endforeach()
 		endforeach()
 	endif()
 

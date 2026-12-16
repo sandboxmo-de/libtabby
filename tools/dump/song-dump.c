@@ -213,6 +213,10 @@ static void dump_profile(struct out *o, const tabby_song_sequence *q)
 	}
 	if (pr->format == TABBY_SONG_FORMAT_XM)
 		pf(o, "xmwalk %s\n", walk_name(pr->xm_walk));
+	if (pr->format == TABBY_SONG_FORMAT_S3M) {
+		pf(o, "s3mrule %s\n", pr->s3m_rule == TABBY_SONG_S3MRULE_1X ? "1x" : "20");
+		pf(o, "s3mnote %s\n", pr->s3m_note == TABBY_SONG_S3MNOTE_IGNORED ? "ignored" : "fade");
+	}
 }
 
 static void dump_song(struct out *o, const tabby_song_sequence *q)
@@ -240,6 +244,8 @@ static void dump_song(struct out *o, const tabby_song_sequence *q)
 	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_IT && st->created_count == 3)
 		pf(o, " %04x %04x %08lx", (unsigned)st->created[0], (unsigned)st->created[1],
 			(unsigned long)st->created[2]);
+	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_S3M)
+		pf(o, " %04x", (unsigned)st->created[0]);
 	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_XM) {
 		pf(o, " %04x ", (unsigned)st->created[0]);
 		hex_bytes(o, st->created_bytes, (size_t)st->created_bytes_count);
@@ -844,7 +850,8 @@ static void dump_info(struct out *o, const tabby_song_sequence *q)
 	pf(o, "tracker -\n");
 	pf(o, "warning it-copy-unset %lu\n", (unsigned long)q->warnings[TABBY_WARN_IT_COPY_UNSET]);
 	pf(o, "warning limit-ignored %lu\n", (unsigned long)q->warnings[TABBY_WARN_LIMIT_IGNORED]);
-	pf(o, "warning s3m-double-entry 0\nwarning mo3-cell-overflow 0\n");
+	pf(o, "warning s3m-double-entry %lu\n", (unsigned long)q->warnings[TABBY_WARN_S3M_DOUBLE_ENTRY]);
+	pf(o, "warning mo3-cell-overflow 0\n");
 	pf(o, "bassread %s\n", format_name(tabby_song_sequence_profile(q)->format));
 }
 

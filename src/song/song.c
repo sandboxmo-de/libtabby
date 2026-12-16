@@ -115,6 +115,7 @@ const char *tabby_song_command_name(unsigned type)
 		"xe0\0xe1\0xe2\0xe3\0xe4\0xe5\0xe6\0xe7\0xe8\0xe9\0xea\0xeb\0xec\0xed\0xee\0xef\0"
 		"xf0\0xf1\0xf2\0xf3\0xf4\0xf5\0xf6\0xf7\0xf8\0xf9\0xfa\0xfb\0xfc\0xfd\0xfe\0xff\0";
 	static const char modfx[] = "m0\0m1\0m2\0m3\0m4\0m5\0m6\0m7\0m8\0m9\0ma\0mb\0mc\0md\0me\0mf";
+	static const char *const s3m[4] = { "sv", "sC", "sV", "sX" };
 	static const char *const letters[26] = {
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
 		"N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z",
@@ -132,6 +133,8 @@ const char *tabby_song_command_name(unsigned type)
 		return xmfx + 4 * (type - TABBY_CMD_XM_FX);
 	if (type >= TABBY_CMD_MOD_FX && type <= TABBY_CMD_MOD_FX + 15)
 		return modfx + 3 * (type - TABBY_CMD_MOD_FX);
+	if (type >= TABBY_CMD_S3M_VOLUME && type <= TABBY_CMD_S3M_X)
+		return s3m[type - TABBY_CMD_S3M_VOLUME];
 	return NULL;
 }
 
@@ -261,7 +264,6 @@ static void sequence_destroy(tabby_song_sequence *q)
 		tabby_song_mem_free(&m, q->patterns, sizeof(*q->patterns) * q->pattern_slots);
 	}
 	tabby_song_mem_free(&m, q->message, q->message_size);
-	tabby_song_mem_free(&m, q->facts, q->facts_len);
 	tabby_song_mem_free(&m, q->history, sizeof(*q->history) * q->history_count);
 	tabby_song_mem_free(&m, q->omitted, sizeof(*q->omitted) * q->omitted_cap);
 	m.a.free(m.a.user, q, sizeof(*q));
@@ -417,7 +419,7 @@ const uint8_t *tabby_song_sequence_facts(const tabby_song_sequence *q, size_t *l
 {
 	if (length)
 		*length = q ? q->facts_len : 0;
-	return q ? q->facts : NULL;
+	return q && q->facts_len ? q->facts : NULL;
 }
 
 const struct tabby_song_history_entry *tabby_song_sequence_history(const tabby_song_sequence *q,
@@ -965,6 +967,7 @@ struct importer {
 /* Detection order (SPEC-song 5.2). Importers this build doesn't have yet are
  * left out, which is what an excluded format does anyway. */
 static const struct importer importers[] = {
+	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, tabby_probe_s3m, tabby_import_s3m },
 	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, tabby_probe_xm, tabby_import_xm },
 	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, tabby_probe_it, tabby_import_it },
 };

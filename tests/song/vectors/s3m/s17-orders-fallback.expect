@@ -1,0 +1,21 @@
+@ it
+[orders]
+length 3
+005 200 255 *
+[derive bass]
+orders 1
+000 200 255 *
+@ bass20
+[orders]
+length 3
+005 200 255 *
+[derive bass]
+orders 1
+000 200 255 *
+@ bass18
+[orders]
+length 3
+005 200 255 *
+[derive bass]
+orders 1
+000 200 255 *
