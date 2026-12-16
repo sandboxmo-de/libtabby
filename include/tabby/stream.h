@@ -31,6 +31,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "tabby/asset.h"
 #include "tabby/decode.h"
 #include "tabby/sfx.h"
 
@@ -122,6 +123,99 @@ int tabby_stream_set_loop_points(tabby_stream *s, uint64_t start, uint64_t end);
 int tabby_stream_truncated(const tabby_stream *s);
 
 /* ------------------------------------------------------------------------ */
+/* Ring sources. A ring has one producer, a thread of the host's (a loader's
+ * worker, say) that writes into it, and one consumer, the stream reading
+ * it inside the stream and music calls. The two sides share only 32-bit
+ * counters, each written by one side, so neither waits for the other and
+ * neither takes a lock; nothing is allocated after the ring is made.
+ * docs/stream-api.md has the memory-ordering contract.
+ *
+ * When a stream reads from a ring that hasn't got the data yet, the read
+ * comes up short and tabby_stream_underrun() says 1; a music player plays
+ * silence for the rest of that mix and posts TABBY_EVENT_UNDERRUN to its
+ * event ring, and carries on from the same frame once the data is there. */
+
+/* PCM rings: decoded samples at a declared rate and channel count. The
+ * stream reads them in order, once; it can't seek back or loop. */
+typedef struct tabby_pcm_ring tabby_pcm_ring;
+
+enum {
+	TABBY_PCM_S16 = 1, /* int16_t, native byte order */
+	TABBY_PCM_F32 = 2, /* float, -1 to 1 */
+};
+
+/* A ring of at least `frames` frames (rounded up to a power of two, at most
+ * 2^24) of 1 to 8 channels at 100 to 200000 Hz. allocator NULL means
+ * malloc and free. */
+int tabby_pcm_ring_create(tabby_pcm_ring **out, int format, int channels, uint32_t rate, uint32_t frames,
+	const struct tabby_decode_allocator *allocator);
+/* Safe on NULL. Close the stream reading it first. */
+void tabby_pcm_ring_destroy(tabby_pcm_ring *r);
+
+/* Producer: copies up to `frames` frames in, as many as there's room
+ * for, and returns how many */
+uint32_t tabby_pcm_ring_write(tabby_pcm_ring *r, const void *pcm, uint32_t frames);
+/* Producer: the frames there's room for now */
+uint32_t tabby_pcm_ring_space(const tabby_pcm_ring *r);
+/* Producer: no more frames will come; the stream ends once it has read
+ * what's there */
+void tabby_pcm_ring_finish(tabby_pcm_ring *r);
+/* Either side: the frames written and not read yet, at the ring's rate */
+uint32_t tabby_pcm_ring_frames_until_underrun(const tabby_pcm_ring *r);
+
+/* A stream on a PCM ring. Its info has the ring's channels and rate,
+ * format TABBY_DECODE_FORMAT_UNKNOWN, codec TABBY_DECODE_CODEC_PCM_S16 or
+ * _FLOAT32, and no length. Reads in the other sample type convert the way
+ * tabby_decode() does (opt->rounding for float to int16). Seeking works
+ * only to the frame it's at, and only TABBY_STREAM_LOOP_OFF is accepted. */
+int tabby_stream_open_pcm_ring(tabby_stream **out, tabby_pcm_ring *ring, const struct tabby_decode_options *opt);
+
+/* Byte rings: the bytes of a compressed file, which the stream decodes as
+ * it plays. The stream asks for the offset it needs; the producer writes
+ * the file's bytes from there on. */
+typedef struct tabby_byte_ring tabby_byte_ring;
+
+/* The fewest bytes a byte ring can hold */
+#define TABBY_BYTE_RING_MIN (256u * 1024u)
+
+/* A ring of at least `bytes` bytes (at least TABBY_BYTE_RING_MIN, rounded
+ * up to a power of two, at most 2^30) */
+int tabby_byte_ring_create(tabby_byte_ring **out, uint32_t bytes, const struct tabby_decode_allocator *allocator);
+/* Safe on NULL. Close the stream reading it first. */
+void tabby_byte_ring_destroy(tabby_byte_ring *r);
+
+/* Producer: how many bytes the ring will take now, and in *offset the
+ * file offset they have to start at. 0 when it's full, when the stream
+ * has everything to the end of the file, or before a stream is attached.
+ * The offset jumps when the stream seeks; and when the stream loops, the
+ * file's start follows its end. */
+uint32_t tabby_byte_ring_wanted(tabby_byte_ring *r, uint64_t *offset);
+/* Producer: copies in up to `bytes` bytes of the file starting at
+ * `offset`, and returns how many it took: 0 if offset isn't the one
+ * tabby_byte_ring_wanted() gives now (the stream asked for another), and
+ * no more than that call allows. */
+uint32_t tabby_byte_ring_write(tabby_byte_ring *r, uint64_t offset, const void *data, uint32_t bytes);
+/* Either side: about how many frames the stream can play before it runs
+ * out, from the frames it has decoded and the bytes in the ring at the
+ * file's average bytes per frame. 0 before the stream is attached. */
+uint32_t tabby_byte_ring_frames_until_underrun(const tabby_byte_ring *r);
+
+/* Moves a stream opened with tabby_stream_open_io() onto a byte ring:
+ * from now on the stream reads the file only from the ring, and never
+ * calls the io again. Open the stream first, on the host's thread, so the
+ * headers are read through the io there; then attach, and the stream
+ * starts over at the frame it was at. Attaching asks the producer for the
+ * bytes from the start of the audio. A memory stream, a stream on a PCM
+ * ring and a ring that already has a stream are refused. A seek, or the loop going round, starts the reader over from the
+ * file's start and decodes forward to the frame, a little at a time. The
+ * ring stays the caller's; close the stream before destroying it. */
+int tabby_stream_attach_byte_ring(tabby_stream *s, tabby_byte_ring *ring);
+
+/* 1 if the last read came up short because a ring hadn't got the data
+ * yet (and not because the stream ended) */
+int tabby_stream_underrun(const tabby_stream *s);
+
+/* ------------------------------------------------------------------------ */
 /* The music player. The calls return TABBY_SFX_OK or a TABBY_SFX_ERR_*
  * code, except where noted. */
 
@@ -208,6 +302,11 @@ int tabby_music_status(const tabby_music *m, tabby_music_id id, struct tabby_mus
  * it needs from the streams; an error from one (a failing io, or memory for
  * a damaged Vorbis packet that needs a bigger window) stops that music. */
 int tabby_music_mix_s32(tabby_music *m, int32_t *acc, uint32_t frames);
+
+/* Where the player posts TABBY_EVENT_UNDERRUN (tabby/asset.h), once each
+ * time a music runs out of data from a ring, with the music's ID; NULL
+ * for nowhere (the default) */
+int tabby_music_set_event_ring(tabby_music *m, struct tabby_event_ring *ring);
 
 #ifdef __cplusplus
 }

@@ -19,7 +19,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
 	src/decode/decode-vorbis.c src/decode/decode-flac.c
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
-STREAM_SRCS = src/stream/stream.c src/stream/music.c
+STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
@@ -126,6 +126,26 @@ check-stream: $(TESTDIR)/stream-test
 check-stream-fuzz: $(TESTDIR)/stream-test
 	$(TESTDIR)/stream-test fuzz
 
+# Streams on PCM and byte rings, with a producer thread in the stress case (pthreads)
+$(TESTDIR)/ring-test: tests/stream/ring-test.c tests/stream/stream-vectors.h tests/decode/decode-vectors.h \
+		tests/decode/flac-vectors.h include/tabby/stream.h include/tabby/asset.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ $< libtabby.a -lm
+
+RING_CASES = arguments pcm_stream byte_stream music_equal underrun stress
+
+check-ring: $(TESTDIR)/ring-test
+	$(TESTDIR)/ring-test $(RING_CASES)
+
+# The stress case again with the library and the test built under ThreadSanitizer. Needs a
+# compiler and platform with TSan, so it isn't part of check.
+TSAN_CFLAGS = -O1 -g -fsanitize=thread
+$(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Wno-unused-function -Isrc -DRT_THREADS $(TSAN_CFLAGS) -pthread -o $@ \
+		tests/stream/ring-test.c $(SRCS) -lm
+
+check-ring-tsan: $(TESTDIR)/ring-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
+
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
 # isn't part of check.
 PYTHON ?= python3
@@ -143,11 +163,11 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-reach
+	check-stream-fuzz check-ring check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
 .PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
-	check-stream check-stream-fuzz check-sfx-tables check-reach
+	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach

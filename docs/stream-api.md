@@ -267,6 +267,122 @@ resume plays it on, so the samples after a pause are exactly those that
 would have followed without one (the `music_pause` test checks this with
 resampling and a fade running).
 
+## Rings
+
+A stream can also read from a ring that a thread of the host's fills,
+so the audio side never calls an io and never waits for a disc. There
+are two kinds.
+
+A **PCM ring** carries samples the host has already decoded (with the
+budgeted decoder in `docs/decode-api.md`, say), as 16-bit integers or
+floats at a rate and channel count fixed when the ring is made:
+
+```c
+tabby_pcm_ring *ring;
+tabby_pcm_ring_create(&ring, TABBY_PCM_S16, 2, 32000, 16384, NULL);
+tabby_stream_open_pcm_ring(&st, ring, NULL);
+tabby_music_add(m, st, &id);
+tabby_music_play(m, id, 0, TABBY_STREAM_LOOP_OFF);
+
+/* on the host's worker */
+written = tabby_pcm_ring_write(ring, pcm + done * 2, frames - done);
+...
+tabby_pcm_ring_finish(ring);             /* after the last frame */
+```
+
+The player resamples and mixes it like any stream. The stream reads the
+ring once, in order: it can seek only to the frame it's at and plays
+with `TABBY_STREAM_LOOP_OFF`, so a host that wants a loop writes the
+loop again. Reads in the other sample type convert as `tabby_decode()`
+does (`x / 32768` one way, the options' rounding rule the other).
+`tabby_pcm_ring_frames_until_underrun()` is the frames written and not
+yet read, at the ring's rate, and either side can call it.
+
+A **byte ring** carries the file's own bytes, and the stream decodes
+them inside the mix:
+
+```c
+tabby_stream_open_io(&st, &io, size, NULL);     /* headers read here */
+tabby_byte_ring *ring;
+tabby_byte_ring_create(&ring, 0, NULL);         /* TABBY_BYTE_RING_MIN, 256 KB */
+tabby_stream_attach_byte_ring(st, ring);        /* the io isn't used again */
+tabby_music_add(m, st, &id);
+
+/* on the host's worker */
+uint64_t off;
+uint32_t want = tabby_byte_ring_wanted(ring, &off);
+if (want) {
+	n = read_file(off, buf, want);              /* the file's bytes at off */
+	tabby_byte_ring_write(ring, off, buf, n);
+}
+```
+
+The stream is opened through an io first, on the host's thread, since
+opening reads the headers and, for MP3 and Vorbis, walks the whole file
+for its length and index. Attaching moves the reader's source onto the
+ring. The ring asks for bytes by offset: `tabby_byte_ring_wanted()`
+gives the offset the next write has to start at and how many bytes it
+takes now (the bytes-wanted hint), and `tabby_byte_ring_write()` takes
+bytes at that offset and refuses any other, so a producer that read the
+wrong bytes because the stream asked for something else in the meantime
+just asks again. The offset jumps when the stream seeks. While the
+stream loops, the producer is sent back to the file's start at the end,
+so the loop plays without a gap as long as the producer keeps up.
+
+Before each decode call the stream checks that the ring holds the
+reader's lookahead past what it has read (64 KB, more for a Vorbis page
+that needs it). If not, the read stops there as an underrun; the reader
+never runs short part way through a frame or packet, so it never has to
+be rolled back. A reader that asks for more than its lookahead anyway (a
+ring too small for a damaged file's Vorbis page, say) fails the stream
+with `TABBY_DECODE_ERR_NOMEM`, as an io window that can't grow does. A
+seek, or a loop going round, starts the reader over at the start of the
+audio once the ring has the bytes there, and decodes forward to the
+frame, at most 65536 frames per read, so a loop that starts far into a
+file costs time in the mix; the PCM ring suits that better.
+`tabby_byte_ring_frames_until_underrun()` is an estimate: the frames
+the stream has decoded and not handed out, plus the ring's bytes at the
+file's average bytes per frame (from the probe's exact length, when
+there is one).
+
+### Underruns
+
+When a ring hasn't got what a read needs, the read comes up short and
+`tabby_stream_underrun()` says 1, which is how it differs from the end of
+the stream. A music player mixes the output frames whose source frames
+are all there, leaves the rest of that mix silent without moving the
+voice or a fade, and posts one `TABBY_EVENT_UNDERRUN` with the music's
+ID to the event ring set with `tabby_music_set_event_ring()`
+(`docs/assets.md`). On a later mix with the data there it carries on
+from the frame it stopped at; another run dry is another event. Nothing
+ever waits.
+
+### The threading contract
+
+Each ring has one producer, the thread that calls the `_write`,
+`_wanted`, `_space` and `_finish` calls, and one consumer, the stream
+reading it, whose calls follow the stream's rule above (under the audio
+lock, for a player). The two sides share two 32-bit counters, each
+stored by only one side: the producer stores the count it has written
+after copying the bytes in, with release ordering, and the consumer
+loads it with acquire ordering before reading them, and the same the
+other way for the space freed. A byte ring's offset requests use a
+second pair the same way. That's all the ordering the rings need. The
+counters wrap, and 32 bits keeps them lock-free on 32-bit targets like
+the Wii's, which have no 64-bit atomics.
+
+`src/tabby-atomic.h` picks the implementation: C11 `<stdatomic.h>`
+when the compiler is in C11 mode, otherwise the `__atomic` builtins of
+GCC (4.7 and later, devkitPPC's included) and Clang, which compile to
+the same thing. A compiler with neither can build the library with
+`TABBY_HOST_FENCES` defined and two macros, `TABBY_HOST_FENCE_ACQUIRE()`
+(a fence after a load) and `TABBY_HOST_FENCE_RELEASE()` (a fence before
+a store); the counters are then aligned volatile words, which the
+platform must load and store whole. On PowerPC `lwsync` serves for both;
+`__sync_synchronize()` will do anywhere, at more cost. Nothing is
+allocated after a ring is made, and a ring serves one stream for its
+life; close the stream before destroying the ring.
+
 ## Memory
 
 All memory comes from the allocator in the options; only the `-libc`
@@ -284,6 +400,11 @@ the window then doubles, to at most 16 MB.
 Each music in a player holds a pool with one sound and one voice and a
 ring of 8192 frames (32 KB for stereo). Mixing doesn't allocate.
 
+A PCM ring is its frames, rounded up to a power of two, and a byte ring
+its bytes, at least 256 KB, both from the allocator given when it's
+made. A stream on a PCM ring has no reader and holds nothing else.
+A stream on a byte ring keeps what it had from opening.
+
 ## Threads
 
 Nothing here has global state or starts a thread. The rule is the
@@ -296,8 +417,7 @@ players are independent.
 The mix call decodes, and decoding calls the io. So with an io source,
 the program's `read()` and `seek()` run on the audio thread, inside its
 lock. A program that can't block there opens the stream from memory, or
-gives it an io that reads from a buffer the program fills on another
-thread.
+puts it on a ring (above) that a thread of its own fills.
 
 The CRC table stb_vorbis fills when a Vorbis stream opens is its one
 global, as noted in docs/decode-api.md.
@@ -328,6 +448,26 @@ in the list too, which brings them into every case below.
 | `music_api` | IDs, slots, refusals, a start offset near the end and the end of the stream |
 | `allocator` | every allocation failing in turn while opening, nothing leaked, nothing allocated while reading, seeking, looping or mixing |
 | `fuzz` | the fuzz-lite check (`make check-stream-fuzz`, CTest `stream-fuzz-lite`): every file cut at every length up to 600 bytes and in steps after, opened from memory (and compared with `tabby_decode()` of the same bytes), through an io, and through an io that claims the full size; 150 random mutations of each; all read, seeked and looped |
+
+`tests/stream/ring-test.c` (`make check-ring`, CTest `ring-*`) covers
+the rings, with the same files plus a 1.6 MB WAV written with
+`tabby_decode_write_wav_header()` and an MP3 of 120 copies of one
+vector, both several times the size of a byte ring:
+
+| case | checks |
+|---|---|
+| `arguments` | refusals, one stream per ring, nothing wanted before a stream is attached, writes at the wrong offset refused |
+| `pcm_stream` | every file through s16 and f32 PCM rings of 2048 frames written in random pieces between reads of random size and type: the samples written, converted as `tabby_decode()` converts, the underrun flag exactly when the ring ran dry before the end, and the frame count |
+| `byte_stream` | every file through a byte ring fed random amounts in random pieces between reads: `tabby_decode()`'s samples bit for bit from the start, after three random seeks, and two and a half times round a loop |
+| `music_equal` | players on a PCM ring and a byte ring topped up before each mix against a player on an io stream, at 44100, 22050 and 48000 Hz, the byte ring looping at 22050: the same output bit for bit and no underrun event |
+| `underrun` | a PCM ring at the output rate run dry part way through a mix: the reference's frames to the last one there, silence to the end of that mix and the next, one event, and the reference again from the frame it stopped at once the rest is written; the same with a byte ring, at 44100 Hz from a 22050 Hz file, where the gap starts wherever the reader ran out |
+| `stress` | a producer on a thread of its own (pthreads, when the build has them) against the mix, for an MP3, a WAV, a Vorbis and a FLAC file: with the mix waiting until the producer is idle before each block, byte and PCM rings give the io player's output with no underrun; with no waiting, the music still plays to its end; and 3000 mixes with random seeks on a looping byte ring keep playing |
+
+`make check-ring-tsan` builds the library and `ring-test` with
+`-fsanitize=thread` and runs `stress` and `arguments`. It's clean with
+Apple clang 21 on arm64 macOS. Built with `TABBY_HOST_FENCES` and empty
+fence macros instead, the same run reports a data race at once, which
+shows the test reaches the orderings that matter.
 
 Under AddressSanitizer and UndefinedBehaviorSanitizer (built with
 `-fsanitize=address,undefined,float-cast-overflow`) the decode and stream
