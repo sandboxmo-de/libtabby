@@ -117,6 +117,18 @@ static void macro_summary(const tabby_song_sequence *q, struct tabby_bass_song *
 	}
 }
 
+/* The BASS command of each IT letter A..Z, with the same meaning; K and L
+ * split into two commands below */
+static const uint8_t it_letter[26] = {
+	TABBY_BASS_IT_SPEED, TABBY_BASS_JUMP, TABBY_BASS_BREAK, TABBY_BASS_IT_VOLUME_SLIDE,
+	TABBY_BASS_IT_PORTA_DOWN, TABBY_BASS_IT_PORTA_UP, TABBY_BASS_TONE_PORTA, TABBY_BASS_VIBRATO,
+	TABBY_BASS_IT_TREMOR, TABBY_BASS_ARPEGGIO, 0, 0, TABBY_BASS_IT_CHANNEL_VOLUME,
+	TABBY_BASS_IT_CHANNEL_VOLUME_SLIDE, TABBY_BASS_OFFSET, TABBY_BASS_IT_PAN_SLIDE,
+	TABBY_BASS_IT_RETRIG, TABBY_BASS_TREMOLO, TABBY_BASS_IT_SPECIAL, TABBY_BASS_IT_TEMPO,
+	TABBY_BASS_IT_FINE_VIBRATO, TABBY_BASS_GLOBAL_VOLUME, TABBY_BASS_IT_GLOBAL_VOLUME_SLIDE,
+	TABBY_BASS_SET_PAN, TABBY_BASS_PANBRELLO, TABBY_BASS_MIDI_MACRO,
+};
+
 static void add_cmd(struct tabby_bass_cell *c, uint16_t cmd, int param)
 {
 	if (c->count < 4) {
@@ -154,30 +166,30 @@ static void derive_cell(const struct tabby_song_cell *in, int dropped, struct ta
 
 	p = c.param[0];
 	switch (c.type[0]) {
-	case TABBY_CMD_IT_VOLUME: add_cmd(out, TABBY_BC_VOLUME, imin(p, 64)); break;
-	case TABBY_CMD_IT_PAN: add_cmd(out, TABBY_BC_PAN, imin(p * 4, 255)); break;
-	case TABBY_CMD_IT_FINE_VOLUME_UP: add_cmd(out, TABBY_BC_VOLCOL_SLIDE, imin(p, 9)); break;
-	case TABBY_CMD_IT_FINE_VOLUME_DOWN: add_cmd(out, TABBY_BC_VOLCOL_SLIDE, imin(p, 9) + 10); break;
-	case TABBY_CMD_IT_VOLUME_SLIDE_UP: add_cmd(out, TABBY_BC_VOLCOL_SLIDE, imin(p, 9) + 20); break;
-	case TABBY_CMD_IT_VOLUME_SLIDE_DOWN: add_cmd(out, TABBY_BC_VOLCOL_SLIDE, imin(p, 9) + 30); break;
-	case TABBY_CMD_IT_PITCH_DOWN: add_cmd(out, TABBY_BC_PITCH_DOWN, p); break;
-	case TABBY_CMD_IT_PITCH_UP: add_cmd(out, TABBY_BC_PITCH_UP, p); break;
-	case TABBY_CMD_IT_TONE_PORTAMENTO: add_cmd(out, TABBY_BC_TONE_PORTA, porta[imin(p, 9)]); break;
-	case TABBY_CMD_IT_VIBRATO_DEPTH: add_cmd(out, TABBY_BC_VIBRATO_DEPTH, imin(p, 9)); break;
+	case TABBY_CMD_IT_VOLUME: add_cmd(out, TABBY_BASS_SET_VOLUME, imin(p, 64)); break;
+	case TABBY_CMD_IT_PAN: add_cmd(out, TABBY_BASS_SET_PAN, imin(p * 4, 255)); break;
+	case TABBY_CMD_IT_FINE_VOLUME_UP: add_cmd(out, TABBY_BASS_IT_VOLCOL_SLIDE, imin(p, 9)); break;
+	case TABBY_CMD_IT_FINE_VOLUME_DOWN: add_cmd(out, TABBY_BASS_IT_VOLCOL_SLIDE, imin(p, 9) + 10); break;
+	case TABBY_CMD_IT_VOLUME_SLIDE_UP: add_cmd(out, TABBY_BASS_IT_VOLCOL_SLIDE, imin(p, 9) + 20); break;
+	case TABBY_CMD_IT_VOLUME_SLIDE_DOWN: add_cmd(out, TABBY_BASS_IT_VOLCOL_SLIDE, imin(p, 9) + 30); break;
+	case TABBY_CMD_IT_PITCH_DOWN: add_cmd(out, TABBY_BASS_IT_VOLCOL_PITCH_DOWN, p); break;
+	case TABBY_CMD_IT_PITCH_UP: add_cmd(out, TABBY_BASS_IT_VOLCOL_PITCH_UP, p); break;
+	case TABBY_CMD_IT_TONE_PORTAMENTO: add_cmd(out, TABBY_BASS_TONE_PORTA, porta[imin(p, 9)]); break;
+	case TABBY_CMD_IT_VIBRATO_DEPTH: add_cmd(out, TABBY_BASS_VIBRATO, imin(p, 9)); break;
 	default: break;
 	}
 
 	p = c.param[1];
 	if (c.type[1] == TABBY_CMD_IT_LETTER('K')) {
-		add_cmd(out, TABBY_BC_VIBRATO, 0);
-		add_cmd(out, TABBY_BC_VOLUME_SLIDE, p);
+		add_cmd(out, TABBY_BASS_VIBRATO, 0);
+		add_cmd(out, TABBY_BASS_IT_VOLUME_SLIDE, p);
 	} else if (c.type[1] == TABBY_CMD_IT_LETTER('L')) {
-		add_cmd(out, TABBY_BC_TONE_PORTA, 0);
-		add_cmd(out, TABBY_BC_VOLUME_SLIDE, p);
+		add_cmd(out, TABBY_BASS_TONE_PORTA, 0);
+		add_cmd(out, TABBY_BASS_IT_VOLUME_SLIDE, p);
 	} else if (c.type[1] == TABBY_CMD_IT_LETTER('M') && p > 64) {
 		/* dropped */
 	} else if (c.type[1] >= TABBY_CMD_IT_A && c.type[1] <= TABBY_CMD_IT_Z) {
-		add_cmd(out, (uint16_t)(TABBY_BC_IT_LETTER + (c.type[1] - TABBY_CMD_IT_A)), p);
+		add_cmd(out, it_letter[c.type[1] - TABBY_CMD_IT_A], p);
 	}
 }
 
@@ -310,7 +322,8 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 		struct tabby_bass_sample *o = &bs->samples[i];
 
 		o->tune = (st->flags & TABBY_SONG_LINEAR) ? tabby_bass_it_tune(s->c5speed, ruleset)
-			: (int64_t)s->c5speed;
+			: (s->c5speed > 0x7FFFFFFFu ? -(int32_t)(0xFFFFFFFFu - s->c5speed) - 1
+			   : (int32_t)s->c5speed);
 		o->relnote = 0;
 		o->vol = imin(s->volume / 4, 64);
 		o->pan = (s->flags & TABBY_SAMPLE_PAN) ? (int)(s->pan > 255 ? 255 : s->pan) : -1;
@@ -350,9 +363,14 @@ int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby
 			struct tabby_bass_envelope *be = &o->env[e];
 			int k;
 
-			be->flags = (in->flags >> (4 * e)) & 0xFu;
+			const uint32_t f = in->flags >> (4 * e);
+
+			be->flags = ((f & TABBY_INS_ENV_ON) ? TABBY_BE_ON : 0)
+				| ((f & TABBY_INS_ENV_SUSTAIN) ? TABBY_BE_SUSTAIN : 0)
+				| ((f & TABBY_INS_ENV_LOOP) ? TABBY_BE_LOOP : 0)
+				| ((f & TABBY_INS_ENV_CARRY) ? TABBY_BE_CARRY : 0);
 			if (e == TABBY_ENV_PITCH && (in->flags & TABBY_INS_FILTER))
-				be->flags |= TABBY_INS_FILTER;
+				be->flags |= TABBY_BE_FILTER;
 			be->nodes = ev->nodes < 1 ? 1 : ev->nodes > 25 ? 25 : ev->nodes;
 			be->loop_start = ev->loop_start;
 			be->loop_end = ev->loop_end;

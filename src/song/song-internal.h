@@ -238,20 +238,37 @@ int tabby_import_it(struct tabby_import *imp);
 /* ------------------------------------------------------------------------ */
 /* What the BASS player derives from an IT import (SPEC-load-it 11) */
 
-/* BASS command kinds for the dump. These are libtabby's names: the BASS
- * player's own numbering comes with that player. */
+/* BASS command numbers (SPEC-song appendix A), the ones the IT derivation
+ * produces */
 enum {
-	TABBY_BC_NONE = 0,
-	TABBY_BC_VOLUME,          /* set volume */
-	TABBY_BC_PAN,             /* set pan */
-	TABBY_BC_VOLCOL_SLIDE,    /* volume-column slide, parameter 0..39 */
-	TABBY_BC_PITCH_DOWN,
-	TABBY_BC_PITCH_UP,
-	TABBY_BC_TONE_PORTA,
-	TABBY_BC_VIBRATO_DEPTH,
-	TABBY_BC_VIBRATO,
-	TABBY_BC_VOLUME_SLIDE,
-	TABBY_BC_IT_LETTER,       /* an IT letter with its own meaning: + letter index */
+	TABBY_BASS_ARPEGGIO = 0x03,
+	TABBY_BASS_TONE_PORTA = 0x06,
+	TABBY_BASS_VIBRATO = 0x07,
+	TABBY_BASS_TREMOLO = 0x0A,
+	TABBY_BASS_SET_PAN = 0x0B,
+	TABBY_BASS_OFFSET = 0x0C,
+	TABBY_BASS_JUMP = 0x0E,
+	TABBY_BASS_SET_VOLUME = 0x0F,
+	TABBY_BASS_BREAK = 0x10,
+	TABBY_BASS_GLOBAL_VOLUME = 0x16,
+	TABBY_BASS_IT_SPEED = 0x21,
+	TABBY_BASS_IT_VOLUME_SLIDE = 0x22,
+	TABBY_BASS_IT_PORTA_DOWN = 0x23,
+	TABBY_BASS_IT_PORTA_UP = 0x24,
+	TABBY_BASS_IT_TREMOR = 0x25,
+	TABBY_BASS_IT_RETRIG = 0x26,
+	TABBY_BASS_IT_FINE_VIBRATO = 0x27,
+	TABBY_BASS_IT_CHANNEL_VOLUME = 0x28,
+	TABBY_BASS_IT_CHANNEL_VOLUME_SLIDE = 0x29,
+	TABBY_BASS_IT_PAN_SLIDE = 0x2A,
+	TABBY_BASS_IT_SPECIAL = 0x2B,
+	TABBY_BASS_IT_TEMPO = 0x2C,
+	TABBY_BASS_IT_GLOBAL_VOLUME_SLIDE = 0x2D,
+	TABBY_BASS_PANBRELLO = 0x2E,
+	TABBY_BASS_MIDI_MACRO = 0x2F,
+	TABBY_BASS_IT_VOLCOL_SLIDE = 0x30,   /* parameter 0..39 */
+	TABBY_BASS_IT_VOLCOL_PITCH_DOWN = 0x31,
+	TABBY_BASS_IT_VOLCOL_PITCH_UP = 0x32,
 };
 
 #define TABBY_BASS_NOTE_OFF 0xFF
@@ -266,7 +283,7 @@ struct tabby_bass_cell {
 };
 
 struct tabby_bass_sample {
-	int64_t tune;           /* a finetune, or a C5 speed in Hz up to 2^32 - 1 */
+	int32_t tune;           /* a finetune, or the C5 speed's 32 bits read as signed */
 	int relnote;
 	int vol, pan, gvol;     /* pan -1 for none */
 	int vibtype, sweep, depth, rate;
@@ -274,7 +291,7 @@ struct tabby_bass_sample {
 };
 
 struct tabby_bass_envelope {
-	unsigned flags;         /* TABBY_INS_ENV_* bits, and TABBY_INS_FILTER on the pitch envelope */
+	unsigned flags;         /* TABBY_BE_* */
 	int nodes;
 	int loop_start, loop_end, sustain_start, sustain_end;
 	uint16_t ticks[25];
@@ -290,17 +307,28 @@ struct tabby_bass_instrument {
 	int gvol, pan, nna, dct, dca, pps, ppc, vswing, pswing, cutoff, reso;
 };
 
-/* Format flag bits. The BASS player's own bit values come with that player;
- * the dump prints these by name. */
-#define TABBY_BF_IT          0x001u
-#define TABBY_BF_NOT_XM      0x002u
-#define TABBY_BF_LINEAR      0x004u
-#define TABBY_BF_INSTRUMENTS 0x008u
-#define TABBY_BF_GXX_SHARED  0x010u
-#define TABBY_BF_IT_NEW_FX   0x020u
-#define TABBY_BF_EXT_FILTER  0x040u
-#define TABBY_BF_PLUGINS     0x080u
-#define TABBY_BF_MODPLUG     0x100u
+/* BASS format flag word (SPEC-song appendix A) */
+#define TABBY_BF_LINEAR      0x00000001u
+#define TABBY_BF_S3M         0x00000002u
+#define TABBY_BF_FAST_SLIDES 0x00000004u
+#define TABBY_BF_NOT_XM      0x00000008u
+#define TABBY_BF_AMIGA       0x00000010u
+#define TABBY_BF_MOD         0x00000080u
+#define TABBY_BF_IT          0x00000100u
+#define TABBY_BF_INSTRUMENTS 0x00000200u
+#define TABBY_BF_GXX_SHARED  0x00000400u
+#define TABBY_BF_IT_NEW_FX   0x00000800u
+#define TABBY_BF_MODPLUG     0x00010000u
+#define TABBY_BF_VBLANK      0x00080000u
+#define TABBY_BF_PLUGINS     0x00100000u
+#define TABBY_BF_EXT_FILTER  0x00200000u
+
+/* BASS envelope flags (SPEC-song appendix A) */
+#define TABBY_BE_ON      0x01u
+#define TABBY_BE_SUSTAIN 0x02u
+#define TABBY_BE_LOOP    0x04u
+#define TABBY_BE_FILTER  0x10u
+#define TABBY_BE_CARRY   0x20u
 
 struct tabby_bass_song {
 	struct tabby_song_mem *mem;
