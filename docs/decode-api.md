@@ -52,17 +52,27 @@ The format comes from the first bytes of the data, never from a file name.
 
 `RIFX`, `RF64`, other WAV format tags, other AU encodings and other codecs
 in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`.
-Anything else is `TABBY_DECODE_ERR_FORMAT`. A FLAC file with an ID3v2 tag in
-front is taken for an MP3 file and fails as one; strip the tag first.
+Anything else is `TABBY_DECODE_ERR_FORMAT`.
+
+An ID3v2 tag at the start is skipped before the format is detected: its
+10-byte header, the size in the header's four synchsafe bytes, and a 10-byte
+footer when flag bit 4 is set (the ID3v2.4.0 structure document). If a WAV,
+AU, Ogg or FLAC header follows, that format's reader sees the data from the
+end of the tag, so a FLAC file with a tag in front decodes as FLAC through
+every call here and through streams. Anything else behind a tag goes to the
+MP3 reader, which skips its own tags (several in a row, and the zero padding
+some writers leave), so MP3 decoding is the same as before.
 
 ## Calls
 
 - `tabby_decode_options_default(&opt)` fills in the defaults.
 - `tabby_decode_probe(data, size, opt, &info)` finds the format, codec,
-  channels, rate and length without decoding audio. For MP3 it counts the
-  frame headers; `info.frames_exact` is 0 if the walk hit something it
-  couldn't follow. For Vorbis the length is the granule position of the
-  stream's last page.
+  channels, rate and length without decoding audio. `info.frames_exact` says
+  whether `info.frames` is the length `tabby_decode()` gives (below). For
+  MP3 the probe walks the frames (the scan below). For Vorbis the length is
+  the granule position of the stream's last page.
+- `tabby_decode_probe_source(&src, opt, &info)` is the same on a source
+  that can be an io (below).
 - `tabby_decode(data, size, opt, &pcm)` decodes everything.
 - `tabby_decode_free(&pcm)` frees the result and zeroes the struct. It's
   safe to call twice.
@@ -79,6 +89,133 @@ Every call returns `TABBY_DECODE_OK` (0) or a negative error:
 (more than `max_frames`) and `_ERR_EMPTY` (a valid file with no complete
 frame of audio). On an error the output struct is zeroed and nothing is
 left allocated.
+
+## The length and `frames_exact`
+
+`info.frames_exact` is 1 when `info.frames` is exactly what `tabby_decode()`
+writes with the same options:
+
+- WAV and AU: always; the length comes from the data size.
+- FLAC: when STREAMINFO gives the length (0 there means unknown, and then
+  `frames_exact` is 0 and `frames` 0).
+- Vorbis: when the stream has a last page with a granule position.
+- MP3: when every frame header follows the one before it to the end of the
+  data. A free-format file, junk between frames or a frame cut off at the
+  end make it 0, and `frames` is then the walk's count up to that point.
+
+`tabby_decode_scan_mp3_length(&src, opt, &frames, &exact)` is the MP3 part
+on its own: it walks the frame headers and reads each layer III frame's
+side information, and decodes nothing. It counts what the decoder will make
+of each frame. A layer III frame gives no samples when the bit reservoir
+left by the frames before it holds fewer than `main_data_begin` bytes (the
+first frames of a file cut out of a longer one, say), or when its side
+information is out of range, and the scan follows the reservoir from frame
+to frame the way the decoder does, so those frames aren't counted. Then it
+applies the same trim rules as the decode (`mp3_trim`, the Xing/Info frame,
+the LAME tag's delay and padding). The probe runs this walk for MP3 files,
+so the two agree; the scan exists for a host that has its size from
+elsewhere, wants it for a file behind an io, or wants only the MP3 count.
+Anything that isn't MP3 is `TABBY_DECODE_ERR_FORMAT`.
+
+## Sources
+
+`struct tabby_decode_source` is either `data` (the whole file in memory,
+`size` bytes) or `io` (a `struct tabby_decode_io` with `read`, `seek` and
+`user`, the same shape as `tabby_stream_io`) with `data` NULL. An io source
+reads through a 64 KB window from the allocator in the options, which is
+freed when the call or the decode ends. `tabby_decode_probe_source()`,
+`tabby_decode_scan_mp3_length()` and `tabby_decode_begin()` take one.
+
+## Budgeted decoding
+
+`tabby_decode_begin()`, `tabby_decode_step()` and `tabby_decode_end()` make
+the same samples as `tabby_decode()`, byte for byte, into a buffer the caller
+owns, a piece at a time. They're for a host that decodes on a worker thread
+within a time budget per frame and wants to size and own the memory itself.
+
+```c
+struct tabby_decode_info info;
+tabby_decode_probe(data, size, NULL, &info);       /* frames_exact: see above */
+
+struct tabby_decode_source src = { data, NULL, size };
+struct tabby_decode_dest dest = { buf, NULL, info.frames, info.channels };
+struct tabby_decode_ctx ctx;
+int done = 0;
+
+if (tabby_decode_begin(&ctx, &src, NULL, &dest) == TABBY_DECODE_OK)
+	while (!done && tabby_decode_step(&ctx, 4096, &done) == TABBY_DECODE_OK)
+		;                                          /* or one step per frame */
+struct tabby_decode_result res;
+tabby_decode_end(&ctx, &res);                      /* res.frames were written */
+```
+
+- `tabby_decode_begin(&ctx, &src, opt, &dest)` opens the file and reads its
+  headers, as the probe does. `dest` gives `s16` and/or `f32` (the options'
+  `outputs` is ignored; the pointers say what's wanted), `frames`, the room
+  in frames, and `channels`, which has to be the file's. `rounding`,
+  `mp3_trim`, `max_frames` and `allocator` apply as for `tabby_decode()`.
+- `tabby_decode_step(&ctx, max_frames, &done)` decodes at least one codec
+  unit, an MP3 frame (1152 frames, or 576 for MPEG-2 and 2.5 layer III), a
+  Vorbis packet (up to about 1024 frames, more for long blocks at high
+  rates), a FLAC block of up to 4096 frames or 1024 frames of WAV or AU,
+  and goes on until it has made `max_frames` or more, or the file ends. The
+  budget is in output frames because the cost follows the output; a host
+  turns its time budget into frames from the rate it measures per format.
+  0 means one unit. `*done` is 1 at the end and after an error; later
+  calls return the same code.
+- `tabby_decode_frames_written(&ctx)` is the frames in `dest` so far.
+- `tabby_decode_end(&ctx, &res)` frees the reader's state and fills `res`:
+  the format, codec, channels, rate, a WAV file's loop, `truncated`, and
+  `frames`, the count written. It's safe at any point after begin, after a
+  failed begin, and twice. A host can stop a decode early this way.
+
+The steps run the same reader as `tabby_decode()` and the streams. The
+trims `tabby_decode()` makes after decoding everything are made as the
+output reaches them: the Vorbis stream's last granule position and an MP3
+file's length from its LAME tag while decoding, and the MP3 end trim from
+the samples decoded once the reader stops. The `step_equal` test compares
+every test file, under both rounding rules and both trim settings, from
+memory and through an io with random short reads, into each combination of
+outputs, in random step sizes from 0 to 5000, with `tabby_decode()`.
+
+When the result is longer than `dest`, `dest` fills up, the rest is counted
+without being written, and the step that reaches the end returns
+`TABBY_DECODE_ERR_TOO_LONG` with `res.frames` equal to `dest.frames`. Since
+the MP3 end trim can only be known at the end, the decode runs to the end
+before deciding. With an exact probe the room is always enough. An MP3 file
+whose first frame has a different channel count from its first header (a
+damaged start) ends there, marked truncated, where `tabby_decode()` would
+change its channel count; it can't change the layout of a buffer the caller
+sized.
+
+### The context
+
+`struct tabby_decode_ctx` is `TABBY_DECODE_CTX_SIZE` (1024) bytes, aligned
+for a pointer, a `uint64_t` and a `double`; a static assertion in
+`src/decode/decode-step.c` keeps the private state inside it (about 450
+bytes on 64-bit targets). It lives wherever the caller puts it and must not
+be moved or copied between begin and end, since the reader points into it.
+Nothing else is allocated for the decode itself. What the reader needs
+comes from the allocator in the options, as it does for `tabby_decode()`:
+the MP3 decoder state (about 21 KB), stb_vorbis's working buffer (128 KB or
+more), dr_flac's state and one 4096-frame block of 32-bit samples, and for
+an io source the 64 KB window. The MP3 and Vorbis readers skip what only
+seeking needs (the MP3 frame index, the Vorbis page list).
+
+## The WAV cache
+
+A host that decodes a file once and keeps the result (the "decode once"
+residency) writes it as a 16-bit PCM WAV:
+`tabby_decode_write_wav_header(buf44, frames, channels, rate)` writes the
+44-byte header (RIFF, a 16-byte `fmt ` chunk with format tag 1, and the
+`data` chunk's header), and the samples follow as little-endian 16-bit
+values, which on a big-endian machine like the Wii means swapping the bytes
+of `pcm.s16`. The WAV reader takes such a file on its direct path: probing
+says `frames_exact` with the header's length, decoding is a byte-order copy,
+a stream reads 1024 frames at a time and seeks straight to the frame, which
+the `wav_cache` test checks through an io by counting the bytes each seek
+reads. It refuses channel counts outside 1 to 64, a rate of 0 and data that
+doesn't fit the header's 32-bit size.
 
 ## Options
 
@@ -241,6 +378,16 @@ shift in the page CRC read) are fixed in the vendored copy; see
 - `tests/stream/stream-test.c` checks that streamed decoding gives what
   `tabby_decode()` gives, for every file, both rounding rules and both trim
   settings.
+- `tests/decode/step-test.c` (`make check-step`, CTest `step-*`) has the
+  budgeted decoding cases above (`step_equal`, `step_budget`, which checks
+  each step's size against its budget, `step_dest`, `step_arguments`), the
+  MP3 scan against full decodes of every MP3 vector with and without the
+  trim and of every clean cut of the 8 kHz vector (some of which start on
+  frames the reservoir starves, so the scan has to leave them out),
+  `wav_cache`, and `id3_flac`: every FLAC vector behind a synthetic ID3v2
+  tag of 0 to 70000 bytes, with and without the footer flag, through
+  `tabby_decode()`, streams from memory and through an io, and the step
+  decoder, plus an MP3 file behind a tag still decoding as the plain file.
 - `tools/gen-decode-vectors.py` remakes the MP3 and Vorbis vectors with
   LAME and FFmpeg (with `--stream`, the longer ones in
   `tests/stream/stream-vectors.h`, and with `--flac`, the FLAC ones in

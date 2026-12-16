@@ -65,11 +65,9 @@ int tabby_dec_setup(const struct tabby_decode_options *user, struct tabby_dec_ct
 	return TABBY_DECODE_OK;
 }
 
-int tabby_dec_detect(struct tabby_dec_src *src)
+/* The format named by the magic bytes at the start of d, or UNKNOWN */
+static int detect_magic(const uint8_t *d, size_t n)
 {
-	size_t n;
-	const uint8_t *d = tabby_dec_src_get(src, 0, 12, &n);
-
 	if (n >= 12 && (!memcmp(d, "RIFF", 4) || !memcmp(d, "RIFX", 4) || !memcmp(d, "RF64", 4))
 	    && !memcmp(d + 8, "WAVE", 4))
 		return TABBY_DECODE_FORMAT_WAV;
@@ -79,6 +77,55 @@ int tabby_dec_detect(struct tabby_dec_src *src)
 		return TABBY_DECODE_FORMAT_VORBIS;
 	if (n >= 4 && !memcmp(d, "fLaC", 4))
 		return TABBY_DECODE_FORMAT_FLAC;
+	return TABBY_DECODE_FORMAT_UNKNOWN;
+}
+
+/* The length of an ID3v2 tag at the start of the data: a 10-byte header
+ * whose last four bytes are a synchsafe size, plus a 10-byte footer when
+ * flag bit 4 is set (ID3v2.4.0 structure, section 3). 0 if there's no
+ * tag or it runs past the data. */
+static uint64_t id3v2_length(struct tabby_dec_src *src)
+{
+	size_t n;
+	const uint8_t *d = tabby_dec_src_get(src, 0, 10, &n);
+	uint64_t len;
+
+	if (n < 10 || memcmp(d, "ID3", 3) || d[3] == 0xFF || d[4] == 0xFF
+	    || ((d[6] | d[7] | d[8] | d[9]) & 0x80))
+		return 0;
+	len = 10 + (((uint32_t)d[6] << 21) | ((uint32_t)d[7] << 14) | ((uint32_t)d[8] << 7) | d[9]);
+	if (d[5] & 0x10)
+		len += 10;
+	return len < src->size ? len : 0;
+}
+
+int tabby_dec_detect(struct tabby_dec_src *src)
+{
+	size_t n;
+	const uint8_t *d;
+	const uint64_t tag = id3v2_length(src);
+
+	/* A tag in front of another format: the reader for that format sees
+	 * the data from the end of the tag on. Anything else behind a tag is
+	 * left to the MP3 reader, which skips its own tags. */
+	if (tag) {
+		int format;
+
+		d = tabby_dec_src_get(src, tag, 12, &n);
+		format = detect_magic(d, n);
+		if (format != TABBY_DECODE_FORMAT_UNKNOWN) {
+			tabby_dec_src_skip(src, tag);
+			return format;
+		}
+	}
+
+	d = tabby_dec_src_get(src, 0, 12, &n);
+	{
+		const int format = detect_magic(d, n);
+
+		if (format != TABBY_DECODE_FORMAT_UNKNOWN)
+			return format;
+	}
 #if TABBY_HAS_DECODER(TABBY_DEC_MP3)
 	if (tabby_dec_mp3_detect(src))
 		return TABBY_DECODE_FORMAT_MP3;
@@ -91,38 +138,26 @@ int tabby_dec_detect(struct tabby_dec_src *src)
 	return TABBY_DECODE_FORMAT_UNKNOWN;
 }
 
-int tabby_decode_probe(const void *data, size_t size,
-	const struct tabby_decode_options *opt, struct tabby_decode_info *info)
+int tabby_dec_probe_src(struct tabby_dec_src *src, struct tabby_decode_info *info)
 {
-	struct tabby_dec_ctx c;
-	struct tabby_dec_src src;
-	int r, format;
+	int r;
+	const int format = tabby_dec_detect(src);
 
-	if (info)
-		memset(info, 0, sizeof(*info));
-	if (!data || !info)
-		return TABBY_DECODE_ERR_ARGUMENT;
-	r = tabby_dec_setup(opt, &c);
-	if (r != TABBY_DECODE_OK)
-		return r;
-	tabby_dec_src_memory(&src, &c, data, size);
-
-	format = tabby_dec_detect(&src);
 	switch (format) {
 #if TABBY_HAS_DECODER(TABBY_DEC_WAV)
-	case TABBY_DECODE_FORMAT_WAV:    r = tabby_dec_wav_probe(&src, info); break;
+	case TABBY_DECODE_FORMAT_WAV:    r = tabby_dec_wav_probe(src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_AU)
-	case TABBY_DECODE_FORMAT_AU:     r = tabby_dec_au_probe(&src, info); break;
+	case TABBY_DECODE_FORMAT_AU:     r = tabby_dec_au_probe(src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_MP3)
-	case TABBY_DECODE_FORMAT_MP3:    r = tabby_dec_mp3_probe(&src, info); break;
+	case TABBY_DECODE_FORMAT_MP3:    r = tabby_dec_mp3_probe(src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
-	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_probe(&src, info); break;
+	case TABBY_DECODE_FORMAT_VORBIS: r = tabby_dec_vorbis_probe(src, info); break;
 #endif
 #if TABBY_HAS_DECODER(TABBY_DEC_FLAC)
-	case TABBY_DECODE_FORMAT_FLAC:   r = tabby_dec_flac_probe(&src, info); break;
+	case TABBY_DECODE_FORMAT_FLAC:   r = tabby_dec_flac_probe(src, info); break;
 #endif
 	case TABBY_DECODE_FORMAT_UNKNOWN: r = TABBY_DECODE_ERR_FORMAT; break;
 	default:                         r = TABBY_DECODE_ERR_UNSUPPORTED; break;
@@ -133,6 +168,56 @@ int tabby_decode_probe(const void *data, size_t size,
 	}
 	info->format = format;
 	return TABBY_DECODE_OK;
+}
+
+int tabby_dec_reader_open(struct tabby_dec_reader *r, int index)
+{
+	int e;
+	const int format = tabby_dec_detect(&r->src);
+
+	switch (format) {
+#if TABBY_HAS_DECODER(TABBY_DEC_WAV)
+	case TABBY_DECODE_FORMAT_WAV:    e = tabby_dec_wav_open(r); break;
+#endif
+#if TABBY_HAS_DECODER(TABBY_DEC_AU)
+	case TABBY_DECODE_FORMAT_AU:     e = tabby_dec_au_open(r); break;
+#endif
+#if TABBY_HAS_DECODER(TABBY_DEC_MP3)
+	case TABBY_DECODE_FORMAT_MP3:    e = tabby_dec_mp3_open(r, index); break;
+#endif
+#if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
+	case TABBY_DECODE_FORMAT_VORBIS: e = tabby_dec_vorbis_open(r); break;
+#endif
+#if TABBY_HAS_DECODER(TABBY_DEC_FLAC)
+	case TABBY_DECODE_FORMAT_FLAC:   e = tabby_dec_flac_open(r); break;
+#endif
+	case TABBY_DECODE_FORMAT_UNKNOWN: e = TABBY_DECODE_ERR_FORMAT; break;
+	default:                         e = TABBY_DECODE_ERR_UNSUPPORTED; break;
+	}
+	if (e != TABBY_DECODE_OK) {
+		r->ops = NULL;
+		return e;
+	}
+	r->format = format;
+	return TABBY_DECODE_OK;
+}
+
+int tabby_decode_probe(const void *data, size_t size,
+	const struct tabby_decode_options *opt, struct tabby_decode_info *info)
+{
+	struct tabby_dec_ctx c;
+	struct tabby_dec_src src;
+	int r;
+
+	if (info)
+		memset(info, 0, sizeof(*info));
+	if (!data || !info)
+		return TABBY_DECODE_ERR_ARGUMENT;
+	r = tabby_dec_setup(opt, &c);
+	if (r != TABBY_DECODE_OK)
+		return r;
+	tabby_dec_src_memory(&src, &c, data, size);
+	return tabby_dec_probe_src(&src, info);
 }
 
 int tabby_decode(const void *data, size_t size,

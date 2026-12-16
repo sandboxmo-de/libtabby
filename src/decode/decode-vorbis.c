@@ -819,11 +819,17 @@ static int tdv_decode_op(struct tabby_dec_reader *r, struct tabby_dec_out *o)
 	struct tdv_to_block b;
 	struct tdv_sink sink;
 
+	struct tdv_state *t = r->state;
+	int e;
+
 	b.r = r;
 	b.o = o;
 	sink.put = tdv_block_put;
 	sink.user = &b;
-	return tdv_step(r->state, &r->src, &sink, &r->done, &r->truncated);
+	e = tdv_step(t, &r->src, &sink, &r->done, &r->truncated);
+	/* a packet bigger than the usual offer is asked for again with more */
+	r->lookahead = t->want > TABBY_DEC_LOOKAHEAD ? (uint64_t)t->want : TABBY_DEC_LOOKAHEAD;
+	return e;
 }
 
 /* Back to the first audio packet, as when the reader opened. stb_vorbis is
@@ -972,7 +978,7 @@ static void tdv_close(struct tabby_dec_reader *r)
 	r->state = NULL;
 }
 
-static const struct tabby_dec_ops tdv_ops = { tdv_decode_op, tdv_seek, tdv_close };
+static const struct tabby_dec_ops tdv_ops = { tdv_decode_op, tdv_seek, tdv_close, NULL };
 
 int tabby_dec_vorbis_open(struct tabby_dec_reader *r)
 {
@@ -1000,7 +1006,7 @@ int tabby_dec_vorbis_open(struct tabby_dec_reader *r)
 		tabby_dec_free(&r->c, t, sizeof(*t));
 		return TABBY_DECODE_ERR_UNSUPPORTED;
 	}
-	t->track = 1;
+	t->track = !r->no_seek;
 	t->granule_ok = 1;
 	r->state = t;
 	r->ops = &tdv_ops;
@@ -1011,6 +1017,10 @@ int tabby_dec_vorbis_open(struct tabby_dec_reader *r)
 	r->frames_exact = t->s.have_granule;
 	r->limit = t->s.have_granule ? t->s.last_granule : UINT64_MAX;
 	r->block = (uint32_t)vi.max_frame_size * 2;
+	r->audio_off = 0; /* a restart reads the header pages again */
+	r->lookahead = TABBY_DEC_LOOKAHEAD;
+	if (r->no_seek)
+		return TABBY_DECODE_OK;
 
 	/* What seeking needs: every page, and d from decoding the first page
 	 * that ends a packet. Then back to the start. */

@@ -15,7 +15,7 @@ ifneq ($(TABBY_CONFIG),)
 TABBY_CFLAGS += -DTABBY_USER_CONFIG='"$(abspath $(TABBY_CONFIG))"'
 endif
 
-DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c \
+DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c src/decode/decode-step.c \
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
 	src/decode/decode-vorbis.c src/decode/decode-flac.c
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c
@@ -83,6 +83,17 @@ check-decode: $(TESTDIR)/decode-test
 check-decode-fuzz: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test malformed
 
+# Budgeted decoding, the MP3 length scan, the WAV cache header and formats
+# behind an ID3v2 tag
+$(TESTDIR)/step-test: tests/decode/step-test.c tests/decode/decode-vectors.h tests/decode/flac-vectors.h \
+		tests/stream/stream-vectors.h include/tabby/decode.h include/tabby/stream.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
+
+STEP_CASES = step_equal step_budget step_dest step_arguments scan_mp3 wav_cache id3_flac
+
+check-step: $(TESTDIR)/step-test
+	$(TESTDIR)/step-test $(STEP_CASES)
+
 # The effects pool: its unit cases, and sfx-check, whose output (three mix hashes and the
 # voices' status lines) must equal tests/sfx/sfx-check-expected.txt.
 $(TESTDIR)/sfx-test: tests/sfx/sfx-test.c src/sfx/sfx-tables.h include/tabby/sfx.h libtabby.a | $(TESTDIR)
@@ -125,12 +136,12 @@ check-reach: libtabby.a | $(TESTDIR)
 	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX \
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM
 
-check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx check-stream \
+check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
 	check-stream-fuzz check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx \
+.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-sfx-tables check-reach

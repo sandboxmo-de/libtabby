@@ -35,32 +35,10 @@ static void stream_free(tabby_stream *s)
 static int stream_open(tabby_stream *s)
 {
 	struct tabby_dec_reader *r = &s->r;
-	int e, format = tabby_dec_detect(&r->src);
+	int e = tabby_dec_reader_open(r, 1);
 
-	switch (format) {
-#if TABBY_HAS_DECODER(TABBY_DEC_WAV)
-	case TABBY_DECODE_FORMAT_WAV:    e = tabby_dec_wav_open(r); break;
-#endif
-#if TABBY_HAS_DECODER(TABBY_DEC_AU)
-	case TABBY_DECODE_FORMAT_AU:     e = tabby_dec_au_open(r); break;
-#endif
-#if TABBY_HAS_DECODER(TABBY_DEC_MP3)
-	case TABBY_DECODE_FORMAT_MP3:    e = tabby_dec_mp3_open(r, 1); break;
-#endif
-#if TABBY_HAS_DECODER(TABBY_DEC_VORBIS)
-	case TABBY_DECODE_FORMAT_VORBIS: e = tabby_dec_vorbis_open(r); break;
-#endif
-#if TABBY_HAS_DECODER(TABBY_DEC_FLAC)
-	case TABBY_DECODE_FORMAT_FLAC:   e = tabby_dec_flac_open(r); break;
-#endif
-	case TABBY_DECODE_FORMAT_UNKNOWN: e = TABBY_DECODE_ERR_FORMAT; break;
-	default:                         e = TABBY_DECODE_ERR_UNSUPPORTED; break;
-	}
-	if (e != TABBY_DECODE_OK) {
-		r->ops = NULL;
+	if (e != TABBY_DECODE_OK)
 		return e;
-	}
-	r->format = format;
 
 	/* the block holds both kinds of sample, so either read gets what
 	 * tabby_decode() would have given */

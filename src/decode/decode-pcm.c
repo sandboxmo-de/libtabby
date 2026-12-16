@@ -18,6 +18,8 @@
 
 #include "decode-internal.h"
 
+static uint32_t tabby_dec_out_room(struct tabby_dec_out *o, uint32_t n);
+
 void *tabby_dec_alloc(const struct tabby_dec_ctx *c, size_t size)
 {
 	return size ? c->a.alloc(c->a.user, size) : NULL;
@@ -120,7 +122,7 @@ static double tabby_dec_signed32(uint32_t u)
 void tabby_dec_out_put_raw(struct tabby_dec_out *o, const uint8_t *src, uint32_t frames,
 	int codec, int bytes, int big_endian, int rounding)
 {
-	const size_t count = (size_t)frames * o->channels;
+	const size_t count = (size_t)(frames = tabby_dec_out_room(o, frames)) * o->channels;
 	int16_t *s16 = o->s16 ? o->s16 + (size_t)o->frames * o->channels : NULL;
 	float *f32 = o->f32 ? o->f32 + (size_t)o->frames * o->channels : NULL;
 	size_t i;
@@ -206,8 +208,37 @@ void tabby_dec_out_init(struct tabby_dec_out *o, const struct tabby_dec_ctx *c, 
 	o->channels = channels;
 }
 
+void tabby_dec_out_init_fixed(struct tabby_dec_out *o, const struct tabby_dec_ctx *c, int channels,
+	int16_t *s16, float *f32, uint32_t cap)
+{
+	tabby_dec_out_init(o, c, channels);
+	o->fixed = 1;
+	o->s16 = s16;
+	o->f32 = f32;
+	o->cap = cap;
+}
+
+/* How many of n new frames fit; the rest are counted as dropped */
+static uint32_t tabby_dec_out_room(struct tabby_dec_out *o, uint32_t n)
+{
+	uint32_t room;
+
+	if (!o->fixed)
+		return n;
+	room = o->cap - o->frames;
+	if (n <= room)
+		return n;
+	o->over += n - room;
+	return room;
+}
+
 void tabby_dec_out_release(struct tabby_dec_out *o)
 {
+	if (o->fixed) {
+		o->frames = 0;
+		o->over = 0;
+		return;
+	}
 	tabby_dec_free(o->c, o->s16, o->s16_bytes);
 	tabby_dec_free(o->c, o->f32, o->f32_bytes);
 	o->s16 = NULL;
@@ -263,7 +294,7 @@ int tabby_dec_out_reserve(struct tabby_dec_out *o, uint32_t frames, int exact)
 {
 	uint64_t cap;
 
-	if (frames <= o->cap)
+	if (frames <= o->cap || o->fixed)
 		return TABBY_DECODE_OK;
 	if (frames > o->c->max_frames)
 		return TABBY_DECODE_ERR_TOO_LONG;
@@ -282,6 +313,7 @@ int tabby_dec_out_reserve(struct tabby_dec_out *o, uint32_t frames, int exact)
 void tabby_dec_out_put_planar(struct tabby_dec_out *o, float *const *in, uint32_t n, int rounding)
 {
 	const int ch = o->channels;
+	n = tabby_dec_out_room(o, n);
 	int16_t *s16 = o->s16 ? o->s16 + (size_t)o->frames * ch : NULL;
 	float *f32 = o->f32 ? o->f32 + (size_t)o->frames * ch : NULL;
 	uint32_t i;
@@ -301,7 +333,7 @@ void tabby_dec_out_put_planar(struct tabby_dec_out *o, float *const *in, uint32_
 
 void tabby_dec_out_put_s32(struct tabby_dec_out *o, const int32_t *in, uint32_t n)
 {
-	const size_t count = (size_t)n * o->channels;
+	const size_t count = (size_t)(n = tabby_dec_out_room(o, n)) * o->channels;
 	int16_t *s16 = o->s16 ? o->s16 + (size_t)o->frames * o->channels : NULL;
 	float *f32 = o->f32 ? o->f32 + (size_t)o->frames * o->channels : NULL;
 	size_t i;
@@ -319,7 +351,7 @@ void tabby_dec_out_put_s32(struct tabby_dec_out *o, const int32_t *in, uint32_t 
 
 void tabby_dec_out_put_interleaved(struct tabby_dec_out *o, const float *in, const int16_t *s16in, uint32_t n, int rounding)
 {
-	const size_t count = (size_t)n * o->channels;
+	const size_t count = (size_t)(n = tabby_dec_out_room(o, n)) * o->channels;
 	int16_t *s16 = o->s16 ? o->s16 + (size_t)o->frames * o->channels : NULL;
 	float *f32 = o->f32 ? o->f32 + (size_t)o->frames * o->channels : NULL;
 	size_t i;
@@ -376,7 +408,7 @@ static int raw_decode(struct tabby_dec_reader *r, struct tabby_dec_out *o)
 		r->done = 1;
 		return TABBY_DECODE_OK;
 	}
-	if (o) {
+	if (o && !o->fixed) {
 		if (n > o->cap - o->frames)
 			n = o->cap - o->frames;
 	} else if (n > r->block) {
@@ -419,7 +451,7 @@ static void raw_close(struct tabby_dec_reader *r)
 	(void)r;
 }
 
-static const struct tabby_dec_ops raw_ops = { raw_decode, raw_seek, raw_close };
+static const struct tabby_dec_ops raw_ops = { raw_decode, raw_seek, raw_close, NULL };
 
 int tabby_dec_raw_open(struct tabby_dec_reader *r, uint64_t data_off, uint32_t frames, int codec,
 	int bytes, int channels, int big_endian)
@@ -431,6 +463,10 @@ int tabby_dec_raw_open(struct tabby_dec_reader *r, uint64_t data_off, uint32_t f
 	r->frames_exact = 1;
 	r->limit = frames;
 	r->block = RAW_BLOCK;
+	r->audio_off = data_off;
+	r->lookahead = (uint64_t)RAW_BLOCK * (uint64_t)bytes * (uint64_t)channels;
+	if (r->lookahead > TABBY_DEC_SRC_WINDOW)
+		r->lookahead = TABBY_DEC_SRC_WINDOW;
 	r->raw.data_off = data_off;
 	r->raw.frames = frames;
 	r->raw.pos = 0;
