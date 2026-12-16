@@ -18,14 +18,14 @@ endif
 DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c src/decode/decode-src.c src/decode/decode-step.c \
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
 	src/decode/decode-vorbis.c src/decode/decode-flac.c
-SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c
+SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
-	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h \
+	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	src/decode/decode-internal.h src/sfx/sfx-internal.h src/stream/stream-internal.h \
-	src/tabby-internal.h
+	src/tabby-internal.h src/tabby-atomic.h
 
 all: libtabby.a
 
@@ -102,8 +102,14 @@ $(TESTDIR)/sfx-test: tests/sfx/sfx-test.c src/sfx/sfx-tables.h include/tabby/sfx
 $(TESTDIR)/sfx-check: tests/sfx/sfx-check.c include/tabby/sfx.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a
 
-check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check
+# Effects banks and the event ring
+$(TESTDIR)/asset-test: tests/sfx/asset-test.c src/sfx/sfx-tables.h include/tabby/sfx.h include/tabby/asset.h \
+		libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ $< libtabby.a -lm
+
+check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check $(TESTDIR)/asset-test
 	$(TESTDIR)/sfx-test
+	$(TESTDIR)/asset-test
 	sh tests/sfx/check-sfx.sh $(TESTDIR)/sfx-check $(TESTDIR)/sfx-check.txt
 
 # Streams and the music player. "fuzz" (cut and damaged files) runs on its own as the

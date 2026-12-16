@@ -21,6 +21,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "tabby/asset.h"
 #include "tabby/sfx.h"
 
 #include "../tabby-internal.h"
@@ -46,6 +47,7 @@ struct sound {
 	uint8_t held;        /* the host hasn't freed it */
 	uint16_t generation;
 	uint32_t voices;     /* voices made from it and not freed yet */
+	tabby_asset_id bank; /* the bank it belongs to, or 0 */
 };
 
 struct voice {
@@ -54,12 +56,24 @@ struct voice {
 	uint64_t step;
 	uint32_t gain_l, gain_r;
 	int32_t volume, pan;
+	int32_t fade;        /* attenuation added by its bank's fade, 0 otherwise */
 	uint32_t frequency;  /* as set, 0 for the sound's own */
 	uint32_t active_index;
 	uint16_t generation;
 	uint8_t used;
 	uint8_t playing;
 	uint8_t loop;
+};
+
+/* An effects bank (tabby/asset.h) */
+struct bank {
+	uint64_t bytes;      /* its sounds' data */
+	uint32_t refs;       /* 0 once released */
+	uint32_t playing;    /* voices of its sounds playing now */
+	uint32_t fade_len, fade_t;
+	uint16_t generation;
+	uint8_t used;
+	uint8_t fading;
 };
 
 struct tabby_sfx {
@@ -72,6 +86,11 @@ struct tabby_sfx {
 	uint32_t num_free_sounds, num_free_voices;
 	uint32_t *active;       /* the playing voices, in no particular order */
 	uint32_t num_active;
+	struct bank *banks;
+	uint32_t *free_banks;
+	uint32_t num_free_banks;
+	uint32_t num_fading;    /* banks fading out */
+	struct tabby_event_ring *events;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -154,7 +173,7 @@ static void gains_for(int32_t volume, int32_t pan, uint32_t *left, uint32_t *rig
 
 static void voice_update_gains(struct voice *v)
 {
-	gains_for(v->volume, v->pan, &v->gain_l, &v->gain_r);
+	gains_for(v->volume - v->fade, v->pan, &v->gain_l, &v->gain_r);
 }
 
 static void voice_update_step(const tabby_sfx *s, struct voice *v)
@@ -164,18 +183,72 @@ static void voice_update_step(const tabby_sfx *s, struct voice *v)
 	v->step = ((hz << FRAC_BITS) + s->opt.rate / 2) / s->opt.rate;
 }
 
-static void active_add(tabby_sfx *s, struct voice *v)
+/* the bank a slot and generation name, or NULL */
+static struct bank *bank_get(const tabby_sfx *s, tabby_asset_id id)
 {
-	v->active_index = s->num_active;
-	s->active[s->num_active++] = (uint32_t)(v - s->voices);
+	uint32_t slot = (id & 0xffff) - 1;
+
+	if (!s || !(id & 0xffff) || slot >= s->opt.max_banks)
+		return NULL;
+	if (!s->banks[slot].used || s->banks[slot].generation != (id >> 16))
+		return NULL;
+	return &s->banks[slot];
 }
 
+static void active_add(tabby_sfx *s, struct voice *v)
+{
+	struct bank *b = bank_get(s, s->sounds[v->sound].bank);
+
+	v->active_index = s->num_active;
+	s->active[s->num_active++] = (uint32_t)(v - s->voices);
+	if (b)
+		b->playing++;
+}
+
+/* Takes the voice off the playing list. A bank left with no voice once
+ * it's released is idle; the caller checks with bank_check_idle(), after
+ * posting the voice's own event. */
 static void active_remove(tabby_sfx *s, struct voice *v)
 {
 	uint32_t last = s->active[--s->num_active];
+	struct bank *b = bank_get(s, s->sounds[v->sound].bank);
 
 	s->active[v->active_index] = last;
 	s->voices[last].active_index = v->active_index;
+	if (b)
+		b->playing--;
+}
+
+/* A released bank with no voice playing is idle: its slot is freed and the
+ * event posted. Nothing reads its memory from here on. */
+static void bank_check_idle(tabby_sfx *s, tabby_asset_id id)
+{
+	struct bank *b = bank_get(s, id);
+
+	if (!b || b->refs || b->playing)
+		return;
+	if (s->events)
+		(void)tabby_event_post(s->events, TABBY_EVENT_BANK_IDLE, id, id, 0, b->bytes);
+	if (b->fading)
+		s->num_fading--;
+	b->fading = 0;
+	b->used = 0;
+	b->generation++;
+	s->free_banks[s->num_free_banks++] = (uint32_t)(b - s->banks);
+}
+
+/* A voice the pool ended: off the playing list, its event, its bank */
+static void voice_ended(tabby_sfx *s, struct voice *v, uint32_t reason)
+{
+	const tabby_asset_id bank = s->sounds[v->sound].bank;
+
+	v->playing = 0;
+	active_remove(s, v);
+	if (s->events)
+		(void)tabby_event_post(s->events, TABBY_EVENT_VOICE_ENDED,
+			make_id((uint32_t)(v - s->voices), v->generation), bank, reason, 0);
+	if (bank)
+		bank_check_idle(s, bank);
 }
 
 static void sound_release(tabby_sfx *s, uint32_t slot)
@@ -223,6 +296,7 @@ int tabby_sfx_create(tabby_sfx **out, const struct tabby_sfx_options *opt)
 		memcpy((char *)&o + sizeof(o.size), (const char *)opt + sizeof(opt->size), n - sizeof(opt->size));
 	}
 	if (o.rate < 4000 || o.rate > 192000
+		|| o.max_banks > TABBY_SFX_MAX_SLOTS
 		|| o.max_sounds < 1 || o.max_sounds > TABBY_SFX_MAX_SLOTS
 		|| o.max_voices < 1 || o.max_voices > TABBY_SFX_MAX_SLOTS
 		|| o.behaviour != TABBY_SFX_DSOUND
@@ -245,6 +319,17 @@ int tabby_sfx_create(tabby_sfx **out, const struct tabby_sfx_options *opt)
 	if (!s->sounds || !s->voices || !s->free_sounds || !s->free_voices || !s->active) {
 		tabby_sfx_destroy(s);
 		return TABBY_SFX_ERR_NOMEM;
+	}
+	if (o.max_banks) {
+		s->banks = pool_calloc(&a, o.max_banks, sizeof(*s->banks));
+		s->free_banks = pool_calloc(&a, o.max_banks, sizeof(*s->free_banks));
+		if (!s->banks || !s->free_banks) {
+			tabby_sfx_destroy(s);
+			return TABBY_SFX_ERR_NOMEM;
+		}
+		for (i = 0; i < o.max_banks; i++)
+			s->free_banks[i] = o.max_banks - 1 - i;
+		s->num_free_banks = o.max_banks;
 	}
 
 	/* stacks, so slot 0 comes out first */
@@ -275,6 +360,8 @@ void tabby_sfx_destroy(tabby_sfx *s)
 	pool_free(&a, s->free_sounds, s->opt.max_sounds, sizeof(*s->free_sounds));
 	pool_free(&a, s->free_voices, s->opt.max_voices, sizeof(*s->free_voices));
 	pool_free(&a, s->active, s->opt.max_voices, sizeof(*s->active));
+	pool_free(&a, s->banks, s->opt.max_banks, sizeof(*s->banks));
+	pool_free(&a, s->free_banks, s->opt.max_banks, sizeof(*s->free_banks));
 	pool_free(&a, s, 1, sizeof(*s));
 }
 
@@ -303,8 +390,17 @@ uint32_t tabby_sfx_voices_playing(const tabby_sfx *s)
 /* ------------------------------------------------------------------------ */
 /* sounds */
 
+static int sound_make(tabby_sfx *s, const void *pcm, uint32_t frames, int bits,
+	int channels, uint32_t rate, int copy, tabby_asset_id bank, tabby_sfx_sound_id *out);
+
 int tabby_sfx_sound_from_pcm(tabby_sfx *s, const void *pcm, uint32_t frames, int bits,
 	int channels, uint32_t rate, int copy, tabby_sfx_sound_id *out)
+{
+	return sound_make(s, pcm, frames, bits, channels, rate, copy, 0, out);
+}
+
+static int sound_make(tabby_sfx *s, const void *pcm, uint32_t frames, int bits,
+	int channels, uint32_t rate, int copy, tabby_asset_id bank, tabby_sfx_sound_id *out)
 {
 	struct sound *snd;
 	uint32_t slot;
@@ -346,6 +442,7 @@ int tabby_sfx_sound_from_pcm(tabby_sfx *s, const void *pcm, uint32_t frames, int
 	snd->used = 1;
 	snd->held = 1;
 	snd->voices = 0;
+	snd->bank = bank;
 	*out = make_id(slot, snd->generation);
 	return TABBY_SFX_OK;
 }
@@ -358,6 +455,8 @@ int tabby_sfx_sound_free(tabby_sfx *s, tabby_sfx_sound_id sound)
 	if (slot < 0)
 		return s ? TABBY_SFX_ERR_ID : TABBY_SFX_ERR_ARGUMENT;
 	snd = &s->sounds[slot];
+	if (snd->bank)
+		return TABBY_SFX_ERR_ARGUMENT; /* it goes with its bank */
 	snd->held = 0;
 	snd->generation++;
 	if (!snd->voices)
@@ -389,6 +488,7 @@ int tabby_sfx_voice_create(tabby_sfx *s, tabby_sfx_sound_id sound, tabby_sfx_voi
 	v->pos = 0;
 	v->volume = TABBY_SFX_VOLUME_MAX;
 	v->pan = TABBY_SFX_PAN_CENTER;
+	v->fade = 0;
 	v->frequency = TABBY_SFX_FREQUENCY_ORIGINAL;
 	v->used = 1;
 	v->playing = 0;
@@ -416,14 +516,17 @@ int tabby_sfx_voice_free(tabby_sfx *s, tabby_sfx_voice_id voice)
 	struct sound *snd;
 
 	VOICE_OR_FAIL(v, s, voice);
-	if (v->playing)
+	snd = &s->sounds[v->sound];
+	if (v->playing) {
 		active_remove(s, v);
+		if (snd->bank)
+			bank_check_idle(s, snd->bank);
+	}
 	v->playing = 0;
 	v->used = 0;
 	v->generation++;
 	s->free_voices[s->num_free_voices++] = (uint32_t)(v - s->voices);
 
-	snd = &s->sounds[v->sound];
 	if (!--snd->voices && !snd->held)
 		sound_release(s, v->sound);
 	return TABBY_SFX_OK;
@@ -482,6 +585,13 @@ int tabby_sfx_voice_play(tabby_sfx *s, tabby_sfx_voice_id voice, int loop)
 	struct voice *v;
 
 	VOICE_OR_FAIL(v, s, voice);
+	{
+		const tabby_asset_id bank = s->sounds[v->sound].bank;
+
+		/* no voice starts from a released bank */
+		if (bank && (!bank_get(s, bank) || !bank_get(s, bank)->refs))
+			return TABBY_SFX_ERR_ID;
+	}
 	v->loop = loop ? 1 : 0;
 	if (v->playing)
 		return TABBY_SFX_OK;
@@ -498,8 +608,12 @@ int tabby_sfx_voice_stop(tabby_sfx *s, tabby_sfx_voice_id voice)
 	struct voice *v;
 
 	VOICE_OR_FAIL(v, s, voice);
-	if (v->playing)
+	if (v->playing) {
 		active_remove(s, v);
+		v->playing = 0;
+		if (s->sounds[v->sound].bank)
+			bank_check_idle(s, s->sounds[v->sound].bank);
+	}
 	v->playing = 0;
 	return TABBY_SFX_OK;
 }
@@ -670,26 +784,243 @@ static int mix_voice(const tabby_sfx *s, struct voice *v, int32_t *acc, uint32_t
 #undef MIX_CASE
 }
 
-int tabby_sfx_mix_s32(tabby_sfx *s, int32_t *acc, uint32_t frames)
+/* Every playing voice, `frames` frames */
+static void mix_active(tabby_sfx *s, int32_t *acc, uint32_t frames)
 {
 	uint32_t i;
-
-	if (!s || (!acc && frames))
-		return TABBY_SFX_ERR_ARGUMENT;
-	if (!frames)
-		return TABBY_SFX_OK;
 
 	/* backwards, so a voice that stops can take the last one's place in
 	 * the list after the last one has been mixed */
 	for (i = s->num_active; i-- > 0; ) {
 		struct voice *v = &s->voices[s->active[i]];
 
-		if (mix_voice(s, v, acc, frames)) {
-			v->playing = 0;
-			active_remove(s, v);
+		if (mix_voice(s, v, acc, frames))
+			voice_ended(s, v, TABBY_VOICE_END_FINISHED);
+	}
+}
+
+/* Bank fades, in fixed steps of BANK_FADE_STEP frames from the fade's
+ * start, so the result doesn't depend on how the mix is split. The level
+ * falls in a straight line from 1 to 0, and the attenuation for it is the
+ * smallest whose gain in the table is at or below the level (2^30 times
+ * level / 10000, rounded down), found by binary search: the pool's own
+ * gain path, with no floating point. */
+#define BANK_FADE_STEP 64u
+#define FADE_LEVEL_MAX 10000u
+
+static int32_t fade_attenuation(uint32_t level)
+{
+	uint32_t lo = 0, hi = TABBY_SFX_GAIN_ENTRIES;
+	const uint32_t target = (uint32_t)(((uint64_t)level << 30) / FADE_LEVEL_MAX);
+
+	if (level >= FADE_LEVEL_MAX)
+		return 0;
+	/* the first entry at or below the target; past the table is silence */
+	while (lo < hi) {
+		const uint32_t mid = lo + (hi - lo) / 2;
+
+		if (tabby_sfx_gain_table[mid] <= target)
+			hi = mid;
+		else
+			lo = mid + 1;
+	}
+	return (int32_t)lo;
+}
+
+/* Sets every playing voice of bank b to its fade's level for this step */
+static void bank_fade_apply(tabby_sfx *s, struct bank *b)
+{
+	const tabby_asset_id id = make_id((uint32_t)(b - s->banks), b->generation);
+	const uint32_t t = b->fade_t - b->fade_t % BANK_FADE_STEP;
+	const uint32_t level = (uint32_t)((uint64_t)FADE_LEVEL_MAX * (b->fade_len - t) / b->fade_len);
+	const int32_t att = fade_attenuation(level);
+	uint32_t i;
+
+	for (i = 0; i < s->num_active; i++) {
+		struct voice *v = &s->voices[s->active[i]];
+
+		if (s->sounds[v->sound].bank == id && v->fade != att) {
+			v->fade = att;
+			voice_update_gains(v);
 		}
 	}
+}
+
+/* Stops every playing voice of a bank, as its release does */
+static void bank_stop_voices(tabby_sfx *s, tabby_asset_id id)
+{
+	uint32_t i;
+
+	for (i = s->num_active; i-- > 0; ) {
+		struct voice *v = &s->voices[s->active[i]];
+
+		if (s->sounds[v->sound].bank == id)
+			voice_ended(s, v, TABBY_VOICE_END_RELEASED);
+	}
+}
+
+int tabby_sfx_mix_s32(tabby_sfx *s, int32_t *acc, uint32_t frames)
+{
+	if (!s || (!acc && frames))
+		return TABBY_SFX_ERR_ARGUMENT;
+	if (!frames)
+		return TABBY_SFX_OK;
+	if (!s->num_fading) {
+		mix_active(s, acc, frames);
+		return TABBY_SFX_OK;
+	}
+
+	/* in pieces that end where a fading bank's level changes */
+	while (frames) {
+		uint32_t n = frames, k;
+
+		for (k = 0; k < s->opt.max_banks; k++) {
+			struct bank *b = &s->banks[k];
+			uint32_t left;
+
+			if (!b->used || !b->fading)
+				continue;
+			left = BANK_FADE_STEP - b->fade_t % BANK_FADE_STEP;
+			if (left > b->fade_len - b->fade_t)
+				left = b->fade_len - b->fade_t;
+			if (n > left)
+				n = left;
+			bank_fade_apply(s, b);
+		}
+		mix_active(s, acc, n);
+		for (k = 0; k < s->opt.max_banks; k++) {
+			struct bank *b = &s->banks[k];
+
+			if (!b->used || !b->fading)
+				continue;
+			b->fade_t += n;
+			if (b->fade_t >= b->fade_len)
+				bank_stop_voices(s, make_id(k, b->generation));
+		}
+		acc += (size_t)n * 2;
+		frames -= n;
+	}
 	return TABBY_SFX_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* banks and events (tabby/asset.h) */
+
+int tabby_sfx_set_event_ring(tabby_sfx *s, tabby_event_ring *ring)
+{
+	if (!s)
+		return TABBY_SFX_ERR_ARGUMENT;
+	s->events = ring;
+	return TABBY_SFX_OK;
+}
+
+int tabby_sfx_bank_create(tabby_sfx *s, tabby_asset_id *out)
+{
+	struct bank *b;
+	uint32_t slot;
+
+	if (out)
+		*out = TABBY_ASSET_NONE;
+	if (!s || !out)
+		return TABBY_SFX_ERR_ARGUMENT;
+	if (!s->num_free_banks)
+		return s->opt.max_banks ? TABBY_SFX_ERR_FULL : TABBY_SFX_ERR_ARGUMENT;
+	slot = s->free_banks[--s->num_free_banks];
+	b = &s->banks[slot];
+	b->used = 1;
+	b->refs = 1;
+	b->playing = 0;
+	b->bytes = 0;
+	b->fading = 0;
+	*out = make_id(slot, b->generation);
+	return TABBY_SFX_OK;
+}
+
+int tabby_sfx_bank_add_sound(tabby_sfx *s, tabby_asset_id bank, const void *pcm, uint32_t frames,
+	int bits, int channels, uint32_t rate, tabby_sfx_sound_id *out)
+{
+	struct bank *b = bank_get(s, bank);
+	int e;
+
+	if (out)
+		*out = TABBY_SFX_ID_NONE;
+	if (!s)
+		return TABBY_SFX_ERR_ARGUMENT;
+	if (!b || !b->refs)
+		return TABBY_SFX_ERR_ID;
+	e = sound_make(s, pcm, frames, bits, channels, rate, 0, bank, out);
+	if (e == TABBY_SFX_OK)
+		b->bytes += sound_bytes(&s->sounds[(*out & 0xffff) - 1]);
+	return e;
+}
+
+int tabby_asset_retain(tabby_sfx *s, tabby_asset_id bank)
+{
+	struct bank *b = bank_get(s, bank);
+
+	if (!s)
+		return TABBY_SFX_ERR_ARGUMENT;
+	if (!b || !b->refs)
+		return TABBY_SFX_ERR_ID;
+	if (b->refs == UINT32_MAX)
+		return TABBY_SFX_ERR_FULL;
+	b->refs++;
+	return TABBY_SFX_OK;
+}
+
+int tabby_asset_release(tabby_sfx *s, tabby_asset_id bank, int policy, uint32_t fade_frames)
+{
+	struct bank *b = bank_get(s, bank);
+	uint32_t i;
+
+	if (!s || policy < TABBY_RELEASE_LET_FINISH || policy > TABBY_RELEASE_STOP)
+		return TABBY_SFX_ERR_ARGUMENT;
+	if (!b || !b->refs)
+		return TABBY_SFX_ERR_ID;
+	if (--b->refs)
+		return TABBY_SFX_OK;
+
+	/* the sounds' IDs stop working; their slots go as their voices do */
+	for (i = 0; i < s->opt.max_sounds; i++) {
+		struct sound *snd = &s->sounds[i];
+
+		if (!snd->used || snd->bank != bank || !snd->held)
+			continue;
+		snd->held = 0;
+		snd->generation++;
+		if (!snd->voices)
+			sound_release(s, i);
+	}
+
+	if (policy == TABBY_RELEASE_FADE && fade_frames && b->playing) {
+		b->fading = 1;
+		b->fade_len = fade_frames;
+		b->fade_t = 0;
+		s->num_fading++;
+	} else if (policy == TABBY_RELEASE_LET_FINISH) {
+		for (i = 0; i < s->num_active; i++) {
+			struct voice *v = &s->voices[s->active[i]];
+
+			if (s->sounds[v->sound].bank == bank)
+				v->loop = 0;
+		}
+	} else {
+		bank_stop_voices(s, bank);
+	}
+	bank_check_idle(s, bank);
+	return TABBY_SFX_OK;
+}
+
+int tabby_asset_idle(const tabby_sfx *s, tabby_asset_id bank)
+{
+	uint32_t slot = (bank & 0xffff) - 1;
+
+	if (!s || !(bank & 0xffff) || slot >= s->opt.max_banks)
+		return TABBY_SFX_ERR_ARGUMENT;
+	/* an idle bank's slot has moved on to the next generation */
+	if (!s->banks[slot].used || s->banks[slot].generation != (bank >> 16))
+		return 1;
+	return 0;
 }
 
 int tabby_sfx_mix_stream_s16(tabby_sfx *s, int32_t *acc, const int16_t *src, uint32_t frames,

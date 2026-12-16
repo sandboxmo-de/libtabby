@@ -105,6 +105,8 @@ struct tabby_sfx_options {
 	/* NULL for malloc and free. The pool copies the struct when it's
 	 * created, so it needn't outlive tabby_sfx_create(). */
 	const struct tabby_sfx_allocator *allocator;
+	/* bank slots for tabby/asset.h, 0-65535 (0, no banks) */
+	uint32_t max_banks;
 };
 
 void tabby_sfx_options_default(struct tabby_sfx_options *opt);
