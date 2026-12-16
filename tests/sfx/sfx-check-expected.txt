@@ -1,0 +1,40 @@
+rate 22050
+   250 ms voice 0: stopped frame 2205
+   250 ms voice 1: stopped frame 2205
+   800 ms voice 5: stopped frame 503
+  1500 ms voice 3: looping frame 16584
+  1500 ms voice 1: playing frame 100
+  2000 ms voice 5: looping frame 213
+  2500 ms voice 4: stopped frame 4410
+  2999 ms voice 3: stopped frame 22050
+  2999 ms voice 5: looping frame 606
+  voices playing at the end: 1
+  frames 66150, peak 56847, hash 1abd3e449e2e5144
+  random block sizes: same
+rate 44100
+   250 ms voice 0: stopped frame 2205
+   250 ms voice 1: stopped frame 2205
+   800 ms voice 5: stopped frame 503
+  1500 ms voice 3: looping frame 16584
+  1500 ms voice 1: playing frame 100
+  2000 ms voice 5: looping frame 213
+  2500 ms voice 4: stopped frame 4410
+  2999 ms voice 3: stopped frame 22050
+  2999 ms voice 5: looping frame 610
+  voices playing at the end: 1
+  frames 132300, peak 58496, hash 0dc188c1201c45aa
+  random block sizes: same
+rate 48000
+   250 ms voice 0: stopped frame 2205
+   250 ms voice 1: stopped frame 2205
+   800 ms voice 5: stopped frame 503
+  1500 ms voice 3: looping frame 16585
+  1500 ms voice 1: playing frame 100
+  2000 ms voice 5: looping frame 213
+  2500 ms voice 4: stopped frame 4410
+  2999 ms voice 3: stopped frame 22050
+  2999 ms voice 5: looping frame 614
+  voices playing at the end: 1
+  frames 144000, peak 55398, hash 97d1568b9de95719
+  random block sizes: same
+DONE

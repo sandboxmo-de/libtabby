@@ -35,15 +35,11 @@ option(TABBY_DECODE_WAV "Decode RIFF WAVE files" ON)
 option(TABBY_DECODE_AU "Decode Sun/NeXT .au files" ON)
 option(TABBY_DECODE_MP3 "Decode MP3 files (vendored minimp3)" ON)
 option(TABBY_DECODE_VORBIS "Decode Ogg Vorbis files (vendored stb_vorbis)" ON)
-option(TABBY_SFX "Build the sound-effects pool" OFF)
+option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 set(TABBY_CONFIG "" CACHE FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
 option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
 option(TABBY_INSTALL "Add the install rules and the find_package(tabby) config" ${TABBY_TOP_LEVEL})
-
-if(TABBY_SFX)
-	message(FATAL_ERROR "TABBY_SFX: the effects pool isn't in libtabby yet, so it can't be built in")
-endif()
 
 # ---------------------------------------------------------------------------------------------
 # The library
@@ -52,6 +48,10 @@ set(TABBY_SOURCES src/version.c)
 
 if(TABBY_AX)
 	list(APPEND TABBY_SOURCES src/ax.c src/ax-coefs.c)
+endif()
+
+if(TABBY_SFX)
+	list(APPEND TABBY_SOURCES src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c)
 endif()
 
 # TABBY_DECODERS for this build, from the options. A project header given as TABBY_CONFIG can
@@ -193,6 +193,26 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		message(STATUS "tabby: some decoders are off, so the decode tests aren't registered")
 	endif()
 
+	if(TABBY_SFX)
+		add_executable(tabby-sfx-test tests/sfx/sfx-test.c)
+		target_include_directories(tabby-sfx-test PRIVATE src)
+		add_executable(tabby-sfx-check tests/sfx/sfx-check.c)
+		foreach(t tabby-sfx-test tabby-sfx-check)
+			set_target_properties(${t} PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+			target_link_libraries(${t} PRIVATE tabby)
+		endforeach()
+		foreach(c options sound_errors voice_errors gain_table volume_pan formats nearest
+		          status_timing loop_seam order_and_blocks silent_position sound_sharing
+		          last_frame stream bass_values allocator)
+			add_test(NAME sfx-${c} COMMAND tabby-sfx-test ${c})
+		endforeach()
+		if(TABBY_SH)
+			add_test(NAME tabby-sfx-check
+				COMMAND ${TABBY_SH} ${PROJECT_SOURCE_DIR}/tests/sfx/check-sfx.sh
+					$<TARGET_FILE:tabby-sfx-check> ${TABBY_TEST_DIR}/sfx-check.txt)
+		endif()
+	endif()
+
 	if(TABBY_SH)
 		set(TABBY_REACH_FLAGS)
 		if(TABBY_AX)
@@ -200,6 +220,9 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		endif()
 		if(TABBY_DECODE)
 			list(APPEND TABBY_REACH_FLAGS -DTABBY_REACH_DECODE)
+		endif()
+		if(TABBY_SFX)
+			list(APPEND TABBY_REACH_FLAGS -DTABBY_REACH_SFX)
 		endif()
 		add_test(NAME reach
 			COMMAND ${CMAKE_COMMAND} -E env CC=${CMAKE_C_COMPILER} NM=${CMAKE_NM}
@@ -224,6 +247,9 @@ if(TABBY_INSTALL)
 	endif()
 	if(TABBY_DECODE)
 		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/decode.h)
+	endif()
+	if(TABBY_SFX)
+		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/sfx.h)
 	endif()
 	install(FILES ${TABBY_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/tabby)
 

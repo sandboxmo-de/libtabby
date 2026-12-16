@@ -16,14 +16,15 @@
 #    protector, fortified memcpy or assert's handler. bzero is allowed too: clang turns
 #    memset into it on Apple platforms. A static link has nothing left to import, so this
 #    only means something for a dynamic libc.
-# 3. No decode object except decode-libc.o calls the libc heap, so a program that passes its
-#    own allocator never reaches malloc through the readers.
+# 3. No decode or sfx object except decode-libc.o and sfx-libc.o calls the libc heap, so a
+#    program that passes its own allocators never reaches malloc through the library.
 #
 # Then it runs the program, unless TABBY_REACH_NO_RUN is set (for cross builds).
 #
 #   check-reach.sh LIBTABBY.a OUTDIR [CFLAGS...]
 #
-# Extra arguments go to the compiler; pass -DTABBY_REACH_AX and -DTABBY_REACH_DECODE for the
+# Extra arguments go to the compiler; pass -DTABBY_REACH_AX, -DTABBY_REACH_DECODE and
+# -DTABBY_REACH_SFX for the
 # components the library was built with. CC and NM come from the environment.
 
 set -e
@@ -114,7 +115,7 @@ else
 	echo "ok   reach: imports: $("$NM" -u "$prog" | wc -l | tr -d ' ') symbols, all libc or libm"
 fi
 
-# The heap check needs the decode objects; skip it when the build has none.
+# The heap check covers the decode and sfx objects the build has.
 heap=
 # nm -A prints "archive:member: symbol" (some nm versions write "archive[member]").
 for m in $("$NM" -A -u "$lib" 2>/dev/null | awk -v u="$under" '{
@@ -122,17 +123,17 @@ for m in $("$NM" -A -u "$lib" 2>/dev/null | awk -v u="$under" '{
 		if (sym != "malloc" && sym != "calloc" && sym != "realloc" && sym != "free") next
 		n = split($1, part, /[:\[\]]/)
 		print part[2]
-	}' | grep decode | sort -u); do
+	}' | grep -E 'decode|sfx' | sort -u); do
 	case "$m" in
-	*decode-libc*) ;;
+	*-libc.*) ;;
 	*) heap="$heap $m" ;;
 	esac
 done
 if [ -n "$heap" ]; then
-	echo "FAIL reach: decode objects that call the libc heap:$heap"
+	echo "FAIL reach: objects that call the libc heap:$heap"
 	fail=1
 else
-	echo "ok   reach: only decode-libc calls the libc heap"
+	echo "ok   reach: only the -libc objects call the libc heap"
 fi
 
 if [ -z "$TABBY_REACH_NO_RUN" ]; then

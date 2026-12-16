@@ -18,10 +18,12 @@ endif
 DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c \
 	src/decode/decode-wav.c src/decode/decode-au.c src/decode/decode-mp3.c \
 	src/decode/decode-vorbis.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS)
+SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c
+SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
-	include/tabby/decode.h src/decode/decode-internal.h
+	include/tabby/decode.h include/tabby/sfx.h src/decode/decode-internal.h \
+	src/tabby-internal.h
 
 all: libtabby.a
 
@@ -36,6 +38,8 @@ libtabby.a: $(OBJS)
 src/decode/decode-vorbis.o: TABBY_CFLAGS += -Wno-unused-function
 src/decode/decode-mp3.o: src/bundled/minimp3/minimp3.h
 src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
+src/sfx/sfx.o: src/sfx/sfx-tables.h
+src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
@@ -75,15 +79,39 @@ check-decode: $(TESTDIR)/decode-test
 check-decode-fuzz: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test malformed
 
+# The effects pool: its unit cases, and sfx-check, whose output (three mix hashes and the
+# voices' status lines) must equal tests/sfx/sfx-check-expected.txt.
+$(TESTDIR)/sfx-test: tests/sfx/sfx-test.c src/sfx/sfx-tables.h include/tabby/sfx.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ $< libtabby.a -lm
+
+$(TESTDIR)/sfx-check: tests/sfx/sfx-check.c include/tabby/sfx.h libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a
+
+check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check
+	$(TESTDIR)/sfx-test
+	sh tests/sfx/check-sfx.sh $(TESTDIR)/sfx-check $(TESTDIR)/sfx-check.txt
+
+# Reruns the table generator and compares with the committed tables. Needs Python 3, so it
+# isn't part of check.
+PYTHON ?= python3
+check-sfx-tables: | $(TESTDIR)
+	$(PYTHON) tools/gen-sfx-tables.py gain > $(TESTDIR)/sfx-tables.h
+	cmp $(TESTDIR)/sfx-tables.h src/sfx/sfx-tables.h
+	$(PYTHON) tools/gen-sfx-tables.py bass > $(TESTDIR)/sfx-bass-tables.h
+	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
+	@echo "ok   src/sfx tables match their generator"
+
 # Links a small program against libtabby.a and checks it pulls in nothing but libtabby, libc
 # and libm.
 check-reach: libtabby.a | $(TESTDIR)
-	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX -DTABBY_REACH_DECODE
+	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX \
+		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX
 
-check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-reach
+check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-reach
+.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-sfx \
+	check-sfx-tables check-reach
