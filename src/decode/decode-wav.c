@@ -48,7 +48,7 @@ struct wav_scan {
 	int codec, channels, bytes;  /* bytes: one sample's container */
 	uint32_t rate;
 	int have_fmt, have_data, truncated;
-	size_t data_off, data_len;
+	uint64_t data_off, data_len;
 	int have_smpl;
 	uint32_t loop_start, loop_last; /* loop_last is played too */
 	int loop_type;
@@ -119,14 +119,18 @@ static void wav_parse_smpl(const uint8_t *p, uint32_t len, struct wav_scan *s)
 	s->loop_last = tabby_dec_le32(p + 36 + 12);
 }
 
-static int wav_scan(const uint8_t *d, size_t n, struct wav_scan *s)
+static int wav_scan(struct tabby_dec_src *src, struct wav_scan *s)
 {
+	const uint64_t n = src->size;
+	const uint8_t *d;
 	uint32_t riff_size;
-	size_t end = n, pos = 12;
+	uint64_t end = n, pos = 12;
+	size_t got;
 	int r;
 
 	memset(s, 0, sizeof(*s));
-	if (memcmp(d, "RIFF", 4))
+	d = tabby_dec_src_get(src, 0, 12, &got);
+	if (got < 12 || memcmp(d, "RIFF", 4))
 		return TABBY_DECODE_ERR_UNSUPPORTED; /* RIFX or RF64 */
 
 	/* A RIFF size that fits is used as the end of the file. One that
@@ -134,18 +138,30 @@ static int wav_scan(const uint8_t *d, size_t n, struct wav_scan *s)
 	 * it in, means the whole buffer. */
 	riff_size = tabby_dec_le32(d + 4);
 	if (riff_size >= 4 && (uint64_t)riff_size + 8 <= n)
-		end = (size_t)riff_size + 8;
+		end = (uint64_t)riff_size + 8;
 
 	while (end - pos >= 8) {
-		const uint8_t *id = d + pos;
-		const uint32_t len = tabby_dec_le32(d + pos + 4);
-		const size_t body = pos + 8, avail = end - body;
-		uint64_t step;
+		const uint8_t *id;
+		uint32_t len;
+		uint64_t body, avail, step;
+
+		id = tabby_dec_src_get(src, pos, 8, &got);
+		if (got < 8)
+			break;
+		len = tabby_dec_le32(id + 4);
+		body = pos + 8;
+		avail = end - body;
 
 		if (!memcmp(id, "fmt ", 4) && !s->have_fmt) {
+			const uint8_t *p;
+
 			if (len < 16 || len > avail)
 				return TABBY_DECODE_ERR_CORRUPT;
-			r = wav_parse_fmt(d + body, len, s);
+			/* the parse reads at most 40 bytes */
+			p = tabby_dec_src_get(src, body, len < 40 ? len : 40, &got);
+			if (got < (len < 40 ? len : 40))
+				return TABBY_DECODE_ERR_CORRUPT;
+			r = wav_parse_fmt(p, len, s);
 			if (r != TABBY_DECODE_OK)
 				return r;
 			s->have_fmt = 1;
@@ -162,7 +178,10 @@ static int wav_scan(const uint8_t *d, size_t n, struct wav_scan *s)
 				s->data_len = len;
 			}
 		} else if (!memcmp(id, "smpl", 4) && !s->have_smpl && len <= avail) {
-			wav_parse_smpl(d + body, len, s);
+			/* the parse reads at most the header and one loop */
+			const uint8_t *p = tabby_dec_src_get(src, body, len < 60 ? len : 60, &got);
+			if (got == (len < 60 ? len : 60))
+				wav_parse_smpl(p, len, s);
 		}
 
 		/* chunks are padded to an even length; the pad byte of the last
@@ -170,7 +189,7 @@ static int wav_scan(const uint8_t *d, size_t n, struct wav_scan *s)
 		step = (uint64_t)len + (len & 1);
 		if (step >= avail)
 			break;
-		pos = body + (size_t)step;
+		pos = body + step;
 	}
 
 	if (!s->have_fmt || !s->have_data)
@@ -182,8 +201,8 @@ static int wav_scan(const uint8_t *d, size_t n, struct wav_scan *s)
 static int wav_frames(const struct wav_scan *s, const struct tabby_dec_ctx *c, uint32_t *frames,
 	int *has_loop, uint32_t *loop_start, uint32_t *loop_end)
 {
-	const size_t frame_bytes = (size_t)s->bytes * s->channels;
-	const size_t count = s->data_len / frame_bytes;
+	const uint64_t frame_bytes = (uint64_t)s->bytes * s->channels;
+	const uint64_t count = s->data_len / frame_bytes;
 
 	if (count == 0)
 		return TABBY_DECODE_ERR_EMPTY;
@@ -201,14 +220,17 @@ static int wav_frames(const struct wav_scan *s, const struct tabby_dec_ctx *c, u
 	return TABBY_DECODE_OK;
 }
 
-int tabby_dec_wav_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info)
+/* ------------------------------------------------------------------------ */
+/* uncompressed data, shared with the AU reader through tabby_dec_raw_* */
+
+int tabby_dec_wav_probe(struct tabby_dec_src *src, struct tabby_decode_info *info)
 {
 	struct wav_scan s;
-	int r = wav_scan(d, n, &s);
+	int r = wav_scan(src, &s);
 
 	if (r != TABBY_DECODE_OK)
 		return r;
-	r = wav_frames(&s, c, &info->frames, &info->has_loop, &info->loop_start, &info->loop_end);
+	r = wav_frames(&s, src->c, &info->frames, &info->has_loop, &info->loop_start, &info->loop_end);
 	if (r != TABBY_DECODE_OK)
 		return r;
 	info->codec = s.codec;
@@ -219,33 +241,46 @@ int tabby_dec_wav_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *
 	return TABBY_DECODE_OK;
 }
 
-int tabby_dec_wav_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm)
+int tabby_dec_wav_open(struct tabby_dec_reader *r)
 {
 	struct wav_scan s;
-	struct tabby_dec_out o;
-	uint32_t frames;
-	int r = wav_scan(d, n, &s);
+	uint32_t frames, loop_start = 0, loop_end = 0;
+	int has_loop, e = wav_scan(&r->src, &s);
 
-	if (r != TABBY_DECODE_OK)
-		return r;
-	r = wav_frames(&s, c, &frames, &pcm->has_loop, &pcm->loop_start, &pcm->loop_end);
-	if (r != TABBY_DECODE_OK)
-		return r;
+	if (e != TABBY_DECODE_OK)
+		return e;
+	e = wav_frames(&s, &r->c, &frames, &has_loop, &loop_start, &loop_end);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	e = tabby_dec_raw_open(r, s.data_off, frames, s.codec, s.bytes, s.channels, 0);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	r->rate = s.rate;
+	r->has_loop = has_loop;
+	r->loop_start = loop_start;
+	r->loop_end = loop_end;
+	r->loop_type = has_loop ? s.loop_type : 0;
+	r->truncated = s.truncated;
+	return TABBY_DECODE_OK;
+}
 
-	tabby_dec_out_init(&o, c, s.channels);
-	r = tabby_dec_out_reserve(&o, frames, 1);
-	if (r != TABBY_DECODE_OK) {
-		tabby_dec_out_release(&o);
-		return r;
-	}
-	tabby_dec_out_put_raw(&o, d + s.data_off, frames, s.codec, s.bytes, 0, c->rounding);
-	r = tabby_dec_out_finish(&o, pcm);
-	if (r != TABBY_DECODE_OK)
-		return r;
+int tabby_dec_wav_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm)
+{
+	struct tabby_dec_reader r;
+	int e;
 
-	pcm->codec = s.codec;
-	pcm->rate = s.rate;
-	pcm->loop_type = pcm->has_loop ? s.loop_type : 0;
-	pcm->truncated = s.truncated;
+	memset(&r, 0, sizeof(r));
+	r.c = *src->c;
+	r.src = *src;
+	r.src.c = &r.c;
+	e = tabby_dec_wav_open(&r);
+	if (e == TABBY_DECODE_OK)
+		e = tabby_dec_raw_decode_all(&r, pcm);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	pcm->has_loop = r.has_loop;
+	pcm->loop_start = (uint32_t)r.loop_start;
+	pcm->loop_end = (uint32_t)r.loop_end;
+	pcm->loop_type = r.loop_type;
 	return TABBY_DECODE_OK;
 }

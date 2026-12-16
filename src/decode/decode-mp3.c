@@ -142,42 +142,77 @@ static int mp3_same_stream(const struct mp3_hdr *a, const struct mp3_hdr *b)
 
 /* Skips ID3v2 tags (there can be more than one) and the zero padding some
  * writers leave after them */
-static size_t mp3_skip_tags(const uint8_t *d, size_t n)
+static uint64_t mp3_skip_tags(struct tabby_dec_src *src)
 {
-	size_t pos = 0;
+	const uint64_t n = src->size;
+	uint64_t pos = 0;
+	const uint8_t *d;
+	size_t got;
 
-	while (n - pos >= 10 && !memcmp(d + pos, "ID3", 3) && d[pos + 3] != 0xFF && d[pos + 4] != 0xFF
-	       && !((d[pos + 6] | d[pos + 7] | d[pos + 8] | d[pos + 9]) & 0x80)) {
-		uint64_t size = ((uint32_t)d[pos + 6] << 21) | ((uint32_t)d[pos + 7] << 14)
-			| ((uint32_t)d[pos + 8] << 7) | d[pos + 9];
+	for (;;) {
+		uint64_t size;
 
+		d = tabby_dec_src_get(src, pos, 10, &got);
+		if (got < 10 || memcmp(d, "ID3", 3) || d[3] == 0xFF || d[4] == 0xFF
+		    || ((d[6] | d[7] | d[8] | d[9]) & 0x80))
+			break;
+		size = ((uint32_t)d[6] << 21) | ((uint32_t)d[7] << 14) | ((uint32_t)d[8] << 7) | d[9];
 		size += 10;
-		if (d[pos + 5] & 0x10)
+		if (d[5] & 0x10)
 			size += 10; /* footer */
 		if (size > n - pos)
 			return n;
-		pos += (size_t)size;
+		pos += size;
 	}
-	while (pos < n && d[pos] == 0)
-		pos++;
-	return pos;
+	for (;;) {
+		size_t i;
+
+		d = tabby_dec_src_get(src, pos, 4096, &got);
+		for (i = 0; i < got && d[i] == 0; i++)
+			;
+		pos += i;
+		if (i < got || !got)
+			return pos;
+	}
 }
 
 /* the end of the audio: before an ID3v1 tag if there is one */
-static size_t mp3_audio_end(const uint8_t *d, size_t n, size_t start)
+static uint64_t mp3_audio_end(struct tabby_dec_src *src, uint64_t start)
 {
-	if (n - start >= 128 && !memcmp(d + n - 128, "TAG", 3))
-		return n - 128;
+	const uint64_t n = src->size;
+	const uint8_t *d;
+	size_t got;
+
+	if (n - start >= 128) {
+		d = tabby_dec_src_get(src, n - 128, 3, &got);
+		if (got == 3 && !memcmp(d, "TAG", 3))
+			return n - 128;
+	}
 	return n;
 }
 
-int tabby_dec_mp3_detect(const uint8_t *d, size_t n)
+/* the frame header at pos, if there's a whole one */
+static int mp3_header_at(struct tabby_dec_src *src, uint64_t pos, struct mp3_hdr *h)
 {
-	const int tagged = (n >= 10 && !memcmp(d, "ID3", 3));
-	const size_t pos = tagged ? mp3_skip_tags(d, n) : 0;
+	size_t got;
+	const uint8_t *d = tabby_dec_src_get(src, pos, 4, &got);
+
+	return got == 4 && mp3_parse_header(d, h);
+}
+
+int tabby_dec_mp3_detect(struct tabby_dec_src *src)
+{
+	const uint64_t n = src->size;
+	const uint8_t *d;
+	size_t got;
+	int tagged;
+	uint64_t pos;
 	struct mp3_hdr a, b;
 
-	if (n - pos < 4 || !mp3_parse_header(d + pos, &a))
+	d = tabby_dec_src_get(src, 0, 10, &got);
+	tagged = (got >= 10 && !memcmp(d, "ID3", 3));
+	pos = tagged ? mp3_skip_tags(src) : 0;
+	if (n - pos < 4 || !mp3_header_at(src, pos, &a))
 		return 0;
 	if (tagged)
 		return 1;
@@ -185,17 +220,20 @@ int tabby_dec_mp3_detect(const uint8_t *d, size_t n)
 	 * tag the next frame has to be there too, unless the data ends first */
 	if (!a.bytes)
 		return 0;
-	if (n - pos < (size_t)a.bytes + 4)
+	if (n - pos < (uint64_t)a.bytes + 4)
 		return n - pos >= a.bytes;
-	return mp3_parse_header(d + pos + a.bytes, &b) && mp3_same_stream(&a, &b);
+	return mp3_header_at(src, pos + a.bytes, &b) && mp3_same_stream(&a, &b);
 }
 
 /* ------------------------------------------------------------------------ */
 /* the stream as a whole */
 
+/* the walk keeps the offset of every MP3_INDEX_STEP-th frame for seeking */
+#define MP3_INDEX_STEP 16
+
 struct mp3_scan {
 	struct mp3_hdr first;
-	size_t start, end;     /* the frames lie in [start, end) */
+	uint64_t start, end;   /* the frames lie in [start, end) */
 	uint32_t frames;       /* MPEG frames counted by walking the headers */
 	int walk_exact;        /* every frame header followed the last to the end */
 	int cut;               /* the last frame runs past the end of the data */
@@ -203,6 +241,9 @@ struct mp3_scan {
 	int lame;              /* and it has a LAME extension */
 	uint32_t delay, padding;
 	uint32_t tag_frames;   /* the frame count in the Xing/Info tag, 0 if none */
+	uint64_t *index;       /* offsets of frames 0, 16, 32... if asked for */
+	size_t index_count, index_cap;
+	uint32_t min_data;     /* the fewest main data bytes in a walked frame */
 };
 
 static void mp3_read_info_frame(const uint8_t *d, const struct mp3_hdr *h, size_t frame_len, struct mp3_scan *s)
@@ -244,25 +285,60 @@ static void mp3_read_info_frame(const uint8_t *d, const struct mp3_hdr *h, size_
 	s->padding = ((uint32_t)(d[p + 22] & 0x0F) << 8) | d[p + 23];
 }
 
-static int mp3_scan(const uint8_t *d, size_t n, struct mp3_scan *s)
+static void mp3_scan_free(const struct tabby_dec_ctx *c, struct mp3_scan *s)
+{
+	tabby_dec_free(c, s->index, s->index_cap * sizeof(*s->index));
+	s->index = NULL;
+	s->index_count = s->index_cap = 0;
+}
+
+static int mp3_index_add(const struct tabby_dec_ctx *c, struct mp3_scan *s, uint64_t pos)
+{
+	if (s->index_count == s->index_cap) {
+		size_t cap = s->index_cap ? s->index_cap * 2 : 256;
+		uint64_t *p;
+
+		if (cap > SIZE_MAX / sizeof(*p))
+			return TABBY_DECODE_ERR_NOMEM;
+		p = tabby_dec_alloc(c, cap * sizeof(*p));
+		if (!p)
+			return TABBY_DECODE_ERR_NOMEM;
+		if (s->index_count)
+			memcpy(p, s->index, s->index_count * sizeof(*p));
+		tabby_dec_free(c, s->index, s->index_cap * sizeof(*p));
+		s->index = p;
+		s->index_cap = cap;
+	}
+	s->index[s->index_count++] = pos;
+	return TABBY_DECODE_OK;
+}
+
+static int mp3_scan(struct tabby_dec_src *src, struct mp3_scan *s, int index)
 {
 	struct mp3_hdr h;
-	size_t pos;
+	uint64_t pos;
+	int r;
 
 	memset(s, 0, sizeof(*s));
-	s->start = mp3_skip_tags(d, n);
-	if (n - s->start < 4 || !mp3_parse_header(d + s->start, &s->first))
+	s->start = mp3_skip_tags(src);
+	if (src->size - s->start < 4 || !mp3_header_at(src, s->start, &s->first))
 		return TABBY_DECODE_ERR_CORRUPT;
-	s->end = mp3_audio_end(d, n, s->start);
+	s->end = mp3_audio_end(src, s->start);
 
-	if (s->first.bytes)
-		mp3_read_info_frame(d + s->start, &s->first,
-			(s->end - s->start < s->first.bytes) ? s->end - s->start : s->first.bytes, s);
+	if (s->first.bytes) {
+		const uint64_t len = (s->end - s->start < s->first.bytes) ? s->end - s->start : s->first.bytes;
+		size_t got;
+		const uint8_t *d = tabby_dec_src_get(src, s->start, (size_t)len, &got);
+
+		if (got == len)
+			mp3_read_info_frame(d, &s->first, (size_t)len, s);
+	}
 
 	s->walk_exact = 1;
+	s->min_data = UINT32_MAX;
 	pos = s->start;
 	while (s->end - pos >= 4) {
-		if (!mp3_parse_header(d + pos, &h) || !mp3_same_stream(&h, &s->first) || !h.bytes) {
+		if (!mp3_header_at(src, pos, &h) || !mp3_same_stream(&h, &s->first) || !h.bytes) {
 			s->walk_exact = 0;
 			break;
 		}
@@ -271,11 +347,28 @@ static int mp3_scan(const uint8_t *d, size_t n, struct mp3_scan *s)
 			s->walk_exact = 0;
 			break;
 		}
+		if (index && s->frames % MP3_INDEX_STEP == 0) {
+			r = mp3_index_add(src->c, s, pos);
+			if (r != TABBY_DECODE_OK) {
+				mp3_scan_free(src->c, s);
+				return r;
+			}
+		}
+		{
+			const uint32_t fixed = 4 + h.side_info + (h.crc ? 2 : 0);
+			const uint32_t data = h.bytes > fixed ? h.bytes - fixed : 0;
+
+			if (data < s->min_data)
+				s->min_data = data;
+		}
 		pos += h.bytes;
 		if (s->frames == UINT32_MAX)
 			break;
 		s->frames++;
 	}
+	/* an io source that came up short ends the data there */
+	if (s->end > src->size)
+		s->end = src->size;
 	return TABBY_DECODE_OK;
 }
 
@@ -303,20 +396,28 @@ static void mp3_trim(const struct mp3_scan *s, const struct tabby_dec_ctx *c, ui
 	}
 }
 
-int tabby_dec_mp3_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info)
+/* the length the walk predicts, as the probe reports it */
+static uint64_t mp3_walk_length(const struct mp3_scan *s, const struct tabby_dec_ctx *c)
+{
+	uint64_t frames = s->frames, skip, keep;
+
+	if (c->mp3_trim && s->info_frame && frames)
+		frames--;
+	mp3_trim(s, c, frames * s->first.samples, &skip, &keep);
+	return keep;
+}
+
+int tabby_dec_mp3_probe(struct tabby_dec_src *src, struct tabby_decode_info *info)
 {
 	struct mp3_scan s;
-	uint64_t frames, skip, keep;
-	int r = mp3_scan(d, n, &s);
+	uint64_t keep;
+	int r = mp3_scan(src, &s, 0);
 
 	if (r != TABBY_DECODE_OK)
 		return r;
 
-	frames = s.frames;
-	if (c->mp3_trim && s.info_frame && frames)
-		frames--;
-	mp3_trim(&s, c, frames * s.first.samples, &skip, &keep);
-	if (keep > c->max_frames)
+	keep = mp3_walk_length(&s, src->c);
+	if (keep > src->c->max_frames)
 		return TABBY_DECODE_ERR_TOO_LONG;
 
 	info->codec = TABBY_DECODE_CODEC_MPEG;
@@ -327,6 +428,9 @@ int tabby_dec_mp3_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *
 	return TABBY_DECODE_OK;
 }
 
+/* ------------------------------------------------------------------------ */
+/* the frame loop */
+
 /* one block for the decoder state and a frame of samples */
 struct mp3_work {
 	mp3dec_t dec;
@@ -334,141 +438,414 @@ struct mp3_work {
 	int16_t s[MINIMP3_MAX_SAMPLES_PER_FRAME];
 };
 
-/* The frame loop: decodes the frames in [start, end) into o, which starts
- * empty. A frame starting at drop_at (SIZE_MAX for none) is decoded but
- * left out, and the first `skip` samples after that are dropped. It stops
- * at the end, at a frame it can't find, or where the channels or rate
- * change (setting *truncated). */
-static int mp3_run(const uint8_t *d, size_t start, size_t end, const struct tabby_dec_ctx *c,
-	struct tabby_dec_out *o, size_t drop_at, uint64_t skip, uint64_t *decoded, uint32_t *rate, int *truncated)
-{
+/* A reader's state. The frames in [start, end) are decoded in order. A
+ * frame starting at drop_at (UINT64_MAX for none) is decoded but left out,
+ * and the first `skip` samples after that are dropped. Decoding stops at
+ * the end, at a frame it can't find, or where the channels or rate change
+ * (which marks the result truncated). */
+struct mp3_state {
+	struct mp3_scan s;
 	struct mp3_work *w;
-	mp3dec_frame_info_t fi;
-	size_t pos = start;
-	uint64_t skipped = 0;
-	int r, channels = 0, first = 1;
+	uint64_t pos, end;
+	uint64_t drop_at;
+	uint64_t skip, skipped;
+	uint64_t decoded;      /* samples decoded, not counting a dropped frame */
+	uint32_t rate;
+	int channels;          /* 0 until the first frame */
+	int first;
+	int fixed_channels;    /* a stream: its block has the channels of the first header */
+};
 
-	*decoded = 0;
-	*rate = 0;
-	*truncated = 0;
-	w = tabby_dec_alloc(c, sizeof(*w));
-	if (!w)
-		return TABBY_DECODE_ERR_NOMEM;
-	mp3dec_init(&w->dec);
+/* How much data minimp3 is given when the source is an io window. With a
+ * memory source it gets everything up to the end, and the result has to
+ * be the same, so this follows what mp3dec_decode_frame() reads.
+ *
+ * When the decoder already has a header and the frame at pos matches it,
+ * it reads that frame and the next frame's four header bytes. Otherwise it
+ * searches for a frame: a candidate at offset i is checked against up to
+ * ten following frames (2881 bytes at most each, so 28814 bytes with the
+ * last header) and, for free format, against frames up to 2304 bytes on.
+ * A candidate at least MP3_MARGIN before the end of what it's given is
+ * judged exactly as with all the data; one closer to the end may not be,
+ * so a search that ends there is thrown away and run again from
+ * MP3_WINDOW - MP3_MARGIN on, with the decoder cleared the way the search
+ * clears it. */
+#define MP3_WINDOW 65536
+#define MP3_MARGIN 32768
+#define MP3_QUICK_BYTES (2 * 2885 + 8)
 
-	while (pos < end) {
-		const int chunk = (end - pos > INT_MAX) ? INT_MAX : (int)(end - pos);
-		int samples;
-		uint32_t take;
-		const float *src;
+/* One call of mp3dec_decode_frame() at m->pos */
+static int mp3_call(struct tabby_dec_src *src, struct mp3_state *m, mp3dec_frame_info_t *fi, int *chunk_out)
+{
+	const uint64_t avail = m->end - m->pos;
+	const uint8_t *p;
+	size_t got;
+	int chunk, samples;
 
-		memset(&fi, 0, sizeof(fi));
-		samples = mp3dec_decode_frame(&w->dec, d + pos, chunk, w->f, &fi);
-		if (fi.frame_bytes <= 0 || fi.frame_bytes > chunk)
-			break;
-		pos += (size_t)fi.frame_bytes;
-		if (!fi.hz)
-			continue; /* skipped data without finding a frame */
-
-		if (!channels) {
-			if (fi.channels < 1 || fi.channels > 2)
-				break;
-			channels = fi.channels;
-			*rate = (uint32_t)fi.hz;
-			o->channels = channels;
-		} else if (fi.channels != channels || (uint32_t)fi.hz != *rate) {
-			*truncated = 1;
-			break;
-		}
-
-		if (first) {
-			first = 0;
-			if (pos - fi.frame_bytes + fi.frame_offset == drop_at)
-				continue;
-		}
-		if (samples <= 0)
-			continue;
-
-		*decoded += (uint64_t)samples;
-		src = w->f;
-		take = (uint32_t)samples;
-		if (skipped < skip) {
-			const uint64_t drop = (skip - skipped < take) ? skip - skipped : take;
-			skipped += drop;
-			take -= (uint32_t)drop;
-			src += (size_t)drop * channels;
-		}
-		if (!take)
-			continue;
-
-		if ((uint64_t)o->frames + take > c->max_frames)
-			r = TABBY_DECODE_ERR_TOO_LONG;
-		else
-			r = tabby_dec_out_reserve(o, o->frames + take, 0);
-		if (r != TABBY_DECODE_OK) {
-			tabby_dec_free(c, w, sizeof(*w));
-			return r;
-		}
-		mp3dec_f32_to_s16(src, w->s, (int)(take * channels));
-		tabby_dec_out_put_interleaved(o, src, w->s, take, c->rounding);
+	memset(fi, 0, sizeof(*fi));
+	if (src->mem) {
+		chunk = (avail > INT_MAX) ? INT_MAX : (int)avail;
+		*chunk_out = chunk;
+		return mp3dec_decode_frame(&m->w->dec, src->mem + m->pos, chunk, m->w->f, fi);
 	}
-	tabby_dec_free(c, w, sizeof(*w));
+
+	/* the frame at pos follows the last one: the frame and the next header */
+	if (m->w->dec.header[0] == 0xff && avail > 4) {
+		p = tabby_dec_src_get(src, m->pos, (size_t)(avail < MP3_QUICK_BYTES ? avail : MP3_QUICK_BYTES), &got);
+		if (got >= 4 && got == (avail < MP3_QUICK_BYTES ? avail : MP3_QUICK_BYTES) && hdr_compare(m->w->dec.header, p)) {
+			const uint64_t fs = (uint64_t)hdr_frame_bytes(p, m->w->dec.free_format_bytes) + hdr_padding(p);
+
+			if (fs != 0 && (fs == avail || (fs + 4 <= got && hdr_compare(p, p + fs)))) {
+				chunk = (int)(avail < fs + 4 ? avail : fs + 4);
+				*chunk_out = chunk;
+				return mp3dec_decode_frame(&m->w->dec, p, chunk, m->w->f, fi);
+			}
+		}
+	}
+
+	/* a search */
+	p = tabby_dec_src_get(src, m->pos, (size_t)(avail < MP3_WINDOW ? avail : MP3_WINDOW), &got);
+	if (!got) {
+		*chunk_out = 0;
+		return 0;
+	}
+	chunk = (int)got;
+	*chunk_out = chunk;
+	samples = mp3dec_decode_frame(&m->w->dec, p, chunk, m->w->f, fi);
+	if ((uint64_t)got < m->end - m->pos && (!fi->hz || fi->frame_offset > chunk - MP3_MARGIN)) {
+		memset(&m->w->dec, 0, sizeof(m->w->dec));
+		memset(fi, 0, sizeof(*fi));
+		fi->frame_bytes = chunk - MP3_MARGIN;
+		return 0;
+	}
+	return samples;
+}
+
+/* The next frame minimp3 finds, skipping what isn't one: 1 with its info
+ * and samples, 0 at the end of the frames. */
+static int mp3_next_frame(struct tabby_dec_src *src, struct mp3_state *m, mp3dec_frame_info_t *fi, int *samples)
+{
+	for (;;) {
+		int chunk;
+
+		if (m->end > src->size)
+			m->end = src->size;
+		if (m->pos >= m->end)
+			return 0;
+		*samples = mp3_call(src, m, fi, &chunk);
+		if (fi->frame_bytes <= 0 || fi->frame_bytes > chunk)
+			return 0;
+		m->pos += (uint64_t)fi->frame_bytes;
+		if (fi->hz)
+			return 1;
+		/* skipped data without finding a frame */
+	}
+}
+
+/* Decodes the next frame into o (if given) */
+static int mp3_step(struct tabby_dec_reader *r, struct mp3_state *m, struct tabby_dec_out *o)
+{
+	const struct tabby_dec_ctx *c = &r->c;
+	mp3dec_frame_info_t fi;
+	int samples, e;
+	uint32_t take;
+	const float *src;
+
+	if (!mp3_next_frame(&r->src, m, &fi, &samples)) {
+		r->done = 1;
+		return TABBY_DECODE_OK;
+	}
+
+	if (!m->channels) {
+		if (fi.channels < 1 || fi.channels > 2) {
+			r->done = 1;
+			return TABBY_DECODE_OK;
+		}
+		if (m->fixed_channels && fi.channels != r->channels) {
+			r->truncated = 1;
+			r->done = 1;
+			return TABBY_DECODE_OK;
+		}
+		m->channels = fi.channels;
+		m->rate = (uint32_t)fi.hz;
+		if (o)
+			o->channels = m->channels;
+	} else if (fi.channels != m->channels || (uint32_t)fi.hz != m->rate) {
+		r->truncated = 1;
+		r->done = 1;
+		return TABBY_DECODE_OK;
+	}
+
+	if (m->first) {
+		m->first = 0;
+		if (m->pos - (uint64_t)fi.frame_bytes + (uint64_t)fi.frame_offset == m->drop_at)
+			return TABBY_DECODE_OK;
+	}
+	if (samples <= 0)
+		return TABBY_DECODE_OK;
+
+	m->decoded += (uint64_t)samples;
+	src = m->w->f;
+	take = (uint32_t)samples;
+	if (m->skipped < m->skip) {
+		const uint64_t drop = (m->skip - m->skipped < take) ? m->skip - m->skipped : take;
+		m->skipped += drop;
+		take -= (uint32_t)drop;
+		src += (size_t)drop * m->channels;
+	}
+	if (!take || !o)
+		return TABBY_DECODE_OK;
+
+	if ((uint64_t)o->frames + take > c->max_frames)
+		e = TABBY_DECODE_ERR_TOO_LONG;
+	else
+		e = tabby_dec_out_reserve(o, o->frames + take, 0);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	mp3dec_f32_to_s16(src, m->w->s, (int)(take * m->channels));
+	tabby_dec_out_put_interleaved(o, src, m->w->s, take, c->rounding);
 	return TABBY_DECODE_OK;
 }
 
-int tabby_dec_mp3_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm)
+/* Back to the first frame, as when the reader opened */
+static void mp3_restart(struct tabby_dec_reader *r, struct mp3_state *m)
+{
+	mp3dec_init(&m->w->dec);
+	m->pos = m->s.start;
+	m->first = 1;
+	m->skipped = 0;
+	m->decoded = 0;
+	m->channels = 0;
+	r->done = 0;
+}
+
+/* How many frames to decode before the target frame when seeking, so the
+ * decoder holds what a decode from the start would have there. A layer III
+ * frame's main data can begin up to 511 bytes back (the bit reservoir), so
+ * the frame before the target needs every frame those bytes come from,
+ * which is at most ceil(511 / the fewest main data bytes in a frame) of
+ * them. One more frame gives the frame before the target its MDCT overlap,
+ * and with it the input the synthesis filter's history was built from. For
+ * a 128 kbps 44.1 kHz file that's 4 frames; for 8 kbps at 8 kHz, 11; for 8
+ * kbps mono at 24 kHz, 49. Layers I and II have no
+ * reservoir and no overlap, only the filter's history, one frame back. */
+static uint64_t mp3_prime(const struct mp3_scan *s)
+{
+	if (s->first.layer != 3)
+		return 1;
+	if (s->min_data == 0 || s->min_data == UINT32_MAX)
+		return UINT64_MAX;
+	return 2 + (511 + (uint64_t)s->min_data - 1) / s->min_data;
+}
+
+static int mp3_seek(struct tabby_dec_reader *r, uint64_t target, uint64_t *at)
+{
+	struct mp3_state *m = r->state;
+	const uint64_t spf = m->s.first.samples;
+	const uint64_t fa = (m->drop_at != UINT64_MAX) ? 1 : 0;
+	const uint64_t nf = m->s.frames;
+	const uint64_t prime = mp3_prime(&m->s);
+	uint64_t j, j0, k, off;
+	struct mp3_hdr h;
+
+	*at = 0;
+	j = fa + (target + m->skip) / spf;
+	if (j >= nf)
+		j = nf ? nf - 1 : 0;
+	if (prime == UINT64_MAX || j < fa + prime || !m->s.index_count) {
+		mp3_restart(r, m);
+		return TABBY_DECODE_OK;
+	}
+	j0 = j - prime;
+
+	/* the frame's offset, from the index and the headers after it */
+	if (j0 / MP3_INDEX_STEP >= m->s.index_count) {
+		mp3_restart(r, m);
+		return TABBY_DECODE_OK;
+	}
+	off = m->s.index[j0 / MP3_INDEX_STEP];
+	for (k = 0; k < j0 % MP3_INDEX_STEP; k++) {
+		if (!mp3_header_at(&r->src, off, &h) || !h.bytes) {
+			mp3_restart(r, m);
+			return TABBY_DECODE_OK;
+		}
+		off += h.bytes;
+	}
+
+	/* decode the frames before it to fill the decoder's state; each one has
+	 * to be the next frame of the walk */
+	mp3dec_init(&m->w->dec);
+	m->pos = off;
+	m->first = 0;
+	r->done = 0;
+	for (k = j0; k < j; k++) {
+		mp3dec_frame_info_t fi;
+		int samples;
+		const uint64_t was = m->pos;
+
+		if (!mp3_next_frame(&r->src, m, &fi, &samples) || fi.frame_offset != 0
+		    || was + (uint64_t)fi.frame_bytes != m->pos) {
+			mp3_restart(r, m);
+			return TABBY_DECODE_OK;
+		}
+	}
+
+	/* every frame before this one gave a full frame of samples */
+	m->decoded = (j - fa) * spf;
+	m->skipped = m->decoded < m->skip ? m->decoded : m->skip;
+	*at = (m->decoded > m->skip) ? m->decoded - m->skip : 0;
+	return TABBY_DECODE_OK;
+}
+
+static int mp3_decode(struct tabby_dec_reader *r, struct tabby_dec_out *o)
+{
+	return mp3_step(r, r->state, o);
+}
+
+static void mp3_close(struct tabby_dec_reader *r)
+{
+	struct mp3_state *m = r->state;
+
+	if (!m)
+		return;
+	mp3_scan_free(&r->c, &m->s);
+	tabby_dec_free(&r->c, m->w, sizeof(*m->w));
+	tabby_dec_free(&r->c, m, sizeof(*m));
+	r->state = NULL;
+}
+
+static const struct tabby_dec_ops mp3_ops = { mp3_decode, mp3_seek, mp3_close };
+
+/* Sets up the state for the frames in [start, end) */
+static int mp3_state_new(struct tabby_dec_reader *r, const struct mp3_scan *s, uint64_t drop_at, uint64_t skip)
+{
+	struct mp3_state *m = tabby_dec_alloc(&r->c, sizeof(*m));
+
+	if (!m)
+		return TABBY_DECODE_ERR_NOMEM;
+	memset(m, 0, sizeof(*m));
+	m->w = tabby_dec_alloc(&r->c, sizeof(*m->w));
+	if (!m->w) {
+		tabby_dec_free(&r->c, m, sizeof(*m));
+		return TABBY_DECODE_ERR_NOMEM;
+	}
+	m->s = *s;
+	m->end = s->end;
+	m->drop_at = drop_at;
+	m->skip = skip;
+	r->state = m;
+	r->ops = &mp3_ops;
+	r->block = MINIMP3_MAX_SAMPLES_PER_FRAME / 2;
+	mp3_restart(r, m);
+	return TABBY_DECODE_OK;
+}
+
+int tabby_dec_mp3_open(struct tabby_dec_reader *r, int index)
 {
 	struct mp3_scan s;
+	uint64_t skip, keep;
+	int e;
+
+	e = mp3_scan(&r->src, &s, index);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	mp3_trim(&s, &r->c, UINT64_MAX, &skip, &keep);
+	e = mp3_state_new(r, &s, (r->c.mp3_trim && s.info_frame) ? s.start : UINT64_MAX, skip);
+	if (e != TABBY_DECODE_OK) {
+		mp3_scan_free(&r->c, &s);
+		return e;
+	}
+	r->codec = TABBY_DECODE_CODEC_MPEG;
+	r->channels = s.first.channels;
+	r->rate = s.first.rate;
+	r->frames = mp3_walk_length(&s, &r->c);
+	r->frames_exact = s.walk_exact;
+	/* the end trim, as tabby_decode() makes it, needs the decoded length,
+	 * which the walk predicts */
+	r->limit = (r->c.mp3_trim && s.lame) ? r->frames : UINT64_MAX;
+	r->truncated = s.cut;
+	return TABBY_DECODE_OK;
+}
+
+int tabby_dec_mp3_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm)
+{
+	struct tabby_dec_reader r;
 	struct tabby_dec_out o;
-	uint64_t decoded, skip, keep;
-	uint32_t rate;
-	int r, truncated;
+	struct mp3_state *m;
+	uint64_t skip, keep;
+	int e;
 
-	r = mp3_scan(d, n, &s);
-	if (r != TABBY_DECODE_OK)
-		return r;
+	memset(&r, 0, sizeof(r));
+	r.c = *src->c;
+	r.src = *src;
+	r.src.c = &r.c;
+	e = tabby_dec_mp3_open(&r, 0);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	m = r.state;
 
-	tabby_dec_out_init(&o, c, s.first.channels);
-	mp3_trim(&s, c, UINT64_MAX, &skip, &keep);
-	r = mp3_run(d, s.start, s.end, c, &o, (c->mp3_trim && s.info_frame) ? s.start : SIZE_MAX,
-		skip, &decoded, &rate, &truncated);
-	if (r != TABBY_DECODE_OK) {
+	tabby_dec_out_init(&o, src->c, m->s.first.channels);
+	while (e == TABBY_DECODE_OK && !r.done)
+		e = mp3_step(&r, m, &o);
+	if (e != TABBY_DECODE_OK) {
 		tabby_dec_out_release(&o);
-		return r;
+		mp3_close(&r);
+		return e;
 	}
 
 	/* the end trim needs the decoded length */
-	mp3_trim(&s, c, decoded, &skip, &keep);
+	mp3_trim(&m->s, src->c, m->decoded, &skip, &keep);
 	if (o.frames > keep)
 		o.frames = (uint32_t)keep;
 
-	r = tabby_dec_out_finish(&o, pcm);
-	if (r != TABBY_DECODE_OK)
-		return r;
 	pcm->codec = TABBY_DECODE_CODEC_MPEG;
-	pcm->rate = rate;
-	pcm->truncated = truncated || s.cut;
-	return TABBY_DECODE_OK;
+	pcm->rate = m->rate;
+	pcm->truncated = r.truncated;
+	mp3_close(&r);
+	e = tabby_dec_out_finish(&o, pcm);
+	if (e != TABBY_DECODE_OK) {
+		pcm->codec = 0;
+		pcm->rate = 0;
+		pcm->truncated = 0;
+	}
+	return e;
 }
 
 int tabby_dec_mp3_decode_raw(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm)
 {
+	struct tabby_dec_reader r;
 	struct tabby_dec_out o;
-	uint64_t decoded;
-	uint32_t rate;
-	int r, truncated;
+	struct mp3_scan s;
+	struct mp3_state *m;
+	int e;
+
+	memset(&r, 0, sizeof(r));
+	r.c = *c;
+	tabby_dec_src_memory(&r.src, &r.c, d, n);
+	memset(&s, 0, sizeof(s));
+	s.start = 0;
+	s.end = n;
+	e = mp3_state_new(&r, &s, UINT64_MAX, 0);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	m = r.state;
 
 	tabby_dec_out_init(&o, c, 1);
-	r = mp3_run(d, 0, n, c, &o, SIZE_MAX, 0, &decoded, &rate, &truncated);
-	if (r == TABBY_DECODE_OK)
-		r = tabby_dec_out_finish(&o, pcm);
+	while (e == TABBY_DECODE_OK && !r.done)
+		e = mp3_step(&r, m, &o);
+	pcm->rate = m->rate;
+	pcm->truncated = r.truncated;
+	mp3_close(&r);
+	if (e == TABBY_DECODE_OK)
+		e = tabby_dec_out_finish(&o, pcm);
 	else
 		tabby_dec_out_release(&o);
-	if (r != TABBY_DECODE_OK)
-		return r;
+	if (e != TABBY_DECODE_OK) {
+		pcm->rate = 0;
+		pcm->truncated = 0;
+		return e;
+	}
 	pcm->format = TABBY_DECODE_FORMAT_MP3;
 	pcm->codec = TABBY_DECODE_CODEC_MPEG;
-	pcm->rate = rate;
-	pcm->truncated = truncated;
 	return TABBY_DECODE_OK;
 }

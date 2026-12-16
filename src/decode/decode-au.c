@@ -34,16 +34,20 @@
 struct au_scan {
 	int codec, channels, bytes;
 	uint32_t rate;
-	size_t data_off, data_len;
+	uint64_t data_off, data_len;
 	int truncated;
 };
 
-static int au_scan(const uint8_t *d, size_t n, struct au_scan *s)
+static int au_scan(struct tabby_dec_src *src, struct au_scan *s)
 {
+	const uint64_t n = src->size;
+	const uint8_t *d;
 	uint32_t off, size, enc, rate, channels;
+	size_t got;
 
 	memset(s, 0, sizeof(*s));
-	if (n < AU_HEADER)
+	d = tabby_dec_src_get(src, 0, AU_HEADER, &got);
+	if (got < AU_HEADER)
 		return TABBY_DECODE_ERR_CORRUPT;
 	off = tabby_dec_be32(d + 4);
 	size = tabby_dec_be32(d + 8);
@@ -83,7 +87,7 @@ static int au_scan(const uint8_t *d, size_t n, struct au_scan *s)
 
 static int au_frames(const struct au_scan *s, const struct tabby_dec_ctx *c, uint32_t *frames)
 {
-	const size_t count = s->data_len / ((size_t)s->bytes * s->channels);
+	const uint64_t count = s->data_len / ((uint64_t)s->bytes * s->channels);
 
 	if (count == 0)
 		return TABBY_DECODE_ERR_EMPTY;
@@ -93,13 +97,13 @@ static int au_frames(const struct au_scan *s, const struct tabby_dec_ctx *c, uin
 	return TABBY_DECODE_OK;
 }
 
-int tabby_dec_au_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_decode_info *info)
+int tabby_dec_au_probe(struct tabby_dec_src *src, struct tabby_decode_info *info)
 {
 	struct au_scan s;
-	int r = au_scan(d, n, &s);
+	int r = au_scan(src, &s);
 
 	if (r == TABBY_DECODE_OK)
-		r = au_frames(&s, c, &info->frames);
+		r = au_frames(&s, src->c, &info->frames);
 	if (r != TABBY_DECODE_OK)
 		return r;
 	info->codec = s.codec;
@@ -109,31 +113,34 @@ int tabby_dec_au_probe(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c
 	return TABBY_DECODE_OK;
 }
 
-int tabby_dec_au_decode(const uint8_t *d, size_t n, const struct tabby_dec_ctx *c, struct tabby_pcm *pcm)
+int tabby_dec_au_open(struct tabby_dec_reader *r)
 {
 	struct au_scan s;
-	struct tabby_dec_out o;
 	uint32_t frames;
-	int r = au_scan(d, n, &s);
+	int e = au_scan(&r->src, &s);
 
-	if (r == TABBY_DECODE_OK)
-		r = au_frames(&s, c, &frames);
-	if (r != TABBY_DECODE_OK)
-		return r;
-
-	tabby_dec_out_init(&o, c, s.channels);
-	r = tabby_dec_out_reserve(&o, frames, 1);
-	if (r != TABBY_DECODE_OK) {
-		tabby_dec_out_release(&o);
-		return r;
-	}
-	tabby_dec_out_put_raw(&o, d + s.data_off, frames, s.codec, s.bytes, 1, c->rounding);
-	r = tabby_dec_out_finish(&o, pcm);
-	if (r != TABBY_DECODE_OK)
-		return r;
-
-	pcm->codec = s.codec;
-	pcm->rate = s.rate;
-	pcm->truncated = s.truncated;
+	if (e == TABBY_DECODE_OK)
+		e = au_frames(&s, &r->c, &frames);
+	if (e == TABBY_DECODE_OK)
+		e = tabby_dec_raw_open(r, s.data_off, frames, s.codec, s.bytes, s.channels, 1);
+	if (e != TABBY_DECODE_OK)
+		return e;
+	r->rate = s.rate;
+	r->truncated = s.truncated;
 	return TABBY_DECODE_OK;
+}
+
+int tabby_dec_au_decode(struct tabby_dec_src *src, struct tabby_pcm *pcm)
+{
+	struct tabby_dec_reader r;
+	int e;
+
+	memset(&r, 0, sizeof(r));
+	r.c = *src->c;
+	r.src = *src;
+	r.src.c = &r.c;
+	e = tabby_dec_au_open(&r);
+	if (e == TABBY_DECODE_OK)
+		e = tabby_dec_raw_decode_all(&r, pcm);
+	return e;
 }
