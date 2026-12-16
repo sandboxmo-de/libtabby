@@ -27,13 +27,12 @@ Read them before opening anything outside this repository.
 | `config/` | example per-project build configurations |
 | `cmake/` | templates for the CMake build's config header and package config |
 | `docs/` | API documents (`decode-api.md`, `sfx-api.md`, `stream-api.md`) |
-| `cleanroom/` | read-log template; read logs go in `cleanroom/logs/<area>/` |
+| `cleanroom/` | the read-log template; the logs themselves are kept in a private companion repo |
 | `tests/ax/` | the AX renderer's table check, the black-box probe and its expected facts |
 | `tests/decode/` | the decode call's tests, vectors and expected hashes |
 | `tests/sfx/` | the effects pool's unit cases, `sfx-check` and its expected output |
 | `tests/stream/` | the stream and music player tests and their longer MP3 and Vorbis vectors |
 | `tests/reach/` | the program the reach check links |
-| `tests/baselines/` | frozen baseline manifests (hashes only), the scripts that check them, and `DIFFERENCES.md` |
 
 ## Building
 
@@ -90,7 +89,7 @@ to another rule set.
 
 ## Baselines
 
-`tests/baselines/` holds the reference outputs that every change is checked against, as hash
-manifests keyed by the sha256 of each input file. No audio, module or game data is committed.
-A baseline changes only through an entry in `tests/baselines/DIFFERENCES.md` that the project
-owner has approved.
+Every change is checked against frozen reference outputs: hash manifests of renders, keyed by
+the sha256 of each input file. Those manifests, the scripts that produce them and the list of
+approved differences live in a private companion repo, because they refer to test material that
+can't be published. A baseline changes only through an approved entry in that list.

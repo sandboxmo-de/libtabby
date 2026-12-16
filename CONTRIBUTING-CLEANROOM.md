@@ -99,8 +99,9 @@ goes to the spec writer, who fixes the spec, and the implementer works from the 
 
 ## Read logs
 
-Every implementing session has a read log in `cleanroom/logs/<area>/<session>.tsv`, with a
-short header file next to it, following `cleanroom/read-log-template.md`. It lists every path the
+Every implementing session has a read log, `<area>/<session>.tsv` with a short header file next
+to it, following `cleanroom/read-log-template.md`. The logs are kept in the private companion
+repo next to the baselines, since they name local paths. It lists every path the
 session read, searched or ran a command on, with the sha256 of each file read. The log is built
 from the session transcript by a script, and a second script checks it against the allow-list
 above. A session with a violation is thrown away and its area is redone by a new session. The
@@ -138,9 +139,9 @@ lines of people who never touched a file are dropped from it.
 
 ## Baselines and differences
 
-The gates compare against the frozen manifests in `tests/baselines/`. A baseline changes only
-through an entry in `tests/baselines/DIFFERENCES.md`, and only the project owner approves
-entries. Anyone, including an agent, can propose one.
+The gates compare against frozen manifests kept in the private companion repo. A baseline
+changes only through an entry in that repo's `DIFFERENCES.md`, and only the project owner
+approves entries. Anyone, including an agent, can propose one.
 
 ## File headers
 

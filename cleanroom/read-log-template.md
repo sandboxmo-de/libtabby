@@ -1,6 +1,6 @@
 # Read log: <area> / <session id>
 
-Copy this file to `cleanroom/logs/<area>/<session id>.md` and keep the generated TSV next to it
+Copy this file to `<area>/<session id>.md` in the private companion repo and keep the generated TSV next to it
 as `<session id>.tsv`.
 
 ## Session
