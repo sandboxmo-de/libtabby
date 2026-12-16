@@ -15,6 +15,11 @@
 
 #include "decode-internal.h"
 
+/* The CMake build compiles only the readers its options ask for. */
+#if defined(TABBY_BUILD_DECODERS) && ((TABBY_DECODERS) & ~(TABBY_BUILD_DECODERS))
+#error "TABBY_DECODERS names a reader this build doesn't compile; check the TABBY_DECODE_* options"
+#endif
+
 /* ------------------------------------------------------------------------ */
 /* the public calls */
 

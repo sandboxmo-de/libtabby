@@ -26,7 +26,8 @@ the top of each file and without reference to the tracker's WAV and AU
 loaders, and moved here after a similarity scan against the fork's GPL
 player sources found nothing.
 
-`TABBY_DECODERS` in `tabby/config.h` picks the readers a build has. A file whose reader was left out
+`TABBY_DECODERS` in `tabby/config.h` (or the CMake `TABBY_DECODE_*`
+options) picks the readers a build has. A file whose reader was left out
 comes back as `TABBY_DECODE_ERR_UNSUPPORTED`, except bare MP3 frames
 without an ID3v2 tag, which can't be told apart from other data without
 the MP3 reader and come back as `TABBY_DECODE_ERR_FORMAT`.
@@ -176,8 +177,9 @@ memory safety.
   both rounding rules at the halfway points, loops, truncation, refusals,
   option checks, a failing allocator at every allocation, and the MP3 and
   Vorbis vectors checked against the sine they were made from. `make
-  check-decode` runs them.
-- The `malformed` case is the fuzz-lite check (`make check-decode-fuzz`): the test files cut at every length up to 600
+  check-decode` and the CTest `decode-*` tests run them.
+- The `malformed` case is the fuzz-lite check (`make check-decode-fuzz`,
+  CTest `decode-fuzz-lite`): the test files cut at every length up to 600
   bytes and at steps after that, and 3600 random mutations of them.
 - The `hashes` case prints an FNV-1a hash of every sample the three vectors
   decode to, for each rounding and trim setting, and
@@ -187,7 +189,7 @@ memory safety.
   Wii (devkitPPC, run in Dolphin) the MP3 lines match it and the Vorbis
   lines don't, for the fork's decoder and this one alike: stb_vorbis decodes
   in float through the platform's libm, so its output follows the libm.
-- `tools/check-reach.sh` (`make check-reach`) links
+- `tools/check-reach.sh` (`make check-reach`, CTest `reach`) links
   `tests/reach/reach.c`, a program that uses only the public calls, against
   the static library and checks that the link took nothing but libtabby
   objects and the C library, that no decode object but `decode-libc` calls

@@ -54,14 +54,7 @@ $(TESTDIR)/ax-coefs-load: tests/ax/coefs-load.c include/tabby/ax.h libtabby.a | 
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a
 
 check-ax-table: $(TESTDIR)/gen-ax-coefs $(TESTDIR)/ax-probe $(TESTDIR)/ax-coefs-load
-	$(TESTDIR)/gen-ax-coefs > $(TESTDIR)/ax-coefs.c
-	cmp $(TESTDIR)/ax-coefs.c src/ax-coefs.c
-	@echo "ok   src/ax-coefs.c matches its generator"
-	$(TESTDIR)/gen-ax-coefs -be > $(TESTDIR)/ax-table-gen.bin
-	sh tests/ax/check-table.sh $(TESTDIR)/ax-table-gen.bin generator
-	$(TESTDIR)/ax-probe table > $(TESTDIR)/ax-table-lib.bin
-	sh tests/ax/check-table.sh $(TESTDIR)/ax-table-lib.bin library
-	$(TESTDIR)/ax-coefs-load $(TESTDIR)/ax-table-lib.bin
+	sh tests/ax/gate0.sh $(TESTDIR)/gen-ax-coefs $(TESTDIR)/ax-probe $(TESTDIR)/ax-coefs-load $(TESTDIR)
 
 check-ax-probe: $(TESTDIR)/ax-probe
 	$(TESTDIR)/ax-probe facts > $(TESTDIR)/ax-probe-facts.txt

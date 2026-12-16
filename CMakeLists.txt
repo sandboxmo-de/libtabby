@@ -1,0 +1,251 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Sandbox Mode
+#
+# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+#
+# CMake build for libtabby, next to the Makefile. It builds one static library, `tabby`
+# (alias tabby::tabby), and can be used through add_subdirectory() or installed and found
+# with find_package(tabby).
+#
+#   cmake -B build-cmake && cmake --build build-cmake -j2 && ctest --test-dir build-cmake
+#
+# Wii (devkitPPC):
+#
+#   cmake -B build-wii -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Wii.cmake
+
+cmake_minimum_required(VERSION 3.16)
+
+project(tabby VERSION 0.0.0 LANGUAGES C)
+
+if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+	set(TABBY_TOP_LEVEL ON)
+else()
+	set(TABBY_TOP_LEVEL OFF)
+endif()
+
+include(GNUInstallDirs)
+
+if(TABBY_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+	set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(TABBY_AX "Build the Wii AX voice renderer" ON)
+option(TABBY_DECODE "Build the decode-to-PCM call (tabby/decode.h)" ON)
+option(TABBY_DECODE_WAV "Decode RIFF WAVE files" ON)
+option(TABBY_DECODE_AU "Decode Sun/NeXT .au files" ON)
+option(TABBY_DECODE_MP3 "Decode MP3 files (vendored minimp3)" ON)
+option(TABBY_DECODE_VORBIS "Decode Ogg Vorbis files (vendored stb_vorbis)" ON)
+option(TABBY_SFX "Build the sound-effects pool" OFF)
+set(TABBY_CONFIG "" CACHE FILEPATH
+	"Project header that sets the build masks (see include/tabby/config.h)")
+option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
+option(TABBY_INSTALL "Add the install rules and the find_package(tabby) config" ${TABBY_TOP_LEVEL})
+
+if(TABBY_SFX)
+	message(FATAL_ERROR "TABBY_SFX: the effects pool isn't in libtabby yet, so it can't be built in")
+endif()
+
+# ---------------------------------------------------------------------------------------------
+# The library
+
+set(TABBY_SOURCES src/version.c)
+
+if(TABBY_AX)
+	list(APPEND TABBY_SOURCES src/ax.c src/ax-coefs.c)
+endif()
+
+# TABBY_DECODERS for this build, from the options. A project header given as TABBY_CONFIG can
+# still set the mask itself, but only to readers the options built (decode.c checks this
+# against TABBY_BUILD_DECODERS).
+set(TABBY_DECODER_NAMES)
+set(TABBY_DECODER_BITS 0)
+if(TABBY_DECODE)
+	list(APPEND TABBY_SOURCES src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc.c)
+	if(TABBY_DECODE_WAV)
+		list(APPEND TABBY_SOURCES src/decode/decode-wav.c)
+		list(APPEND TABBY_DECODER_NAMES TABBY_DEC_WAV)
+		math(EXPR TABBY_DECODER_BITS "${TABBY_DECODER_BITS} | 1")
+	endif()
+	if(TABBY_DECODE_AU)
+		list(APPEND TABBY_SOURCES src/decode/decode-au.c)
+		list(APPEND TABBY_DECODER_NAMES TABBY_DEC_AU)
+		math(EXPR TABBY_DECODER_BITS "${TABBY_DECODER_BITS} | 2")
+	endif()
+	if(TABBY_DECODE_MP3)
+		list(APPEND TABBY_SOURCES src/decode/decode-mp3.c)
+		list(APPEND TABBY_DECODER_NAMES TABBY_DEC_MP3)
+		math(EXPR TABBY_DECODER_BITS "${TABBY_DECODER_BITS} | 4")
+	endif()
+	if(TABBY_DECODE_VORBIS)
+		list(APPEND TABBY_SOURCES src/decode/decode-vorbis.c)
+		list(APPEND TABBY_DECODER_NAMES TABBY_DEC_VORBIS)
+		math(EXPR TABBY_DECODER_BITS "${TABBY_DECODER_BITS} | 8")
+		set_source_files_properties(src/decode/decode-vorbis.c PROPERTIES
+			COMPILE_OPTIONS "$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-unused-function>")
+	endif()
+endif()
+
+if(TABBY_DECODER_NAMES)
+	list(JOIN TABBY_DECODER_NAMES " | " TABBY_DECODER_MASK)
+else()
+	set(TABBY_DECODER_MASK 0)
+endif()
+
+set(TABBY_CONFIG_INCLUDE "")
+if(TABBY_CONFIG)
+	get_filename_component(TABBY_CONFIG_ABS "${TABBY_CONFIG}" ABSOLUTE)
+	set(TABBY_CONFIG_INCLUDE "#include \"${TABBY_CONFIG_ABS}\"")
+endif()
+configure_file(cmake/tabby-cmake-config.h.in tabby-cmake-config.h @ONLY)
+
+add_library(tabby STATIC ${TABBY_SOURCES})
+add_library(tabby::tabby ALIAS tabby)
+
+target_include_directories(tabby PUBLIC
+	$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_compile_definitions(tabby PRIVATE
+	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
+set_target_properties(tabby PROPERTIES
+	C_STANDARD 99
+	C_STANDARD_REQUIRED ON
+	C_EXTENSIONS OFF
+	POSITION_INDEPENDENT_CODE ON)
+
+# Results mustn't depend on whether the compiler fuses multiply-adds.
+if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+	target_compile_options(tabby PRIVATE -ffp-contract=off)
+	if(TABBY_TOP_LEVEL)
+		target_compile_options(tabby PRIVATE -Wall -Wextra -pedantic)
+	endif()
+elseif(MSVC)
+	target_compile_options(tabby PRIVATE /fp:precise)
+endif()
+
+include(CheckLibraryExists)
+check_library_exists(m pow "" TABBY_HAVE_LIBM)
+if(TABBY_HAVE_LIBM)
+	target_link_libraries(tabby PUBLIC m)
+endif()
+
+# ---------------------------------------------------------------------------------------------
+# Tests
+
+if(TABBY_BUILD_TESTS AND NOT CMAKE_CROSSCOMPILING)
+	include(CTest)
+endif()
+
+if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
+	find_program(TABBY_SH sh)
+	if(NOT TABBY_SH)
+		message(STATUS "tabby: no sh found, so only the tests that don't need it are registered")
+	endif()
+	set(TABBY_TEST_DIR "${PROJECT_BINARY_DIR}/test-work")
+	file(MAKE_DIRECTORY "${TABBY_TEST_DIR}")
+
+	if(TABBY_AX)
+		add_executable(tabby-gen-ax-coefs tools/gen-ax-coefs.c)
+		add_executable(tabby-ax-probe tests/ax/ax-probe.c)
+		target_compile_definitions(tabby-ax-probe PRIVATE TABBY)
+		target_include_directories(tabby-ax-probe PRIVATE tests/ax)
+		add_executable(tabby-ax-coefs-load tests/ax/coefs-load.c)
+		foreach(t tabby-gen-ax-coefs tabby-ax-probe tabby-ax-coefs-load)
+			set_target_properties(${t} PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+			if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+				target_compile_options(${t} PRIVATE -ffp-contract=off)
+			endif()
+		endforeach()
+		target_link_libraries(tabby-ax-probe PRIVATE tabby)
+		target_link_libraries(tabby-ax-coefs-load PRIVATE tabby)
+		if(TABBY_HAVE_LIBM)
+			target_link_libraries(tabby-gen-ax-coefs PRIVATE m)
+		endif()
+
+		if(TABBY_SH)
+			add_test(NAME ax-gate0-table
+				COMMAND ${TABBY_SH} ${PROJECT_SOURCE_DIR}/tests/ax/gate0.sh
+					$<TARGET_FILE:tabby-gen-ax-coefs> $<TARGET_FILE:tabby-ax-probe>
+					$<TARGET_FILE:tabby-ax-coefs-load> ${TABBY_TEST_DIR}/ax)
+			add_test(NAME ax-gate1-probe
+				COMMAND ${TABBY_SH} -c "\"$1\" facts | diff \"$2\" -" sh
+					$<TARGET_FILE:tabby-ax-probe>
+					${PROJECT_SOURCE_DIR}/tests/ax/ax-probe-facts-576c976d.txt)
+		endif()
+	endif()
+
+	# The decode cases build files of every format, so they need all four readers.
+	if(TABBY_DECODE AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3
+	   AND TABBY_DECODE_VORBIS)
+		add_executable(tabby-decode-test tests/decode/decode-test.c)
+		set_target_properties(tabby-decode-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_link_libraries(tabby-decode-test PRIVATE tabby)
+		foreach(c wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis
+		          allocator)
+			add_test(NAME decode-${c} COMMAND tabby-decode-test ${c})
+		endforeach()
+		add_test(NAME decode-fuzz-lite COMMAND tabby-decode-test malformed)
+		if(TABBY_SH)
+			add_test(NAME decode-hashes
+				COMMAND ${TABBY_SH} ${PROJECT_SOURCE_DIR}/tests/decode/check-hashes.sh
+					$<TARGET_FILE:tabby-decode-test> ${TABBY_TEST_DIR}/decode-hashes.txt)
+		endif()
+	elseif(TABBY_DECODE)
+		message(STATUS "tabby: some decoders are off, so the decode tests aren't registered")
+	endif()
+
+	if(TABBY_SH)
+		set(TABBY_REACH_FLAGS)
+		if(TABBY_AX)
+			list(APPEND TABBY_REACH_FLAGS -DTABBY_REACH_AX)
+		endif()
+		if(TABBY_DECODE)
+			list(APPEND TABBY_REACH_FLAGS -DTABBY_REACH_DECODE)
+		endif()
+		add_test(NAME reach
+			COMMAND ${CMAKE_COMMAND} -E env CC=${CMAKE_C_COMPILER} NM=${CMAKE_NM}
+				${TABBY_SH} ${PROJECT_SOURCE_DIR}/tools/check-reach.sh
+				$<TARGET_FILE:tabby> ${TABBY_TEST_DIR}/reach ${TABBY_REACH_FLAGS})
+	endif()
+endif()
+
+# ---------------------------------------------------------------------------------------------
+# Install and the package config
+
+if(TABBY_INSTALL)
+	include(CMakePackageConfigHelpers)
+
+	install(TARGETS tabby EXPORT tabbyTargets
+		ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+		INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+
+	set(TABBY_PUBLIC_HEADERS include/tabby/config.h include/tabby/version.h)
+	if(TABBY_AX)
+		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/ax.h)
+	endif()
+	if(TABBY_DECODE)
+		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/decode.h)
+	endif()
+	install(FILES ${TABBY_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/tabby)
+
+	set(TABBY_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/tabby)
+	install(EXPORT tabbyTargets NAMESPACE tabby:: DESTINATION ${TABBY_CMAKE_DIR})
+	configure_package_config_file(cmake/tabbyConfig.cmake.in
+		${PROJECT_BINARY_DIR}/tabbyConfig.cmake
+		INSTALL_DESTINATION ${TABBY_CMAKE_DIR})
+	# Before 1.0 a minor version can change the API.
+	write_basic_package_version_file(${PROJECT_BINARY_DIR}/tabbyConfigVersion.cmake
+		COMPATIBILITY SameMinorVersion)
+	install(FILES ${PROJECT_BINARY_DIR}/tabbyConfig.cmake
+		${PROJECT_BINARY_DIR}/tabbyConfigVersion.cmake
+		DESTINATION ${TABBY_CMAKE_DIR})
+
+	install(FILES LICENSE DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tabby)
+	if(TABBY_DECODE_MP3 AND TABBY_DECODE)
+		install(FILES src/bundled/minimp3/LICENSE
+			DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tabby/minimp3)
+	endif()
+	if(TABBY_DECODE_VORBIS AND TABBY_DECODE)
+		install(FILES src/bundled/stb_vorbis/LICENSE
+			DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/tabby/stb_vorbis)
+	endif()
+endif()
