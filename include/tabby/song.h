@@ -1,0 +1,493 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ */
+
+/* The song model: what a module import produces and what the players read.
+ *
+ * An import turns a whole module file held in memory into three assets:
+ *
+ *   a sample bank         sample records, their data and their edge records
+ *   an instrument set     instrument records, which name samples in a bank
+ *   a sequence            song settings, channels, orders, patterns, the MIDI
+ *                         macros, compatibility flags, the profile and the text
+ *
+ * The sequence is bound to the instrument set and both are bound to the
+ * bank. A binding holds a reference, so a bank or instrument set can be
+ * shared: bind a second sequence to the same bank and drop the bank that
+ * came with it. Each asset is immutable after import, apart from its
+ * bindings and the edge records a bank gains when a player of another rule
+ * set first uses it.
+ *
+ * There's no global state. Every allocation goes through the allocator in
+ * the options (malloc and free if there's none), each asset keeps a copy
+ * and frees through it, and two imports can run on two threads at once.
+ * Reference counts aren't atomic: retain, release and bind calls on assets
+ * that share anything have to come from one thread, or be serialised by
+ * the host. */
+
+#ifndef TABBY_SONG_H_
+#define TABBY_SONG_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Return codes. Every call that can fail returns TABBY_SONG_OK or one of the
+ * negative values. */
+enum {
+	TABBY_SONG_OK = 0,
+	TABBY_SONG_ERR_ARGUMENT = -1,    /* NULL pointer or bad option */
+	TABBY_SONG_ERR_NOMEM = -2,       /* the allocator returned NULL; wins over any other result */
+	TABBY_SONG_ERR_FORMAT = -3,      /* an importer claimed the file and refused it */
+	TABBY_SONG_ERR_UNSUPPORTED = -4, /* no importer in this build claimed the file */
+	TABBY_SONG_ERR_RULESET = -5,     /* the rule set asked for isn't in this build */
+};
+
+/* "no error", "out of memory", ..., or "unknown error" for anything else */
+const char *tabby_song_error_string(int error);
+
+/* Source formats */
+enum tabby_song_format {
+	TABBY_SONG_FORMAT_NONE = 0,
+	TABBY_SONG_FORMAT_IT,
+	TABBY_SONG_FORMAT_S3M,
+	TABBY_SONG_FORMAT_XM,
+	TABBY_SONG_FORMAT_MOD,
+	TABBY_SONG_FORMAT_MO3,
+	TABBY_SONG_FORMAT_MTM,   /* only as the format an MO3 file was made from */
+};
+
+/* Rule sets. The import rule set decides the few places where Impulse
+ * Tracker's and BASS's readings of the same bytes differ, and is recorded in
+ * the profile. */
+enum tabby_song_ruleset {
+	TABBY_SONG_RULES_DEFAULT = 0,  /* bass20 for MO3, it for everything else */
+	TABBY_SONG_RULES_IT,
+	TABBY_SONG_RULES_BASS20,
+	TABBY_SONG_RULES_BASS18,
+};
+
+enum tabby_song_codepage {
+	TABBY_SONG_CP437 = 0,
+	TABBY_SONG_WINDOWS1252 = 1,
+};
+
+/* Where memory comes from. alloc returns size bytes or NULL; free gets back
+ * a pointer alloc returned with the same size. The same shape as
+ * tabby_decode's and tabby_sfx's allocators. */
+struct tabby_song_allocator {
+	void *(*alloc)(void *user, size_t size);
+	void (*free)(void *user, void *ptr, size_t size);
+	void *user;
+};
+
+/* Fill one in with tabby_song_options_default() and change what you need.
+ * Fields past a caller's size keep their defaults. */
+struct tabby_song_options {
+	size_t size;           /* sizeof(struct tabby_song_options) */
+	int ruleset;           /* TABBY_SONG_RULES_* (DEFAULT) */
+	/* Skip sample data and, for IT, the instrument records. Patterns are
+	 * still read. (0) */
+	int structure_only;
+	/* TABBY_FMT_* bits from tabby/config.h: the importers detection may try.
+	 * A format left out is skipped as if its importer didn't exist. 0 means
+	 * every format the build has. (0) */
+	unsigned long formats;
+	/* Try the 15-sample MOD importer last, which accepts almost anything. (0) */
+	int untagged_mod;
+	/* NULL for malloc and free. Copied into each asset. */
+	const struct tabby_song_allocator *allocator;
+};
+
+void tabby_song_options_default(struct tabby_song_options *opt);
+
+typedef struct tabby_song_bank tabby_song_bank;
+typedef struct tabby_song_instruments tabby_song_instruments;
+typedef struct tabby_song_sequence tabby_song_sequence;
+
+/* What an import gives back: one host reference to each asset. */
+struct tabby_song {
+	tabby_song_sequence *sequence;
+	tabby_song_instruments *instruments;
+	tabby_song_bank *bank;
+};
+
+/* Imports a module. Detection tries the importers in a fixed order (MOD
+ * with a tag, S3M, XM, IT, MO3, then MOD without a tag if untagged_mod is
+ * set), and the first that claims the file decides the result. On success
+ * out holds the three assets, bound together, and the bank already has the
+ * edge records for the import's rule set. On any error out is zeroed and
+ * nothing the call allocated is left. opt may be NULL. */
+int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
+	struct tabby_song *out);
+
+/* Releases the three references in song and zeroes it. Safe on a zeroed
+ * struct and on NULL. */
+void tabby_song_release(struct tabby_song *song);
+
+/* ------------------------------------------------------------------------ */
+/* References, bindings and memory */
+
+/* Each asset is freed when its last reference goes: the host's, and every
+ * binding from another asset. Release is safe on NULL. */
+void tabby_song_bank_retain(tabby_song_bank *b);
+void tabby_song_bank_release(tabby_song_bank *b);
+void tabby_song_instruments_retain(tabby_song_instruments *s);
+void tabby_song_instruments_release(tabby_song_instruments *s);
+void tabby_song_sequence_retain(tabby_song_sequence *q);
+void tabby_song_sequence_release(tabby_song_sequence *q);
+
+/* Rebinds. The new asset gains a reference, the old one loses one. Either
+ * may be NULL to unbind. Players resolve bindings when a note starts, so a
+ * rebind takes effect at the next note. */
+void tabby_song_instruments_bind(tabby_song_instruments *s, tabby_song_bank *bank);
+void tabby_song_sequence_bind(tabby_song_sequence *q, tabby_song_instruments *ins,
+	tabby_song_bank *bank);
+tabby_song_bank *tabby_song_instruments_bank(const tabby_song_instruments *s);
+tabby_song_instruments *tabby_song_sequence_instruments(const tabby_song_sequence *q);
+tabby_song_bank *tabby_song_sequence_bank(const tabby_song_sequence *q);
+
+/* Bytes the asset holds through its allocator: its records, data, edge
+ * records and the asset struct itself. */
+size_t tabby_song_bank_bytes(const tabby_song_bank *b);
+size_t tabby_song_instruments_bytes(const tabby_song_instruments *s);
+size_t tabby_song_sequence_bytes(const tabby_song_sequence *q);
+
+/* Makes the bank's edge records for a rule set, if it hasn't got them yet.
+ * A player calls this when it first binds to the bank; it's the only call
+ * that changes an installed bank. On failure (TABBY_SONG_ERR_NOMEM) the bank
+ * is as it was. */
+int tabby_song_bank_prepare(tabby_song_bank *b, int ruleset);
+
+/* ------------------------------------------------------------------------ */
+/* The profile */
+
+/* Import-rule results. Each field is 0 when the rule doesn't apply to the
+ * format. */
+enum {
+	TABBY_SONG_ITNOTE_FADE = 1,      /* IT note bytes 120..253 are note fade */
+	TABBY_SONG_ITNOTE_BASS = 2,      /* 253 is note off, 120..252 no note */
+	TABBY_SONG_ITMACRO_IT = 1,       /* the table read where Impulse Tracker reads it */
+	TABBY_SONG_ITMACRO_BASS = 2,     /* the 4896 bytes BASS finds */
+	TABBY_SONG_ITMACRO_DEFAULT = 3,  /* BASS finds none: IT's default table */
+};
+
+struct tabby_song_profile {
+	int format;        /* TABBY_SONG_FORMAT_* */
+	int made_from;     /* MO3: the format it was made from; otherwise NONE */
+	int ruleset;       /* TABBY_SONG_RULES_IT, _BASS20 or _BASS18 */
+	int codepage;      /* TABBY_SONG_CP437 or _WINDOWS1252 */
+	int it_note;       /* TABBY_SONG_ITNOTE_* */
+	int it_macro;      /* TABBY_SONG_ITMACRO_* */
+	int it_dmo;        /* 1 when BASS's chunk walk found a DMO plugin */
+};
+
+const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
+/* A bank and an instrument set record their source format and code page too */
+int tabby_song_bank_format(const tabby_song_bank *b, int *codepage);
+int tabby_song_instruments_format(const tabby_song_instruments *s, int *codepage);
+
+/* ------------------------------------------------------------------------ */
+/* Song settings */
+
+/* Song flags */
+#define TABBY_SONG_MONO          0x01u
+#define TABBY_SONG_INSTRUMENTS   0x02u  /* notes go through instruments */
+#define TABBY_SONG_LINEAR        0x04u  /* linear pitch slides */
+#define TABBY_SONG_OLD_EFFECTS   0x08u
+#define TABBY_SONG_COMPAT_GXX    0x10u
+#define TABBY_SONG_EMBED_MIDI    0x20u
+#define TABBY_SONG_EXT_FILTER    0x40u  /* OpenMPT's extended filter range */
+
+/* The twenty compatibility flags, as bits of tabby_song_settings.compat,
+ * in OpenMPT's names and the dump's order */
+enum {
+	TABBY_COMPAT_PERIODS_ARE_HERTZ = 0,
+	TABBY_COMPAT_IT_SHORT_SAMPLE_RETRIG,
+	TABBY_COMPAT_IT_DO_NOT_OVERRIDE_CHANNEL_PAN,
+	TABBY_COMPAT_IT_PANNING_RESET,
+	TABBY_COMPAT_IT_PITCH_PAN_SEPARATION,
+	TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT,
+	TABBY_COMPAT_IT_PORTAMENTO_SWAP_RESETS_POS,
+	TABBY_COMPAT_IT_INITIAL_NOTE_MEMORY,
+	TABBY_COMPAT_IT_DCT_BEHAVIOUR,
+	TABBY_COMPAT_IT_SAMPLE_AND_HOLD_PANBRELLO,
+	TABBY_COMPAT_IT_PORTA_NO_NOTE,
+	TABBY_COMPAT_IT_FIRST_TICK_HANDLING,
+	TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER,
+	TABBY_COMPAT_IT_PANBRELLO_HOLD,
+	TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO,
+	TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL,
+	TABBY_COMPAT_IT_OFFSET_WITH_INSTR_NUMBER,
+	TABBY_COMPAT_IT_DOUBLE_PORTAMENTO_SLIDES,
+	TABBY_COMPAT_IT_CARRY_AFTER_NOTE_OFF,
+	TABBY_COMPAT_IT_COMPAT_GXX_CARRY_PORTA_WITH_INS,
+	TABBY_COMPAT_COUNT
+};
+#define TABBY_COMPAT_ALL ((1ul << TABBY_COMPAT_COUNT) - 1)
+/* OpenMPT's name of flag n ("kITShortSampleRetrig"), or NULL */
+const char *tabby_song_compat_name(int n);
+
+#define TABBY_SONG_TEXT_MAX 100  /* bytes for a UTF-8 name of up to 32 source bytes, NUL included */
+
+struct tabby_song_settings {
+	char title[TABBY_SONG_TEXT_MAX];  /* UTF-8 */
+	uint32_t flags;                   /* TABBY_SONG_* flags */
+	uint32_t compat;                  /* bit n: compatibility flag n */
+	uint8_t speed;                    /* initial speed, after the importer's clamps */
+	uint8_t tempo;
+	uint16_t global_volume;           /* 0..510 */
+	uint8_t mixing_volume;
+	uint8_t pan_separation;
+	uint8_t restart;                  /* XM and MOD restart position, as stored */
+	uint8_t channel_count;            /* XM's and MOD's stored count; 0 for other formats */
+	uint16_t raw_speed;               /* the header fields before any clamp */
+	uint16_t raw_tempo;
+	uint16_t raw_global_volume;
+	uint8_t raw_mixing_volume;
+	uint8_t highlight_minor;
+	uint8_t highlight_major;
+	uint16_t raw_song_length;         /* XM's header counts as stored */
+	uint16_t raw_pattern_count;
+	uint16_t raw_instrument_count;
+	/* The created-with words as the format stores them. IT: Cwt/v, Cmwt,
+	 * Reserved. */
+	uint32_t created[3];
+	int created_count;
+};
+
+const struct tabby_song_settings *tabby_song_sequence_settings(const tabby_song_sequence *q);
+
+/* The message, UTF-8 with LF line breaks, and its length in bytes (no NUL
+ * counted, though there is one after it). Never NULL. */
+const char *tabby_song_sequence_message(const tabby_song_sequence *q, size_t *length);
+
+/* Format facts (raw header bytes some formats carry for the BASS player);
+ * NULL with *length 0 for formats without any. */
+const uint8_t *tabby_song_sequence_facts(const tabby_song_sequence *q, size_t *length);
+
+struct tabby_song_history_entry {
+	uint16_t date;      /* FAT date; 0 for none */
+	uint16_t time;      /* FAT time */
+	uint32_t run_time;  /* DOS timer ticks, about 18.2 a second */
+};
+const struct tabby_song_history_entry *tabby_song_sequence_history(const tabby_song_sequence *q,
+	uint32_t *count);
+
+/* ------------------------------------------------------------------------ */
+/* Channels and orders */
+
+#define TABBY_CHANNEL_MUTED    0x1u
+#define TABBY_CHANNEL_SURROUND 0x2u
+
+struct tabby_song_channel {
+	uint16_t pan;        /* 0..256, 128 centre */
+	uint8_t volume;      /* 0..64 */
+	uint8_t flags;       /* TABBY_CHANNEL_* */
+	uint8_t raw_pan;     /* the header's bytes */
+	uint8_t raw_volume;
+	uint8_t setting;     /* S3M's channel setting; 0 for other formats */
+};
+
+#define TABBY_SONG_CHANNELS 64
+
+/* Channel 0..63; NULL past that */
+const struct tabby_song_channel *tabby_song_sequence_channel(const tabby_song_sequence *q, int channel);
+
+/* The 256 order entries, raw, and in *length how many the file gave */
+const uint8_t *tabby_song_sequence_orders(const tabby_song_sequence *q, uint32_t *length);
+
+/* ------------------------------------------------------------------------ */
+/* Patterns and cells */
+
+/* Notes. 1..120 are C-0..B-9. A MOD cell's note field holds the raw Amiga
+ * period instead (0 none). */
+#define TABBY_NOTE_NONE    0
+#define TABBY_NOTE_FIRST   1
+#define TABBY_NOTE_LAST    120
+#define TABBY_NOTE_IGNORED 0xFFFC  /* S3M notes past B-9 under a BASS rule set */
+#define TABBY_NOTE_FADE    0xFFFD
+#define TABBY_NOTE_CUT     0xFFFE
+#define TABBY_NOTE_OFF     0xFFFF
+
+/* Command types. A type keeps the meaning its source format gave it. */
+enum {
+	TABBY_CMD_NONE = 0,
+	/* IT's volume column */
+	TABBY_CMD_IT_VOLUME = 0x01,         /* set volume */
+	TABBY_CMD_IT_PAN,                   /* set pan */
+	TABBY_CMD_IT_FINE_VOLUME_UP,
+	TABBY_CMD_IT_FINE_VOLUME_DOWN,
+	TABBY_CMD_IT_VOLUME_SLIDE_UP,
+	TABBY_CMD_IT_VOLUME_SLIDE_DOWN,
+	TABBY_CMD_IT_PITCH_DOWN,
+	TABBY_CMD_IT_PITCH_UP,
+	TABBY_CMD_IT_TONE_PORTAMENTO,
+	TABBY_CMD_IT_VIBRATO_DEPTH,
+	/* IT effects A..Z: TABBY_CMD_IT_A + (letter - 'A') */
+	TABBY_CMD_IT_A = 0x101,
+	TABBY_CMD_IT_Z = 0x11A,
+};
+#define TABBY_CMD_IT_LETTER(c) (TABBY_CMD_IT_A + ((c) - 'A'))
+
+/* The dump's mnemonic for a command type ("v", "A", ...), or NULL for an
+ * unknown type. */
+const char *tabby_song_command_name(unsigned type);
+
+struct tabby_song_cell {
+	uint16_t note;         /* TABBY_NOTE_* */
+	uint16_t instrument;   /* 0 none */
+	uint16_t type[4];      /* TABBY_CMD_*; for IT slot 0 is the volume column, slot 1 the effect */
+	uint8_t param[4];
+};
+
+/* Pattern slots the sequence has (240 for IT). */
+uint32_t tabby_song_sequence_pattern_slots(const tabby_song_sequence *q);
+/* A pattern's row count, or -1 when it's absent (a player sees 64 empty
+ * rows). */
+int32_t tabby_song_pattern_rows(const tabby_song_sequence *q, uint32_t pattern);
+/* The cell at (pattern, row, channel); the empty cell outside the pattern's
+ * rows or channels and for absent patterns. */
+void tabby_song_cell_get(const tabby_song_sequence *q, uint32_t pattern, uint32_t row,
+	uint32_t channel, struct tabby_song_cell *out);
+/* 1 for the empty cell: no note, instrument 0, every slot type none with
+ * parameter 0 */
+int tabby_song_cell_empty(const struct tabby_song_cell *c);
+
+/* The 153 MIDI macros, 32 bytes each, in IT's order: start, stop, tick,
+ * note on, note off, volume, pan, bank, program, SF0..SFF, Z80..ZFF. */
+#define TABBY_SONG_MACROS 153
+const uint8_t *tabby_song_sequence_macros(const tabby_song_sequence *q);
+
+/* ------------------------------------------------------------------------ */
+/* Samples */
+
+#define TABBY_SAMPLE_16BIT       0x01u
+#define TABBY_SAMPLE_STEREO      0x02u
+#define TABBY_SAMPLE_LOOP        0x04u
+#define TABBY_SAMPLE_PINGPONG    0x08u
+#define TABBY_SAMPLE_SUSTAIN     0x10u
+#define TABBY_SAMPLE_SUS_PINGPONG 0x20u
+#define TABBY_SAMPLE_PAN         0x40u  /* the sample's pan is used */
+#define TABBY_SAMPLE_ADLIB       0x80u
+
+enum {
+	TABBY_TUNING_HZ = 0,      /* c5speed alone */
+	TABBY_TUNING_XM,          /* relative note and finetune, with the computed c5speed */
+	TABBY_TUNING_MOD,         /* MOD finetune byte, with the computed c5speed */
+	TABBY_TUNING_MO3,         /* MO3's word and transpose, with the computed c5speed */
+};
+
+enum { TABBY_VIB_SINE = 0, TABBY_VIB_RAMP_DOWN, TABBY_VIB_SQUARE, TABBY_VIB_RANDOM };
+
+struct tabby_song_sample {
+	uint32_t length;          /* frames */
+	uint32_t loop_start, loop_end;        /* end exclusive */
+	uint32_t sustain_start, sustain_end;
+	uint32_t flags;           /* TABBY_SAMPLE_* */
+	int tuning;               /* TABBY_TUNING_* */
+	uint32_t c5speed;
+	int8_t relative_note;     /* XM */
+	int8_t finetune;          /* XM, 1/128 semitone */
+	uint8_t mod_finetune;     /* MOD, as stored */
+	uint8_t mod_alt;          /* MOD, the alternative finetune rule */
+	uint32_t mo3_word;        /* MO3 */
+	int8_t mo3_transpose;
+	uint16_t volume;          /* 0..1020, IT's scale times 4 */
+	uint8_t raw_volume;
+	uint8_t global_volume;
+	uint32_t pan;
+	uint8_t raw_pan;
+	uint8_t vib_type, vib_rate, vib_depth, vib_speed;
+	uint8_t adlib[12];
+	int origin;               /* TABBY_SONG_FORMAT_* of the file it came from */
+	char name[TABBY_SONG_TEXT_MAX];      /* UTF-8 */
+	char filename[TABBY_SONG_TEXT_MAX];
+	/* length * channels points, 8-bit or 16-bit signed, interleaved; NULL
+	 * when there's no data */
+	const void *data;
+};
+
+/* Samples are numbered 1..count. */
+uint32_t tabby_song_bank_count(const tabby_song_bank *b);
+const struct tabby_song_sample *tabby_song_bank_sample(const tabby_song_bank *b, uint32_t n);
+
+/* ------------------------------------------------------------------------ */
+/* Instruments */
+
+#define TABBY_ENV_NODES 32
+
+struct tabby_song_envelope {
+	uint8_t nodes;            /* 0..32 */
+	uint8_t loop_start, loop_end;
+	uint8_t sustain_start, sustain_end;
+	int32_t ticks[TABBY_ENV_NODES];
+	uint8_t values[TABBY_ENV_NODES];
+};
+
+enum { TABBY_ENV_VOLUME = 0, TABBY_ENV_PAN, TABBY_ENV_PITCH };
+
+/* Instrument flags: for envelope e, ON << (4 * e), LOOP << (4 * e) and so on */
+#define TABBY_INS_ENV_ON      0x001u
+#define TABBY_INS_ENV_LOOP    0x002u
+#define TABBY_INS_ENV_SUSTAIN 0x004u
+#define TABBY_INS_ENV_CARRY   0x008u
+#define TABBY_INS_FILTER      0x1000u  /* the pitch envelope drives the filter */
+#define TABBY_INS_SET_PAN     0x2000u
+
+enum { TABBY_INS_LAYOUT_NEW = 0, TABBY_INS_LAYOUT_OLD = 1 };
+
+struct tabby_song_instrument {
+	uint8_t note_map[120];
+	uint16_t sample_map[120];  /* 0 none; may name a sample past the bank's count */
+	uint32_t fadeout;
+	uint32_t flags;            /* TABBY_INS_* */
+	uint16_t pan;              /* 0..256 */
+	uint8_t global_volume;     /* 0..128 */
+	uint8_t nna, dct, dca;     /* IT's values */
+	int8_t pps;                /* pitch-pan separation, -32..32 */
+	uint8_t ppc;               /* pitch-pan centre, 0..119 */
+	uint8_t vol_swing, pan_swing;
+	uint8_t cutoff, resonance; /* bit 7: use it */
+	uint32_t midi_channel_mask;  /* 0 none, 1 << (c - 1) for 1..16, 0x10000 + c above */
+	int32_t midi_program;      /* -1 or the stored value */
+	int32_t midi_bank;
+	struct tabby_song_envelope env[3];
+	uint8_t vib_type, vib_sweep, vib_depth, vib_rate;  /* XM auto-vibrato */
+	uint16_t first_sample, sample_count;               /* XM sample range */
+	int16_t mute;              /* XM's mute byte, or -1 */
+	int layout;                /* TABBY_INS_LAYOUT_* (IT) */
+	char name[TABBY_SONG_TEXT_MAX];
+	char filename[TABBY_SONG_TEXT_MAX];
+};
+
+/* Instruments are numbered 1..count; a number can be absent (NULL). */
+uint32_t tabby_song_instruments_count(const tabby_song_instruments *s);
+const struct tabby_song_instrument *tabby_song_instruments_get(const tabby_song_instruments *s,
+	uint32_t n);
+
+/* ------------------------------------------------------------------------ */
+/* What the module API reads (SPEC-song section 15 and 16) */
+
+struct tabby_song_counts {
+	uint32_t orders;        /* 1 + the last order entry that isn't 255, or 0 */
+	uint32_t patterns;      /* 1 + the highest pattern that isn't empty, at least 1 */
+	uint32_t channels;      /* 1 + the highest channel with a note, instrument or command */
+	uint32_t samples;       /* the highest sample that isn't empty */
+	uint32_t instruments;   /* the highest instrument that isn't empty */
+	int adlib;              /* any sample has the AdLib flag */
+};
+
+/* The counts on the IT-rules form of the sequence. */
+int tabby_song_counts(const tabby_song_sequence *q, struct tabby_song_counts *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* TABBY_SONG_H_ */

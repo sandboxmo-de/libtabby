@@ -1,0 +1,319 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ */
+
+/* The shared sample reader (SPEC-song 8.5), the loop fix-up (8.8), and the
+ * IT 2.14 and 2.15 compressed formats (SPEC-load-it 7). */
+
+#include <string.h>
+
+#include "song-internal.h"
+
+#define MAX_FRAMES 0x10000000u
+
+void tabby_song_loop_fixup(struct tabby_song_sample *s)
+{
+	if (s->sustain_end > s->length)
+		s->sustain_end = s->length;
+	if (s->loop_end > s->length)
+		s->loop_end = s->length;
+	if (s->sustain_start >= s->sustain_end) {
+		s->sustain_start = s->sustain_end = 0;
+		s->flags &= ~(TABBY_SAMPLE_SUSTAIN | TABBY_SAMPLE_SUS_PINGPONG);
+	}
+	if (s->loop_start >= s->loop_end) {
+		s->loop_start = s->loop_end = 0;
+		s->flags &= ~(TABBY_SAMPLE_LOOP | TABBY_SAMPLE_PINGPONG);
+	}
+}
+
+int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n)
+{
+	tabby_song_bank *b = imp->bank;
+	struct tabby_song_sample *s = &b->samples[n - 1];
+	void *p = tabby_import_alloc(imp, &b->mem, 1);
+
+	s->flags |= TABBY_SAMPLE_ADLIB;
+	if (!p) {
+		s->length = 0;
+		return -1;
+	}
+	s->length = 1;
+	s->data = p;
+	b->data_size[n - 1] = 1;
+	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Uncompressed encodings */
+
+static void convert8(int8_t *d, uint32_t frames, int channels, int encoding)
+{
+	uint32_t i;
+	int c;
+
+	if (encoding == TABBY_SR_UNSIGNED) {
+		for (i = 0; i < frames * (uint32_t)channels; i++)
+			d[i] = (int8_t)((uint8_t)d[i] ^ 0x80);
+	} else if (encoding == TABBY_SR_DELTA) {
+		for (c = 0; c < channels; c++) {
+			uint8_t sum = 0;
+
+			for (i = 0; i < frames; i++) {
+				sum = (uint8_t)(sum + (uint8_t)d[i * channels + c]);
+				d[i * channels + c] = (int8_t)sum;
+			}
+		}
+	}
+}
+
+/* One 16-bit point from two bytes, plus the running term */
+static int16_t point16(const uint8_t *b, int big_endian, int encoding, uint16_t *run)
+{
+	uint16_t v = big_endian ? (uint16_t)((b[0] << 8) | b[1]) : (uint16_t)(b[0] | (b[1] << 8));
+
+	if (encoding == TABBY_SR_UNSIGNED)
+		v = (uint16_t)(v + 0x8000u);
+	else if (encoding == TABBY_SR_DELTA) {
+		v = (uint16_t)(v + *run);
+		*run = v;
+	}
+	return (int16_t)v;
+}
+
+static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct tabby_sr_format *f)
+{
+	const int stereo = f->layout != TABBY_SR_MONO;
+	const int ch = stereo ? 2 : 1;
+	uint32_t i;
+	int c;
+
+	if (f->bits == 8) {
+		int8_t *d = (int8_t *)data;
+
+		if (!tabby_rd_avail(rd, (uint64_t)len * ch))
+			return;
+		if (f->layout == TABBY_SR_STEREO_SPLIT) {
+			for (c = 0; c < 2; c++)
+				for (i = 0; i < len; i++) {
+					uint8_t b;
+
+					tabby_rd_read(rd, &b, 1);
+					d[i * 2 + c] = (int8_t)b;
+				}
+		} else {
+			tabby_rd_read(rd, d, (size_t)len * ch);
+		}
+		convert8(d, len, ch, f->encoding);
+		return;
+	}
+
+	{
+		int16_t *d = (int16_t *)data;
+		uint8_t b[2];
+
+		/* every 16-bit layout checks only 2 * length bytes */
+		if (!tabby_rd_avail(rd, (uint64_t)len * 2))
+			return;
+		if (f->layout == TABBY_SR_MONO) {
+			uint16_t run = 0;
+
+			for (i = 0; i < len; i++) {
+				tabby_rd_read(rd, b, 2);
+				d[i] = point16(b, f->big_endian, f->encoding, &run);
+			}
+		} else if (f->layout == TABBY_SR_STEREO_SPLIT) {
+			for (c = 0; c < 2; c++) {
+				uint16_t run = 0;
+
+				for (i = 0; i < len; i++) {
+					tabby_rd_read(rd, b, 2);
+					d[i * 2 + c] = point16(b, f->big_endian, f->encoding, &run);
+				}
+			}
+		} else {
+			/* one read of 4 * length bytes into the buffer itself, then the
+			 * conversion in place, each channel's points in order */
+			uint8_t *raw = (uint8_t *)data;
+			uint16_t run[2] = { 0, 0 };
+
+			tabby_rd_read(rd, raw, (size_t)len * 4);
+			for (i = 0; i < len * 2; i++) {
+				uint8_t pb[2];
+
+				pb[0] = raw[i * 2];
+				pb[1] = raw[i * 2 + 1];
+				d[i] = point16(pb, f->big_endian, f->encoding, &run[i & 1]);
+			}
+		}
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* IT 2.14 and 2.15 compression */
+
+struct bits {
+	struct tabby_rd *rd;
+	uint32_t buf;    /* the byte being used, or all ones past the end */
+	int left;        /* bits left in it */
+};
+
+static uint32_t get_bits(struct bits *br, int w)
+{
+	uint32_t v = 0;
+	int i;
+
+	for (i = 0; i < w; i++) {
+		if (br->left == 0) {
+			int b = tabby_rd_byte(br->rd);
+
+			br->buf = (uint32_t)b;  /* -1 is all ones */
+			br->left = 8;
+		}
+		v |= (br->buf & 1u) << i;
+		br->buf >>= 1;
+		if (br->buf == 0x7FFFFFFFu)
+			br->buf = 0xFFFFFFFFu;  /* past the end every bit stays 1 */
+		br->left--;
+	}
+	return v;
+}
+
+/* Decodes one channel's run of blocks into d (stride step points). Returns
+ * nothing; the reader ends wherever the run stopped. */
+static void it_compressed_channel(struct tabby_rd *rd, void *data, int step, uint32_t len,
+	int sixteen, int it215)
+{
+	const int maxw = sixteen ? 17 : 9;
+	const uint32_t blockmax = sixteen ? 0x4000u : 0x8000u;
+	uint32_t done = 0;
+
+	while (done < len) {
+		struct bits br;
+		uint32_t n = len - done, produced = 0;
+		uint32_t d1 = 0, d2 = 0;
+		int b0, b1, w = maxw;
+		uint32_t c;
+
+		b0 = tabby_rd_byte(rd);
+		b1 = tabby_rd_byte(rd);
+		if (b0 < 0 || b1 < 0)
+			return;
+		c = (uint32_t)b0 | ((uint32_t)b1 << 8);
+		if (!tabby_rd_avail(rd, c))
+			return;
+		if (n > blockmax)
+			n = blockmax;
+		br.rd = rd;
+		br.buf = 0;
+		br.left = 0;
+
+		while (produced < n) {
+			uint32_t v;
+			int32_t delta;
+
+			if (w > maxw)
+				return;
+			v = w > 0 ? get_bits(&br, w) : 0;
+			if (w >= 1 && w <= 6) {
+				if (v == 1u << (w - 1)) {
+					int x = (int)get_bits(&br, sixteen ? 4 : 3) + 1;
+
+					w = x < w ? x : x + 1;
+					continue;
+				}
+			} else if (w >= 7 && w < maxw) {
+				uint32_t b = sixteen ? (uint32_t)((0xFFFFu >> (17 - w)) - 8)
+					: (uint32_t)((0xFFu >> (9 - w)) - 4);
+				uint32_t span = sixteen ? 16u : 8u;
+
+				if (v > b && v <= b + span) {
+					int x = (int)(v - b);
+
+					w = x < w ? x : x + 1;
+					continue;
+				}
+			} else if (w == maxw) {
+				if (v & (1u << (maxw - 1))) {
+					w = (int)((v + 1) & 0xFF);
+					continue;
+				}
+			}
+
+			/* a delta */
+			if (w == 0) {
+				delta = 0;
+			} else if (w < (sixteen ? 16 : 8)) {
+				uint32_t sign = 1u << (w - 1);
+
+				delta = (int32_t)((v ^ sign) - sign);
+			} else if (sixteen) {
+				delta = (int16_t)(uint16_t)(v & 0xFFFFu);
+			} else {
+				delta = (int8_t)(uint8_t)(v & 0xFFu);
+			}
+			if (sixteen) {
+				d1 = (uint16_t)(d1 + (uint32_t)delta);
+				d2 = (uint16_t)(d2 + d1);
+				((int16_t *)data)[(size_t)(done + produced) * step] =
+					(int16_t)(uint16_t)(it215 ? d2 : d1);
+			} else {
+				d1 = (uint8_t)(d1 + (uint32_t)delta);
+				d2 = (uint8_t)(d2 + d1);
+				((int8_t *)data)[(size_t)(done + produced) * step] =
+					(int8_t)(uint8_t)(it215 ? d2 : d1);
+			}
+			produced++;
+		}
+		done += n;
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+
+int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f)
+{
+	tabby_song_bank *b = imp->bank;
+	struct tabby_song_sample *s = &b->samples[n - 1];
+	const int stereo = f->layout != TABBY_SR_MONO;
+	size_t bytes;
+	void *data;
+
+	if ((s->flags & TABBY_SAMPLE_ADLIB) || s->length == 0)
+		return 0;
+	if (s->length > MAX_FRAMES)
+		s->length = MAX_FRAMES;
+	s->flags &= ~(TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO);
+	if (f->bits == 16)
+		s->flags |= TABBY_SAMPLE_16BIT;
+	if (stereo)
+		s->flags |= TABBY_SAMPLE_STEREO;
+
+	bytes = (size_t)s->length * (stereo ? 2 : 1) * (f->bits == 16 ? 2 : 1);
+	data = tabby_import_alloc(imp, &b->mem, bytes);
+	if (!data) {
+		s->length = 0;
+		return -1;
+	}
+	s->data = data;
+	b->data_size[n - 1] = bytes;
+
+	if (f->encoding == TABBY_SR_IT214 || f->encoding == TABBY_SR_IT215) {
+		const int it215 = f->encoding == TABBY_SR_IT215;
+		const int sixteen = f->bits == 16;
+
+		if (stereo) {
+			it_compressed_channel(&imp->rd, data, 2, s->length, sixteen, it215);
+			it_compressed_channel(&imp->rd, sixteen ? (void *)((int16_t *)data + 1)
+				: (void *)((int8_t *)data + 1), 2, s->length, sixteen, it215);
+		} else {
+			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
+		}
+	} else {
+		read_pcm(&imp->rd, data, s->length, f);
+	}
+	tabby_song_loop_fixup(s);
+	return 0;
+}

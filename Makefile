@@ -20,12 +20,14 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 	src/decode/decode-vorbis.c src/decode/decode-flac.c
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
+SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
+	src/song/edges.c
+SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
-	src/decode/decode-internal.h src/sfx/sfx-internal.h src/stream/stream-internal.h \
-	src/tabby-internal.h src/tabby-atomic.h
+	include/tabby/song.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
+	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h
 
 all: libtabby.a
 
@@ -44,6 +46,7 @@ src/decode/decode-mp3.o: src/bundled/minimp3/minimp3.h
 src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
+src/song/text.o: src/song/codepage-tables.h
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
