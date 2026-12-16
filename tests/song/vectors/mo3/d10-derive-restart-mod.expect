@@ -1,0 +1,12 @@
+@ it
+[derive it]
+pattern 1 rows 4 *
+3 0 ... 00000 .. B:01
+@ bass20
+[derive it]
+pattern 1 rows 4 *
+3 0 ... 00000 .. B:01
+@ bass18
+[derive it]
+pattern 1 rows 4 *
+3 0 ... 00000 .. B:01

@@ -655,6 +655,220 @@ int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *m
 }
 
 /* ------------------------------------------------------------------------ */
+/* MO3 (SPEC-load-mo3 10), from the header and the raw records */
+
+static uint32_t mo3_le16(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1] << 8);
+}
+
+static uint32_t mo3_le32(const uint8_t *p)
+{
+	return mo3_le16(p) | (mo3_le16(p + 2) << 16);
+}
+
+static int clamp_max(int v, int hi)
+{
+	return v > hi ? hi : v;
+}
+
+static void bass_envelope(const uint8_t *e, struct tabby_bass_envelope *out)
+{
+	int i;
+
+	out->flags = e[0];
+	out->nodes = e[1] < 25 ? e[1] : 25;
+	out->sustain_start = e[2];
+	out->sustain_end = e[3];
+	out->loop_start = e[4];
+	out->loop_end = e[5];
+	for (i = 0; i < 25; i++) {
+		out->ticks[i] = (uint16_t)mo3_le16(e + 6 + 4 * i);
+		out->values[i] = (int16_t)mo3_le16(e + 8 + 4 * i);
+	}
+}
+
+/* BASS's cell for one track entry (10.3) */
+static void bass_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
+	struct tabby_bass_cell *out)
+{
+	const uint8_t *c;
+	unsigned declared, whole, i;
+
+	if (!tabby_mo3_entry(q, p, row, ch, &c, &declared, &whole))
+		return;
+	for (i = 0; i < whole; i++) {
+		const unsigned k = c[2 * i], v = c[2 * i + 1];
+
+		if (k == 0x01) {
+			if (v < 120)
+				out->note = (uint8_t)(v + 1);
+			else if (v == 254)
+				out->note = TABBY_BASS_NOTE_CUT;
+			else if (v == 255 || v == 253)
+				out->note = TABBY_BASS_NOTE_OFF;
+		} else if (k == 0x02) {
+			out->instrument = (uint8_t)((v + 1) & 255);
+		} else if (k != 0 && out->count < 4) {
+			out->cmd[out->count] = (uint16_t)k;
+			out->param[out->count] = (uint8_t)v;
+			out->count++;
+		}
+	}
+}
+
+int tabby_bass_derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *bs)
+{
+	const uint8_t *h = q->facts;
+	const tabby_song_bank *bank = q->bank;
+	const tabby_song_instruments *ins = q->ins;
+	uint32_t flags, channels, orders, patterns, nins, nsmp, i, p;
+	int c, last;
+
+	memset(bs, 0, sizeof(*bs));
+	bs->mem = mem;
+	if (q->facts_len < 422)
+		return TABBY_SONG_ERR_UNSUPPORTED;
+	flags = mo3_le32(h + 15);
+	channels = h[0];
+	orders = mo3_le16(h + 1);
+	patterns = mo3_le16(h + 5);
+	nins = mo3_le16(h + 9);
+	nsmp = mo3_le16(h + 11);
+
+	/* song (10.1) */
+	bs->flags = flags;
+	bs->level = (int8_t)h[21];
+	bs->nch = (int)channels;
+	bs->channels = (int)(channels < 64 ? channels : 64);
+	bs->speed = h[13];
+	bs->tempo = h[14];
+	bs->globalvol = h[19];
+	bs->separation = h[20];
+	bs->restart = (int)mo3_le16(h + 3);
+	for (c = 0; c < 64; c++) {
+		bs->chn_vol[c] = (flags & 0x100) ? clamp_max(h[22 + c], 64) : 64;
+		bs->chn_pan[c] = ((flags & 0x100) && h[86 + c] == 127) ? -1 : h[86 + c];
+	}
+	for (c = 0; c < 16; c++)
+		bs->sfx_kind[c] = h[150 + c] ? h[150 + c] - 1 : -1;
+	for (c = 0; c < 128; c++) {
+		bs->zxx_kind[c] = h[166 + 2 * c + 1] ? h[166 + 2 * c + 1] - 1 : -1;
+		bs->zxx_value[c] = bs->zxx_kind[c] < 0 ? 0 : h[166 + 2 * c];
+	}
+
+	/* orders and rows (10.2) */
+	last = -1;
+	for (i = 0; i < 256; i++) {
+		bs->orders[i] = i < orders ? q->orders[i] : 0;
+		if (i < orders && bs->orders[i] < patterns)
+			last = (int)i;
+	}
+	bs->order_count = last + 1;
+	bs->pattern_count = patterns;
+
+	/* cells (10.3); the derivation holds the first TABBY_BASS_PATTERNS */
+	for (p = 0; p < patterns && p < TABBY_BASS_PATTERNS && p < q->pattern_slots; p++) {
+		const int32_t rows = q->patterns[p].rows;
+		uint32_t r;
+
+		if (rows <= 0)
+			continue;
+		bs->cells[p] = (struct tabby_bass_cell *)tabby_song_mem_zalloc(mem,
+			sizeof(struct tabby_bass_cell) * (size_t)rows * 64);
+		if (!bs->cells[p]) {
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		bs->rows[p] = (uint32_t)rows;
+		for (r = 0; r < (uint32_t)rows; r++)
+			for (c = 0; c < bs->channels; c++)
+				bass_cell(q, p, r, (uint32_t)c, &bs->cells[p][(size_t)r * 64 + c]);
+	}
+
+	/* samples (10.5) */
+	if (nsmp) {
+		bs->samples = (struct tabby_bass_sample *)tabby_song_mem_zalloc(mem, sizeof(*bs->samples) * nsmp);
+		if (!bs->samples) {
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		bs->sample_count = nsmp;
+	}
+	for (i = 0; i < nsmp && i < tabby_song_bank_count(bank); i++) {
+		const struct tabby_song_sample *s = &bank->samples[i];
+		const uint8_t *r = s->mo3_record;
+		struct tabby_bass_sample *o = &bs->samples[i];
+		const uint32_t pan = mo3_le16(r + 6);
+		uint32_t word = mo3_le32(r);
+
+		if (!(flags & (0x80 | 0x8)))
+			word &= ~7u;
+		o->tune = (int32_t)word;
+		o->relnote = (int8_t)r[4];
+		o->vol = clamp_max(r[5], 64);
+		o->pan = pan <= 256 ? clamp_max((int)pan, 255) : -1;
+		o->gvol = clamp_max(r[26], 64);
+		o->vibtype = r[22];
+		o->sweep = r[23];
+		o->depth = r[24];
+		o->rate = r[25];
+		o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB);
+	}
+
+	/* instruments (10.4) */
+	if (nins) {
+		bs->instruments = (struct tabby_bass_instrument *)tabby_song_mem_zalloc(mem,
+			sizeof(*bs->instruments) * nins);
+		if (!bs->instruments) {
+			tabby_bass_free(bs);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		bs->instrument_count = nins;
+	}
+	for (i = 0; i < nins; i++) {
+		const uint8_t *r = tabby_song_instruments_mo3_record(ins, i + 1);
+		struct tabby_bass_instrument *o = &bs->instruments[i];
+		const uint8_t *v;
+		uint32_t pan;
+		int k;
+
+		if (!r)
+			continue;
+		v = r + 4 + 480 + 318;
+		o->present = 1;
+		for (k = 0; k < 120; k++) {
+			const uint32_t note = mo3_le16(r + 4 + 4 * k);
+			const uint32_t smp = (mo3_le16(r + 4 + 4 * k + 2) + 1) & 0xFFFF;
+
+			o->note_map[k] = (uint8_t)(note < 120 ? note : (uint32_t)k);
+			o->sample_map[k] = (uint16_t)(smp <= nsmp ? smp : 0);
+		}
+		for (k = 0; k < 3; k++)
+			bass_envelope(r + 4 + 480 + 106 * k, &o->env[k]);
+		o->fade = mo3_le16(v + 4);
+		o->gvol = clamp_max(v[10], 128);
+		pan = mo3_le16(v + 11);
+		o->pan = pan <= 256 ? clamp_max((int)pan, 255) : -1;
+		o->nna = v[13] & 3;
+		o->pps = (int8_t)v[14];
+		o->ppc = v[15];
+		o->dct = v[16] & 3;
+		o->dca = v[17] % 3;
+		o->vswing = clamp_max((int)mo3_le16(v + 18), 100);
+		o->pswing = (int)mo3_le16(v + 20);
+		o->cutoff = v[22];
+		o->reso = v[23];
+		o->vibtype = v[0];
+		o->sweep = v[1];
+		o->depth = v[2];
+		o->rate = v[3];
+	}
+	return TABBY_SONG_OK;
+}
+
+/* ------------------------------------------------------------------------ */
 /* MOD (SPEC-load-mod 8) */
 
 /* BASS's note for a MOD period: 0 for none */
@@ -778,6 +992,8 @@ int tabby_bass_available(const tabby_song_sequence *q)
 			return 0;
 		return st->channel_count >= 1 && st->raw_pattern_count <= 256
 			&& st->raw_instrument_count <= 255;
+	case TABBY_SONG_FORMAT_MO3:
+		return 1;
 	}
 	return 0;
 }
@@ -948,6 +1164,8 @@ int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_so
 		return tabby_bass_derive_s3m(q, mem, out);
 	case TABBY_SONG_FORMAT_MOD:
 		return tabby_bass_derive_mod(q, mem, out);
+	case TABBY_SONG_FORMAT_MO3:
+		return tabby_bass_derive_mo3(q, mem, out);
 	}
 	memset(out, 0, sizeof(*out));
 	return TABBY_SONG_ERR_UNSUPPORTED;

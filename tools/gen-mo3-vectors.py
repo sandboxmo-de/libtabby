@@ -350,7 +350,11 @@ for f, name in ((F_IT, 'it-xm-bit'), (F_IT | F_NOTXM, 'it-notxm')):
     rec = smp_record(length=8, loop=(2, 6), flags=0x10 | 0x20)
     m = music(hdr=header(flags=f, nsmp=1), table=[0] * 4, samples=[(b's', b'', rec, None)])
     data = bytes([0, 10, 20, 30, 40, 50, 60, 70])
-    case('o05-%s' % name, container(m, samples=data), [('it', ['[samples]', 'smp 1 len 8 loop 2 6 * origin mo3-it data ' + sha(data)])])
+    # the ping-pong point past the loop end mirrors from loop end - 1 (frame 5) for XM origin, by
+    # the not-XM bit alone, and from frame 4 otherwise
+    edge = 'smp 1 6:0:%d 8:0:0' % ((50 if name == 'it-xm-bit' else 40) * 256)
+    case('o05-%s' % name, container(m, samples=data),
+         [('it', ['[samples]', 'smp 1 len 8 loop 2 6 * origin mo3-it data ' + sha(data), '[edge bass]', edge])])
 
 # 6: mixing volume from the sample volume
 for sv in (-128, -53, -1, 0, 20, 127):
@@ -746,6 +750,42 @@ vorbis = c_array('tdv_vorbis_stereo')
 mp3_mono = c_array('tdv_cbr_mono')
 mp3_stereo = c_array('tdv_vbr_stereo')
 
+
+def frame_count(stream):
+    """the MPEG-2 layer III frames of a stream, each 576 points per channel"""
+    rates = (22050, 24000, 16000)
+    kbps = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+    pos = n = 0
+    while pos + 4 <= len(stream) and stream[pos] == 0xFF:
+        h = stream[pos:pos + 4]
+        pos += 72 * kbps[h[2] >> 4] * 1000 // rates[(h[2] >> 2) & 3] + ((h[2] >> 1) & 1)
+        n += 1
+    return n
+
+
+def it_mp3_length(stream, info, chans, delay, length):
+    """the `it` rule of 7.6: the info frame is skipped only when the delay covers it, and
+    decodes as one frame of silence otherwise"""
+    frames = frame_count(stream)
+    points = 576 * chans
+    if info and delay >= 2 * points:
+        delay -= 2 * points
+        frames -= 1
+    F = frames * 576
+    drop = delay // (2 * chans) if 0 < delay < F * chans * 2 else 0
+    return min(F - drop, length)
+
+
+def without_info_frame(stream):
+    """the stream from its second frame: both test streams are MPEG-2 layer III, whose frames are
+    72 * bitrate / rate bytes plus padding"""
+    rates = (22050, 24000, 16000)
+    kbps = (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
+    h = stream[:4]
+    size = 72 * kbps[h[2] >> 4] * 1000 // rates[(h[2] >> 2) & 3] + ((h[2] >> 1) & 1)
+    return stream[size:]
+
+
 # stereo Vorbis; the same stream given as mono (its blocks have the other channel count)
 for flags, name, txt in ((0x3000 | 0x400, 'stereo', 'stereo'), (0x3000, 'as-mono', '-')):
     rec = smp_record(length=1000, flags=flags, csize=len(vorbis))
@@ -773,7 +813,20 @@ for stream, name, chans in ((mp3_mono, 'mono', 1), (mp3_stereo, 'stereo', 2)):
         m = music(hdr=header(nsmp=1), table=[0] * 4, samples=[(b'', b'', rec, None)])
         flags = '16bit,stereo' if chans == 2 else '16bit'
         case('o20-mp3-%s-%d' % (name, delay), container(m, samples=stream),
-             [('it', ['[samples]', 'smp 1 len * flags %s * data *' % flags]),
+             [('it', ['[samples]', 'smp 1 len %d * flags %s * data *'
+                      % (it_mp3_length(stream, True, chans, delay, 100000), flags)]),
+              ('bass20', ['[samples]', 'smp 1 len 100000 * flags %s * data *' % flags])])
+
+
+for stream, name, chans in ((mp3_mono, 'mono', 1), (mp3_stereo, 'stereo', 2)):
+    stream = without_info_frame(stream)
+    for delay in (0, 2210):
+        rec = smp_record(length=100000, flags=0x1000, csize=len(stream), delay=delay)
+        m = music(hdr=header(nsmp=1), table=[0] * 4, samples=[(b'', b'', rec, None)])
+        flags = '16bit,stereo' if chans == 2 else '16bit'
+        case('o20-mp3-%s-noinfo-%d' % (name, delay), container(m, samples=stream),
+             [('it', ['[samples]', 'smp 1 len %d * flags %s * data *'
+                      % (it_mp3_length(stream, False, chans, delay, 100000), flags)]),
               ('bass20', ['[samples]', 'smp 1 len 100000 * flags %s * data *' % flags])])
 rec = smp_record(length=100, flags=0x1000, csize=len(mp3_mono) + 20)
 id3 = b'ID3\x03\x00\x00\x00\x00\x00\x0a' + bytes(10)
@@ -804,6 +857,168 @@ m = music(hdr=header(nsmp=1), table=[0] * 4, samples=[(b'', b'', rec, None)])
 case('o22-structure-only', container(m, samples=bytes([1, 2, 3, 4])),
      [('it', ['[samples]', 'smp 1 len 4 * data ' + sha(bytes([1, 2, 3, 4]))]),
       ('it -s', ['[samples]', 'smp 1 len 4 * data -'])])
+
+# ---------------------------------------------------------------------------------------------
+# The BASS derivation (SPEC-load-mo3 10), from the raw records
+
+chvol = [65, 10] + [64] * 62
+chpan = [127, 200] + [128] * 62
+sfx = [3] + [0] * 15
+zxx = [0] * 256
+zxx[4], zxx[5] = 0x40, 2
+for fl, name in ((F_IT | F_NOTXM, 'it'), (0, 'xm')):
+    hdr = header(channels=3, orders=2, restart=1, patterns=2, tracks=1, speed=7, tempo=140, flags=fl,
+                 gvol=100, pansep=90, svol=-5 & 0xFF, chvol=chvol, chpan=chpan, sfx=sfx, zxx=zxx)
+    t = entry(1, [(0, 5), (1, 10), (3, 1), (4, 2), (5, 3), (6, 4), (7, 5)]) + entry(1, [(1, 253)]) + \
+        entry(1, [(1, 119)]) + entry(1, [(1, 120)]) + entry(1, [(1, 254), (2, 255)])
+    m = music(hdr=hdr, orders=(0, 3), table=[0] * 6, rows=(5, 0), tracks=(t,))
+    it = fl & F_IT
+    lines = ['[derive bass]', 'flags %08x' % fl, 'level -5', 'nch 3', 'channels 3', 'speed 7', 'tempo 140',
+             'globalvol 100', 'separation 90', 'restart 1', 'orders 1', '000 000 000 *',
+             'chn 0 %s %d 0 0 0' % ('s' if it else '127', 64), 'chn 1 200 %d 0 0 0' % (10 if it else 64),
+             'sfx 0 2', 'sfx 1 -', 'zxx 1 -', 'zxx 2 1 64', 'patterns 2', 'pattern 0 rows 5', '!pattern 1 *',
+             '0 0 11 0 3:1 4:2 5:3 6:4', '0 2 11 0 3:1 4:2 5:3 6:4', '1 1 255 0', '2 0 120 0', '!3 0 *',
+             '4 0 254 0']
+    case('d01-bass-song-%s' % name, container(m), all3(lines))
+
+e0 = envelope(flags=0x25, nodes=30, sus=(1, 2), loop=(3, 4), points=[(i * 3, i - 12) for i in range(25)])
+pairs = [(130 if n == 5 else n, {0: 0xFFFF, 1: 0, 2: 5}.get(n, 0)) for n in range(120)]
+rec = ins_record(pairs=pairs, envs=[e0, envelope(), envelope(flags=0x10, nodes=2, points=[(0, -32768), (9, 32767)])],
+                 vib=(1, 2, 3, 4), fade=1000, gvol=200, pan=300, nna=7, pps=-5, ppc=70, dct=6, dca=5,
+                 vswing=150, pswing=300, cutoff=0x85, reso=0x22)
+smps = [smp_record(word=0x1234567F, transpose=-3, vol=70, pan=256, gvol=70, vib=(1, 2, 3, 4)),
+        smp_record(pan=300)]
+for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod')):
+    m = music(hdr=header(flags=fl, ninst=1, nsmp=2), table=[0] * 4, instruments=[(b'', b'', rec)],
+              samples=[(b'', b'', r, None) for r in smps])
+    notes = ' '.join(str(5 if n == 5 else n) for n in range(120))
+    smpmap = ' '.join(str({0: 0, 1: 1, 2: 0}.get(n, 1)) for n in range(120))
+    env0 = 'env 0 flags 25 nodes 25 sus 1 2 loop 3 4 ' + ' '.join('%d:%d' % (i * 3, i - 12) for i in range(25))
+    tune = 0x12345678 if fl == 0 else 0x1234567F
+    case('d02-bass-records-%s' % name, container(m), all3([
+        '[derive bass]', 'samples 2', 'smp 1 %d -3 64 255 64 1 2 3 4 silent' % tune,
+        'smp 2 %d 0 64 -1 64 0 0 0 0 silent' % (8360 if fl == 0 else 8363), 'instruments 1',
+        'ins 1 1000 128 -1 3 2 2 -5 70 100 300 133 34 1 2 3 4 0', 'notes ' + notes, 'samples ' + smpmap,
+        env0, 'env 1 flags 00 nodes 0 sus 0 0 loop 0 0', 'env 2 flags 10 nodes 2 sus 0 0 loop 0 0 0:-32768 9:32767']))
+
+# ---------------------------------------------------------------------------------------------
+# The IT-rules derivation (SPEC-load-mo3 8): one entry per row on channel 0, each with the
+# [derive it] line worked out by hand from 8.1 to 8.3 ("-" for an entry that leaves the cell empty)
+
+def derive_case(name, flags, rows, warnings, orders=(0,)):
+    t = b''.join(entry(1, cmds) for cmds, _ in rows)
+    m = music(hdr=header(channels=1, tracks=1, flags=flags, orders=len(orders), patterns=2),
+              orders=orders, table=[0, 0], rows=(len(rows), 0), tracks=(t,))
+    lines = ['[derive it]', 'pattern 0 rows %d *' % len(rows)]
+    for i, (cmds, want) in enumerate(rows):
+        lines.append(('%d 0 %s' % (i, want)) if want != '-' else ('!%d 0 *' % i))
+    lines.append('[info]')
+    for key, n in warnings.items():
+        lines.append('warning mo3-dropped-%s %d' % (key, n))
+    case(name, container(m), all3(lines))
+    return lines
+
+
+derive_case('d03-derive-it', F_IT | F_NOTXM, [
+    ([(6, 0x20)], '... 00000 g:05 ..'),
+    ([(6, 0x21)], '... 00000 .. G:21'),
+    ([(0x0F, 40), (6, 0x20)], '... 00000 v:28 G:20'),
+    ([(7, 5)], '... 00000 h:05 ..'),
+    ([(7, 0x15)], '... 00000 .. H:15'),
+    ([(6, 0x21), (0x22, 3)], '... 00000 .. L:03'),
+    ([(7, 0x15), (0x22, 4)], '... 00000 .. K:04'),
+    ([(0x22, 5)], '... 00000 .. D:05'),
+    ([(0x0B, 255)], '... 00000 p:40 ..'),
+    ([(0x0B, 0x80)], '... 00000 p:20 ..'),
+    ([(0x0B, 0x81)], '... 00000 .. X:81'),
+    ([(0x10, 0x12)], '... 00000 .. C:12'),
+    ([(0x12, 0x1F)], '... 00000 .. A:1f'),
+    ([(0x12, 0x20)], '... 00000 .. T:20'),
+    ([(0x30, 25)], '... 00000 c:05 ..'),
+    ([(0x30, 45)], '... 00000 -:05 ..'),
+    ([(0x31, 3)], '... 00000 e:03 ..'),
+    ([(0x32, 4)], '... 00000 f:04 ..'),
+    ([(0x34, 225)], '-'),
+    ([(0x1D, 5)], '... 00000 .. F:e5'),
+    ([(0x11, 0x12)], '... 00000 .. F:f2'),
+    ([(0x0F, 70)], '... 00000 .. !:46'),
+    ([(0x18, 3)], '... 00000 .. #k:03'),
+    ([(0x37, 1)], '-'),
+    ([(0x14, 0x30)], '... 00000 c:03 ..'),
+    ([(0x1F, 4)], '... 00000 $:04 ..'),
+    ([(0x1B, 0x20)], '... 00000 >:02 ..'),
+    ([(1, 16), (2, 4)], 'E-1 00005 .. ..'),
+    ([(0x2B, 0xD0)], '... 00000 .. S:d0'),
+    ([(3, 7), (0, 0)], '-'),
+    ([(3, 7)], '... 00000 .. J:07'),
+], {'effects': 1, 'volfx': 1, 'notes': 0, 'patterns': 0})
+
+derive_case('d04-derive-s3m', F_S3M | F_NOTXM, [
+    ([(0x16, 0x20)], '... 00000 .. V:40'),
+    ([(0x0B, 0x40)], '... 00000 .. X:80'),
+    ([(0x0B, 0xA4)], '... 00000 .. S:91'),
+    ([(0x0B, 0x90)], '... 00000 .. X:ff'),
+    ([(0x10, 0x12)], '... 00000 .. C:0c'),
+    ([(1, 48), (0x2B, 0xD0)], '-'),
+    ([(2, 1), (0x2B, 0xC0)], '... 00002 .. ..'),
+    ([(0x0F, 30)], '... 00000 v:1e ..'),
+    ([(6, 0x20)], '... 00000 .. G:20'),
+    ([(1, 0)], 'C-1 00000 .. ..'),
+], {'effects': 0, 'volfx': 0})
+
+derive_case('d05-derive-xm', 0, [
+    ([(0x0F, 32)], '... 00000 v:20 ..'),
+    ([(1, 255), (2, 3)], '=== 00000 .. ..'),
+    ([(0x10, 0x12)], '... 00000 .. C:0c'),
+    ([(0x2B, 0x10)], '-'),
+    ([(0x34, 225)], '-'),
+    ([(0x12, 0x40)], '... 00000 .. T:40'),
+    ([(1, 110)], '-'),
+], {'effects': 1, 'volfx': 1, 'notes': 1})
+
+derive_case('d06-derive-mod', F_MOD | F_NOTXM, [
+    ([(0x0F, 32)], '... 00000 v:20 ..'),
+    ([(0x0C, 0x10)], '... 00000 .. O:10'),
+    ([(4, 0)], '-'),
+    ([(0x12, 0x20)], '... 00000 .. A:20'),
+    ([(0x14, 0x20)], '-'),
+    ([(0x10, 0x12)], '... 00000 .. C:0c'),
+    ([(0x16, 0x20)], '... 00000 .. V:40'),
+    ([(1, 0)], 'C-1 00000 .. ..'),
+], {'effects': 0, 'volfx': 1})
+
+derive_case('d07-derive-mtm', F_NOTXM, [
+    ([(0x0D, 0x23)], '... 00000 .. D:20'),
+    ([(0x0B, 0x40)], '-'),
+    ([(0x11, 0x31)], '-'),
+    ([(0x11, 0x91)], '... 00000 .. Q:01'),
+    ([(1, 0)], 'C#1 00000 .. ..'),
+], {'effects': 0, 'volfx': 0})
+
+# a track cut short inside its last entry: the missing command reads as (0, 0) and clears the J
+m = music(hdr=header(channels=1, tracks=1), table=[0], tracks=(entry(1, [(3, 7)]) + bytes([0x12, 3, 7]),))
+case('d03-derive-cut', container(m), all3(['[derive it]', '0 0 ... 00000 .. J:07', '!1 0 *', '[patterns]',
+                                           '0 0 03:07', '1 0 03:07']))
+
+# orders: markers kept for IT, S3M and MTM, every value from 240 a skip for XM and MOD
+for fl, line in ((F_IT | F_NOTXM, '000 254 254 255 001 255 *'), (F_NOTXM, '000 254 254 255 001 255 *'),
+                 (0, '000 254 254 254 001 255 *'), (F_MOD | F_NOTXM, '000 254 254 254 001 255 *')):
+    m = music(hdr=header(flags=fl, orders=5, patterns=2), orders=(0, 240, 254, 255, 1), table=[0] * 8,
+              rows=(64, 64))
+    case('d08-derive-orders-%s' % TYPE_NAME[fl], container(m), all3(['[derive it]', line]))
+
+# the restart rewrite: XM, MOD and MTM types only, with no further condition
+for fl in (0, F_MOD | F_NOTXM, F_NOTXM, F_IT | F_NOTXM, F_S3M | F_NOTXM):
+    m = music(hdr=header(channels=1, tracks=1, flags=fl, orders=2, restart=1, patterns=2), orders=(0, 1),
+              table=[0, 0], rows=(4, 4), tracks=(b'',))
+    want = '3 0 ... 00000 .. B:01' if fl in (0, F_MOD | F_NOTXM, F_NOTXM) else '!3 0 *'
+    case('d10-derive-restart-%s' % TYPE_NAME[fl], container(m), all3(['[derive it]', 'pattern 1 rows 4 *', want]))
+
+# patterns from 240 on aren't derived
+m = music(hdr=header(channels=1, tracks=1, patterns=242), table=[0] * 242, rows=[1] * 242,
+          tracks=(entry(1, [(1, 0)]),))
+case('d09-derive-240', container(m), all3(['[derive it]', 'pattern 239 rows 1 *', '!pattern 240 *',
+                                           '[info]', 'warning mo3-dropped-patterns 2']))
 
 # ---------------------------------------------------------------------------------------------
 

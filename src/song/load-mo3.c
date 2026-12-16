@@ -413,8 +413,7 @@ static int read_tracks(struct mo3 *m, struct mr *r)
 	t->start[m->tracks] = (uint32_t)at;
 
 	/* the track numbers: present patterns take the next entries in turn */
-	for (i = 0; i < q->pattern_slots * width; i++)
-		t->map[i] = 0xFFFF;
+	memset(t->map, 0xFF, sizeof(uint16_t) * (size_t)q->pattern_slots * width);
 	for (p = 0; p < m->patterns; p++) {
 		uint32_t c;
 

@@ -526,6 +526,521 @@ void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned 
 }
 
 /* ------------------------------------------------------------------------ */
+/* MO3 entries (SPEC-load-mo3 8) */
+
+/* The working cell's effects, by meaning: libopenmpt's command vocabulary */
+enum {
+	E_NONE, E_ARPEGGIO, E_PORTA_UP, E_PORTA_DOWN, E_TONE_PORTA, E_VIBRATO, E_TONE_PORTA_VOL,
+	E_VIBRATO_VOL, E_TREMOLO, E_PAN8, E_OFFSET, E_VOLSLIDE, E_JUMP, E_VOLUME, E_BREAK, E_MODEX,
+	E_TEMPO, E_TREMOR, E_GLOBALVOL, E_GLOBALVOLSLIDE, E_KEYOFF, E_ENVPOS, E_PANSLIDE, E_RETRIG,
+	E_XFINE, E_SPEED, E_FINEVIBRATO, E_CHANVOL, E_CHANVOLSLIDE, E_S3MEX, E_PANBRELLO, E_MIDI,
+	E_SMOOTHMIDI, E_DUMMY, E_XPARAM, E_DELAYCUT, E_FINETUNE, E_FINETUNE_SMOOTH,
+};
+
+/* Its volume commands */
+enum {
+	V_NONE, V_VOLUME, V_PAN, V_SLIDE_UP, V_SLIDE_DOWN, V_FINE_UP, V_FINE_DOWN, V_VIB_SPEED,
+	V_VIB_DEPTH, V_PANSLIDE_LEFT, V_PANSLIDE_RIGHT, V_TONE_PORTA, V_PORTA_UP, V_PORTA_DOWN, V_OFFSET,
+};
+
+/* libopenmpt's effTrans, by k (8.1) */
+static const uint8_t mo3_effects[58] = {
+	E_NONE, E_NONE, E_NONE, E_ARPEGGIO, E_PORTA_UP, E_PORTA_DOWN, E_TONE_PORTA, E_VIBRATO,
+	E_TONE_PORTA_VOL, E_VIBRATO_VOL, E_TREMOLO, E_PAN8, E_OFFSET, E_VOLSLIDE, E_JUMP, E_VOLUME,
+	E_BREAK, E_MODEX, E_TEMPO, E_TREMOR, E_NONE, E_NONE, E_GLOBALVOL, E_GLOBALVOLSLIDE,
+	E_KEYOFF, E_ENVPOS, E_PANSLIDE, E_NONE, E_RETRIG, E_XFINE, E_XFINE, E_NONE,
+	E_NONE, E_SPEED, E_VOLSLIDE, E_PORTA_DOWN, E_PORTA_UP, E_TREMOR, E_RETRIG, E_FINEVIBRATO,
+	E_CHANVOL, E_CHANVOLSLIDE, E_PANSLIDE, E_S3MEX, E_TEMPO, E_GLOBALVOLSLIDE, E_PANBRELLO, E_MIDI,
+	E_NONE, E_NONE, E_NONE, E_DUMMY, E_NONE, E_XPARAM, E_SMOOTHMIDI, E_DELAYCUT,
+	E_FINETUNE, E_FINETUNE_SMOOTH,
+};
+
+struct work {
+	int note, ins, vc, vv, fx, fp;
+};
+
+/* Applies one track command (8.1) */
+static void mo3_apply(struct work *w, int type, unsigned k, unsigned q)
+{
+	static const int speeds[10] = { 0, 1, 4, 8, 16, 32, 64, 96, 128, 255 };
+	const int it = type == TABBY_SONG_FORMAT_IT, xm = type == TABBY_SONG_FORMAT_XM;
+	int i;
+
+	switch (k) {
+	case 0x01: {
+		const int shift = it ? 0 : type == TABBY_SONG_FORMAT_MTM ? 13 : 12;
+
+		w->note = q < 120 ? TABBY_NOTE_FIRST + (int)q + shift : q == 255 ? TABBY_NOTE_OFF
+			: q == 254 ? TABBY_NOTE_CUT : TABBY_NOTE_FADE;
+		return;
+	}
+	case 0x02:
+		w->ins = (int)((q + 1) & 255);
+		return;
+	case 0x06:
+		if (w->vc == V_NONE) {
+			if (xm && (q & 15) == 0) {
+				w->vc = V_TONE_PORTA;
+				w->vv = (int)(q >> 4);
+				return;
+			}
+			if (it)
+				for (i = 0; i < 10; i++)
+					if (speeds[i] == (int)q) {
+						w->vc = V_TONE_PORTA;
+						w->vv = i;
+						return;
+					}
+		}
+		w->fx = E_TONE_PORTA;
+		w->fp = (int)q;
+		return;
+	case 0x07:
+		if (it && w->vc == V_NONE && q < 10) {
+			w->vc = V_VIB_DEPTH;
+			w->vv = (int)q;
+		} else {
+			w->fx = E_VIBRATO;
+			w->fp = (int)q;
+		}
+		return;
+	case 0x0B:
+		if (w->vc == V_NONE) {
+			if (it && q == 255) {
+				w->vc = V_PAN;
+				w->vv = 64;
+				return;
+			}
+			if ((it && (q & 3) == 0) || (xm && (q & 15) == 0)) {
+				w->vc = V_PAN;
+				w->vv = (int)(q / 4);
+				return;
+			}
+		}
+		w->fx = E_PAN8;
+		w->fp = (int)q;
+		return;
+	case 0x0F:
+		if (type != TABBY_SONG_FORMAT_MOD && w->vc == V_NONE && q <= 64) {
+			w->vc = V_VOLUME;
+			w->vv = (int)q;
+		} else {
+			w->fx = E_VOLUME;
+			w->fp = (int)q;
+		}
+		return;
+	case 0x10:
+		w->fx = E_BREAK;
+		w->fp = it ? (int)q : (int)((q >> 4) * 10 + (q & 15));
+		return;
+	case 0x12:
+		w->fx = q < 0x20 ? E_SPEED : E_TEMPO;
+		w->fp = (int)q;
+		return;
+	case 0x14:
+	case 0x15:
+		if (q & 0xF0) {
+			w->vc = k == 0x14 ? V_SLIDE_UP : V_FINE_UP;
+			w->vv = (int)(q >> 4);
+		} else {
+			w->vc = k == 0x14 ? V_SLIDE_DOWN : V_FINE_DOWN;
+			w->vv = (int)(q & 15);
+		}
+		return;
+	case 0x1B:
+		if (q & 0xF0) {
+			w->vc = V_PANSLIDE_RIGHT;
+			w->vv = (int)(q >> 4);
+		} else {
+			w->vc = V_PANSLIDE_LEFT;
+			w->vv = (int)(q & 15);
+		}
+		return;
+	case 0x1D:
+	case 0x1E:
+		w->fx = E_XFINE;
+		w->fp = (int)((k == 0x1D ? 0x10 : 0x20) | q);
+		return;
+	case 0x1F:
+	case 0x20:
+		w->vc = k == 0x1F ? V_VIB_SPEED : V_VIB_DEPTH;
+		w->vv = (int)q;
+		return;
+	case 0x22:
+		w->fx = w->fx == E_TONE_PORTA ? E_TONE_PORTA_VOL : w->fx == E_VIBRATO ? E_VIBRATO_VOL : E_VOLSLIDE;
+		w->fp = (int)q;
+		return;
+	case 0x30:
+		if (q < 40)
+			w->vc = q < 10 ? V_FINE_UP : q < 20 ? V_FINE_DOWN : q < 30 ? V_SLIDE_UP : V_SLIDE_DOWN;
+		w->vv = (int)(q % 10);
+		return;
+	case 0x31:
+	case 0x32:
+		w->vc = k == 0x31 ? V_PORTA_DOWN : V_PORTA_UP;
+		w->vv = (int)q;
+		return;
+	case 0x34:
+		if (q >= 223 && q <= 232) {
+			w->vc = V_OFFSET;
+			w->vv = (int)(q - 223);
+		}
+		return;
+	default:
+		if (k < 58) {
+			w->fx = mo3_effects[k];
+			w->fp = (int)q;
+		}
+		return;
+	}
+}
+
+/* The XM effect number of a working effect, or -1 (8.3) */
+static int mo3_xm_number(int fx)
+{
+	switch (fx) {
+	case E_ARPEGGIO: return 0;
+	case E_PORTA_UP: return 1;
+	case E_PORTA_DOWN: return 2;
+	case E_TONE_PORTA: return 3;
+	case E_VIBRATO: return 4;
+	case E_TONE_PORTA_VOL: return 5;
+	case E_VIBRATO_VOL: return 6;
+	case E_TREMOLO: return 7;
+	case E_PAN8: return 8;
+	case E_OFFSET: return 9;
+	case E_VOLSLIDE: return 10;
+	case E_JUMP: return 11;
+	case E_VOLUME: return 12;
+	case E_BREAK: return 13;
+	case E_MODEX: return 14;
+	case E_SPEED:
+	case E_TEMPO: return 15;
+	case E_GLOBALVOL: return 16;
+	case E_GLOBALVOLSLIDE: return 17;
+	case E_KEYOFF: return 20;
+	case E_ENVPOS: return 21;
+	case E_CHANVOL: return 22;
+	case E_CHANVOLSLIDE: return 23;
+	case E_PANSLIDE: return 25;
+	case E_RETRIG: return 27;
+	case E_TREMOR: return 29;
+	case E_XFINE: return 33;
+	case E_PANBRELLO: return 34;
+	case E_MIDI:
+	case E_SMOOTHMIDI: return 35;
+	}
+	return -1;
+}
+
+/* The XM volume byte of a working volume command, or 0 */
+static int mo3_xm_volume(int vc, int v)
+{
+	const int x = v & 15;
+
+	switch (vc) {
+	case V_VOLUME: return 0x10 + imin(v, 64);
+	case V_SLIDE_DOWN: return 0x60 | x;
+	case V_SLIDE_UP: return 0x70 | x;
+	case V_FINE_DOWN: return 0x80 | x;
+	case V_FINE_UP: return 0x90 | x;
+	case V_VIB_SPEED: return 0xA0 | x;
+	case V_VIB_DEPTH: return 0xB0 | x;
+	case V_PAN: return 0xC0 | ((v >> 2) & 15);
+	case V_PANSLIDE_LEFT: return 0xD0 | x;
+	case V_PANSLIDE_RIGHT: return 0xE0 | x;
+	case V_TONE_PORTA: return 0xF0 | x;
+	}
+	return 0;
+}
+
+/* The IT letter of a working effect, as a TABBY_ITR_FX type, or NONE */
+static int mo3_it_letter(int fx)
+{
+	static const struct { uint8_t fx; char letter; } map[] = {
+		{ E_SPEED, 'A' }, { E_JUMP, 'B' }, { E_VOLSLIDE, 'D' }, { E_PORTA_DOWN, 'E' },
+		{ E_PORTA_UP, 'F' }, { E_TONE_PORTA, 'G' }, { E_VIBRATO, 'H' }, { E_TREMOR, 'I' },
+		{ E_ARPEGGIO, 'J' }, { E_VIBRATO_VOL, 'K' }, { E_TONE_PORTA_VOL, 'L' }, { E_CHANVOL, 'M' },
+		{ E_CHANVOLSLIDE, 'N' }, { E_OFFSET, 'O' }, { E_PANSLIDE, 'P' }, { E_RETRIG, 'Q' },
+		{ E_TREMOLO, 'R' }, { E_S3MEX, 'S' }, { E_TEMPO, 'T' }, { E_FINEVIBRATO, 'U' },
+		{ E_GLOBALVOL, 'V' }, { E_GLOBALVOLSLIDE, 'W' }, { E_PAN8, 'X' }, { E_PANBRELLO, 'Y' },
+		{ E_MIDI, 'Z' }, { E_SMOOTHMIDI, 'Z' },
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(map) / sizeof(map[0]); i++)
+		if (map[i].fx == fx)
+			return FX(map[i].letter);
+	return TABBY_ITR_FX_NONE;
+}
+
+/* The IT volume column of a working volume command; -1 for one it drops */
+static int mo3_it_volume(int vc)
+{
+	switch (vc) {
+	case V_NONE: return TABBY_ITR_VOL_NONE;
+	case V_VOLUME: return TABBY_ITR_VOL_VOLUME;
+	case V_PAN: return TABBY_ITR_VOL_PAN;
+	case V_SLIDE_UP: return TABBY_ITR_VOL_SLIDE_UP;
+	case V_SLIDE_DOWN: return TABBY_ITR_VOL_SLIDE_DOWN;
+	case V_FINE_UP: return TABBY_ITR_VOL_FINE_UP;
+	case V_FINE_DOWN: return TABBY_ITR_VOL_FINE_DOWN;
+	case V_VIB_SPEED: return TABBY_ITR_VOL_VIBRATO_SPEED;
+	case V_VIB_DEPTH: return TABBY_ITR_VOL_VIBRATO_DEPTH;
+	case V_PANSLIDE_LEFT: return TABBY_ITR_VOL_PAN_SLIDE_LEFT;
+	case V_PANSLIDE_RIGHT: return TABBY_ITR_VOL_PAN_SLIDE_RIGHT;
+	case V_TONE_PORTA: return TABBY_ITR_VOL_TONE_PORTAMENTO;
+	case V_PORTA_UP: return TABBY_ITR_VOL_PITCH_UP;
+	case V_PORTA_DOWN: return TABBY_ITR_VOL_PITCH_DOWN;
+	}
+	return -1;
+}
+
+/* One track entry's IT-rules cell (8.1 to 8.3) */
+static void mo3_entry_cell(const uint8_t *cmds, unsigned declared, unsigned whole, int type,
+	struct tabby_itr_song *s, struct tabby_itr_cell *out)
+{
+	struct work w;
+	unsigned i;
+
+	memset(&w, 0, sizeof(w));
+	memset(out, 0, sizeof(*out));
+	for (i = 0; i < declared; i++) {
+		/* a command the track cuts short reads as (0, 0) */
+		if (i < whole)
+			mo3_apply(&w, type, cmds[2 * i], cmds[2 * i + 1]);
+		else
+			mo3_apply(&w, type, 0, 0);
+	}
+
+	/* 8.2 */
+	if (w.note >= TABBY_NOTE_FIRST && w.note <= 0xFFF && w.note > TABBY_NOTE_LAST) {
+		w.note = TABBY_NOTE_NONE;
+		s->mo3_notes++;
+	}
+
+	if (type == TABBY_SONG_FORMAT_XM) {
+		struct tabby_song_cell c;
+		const int e = mo3_xm_number(w.fx);
+		const int v = mo3_xm_volume(w.vc, w.vv);
+
+		memset(&c, 0, sizeof(c));
+		c.note = (uint16_t)w.note;
+		c.instrument = (uint16_t)(w.note == TABBY_NOTE_OFF ? 0 : w.ins);
+		if (e >= 0) {
+			int q = w.fp;
+
+			if (w.fx == E_BREAK)
+				q = (q / 10) * 16 + q % 10;
+			if (e != 0 || q != 0) {
+				c.type[1] = (uint16_t)(TABBY_CMD_XM_FX + e);
+				c.param[1] = (uint8_t)q;
+			}
+		} else if (w.fx != E_NONE) {
+			s->mo3_effects++;
+		}
+		if (v >= 0x10 && v <= 0x50) {
+			c.type[0] = TABBY_CMD_XM_VOLUME;
+			c.param[0] = (uint8_t)(v - 0x10);
+		} else if (v >= 0x60) {
+			static const uint16_t t[10] = {
+				TABBY_CMD_XM_VOLUME_SLIDE_DOWN, TABBY_CMD_XM_VOLUME_SLIDE_UP,
+				TABBY_CMD_XM_FINE_VOLUME_DOWN, TABBY_CMD_XM_FINE_VOLUME_UP,
+				TABBY_CMD_XM_VIBRATO_SPEED, TABBY_CMD_XM_VIBRATO, TABBY_CMD_XM_PAN,
+				TABBY_CMD_XM_PAN_SLIDE_LEFT, TABBY_CMD_XM_PAN_SLIDE_RIGHT,
+				TABBY_CMD_XM_TONE_PORTAMENTO,
+			};
+
+			c.type[0] = t[(v >> 4) - 6];
+			c.param[0] = (uint8_t)(v & 15);
+		} else if (w.vc != V_NONE) {
+			s->mo3_volfx++;
+		}
+		tabby_itr_xm_cell(&c, out, &s->dropped);
+		return;
+	}
+
+	out->note = (uint16_t)w.note;
+	out->instrument = (uint16_t)w.ins;
+
+	if (type == TABBY_SONG_FORMAT_MOD || type == TABBY_SONG_FORMAT_MTM) {
+		int e = mo3_xm_number(w.fx), q = w.fp;
+
+		if (e < 0) {
+			if (w.fx != E_NONE)
+				s->mo3_effects++;
+			e = 0;
+			q = 0;
+		} else if (w.fx == E_BREAK) {
+			q = (q / 10) * 16 + q % 10;
+		}
+		if (type == TABBY_SONG_FORMAT_MTM) {
+			const int x = q >> 4;
+
+			if (e == 10 && (q & 0xF0))
+				q &= 0xF0;
+			if (e == 8 || (e == 14 && (x == 0 || x == 3 || x == 4 || x == 6 || x == 7 || x == 15))) {
+				e = 0;
+				q = 0;
+			}
+		}
+		if (e != 0 || q != 0) {
+			if (e <= 15) {
+				struct tabby_song_cell c;
+				struct tabby_itr_cell m;
+
+				memset(&c, 0, sizeof(c));
+				c.type[1] = (uint16_t)(TABBY_CMD_MOD_FX + e);
+				c.param[1] = (uint8_t)q;
+				tabby_itr_mod_cell(&c, &m);
+				out->vt = m.vt;
+				out->vp = m.vp;
+				out->ft = m.ft;
+				out->fp = m.fp;
+			} else {
+				const struct cmd r = xm_effect(e, q);
+
+				out->ft = (uint8_t)r.c;
+				out->fp = (uint8_t)r.p;
+			}
+		}
+		if (w.vc == V_VOLUME) {
+			if (out->vt == TABBY_ITR_VOL_NONE) {
+				out->vt = TABBY_ITR_VOL_VOLUME;
+				out->vp = (uint8_t)imin(w.vv, 64);
+			}
+		} else if (w.vc != V_NONE) {
+			s->mo3_volfx++;
+		}
+		return;
+	}
+
+	/* IT and S3M */
+	{
+		const int vt = mo3_it_volume(w.vc);
+		int ft = TABBY_ITR_FX_NONE, fp = w.fp;
+
+		if (vt < 0) {
+			s->mo3_volfx++;
+		} else {
+			out->vt = (uint8_t)vt;
+			out->vp = (uint8_t)w.vv;
+		}
+		switch (w.fx) {
+		case E_NONE:
+			break;
+		case E_BREAK:
+			ft = FX('C');
+			break;
+		case E_VOLUME:
+			ft = TABBY_ITR_FX_SET_VOLUME;
+			break;
+		case E_KEYOFF:
+			ft = TABBY_ITR_FX_KEY_OFF;
+			break;
+		case E_ENVPOS:
+			ft = TABBY_ITR_FX_ENV_POS;
+			break;
+		case E_XFINE:
+		case E_MODEX: {
+			const struct cmd r = xm_effect(w.fx == E_XFINE ? 33 : 14, w.fp);
+
+			ft = r.c;
+			fp = r.p;
+			break;
+		}
+		default:
+			ft = mo3_it_letter(w.fx);
+			if (ft == TABBY_ITR_FX_NONE) {
+				s->mo3_effects++;
+				fp = 0;
+			}
+			break;
+		}
+		if (type == TABBY_SONG_FORMAT_S3M) {
+			if (ft == FX('V')) {
+				fp = 2 * fp;
+			} else if (ft == FX('X')) {
+				if (fp == 0xA4) {
+					ft = FX('S');
+					fp = 0x91;
+				} else {
+					fp = fp > 0x7F ? 0xFF : 2 * fp;
+				}
+			}
+		}
+		out->ft = (uint8_t)ft;
+		out->fp = (uint8_t)fp;
+		if (type == TABBY_SONG_FORMAT_S3M && ft == FX('S')) {
+			if (fp == 0xD0) {
+				memset(out, 0, sizeof(*out));
+			} else if (fp == 0xC0) {
+				out->ft = TABBY_ITR_FX_NONE;
+				out->fp = 0;
+			}
+		}
+	}
+}
+
+/* Fills the derived patterns from the tracks (8.4) */
+static int mo3_patterns(const tabby_song_sequence *q, struct tabby_itr_song *s)
+{
+	const int type = q->profile.made_from;
+	const struct tabby_mo3_tracks *t = &q->tracks;
+	const uint32_t width = t->width;
+	uint32_t p;
+
+	for (p = 0; p < q->pattern_slots; p++) {
+		const int32_t rows = q->patterns[p].rows;
+		struct tabby_itr_pattern *dp;
+		uint32_t c;
+
+		if (rows < 0)
+			continue;
+		if (p >= 240) {
+			s->mo3_patterns++;
+			continue;
+		}
+		dp = &s->pat[p];
+		dp->rows = rows;
+		if (!t->block || width == 0 || rows == 0)
+			continue;
+		dp->cells = (struct tabby_itr_cell *)tabby_song_mem_zalloc(s->mem,
+			sizeof(*dp->cells) * (size_t)rows * width);
+		if (!dp->cells)
+			return -1;
+		dp->width = width;
+		for (c = 0; c < width; c++) {
+			const uint32_t tn = t->map[(size_t)p * width + c];
+			const uint8_t *d;
+			uint32_t len, pos = 0, r = 0;
+
+			if (tn >= t->count)
+				continue;
+			d = t->data + t->start[tn];
+			len = t->start[tn + 1] - t->start[tn];
+			while (pos < len && d[pos] != 0 && r < (uint32_t)rows) {
+				const unsigned n = d[pos] >> 4, k = d[pos] & 15;
+				const uint32_t left = len - pos - 1;
+				const unsigned whole = left / 2 < k ? left / 2 : k;
+
+				if (n > 0) {
+					struct tabby_itr_cell cell;
+					uint32_t i;
+
+					mo3_entry_cell(d + pos + 1, k, whole, type, s, &cell);
+					for (i = 0; i < n && r + i < (uint32_t)rows; i++)
+						dp->cells[(size_t)(r + i) * width + c] = cell;
+					r += n;
+				}
+				pos += 1 + 2 * k;
+			}
+		}
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
 
 void tabby_itr_free(struct tabby_itr_song *s)
 {
@@ -659,6 +1174,28 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 
 	/* orders */
 	memcpy(s->orders, q->orders, 256);
+	if (format == TABBY_SONG_FORMAT_MO3) {
+		/* SPEC-load-mo3 4 */
+		const int from = q->profile.made_from;
+		const int markers = from == TABBY_SONG_FORMAT_IT || from == TABBY_SONG_FORMAT_S3M
+			|| from == TABBY_SONG_FORMAT_MTM;
+
+		for (i = 0; i < 256; i++)
+			if (i >= q->order_length)
+				s->orders[i] = 255;
+			else if (s->orders[i] >= 240 && !(markers && s->orders[i] >= 254))
+				s->orders[i] = 254;
+		if (mo3_patterns(q, s) != 0) {
+			tabby_itr_free(s);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		if ((from == TABBY_SONG_FORMAT_XM || from == TABBY_SONG_FORMAT_MOD || from == TABBY_SONG_FORMAT_MTM)
+		    && q->settings.restart != 0 && restart_rewrite(s, q->settings.restart) != 0) {
+			tabby_itr_free(s);
+			return TABBY_SONG_ERR_NOMEM;
+		}
+		return TABBY_SONG_OK;
+	}
 	if (format == TABBY_SONG_FORMAT_XM) {
 		for (i = 0; i < 256; i++)
 			if (i >= q->order_length)

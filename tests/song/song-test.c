@@ -1030,7 +1030,7 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	unsigned char *copy = (unsigned char *)malloc(size ? size : 1);
 	uint32_t x = 12345;
 	size_t cut, step;
-	int i, bad = 0;
+	int i, bad = 0, damaged;
 
 	if (!copy)
 		return 1;
@@ -1057,8 +1057,9 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 		}
 	}
 	/* a damaged byte in a big MO3 file can turn into tens of thousands of
-	 * patterns, so big files get fewer damaged runs */
-	for (i = 0; i < (size > 100000 ? 30 : 300) && !bad && size; i++) {
+	 * patterns, so those get fewer damaged runs */
+	damaged = size > 100000 && memcmp(data, "MO3", 3) == 0 ? 30 : 300;
+	for (i = 0; i < damaged && !bad && size; i++) {
 		int m, r;
 		char *text;
 

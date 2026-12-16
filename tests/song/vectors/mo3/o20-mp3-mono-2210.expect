@@ -1,6 +1,6 @@
 @ it
 [samples]
-smp 1 len * flags 16bit * data *
+smp 1 len 5807 * flags 16bit * data *
 @ bass20
 [samples]
 smp 1 len 100000 * flags 16bit * data *

@@ -1,0 +1,84 @@
+@ it
+[derive bass]
+flags 00000108
+level -5
+nch 3
+channels 3
+speed 7
+tempo 140
+globalvol 100
+separation 90
+restart 1
+orders 1
+000 000 000 *
+chn 0 s 64 0 0 0
+chn 1 200 10 0 0 0
+sfx 0 2
+sfx 1 -
+zxx 1 -
+zxx 2 1 64
+patterns 2
+pattern 0 rows 5
+!pattern 1 *
+0 0 11 0 3:1 4:2 5:3 6:4
+0 2 11 0 3:1 4:2 5:3 6:4
+1 1 255 0
+2 0 120 0
+!3 0 *
+4 0 254 0
+@ bass20
+[derive bass]
+flags 00000108
+level -5
+nch 3
+channels 3
+speed 7
+tempo 140
+globalvol 100
+separation 90
+restart 1
+orders 1
+000 000 000 *
+chn 0 s 64 0 0 0
+chn 1 200 10 0 0 0
+sfx 0 2
+sfx 1 -
+zxx 1 -
+zxx 2 1 64
+patterns 2
+pattern 0 rows 5
+!pattern 1 *
+0 0 11 0 3:1 4:2 5:3 6:4
+0 2 11 0 3:1 4:2 5:3 6:4
+1 1 255 0
+2 0 120 0
+!3 0 *
+4 0 254 0
+@ bass18
+[derive bass]
+flags 00000108
+level -5
+nch 3
+channels 3
+speed 7
+tempo 140
+globalvol 100
+separation 90
+restart 1
+orders 1
+000 000 000 *
+chn 0 s 64 0 0 0
+chn 1 200 10 0 0 0
+sfx 0 2
+sfx 1 -
+zxx 1 -
+zxx 2 1 64
+patterns 2
+pattern 0 rows 5
+!pattern 1 *
+0 0 11 0 3:1 4:2 5:3 6:4
+0 2 11 0 3:1 4:2 5:3 6:4
+1 1 255 0
+2 0 120 0
+!3 0 *
+4 0 254 0

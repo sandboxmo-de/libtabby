@@ -1,0 +1,48 @@
+@ it
+[derive it]
+pattern 0 rows 10 *
+0 0 ... 00000 .. V:40
+1 0 ... 00000 .. X:80
+2 0 ... 00000 .. S:91
+3 0 ... 00000 .. X:ff
+4 0 ... 00000 .. C:0c
+!5 0 *
+6 0 ... 00002 .. ..
+7 0 ... 00000 v:1e ..
+8 0 ... 00000 .. G:20
+9 0 C-1 00000 .. ..
+[info]
+warning mo3-dropped-effects 0
+warning mo3-dropped-volfx 0
+@ bass20
+[derive it]
+pattern 0 rows 10 *
+0 0 ... 00000 .. V:40
+1 0 ... 00000 .. X:80
+2 0 ... 00000 .. S:91
+3 0 ... 00000 .. X:ff
+4 0 ... 00000 .. C:0c
+!5 0 *
+6 0 ... 00002 .. ..
+7 0 ... 00000 v:1e ..
+8 0 ... 00000 .. G:20
+9 0 C-1 00000 .. ..
+[info]
+warning mo3-dropped-effects 0
+warning mo3-dropped-volfx 0
+@ bass18
+[derive it]
+pattern 0 rows 10 *
+0 0 ... 00000 .. V:40
+1 0 ... 00000 .. X:80
+2 0 ... 00000 .. S:91
+3 0 ... 00000 .. X:ff
+4 0 ... 00000 .. C:0c
+!5 0 *
+6 0 ... 00002 .. ..
+7 0 ... 00000 v:1e ..
+8 0 ... 00000 .. G:20
+9 0 C-1 00000 .. ..
+[info]
+warning mo3-dropped-effects 0
+warning mo3-dropped-volfx 0

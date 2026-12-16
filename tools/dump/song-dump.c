@@ -841,6 +841,7 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 /* TESTPLAN 3.12: the IT-rules form, after the restart rewrite */
 static int dump_derive_it(struct out *o, const tabby_song_sequence *q, const struct tabby_itr_song *itr)
 {
+	const int mo3 = tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MO3;
 	struct tabby_song_counts c;
 	uint32_t p;
 
@@ -877,7 +878,8 @@ static int dump_derive_it(struct out *o, const tabby_song_sequence *q, const str
 				note_name(nb, sizeof(nb), cell->note, TABBY_SONG_FORMAT_IT);
 				if (nb[0] == '?' || !vn || !fn)
 					o->unnamed = 1;
-				pf(&cells, "%u %u %s %03u ", (unsigned)r, (unsigned)ch, nb, cell->instrument);
+				pf(&cells, mo3 ? "%u %u %s %05u " : "%u %u %s %03u ", (unsigned)r, (unsigned)ch, nb,
+					cell->instrument);
 				if (cell->vt == 0 && cell->vp == 0)
 					put(&cells, "..", 2);
 				else
@@ -921,7 +923,7 @@ static void dump_counts(struct out *o, const tabby_song_sequence *q, const struc
 	}
 }
 
-static void dump_info(struct out *o, const tabby_song_sequence *q)
+static void dump_info(struct out *o, const tabby_song_sequence *q, const struct tabby_itr_song *itr)
 {
 	uint32_t n, i;
 	const struct tabby_song_history_entry *h = tabby_song_sequence_history(q, &n);
@@ -936,6 +938,11 @@ static void dump_info(struct out *o, const tabby_song_sequence *q)
 	pf(o, "warning s3m-double-entry %lu\n", (unsigned long)q->warnings[TABBY_WARN_S3M_DOUBLE_ENTRY]);
 	pf(o, "warning mo3-cell-overflow %lu\n", (unsigned long)q->warnings[TABBY_WARN_MO3_CELL_OVERFLOW]);
 	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MO3) {
+		pf(o, "warning mo3-dropped-effects %lu\n", itr->mo3_effects);
+		pf(o, "warning mo3-dropped-volfx %lu\n", itr->mo3_volfx);
+		pf(o, "warning mo3-dropped-merged %lu\n", (unsigned long)itr->dropped);
+		pf(o, "warning mo3-dropped-notes %lu\n", itr->mo3_notes);
+		pf(o, "warning mo3-dropped-patterns %lu\n", itr->mo3_patterns);
 		pf(o, "warning mo3-silenced-samples %lu\n", (unsigned long)q->warnings[TABBY_WARN_MO3_SILENCED]);
 		pf(o, "decoder -\n");
 		pf(o, "bassread other\n");
@@ -1090,8 +1097,8 @@ char *tabby_song_dump_song(struct tabby_song *song, const struct tabby_song_allo
 		return result_only(TABBY_SONG_ERR_NOMEM);
 	}
 	dump_counts(&o, q, &itr);
+	dump_info(&o, q, &itr);
 	tabby_itr_free(&itr);
-	dump_info(&o, q);
 	dump_text(&o, q);
 	dump_raw(&o, q);
 	if (o.unnamed) {

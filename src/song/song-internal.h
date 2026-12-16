@@ -367,6 +367,9 @@ struct tabby_itr_song {
 	uint8_t orders[256];
 	struct tabby_itr_pattern pat[240];
 	int dropped;           /* XM commands the conversion dropped */
+	/* MO3 (SPEC-load-mo3 8): effects and volume commands with no form in the
+	 * sub-format, notes past B-9, patterns past 239 */
+	unsigned long mo3_effects, mo3_volfx, mo3_notes, mo3_patterns;
 };
 
 /* Derives the IT-rules form, restart rewrite included. 0 or
@@ -524,6 +527,10 @@ int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *me
 int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 int tabby_bass_derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+/* From the MO3 header and raw records (SPEC-load-mo3 10); patterns past
+ * TABBY_BASS_PATTERNS are counted but hold no cells */
+int tabby_bass_derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 /* 1 when the BASS player can start on the content (TESTPLAN 3.1,
  * "unavailable") */
