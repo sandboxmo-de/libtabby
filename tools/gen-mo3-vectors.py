@@ -377,12 +377,18 @@ for fl in (F_IT | F_NOTXM, F_S3M | F_NOTXM, 0):
         if n >= 5:
             fl_txt = 'mute'
         vol = min(vols[n], 64) if it else 64
-        lines.append('%d %d %d %s %d %d 0' % (n, pan, vol, fl_txt, p, vols[n]))
+        # the raw pan, raw volume and setting bytes keep their defaults
+        lines.append('%d %d %d %s 0 64 0' % (n, pan, vol, fl_txt))
     case('o07-channels-%s' % TYPE_NAME[fl], container(m), all3(lines))
 
 # 8: macros, printed as their 32 bytes in hex
 def mac(text):
     return (text.encode() + bytes(32 - len(text))).hex()
+
+
+def emptied(default):
+    """a slot emptied over IT's default text: only its first byte changes"""
+    return ('\0' + default[1:]).encode().ljust(32, b'\0').hex()
 
 
 DEFAULT_ZXX0 = 'F0F00100'
@@ -391,25 +397,25 @@ case('o08-macros-zero', container(m), all3(['[midi]', 'sf0 ' + mac('F0F000z'), '
 sfx = [0] * 16
 sfx[0] = 0x21
 m = simple(hdr_kw=dict(sfx=sfx))
-case('o08-macros-sfx', container(m), all3(['[midi]', 'sf0 ' + mac('F0F020z'), 'sf1 ' + mac(''), 'z80 ' + mac('')]))
+case('o08-macros-sfx', container(m), all3(['[midi]', 'sf0 ' + mac('F0F020z'), 'sf1 ' + mac(''), 'z80 ' + emptied('F0F00100')]))
 zxx = [0] * 256
 zxx[0], zxx[1] = 0x7F, 0x02
 m = simple(hdr_kw=dict(zxx=zxx))
-case('o08-macros-zxx', container(m), all3(['[midi]', 'sf0 ' + mac(''), 'z80 ' + mac('F0F0017F'), 'z81 ' + mac('')]))
+case('o08-macros-zxx', container(m), all3(['[midi]', 'sf0 ' + emptied('F0F000z'), 'z80 ' + mac('F0F0017F'), 'z81 ' + emptied('F0F00108')]))
 table = bytearray(4896)
 table[0:2] = b'XY'
 m = simple(tail=chunk(b'MIDI', bytes(table)))
 case('o08-midi-4896', container(m), all3(['[song]', 'flags oldfx,compatgxx,embedmidi', '[midi]', 'start ' + table[:32].hex()]))
 m = simple(tail=chunk(b'MIDI', bytes(table[:4895])))
 case('o08-midi-4895', container(m), all3(['[song]', 'flags oldfx,compatgxx', '[midi]', '!start ' + table[:32].hex()]))
-for fl, vers, created, emptied in ((F_IT | F_NOTXM, u16(0x0213) + u16(0x0200), '0213 0200', True),
+for fl, vers, created, empty in ((F_IT | F_NOTXM, u16(0x0213) + u16(0x0200), '0213 0200', True),
                                    (F_IT | F_NOTXM, u16(0x0214) + u16(0x0200), '0214 0200', False),
                                    (F_S3M | F_NOTXM, u16(0x3213), '3213', True),
                                    (F_S3M | F_NOTXM, u16(0x1320), '1320', False),
                                    (F_S3M | F_NOTXM, u16(0x1310), '1310', True)):
     m = simple(flags=fl, tail=chunk(b'VERS', vers))
     case('o08-vers-%s-%s' % (TYPE_NAME[fl], created.replace(' ', '-')), container(m),
-         all3(['[song]', 'created ' + created, '[midi]', 'z80 ' + mac('' if emptied else DEFAULT_ZXX0)]))
+         all3(['[song]', 'created ' + created, '[midi]', 'z80 ' + (emptied(DEFAULT_ZXX0) if empty else mac(DEFAULT_ZXX0))]))
 m = simple(flags=0, tail=chunk(b'VERS', b'tracker name'))
 case('o08-vers-xm', container(m), all3(['[song]', 'created ' + b'tracker name'.hex()]))
 m = simple(flags=F_NOTXM, tail=chunk(b'VERS', b'\x12'))
@@ -439,7 +445,7 @@ case('o10-absent-shift', container(m), all3([
     '[patterns]', '!pattern 0 *', '!pattern 1 *', 'pattern 2 rows 4 width 2 * tracks 0 1',
     '0 0 01:30', '0 1 01:32']))
 m = music(hdr=header(channels=2, tracks=1), table=[0, 7], tracks=(entry(2, [(1, 48)]),))
-case('o10-track-past-count', container(m), all3(['[patterns]', 'pattern 0 rows 64 width 1 * tracks 0 7',
+case('o10-track-past-count', container(m), all3(['[patterns]', 'pattern 0 rows 64 width 1 * tracks 0 -',
                                                  '0 0 01:30', '1 0 01:30', '!0 1 *']))
 m = music(hdr=header(channels=1, tracks=1), table=[0], tracks=(b'',), track_lengths=[0x200000])
 case('o10-track-0x200000', container(m), all3(['[load]', 'result format-error']))
@@ -481,7 +487,7 @@ for fl in (F_IT | F_NOTXM, 0, F_NOTXM):
 rec = ins_record(fade=100)
 m = music(hdr=header(ninst=1), table=[0] * 4, instruments=[(b'one', b'', rec)])
 case('o14-sample-mode', container(m), all3(['[instruments]', 'count 1', 'ins 1 absent', '[raw]', 'ins 1 ' + rec.hex(),
-                                            '[text]', 'ins 1 "" ""']))
+                                            '[text]', 'ins 1 "one" ""']))
 m = music(hdr=header(ninst=1, flags=F_IT | F_NOTXM | F_INSMODE), table=[0] * 4, instruments=[(b'one', b'', rec)])
 case('o14-instrument-mode', container(m), all3(['[instruments]', 'ins 1 fade 100 *', '[text]', 'ins 1 "one" ""']))
 pairs = [(n, 0) for n in range(120)]
@@ -504,6 +510,13 @@ r = ins_record(envs=[env, envelope(), penv])
 m = music(hdr=header(ninst=1, flags=F_IT | F_NOTXM | F_INSMODE), table=[0] * 4, instruments=[(b'', b'', r)])
 case('o14-envelopes', container(m), all3(['[instruments]', 'volenv flags on nodes 4 * 0:64 10:32 11:16 20:0',
                                          'pitchenv flags on nodes 2 * 0:0 4:64']))
+
+# the IT-rules note map is 0-based, from the low byte of the stored note when that's below 120
+pairs = [(0x0105 if n == 3 else 0x00FF if n == 4 else n, 0) for n in range(120)]
+m = music(hdr=header(ninst=1, flags=F_IT | F_NOTXM | F_INSMODE), table=[0] * 4,
+          instruments=[(b'', b'', ins_record(pairs=pairs))])
+want = ['%02x' % (5 if n == 3 else n) for n in range(120)]
+case('o14-note-map', container(m), all3(['[instruments]', 'notemap ' + ' '.join(want)]))
 
 # 15: tuning
 for word in (0, 1, -1408, 27730, 27731, 0x7FFFFA7F, 0x7FFFFA80, -22957, -22958):
@@ -539,8 +552,9 @@ for fl in (0, F_NOTXM):
                  all3(['[samples]', 'smp 1 * tune mo3:%08x:%d:%d *' % (fine, tr, c5)]))
 
 # 16: pan and global volume
-for pan, text in ((256, 'pan 256 rawpan 0 flags pan'), (257, 'pan 0 rawpan 1 flags -'),
-                  (0xFFFF, 'pan 0 rawpan 255 flags -')):
+# the raw pan byte stays 0: the stored pan is in the raw record
+for pan, text in ((256, 'pan 256 rawpan 0 flags pan'), (257, 'pan 0 rawpan 0 flags -'),
+                  (0xFFFF, 'pan 0 rawpan 0 flags -')):
     rec = smp_record(pan=pan, gvol=65)
     m = music(hdr=header(nsmp=1), table=[0] * 4, samples=[(b'', b'', rec, None)])
     case('o16-pan-%x' % pan, container(m), all3(['[samples]', 'smp 1 * gvol 64 %s *' % text]))
@@ -653,11 +667,12 @@ def decode_lossless(stream, length, sixteen, predict, channels):
     reg = [0]
 
     def bit():
+        """a control bit, or None once the stream is exhausted"""
         reg[0] = (reg[0] << 1)
         if reg[0] & 0xFF == 0:
             if pos[0] >= len(stream):
-                reg[0] &= 0xFF
-                return 0
+                reg[0] = 0
+                return None
             reg[0] = stream[pos[0]] * 2 + 1
             pos[0] += 1
         b = (reg[0] >> 8) & 1
@@ -669,20 +684,25 @@ def decode_lossless(stream, length, sixteen, predict, channels):
     prev = nxt = 0
     for ch in range(channels):
         for i in range(length):
+            # past the end a read gives 0 and leaves the loop it's in
             v = 0
-            if sixteen and h < 5:
-                while True:
-                    v = (v << 2) | (bit() << 1)
-                    v |= bit()
-                    if not bit():
+            while True:
+                x = bit()
+                if x is None:
+                    break
+                v = (v << 1) | x
+                if sixteen and h < 5:
+                    x = bit()
+                    if x is None:
                         break
-            else:
-                while True:
-                    v = (v << 1) | bit()
-                    if not bit():
-                        break
+                    v = (v << 1) | x
+                if not bit():
+                    break
             for _ in range(h):
-                v = (v << 1) | bit()
+                x = bit()
+                if x is None:
+                    break
+                v = (v << 1) | x
             v &= mask
             c = 1 if v < 4 else min(v.bit_length() - 1, B - 1)
             h = (h + c) >> 1
@@ -894,10 +914,11 @@ for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod')):
     notes = ' '.join(str(5 if n == 5 else n) for n in range(120))
     smpmap = ' '.join(str({0: 0, 1: 1, 2: 0}.get(n, 1)) for n in range(120))
     env0 = 'env 0 flags 25 nodes 25 sus 1 2 loop 3 4 ' + ' '.join('%d:%d' % (i * 3, i - 12) for i in range(25))
-    tune = 0x12345678 if fl == 0 else 0x1234567F
+    # XM-made files keep only bits 3..7 of the word
+    tune = 0x1234567F & 0xF8 if fl == 0 else 0x1234567F
     case('d02-bass-records-%s' % name, container(m), all3([
         '[derive bass]', 'samples 2', 'smp 1 %d -3 64 255 64 1 2 3 4 silent' % tune,
-        'smp 2 %d 0 64 -1 64 0 0 0 0 silent' % (8360 if fl == 0 else 8363), 'instruments 1',
+        'smp 2 %d 0 64 -1 64 0 0 0 0 silent' % (8363 & 0xF8 if fl == 0 else 8363), 'instruments 1',
         'ins 1 1000 128 -1 3 2 2 -5 70 100 300 133 34 1 2 3 4 0', 'notes ' + notes, 'samples ' + smpmap,
         env0, 'env 1 flags 00 nodes 0 sus 0 0 loop 0 0', 'env 2 flags 10 nodes 2 sus 0 0 loop 0 0 0:-32768 9:32767']))
 
@@ -920,84 +941,84 @@ def derive_case(name, flags, rows, warnings, orders=(0,)):
 
 
 derive_case('d03-derive-it', F_IT | F_NOTXM, [
-    ([(6, 0x20)], '... 00000 g:05 ..'),
-    ([(6, 0x21)], '... 00000 .. G:21'),
-    ([(0x0F, 40), (6, 0x20)], '... 00000 v:28 G:20'),
-    ([(7, 5)], '... 00000 h:05 ..'),
-    ([(7, 0x15)], '... 00000 .. H:15'),
-    ([(6, 0x21), (0x22, 3)], '... 00000 .. L:03'),
-    ([(7, 0x15), (0x22, 4)], '... 00000 .. K:04'),
-    ([(0x22, 5)], '... 00000 .. D:05'),
-    ([(0x0B, 255)], '... 00000 p:40 ..'),
-    ([(0x0B, 0x80)], '... 00000 p:20 ..'),
-    ([(0x0B, 0x81)], '... 00000 .. X:81'),
-    ([(0x10, 0x12)], '... 00000 .. C:12'),
-    ([(0x12, 0x1F)], '... 00000 .. A:1f'),
-    ([(0x12, 0x20)], '... 00000 .. T:20'),
-    ([(0x30, 25)], '... 00000 c:05 ..'),
-    ([(0x30, 45)], '... 00000 -:05 ..'),
-    ([(0x31, 3)], '... 00000 e:03 ..'),
-    ([(0x32, 4)], '... 00000 f:04 ..'),
+    ([(6, 0x20)], '... 000 g:05 ..'),
+    ([(6, 0x21)], '... 000 .. G:21'),
+    ([(0x0F, 40), (6, 0x20)], '... 000 v:28 G:20'),
+    ([(7, 5)], '... 000 h:05 ..'),
+    ([(7, 0x15)], '... 000 .. H:15'),
+    ([(6, 0x21), (0x22, 3)], '... 000 .. L:03'),
+    ([(7, 0x15), (0x22, 4)], '... 000 .. K:04'),
+    ([(0x22, 5)], '... 000 .. D:05'),
+    ([(0x0B, 255)], '... 000 p:40 ..'),
+    ([(0x0B, 0x80)], '... 000 p:20 ..'),
+    ([(0x0B, 0x81)], '... 000 .. X:81'),
+    ([(0x10, 0x12)], '... 000 .. C:12'),
+    ([(0x12, 0x1F)], '... 000 .. A:1f'),
+    ([(0x12, 0x20)], '... 000 .. T:20'),
+    ([(0x30, 25)], '... 000 c:05 ..'),
+    ([(0x30, 45)], '-'),
+    ([(0x31, 3)], '... 000 e:03 ..'),
+    ([(0x32, 4)], '... 000 f:04 ..'),
     ([(0x34, 225)], '-'),
-    ([(0x1D, 5)], '... 00000 .. F:e5'),
-    ([(0x11, 0x12)], '... 00000 .. F:f2'),
-    ([(0x0F, 70)], '... 00000 .. !:46'),
-    ([(0x18, 3)], '... 00000 .. #k:03'),
+    ([(0x1D, 5)], '... 000 .. F:e5'),
+    ([(0x11, 0x12)], '... 000 .. F:f2'),
+    ([(0x0F, 70)], '... 000 .. !:46'),
+    ([(0x18, 3)], '... 000 .. #k:03'),
     ([(0x37, 1)], '-'),
-    ([(0x14, 0x30)], '... 00000 c:03 ..'),
-    ([(0x1F, 4)], '... 00000 $:04 ..'),
-    ([(0x1B, 0x20)], '... 00000 >:02 ..'),
-    ([(1, 16), (2, 4)], 'E-1 00005 .. ..'),
-    ([(0x2B, 0xD0)], '... 00000 .. S:d0'),
+    ([(0x14, 0x30)], '... 000 c:03 ..'),
+    ([(0x1F, 4)], '... 000 $:04 ..'),
+    ([(0x1B, 0x20)], '... 000 >:02 ..'),
+    ([(1, 16), (2, 4)], 'E-1 005 .. ..'),
+    ([(0x2B, 0xD0)], '... 000 .. S:d0'),
     ([(3, 7), (0, 0)], '-'),
-    ([(3, 7)], '... 00000 .. J:07'),
+    ([(3, 7)], '... 000 .. J:07'),
 ], {'effects': 1, 'volfx': 1, 'notes': 0, 'patterns': 0})
 
 derive_case('d04-derive-s3m', F_S3M | F_NOTXM, [
-    ([(0x16, 0x20)], '... 00000 .. V:40'),
-    ([(0x0B, 0x40)], '... 00000 .. X:80'),
-    ([(0x0B, 0xA4)], '... 00000 .. S:91'),
-    ([(0x0B, 0x90)], '... 00000 .. X:ff'),
-    ([(0x10, 0x12)], '... 00000 .. C:0c'),
+    ([(0x16, 0x20)], '... 000 .. V:40'),
+    ([(0x0B, 0x40)], '... 000 .. X:80'),
+    ([(0x0B, 0xA4)], '... 000 .. S:91'),
+    ([(0x0B, 0x90)], '... 000 .. X:ff'),
+    ([(0x10, 0x12)], '... 000 .. C:0c'),
     ([(1, 48), (0x2B, 0xD0)], '-'),
-    ([(2, 1), (0x2B, 0xC0)], '... 00002 .. ..'),
-    ([(0x0F, 30)], '... 00000 v:1e ..'),
-    ([(6, 0x20)], '... 00000 .. G:20'),
-    ([(1, 0)], 'C-1 00000 .. ..'),
+    ([(2, 1), (0x2B, 0xC0)], '... 002 .. ..'),
+    ([(0x0F, 30)], '... 000 v:1e ..'),
+    ([(6, 0x20)], '... 000 .. G:20'),
+    ([(1, 0)], 'C-1 000 .. ..'),
 ], {'effects': 0, 'volfx': 0})
 
 derive_case('d05-derive-xm', 0, [
-    ([(0x0F, 32)], '... 00000 v:20 ..'),
-    ([(1, 255), (2, 3)], '=== 00000 .. ..'),
-    ([(0x10, 0x12)], '... 00000 .. C:0c'),
+    ([(0x0F, 32)], '... 000 v:20 ..'),
+    ([(1, 255), (2, 3)], '=== 000 .. ..'),
+    ([(0x10, 0x12)], '... 000 .. C:0c'),
     ([(0x2B, 0x10)], '-'),
     ([(0x34, 225)], '-'),
-    ([(0x12, 0x40)], '... 00000 .. T:40'),
+    ([(0x12, 0x40)], '... 000 .. T:40'),
     ([(1, 110)], '-'),
 ], {'effects': 1, 'volfx': 1, 'notes': 1})
 
 derive_case('d06-derive-mod', F_MOD | F_NOTXM, [
-    ([(0x0F, 32)], '... 00000 v:20 ..'),
-    ([(0x0C, 0x10)], '... 00000 .. O:10'),
+    ([(0x0F, 32)], '... 000 v:20 ..'),
+    ([(0x0C, 0x10)], '... 000 .. O:10'),
     ([(4, 0)], '-'),
-    ([(0x12, 0x20)], '... 00000 .. A:20'),
+    ([(0x12, 0x20)], '... 000 .. A:20'),
     ([(0x14, 0x20)], '-'),
-    ([(0x10, 0x12)], '... 00000 .. C:0c'),
-    ([(0x16, 0x20)], '... 00000 .. V:40'),
-    ([(1, 0)], 'C-1 00000 .. ..'),
+    ([(0x10, 0x12)], '... 000 .. C:0c'),
+    ([(0x16, 0x20)], '... 000 .. V:40'),
+    ([(1, 0)], 'C-1 000 .. ..'),
 ], {'effects': 0, 'volfx': 1})
 
 derive_case('d07-derive-mtm', F_NOTXM, [
-    ([(0x0D, 0x23)], '... 00000 .. D:20'),
+    ([(0x0D, 0x23)], '... 000 .. D:20'),
     ([(0x0B, 0x40)], '-'),
     ([(0x11, 0x31)], '-'),
-    ([(0x11, 0x91)], '... 00000 .. Q:01'),
-    ([(1, 0)], 'C#1 00000 .. ..'),
+    ([(0x11, 0x91)], '... 000 .. Q:01'),
+    ([(1, 0)], 'C#1 000 .. ..'),
 ], {'effects': 0, 'volfx': 0})
 
 # a track cut short inside its last entry: the missing command reads as (0, 0) and clears the J
 m = music(hdr=header(channels=1, tracks=1), table=[0], tracks=(entry(1, [(3, 7)]) + bytes([0x12, 3, 7]),))
-case('d03-derive-cut', container(m), all3(['[derive it]', '0 0 ... 00000 .. J:07', '!1 0 *', '[patterns]',
+case('d03-derive-cut', container(m), all3(['[derive it]', '0 0 ... 000 .. J:07', '!1 0 *', '[patterns]',
                                            '0 0 03:07', '1 0 03:07']))
 
 # orders: markers kept for IT, S3M and MTM, every value from 240 a skip for XM and MOD
@@ -1011,7 +1032,7 @@ for fl, line in ((F_IT | F_NOTXM, '000 254 254 255 001 255 *'), (F_NOTXM, '000 2
 for fl in (0, F_MOD | F_NOTXM, F_NOTXM, F_IT | F_NOTXM, F_S3M | F_NOTXM):
     m = music(hdr=header(channels=1, tracks=1, flags=fl, orders=2, restart=1, patterns=2), orders=(0, 1),
               table=[0, 0], rows=(4, 4), tracks=(b'',))
-    want = '3 0 ... 00000 .. B:01' if fl in (0, F_MOD | F_NOTXM, F_NOTXM) else '!3 0 *'
+    want = '3 0 ... 000 .. B:01' if fl in (0, F_MOD | F_NOTXM, F_NOTXM) else '!3 0 *'
     case('d10-derive-restart-%s' % TYPE_NAME[fl], container(m), all3(['[derive it]', 'pattern 1 rows 4 *', want]))
 
 # patterns from 240 on aren't derived

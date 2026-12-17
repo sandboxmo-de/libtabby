@@ -804,7 +804,7 @@ int tabby_bass_derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *m
 		uint32_t word = mo3_le32(r);
 
 		if (!(flags & (0x80 | 0x8)))
-			word &= ~7u;
+			word &= 0xF8u;
 		o->tune = (int32_t)word;
 		o->relnote = (int8_t)r[4];
 		o->vol = clamp_max(r[5], 64);

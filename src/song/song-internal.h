@@ -109,7 +109,9 @@ struct tabby_song_instruments {
 	struct tabby_song_mem mem;
 	int format, codepage;
 	uint32_t count;
-	uint8_t *mo3_records;                 /* MO3: count * 826 bytes, or NULL */
+	/* MO3: count 826-byte records, then each instrument's UTF-8 name and
+	 * file name (TABBY_SONG_TEXT_MAX bytes each), or NULL */
+	uint8_t *mo3_records;
 	struct tabby_song_instrument **ins;   /* count pointers; NULL for absent */
 	tabby_song_bank *bank;
 };
@@ -132,6 +134,11 @@ struct tabby_mo3_tracks {
 	uint32_t width;       /* channels kept per pattern, min(channels, 64) */
 	uint8_t *data;
 };
+
+/* Bytes per instrument in mo3_records */
+#define TABBY_MO3_INS_BYTES (TABBY_SONG_MO3_INSTRUMENT_RECORD + 2 * TABBY_SONG_TEXT_MAX)
+/* Instrument n's stored name and file name from an MO3 file, or NULL */
+const char *tabby_mo3_instrument_name(const tabby_song_instruments *s, uint32_t n, int file);
 
 /* The longest format facts: MO3's header */
 #define TABBY_FACTS_MAX 422

@@ -235,7 +235,7 @@ static void instruments_destroy(tabby_song_instruments *s)
 	uint32_t i;
 
 	if (s->mo3_records)
-		tabby_song_mem_free(&m, s->mo3_records, (size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * s->count);
+		tabby_song_mem_free(&m, s->mo3_records, (size_t)TABBY_MO3_INS_BYTES * s->count);
 	if (s->ins) {
 		for (i = 0; i < s->count; i++) {
 			if (s->ins[i])
@@ -485,6 +485,14 @@ const uint8_t *tabby_song_instruments_mo3_record(const tabby_song_instruments *s
 	if (!s || !s->mo3_records || n < 1 || n > s->count)
 		return NULL;
 	return s->mo3_records + (size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * (n - 1);
+}
+
+const char *tabby_mo3_instrument_name(const tabby_song_instruments *s, uint32_t n, int file)
+{
+	if (!s || !s->mo3_records || n < 1 || n > s->count)
+		return NULL;
+	return (const char *)s->mo3_records + (size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * s->count
+		+ (size_t)2 * TABBY_SONG_TEXT_MAX * (n - 1) + (file ? TABBY_SONG_TEXT_MAX : 0);
 }
 
 int tabby_song_cell_empty(const struct tabby_song_cell *c)

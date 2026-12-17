@@ -918,13 +918,13 @@ static void mo3_entry_cell(const uint8_t *cmds, unsigned declared, unsigned whol
 	/* IT and S3M */
 	{
 		const int vt = mo3_it_volume(w.vc);
-		int ft = TABBY_ITR_FX_NONE, fp = w.fp;
+		int ft = TABBY_ITR_FX_NONE, fp = w.fx == E_NONE ? 0 : w.fp;
 
 		if (vt < 0) {
 			s->mo3_volfx++;
 		} else {
 			out->vt = (uint8_t)vt;
-			out->vp = (uint8_t)w.vv;
+			out->vp = (uint8_t)(vt == TABBY_ITR_VOL_NONE ? 0 : w.vv);
 		}
 		switch (w.fx) {
 		case E_NONE:

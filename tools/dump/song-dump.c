@@ -333,7 +333,7 @@ static void dump_orders(struct out *o, const tabby_song_sequence *q)
 static void dump_mo3_patterns(struct out *o, const tabby_song_sequence *q)
 {
 	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
-	const uint32_t channels = q->settings.channel_count;
+	const uint32_t channels = q->settings.channel_count < 64 ? q->settings.channel_count : 64;
 	uint32_t p;
 
 	for (p = 0; p < slots; p++) {
@@ -366,7 +366,7 @@ static void dump_mo3_patterns(struct out *o, const tabby_song_sequence *q)
 		for (c = 0; c < channels; c++) {
 			const struct tabby_mo3_tracks *t = &q->tracks;
 
-			if (t->block && c < t->width && t->map[(size_t)p * t->width + c] != 0xFFFF)
+			if (t->block && c < t->width && t->map[(size_t)p * t->width + c] < t->count)
 				pf(o, " %u", (unsigned)t->map[(size_t)p * t->width + c]);
 			else
 				put(o, " -", 2);
@@ -841,7 +841,6 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 /* TESTPLAN 3.12: the IT-rules form, after the restart rewrite */
 static int dump_derive_it(struct out *o, const tabby_song_sequence *q, const struct tabby_itr_song *itr)
 {
-	const int mo3 = tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MO3;
 	struct tabby_song_counts c;
 	uint32_t p;
 
@@ -878,8 +877,7 @@ static int dump_derive_it(struct out *o, const tabby_song_sequence *q, const str
 				note_name(nb, sizeof(nb), cell->note, TABBY_SONG_FORMAT_IT);
 				if (nb[0] == '?' || !vn || !fn)
 					o->unnamed = 1;
-				pf(&cells, mo3 ? "%u %u %s %05u " : "%u %u %s %03u ", (unsigned)r, (unsigned)ch, nb,
-					cell->instrument);
+				pf(&cells, "%u %u %s %03u ", (unsigned)r, (unsigned)ch, nb, cell->instrument);
 				if (cell->vt == 0 && cell->vp == 0)
 					put(&cells, "..", 2);
 				else
@@ -1008,11 +1006,12 @@ static void dump_text(struct out *o, const tabby_song_sequence *q)
 	}
 	for (i = 1; i <= tabby_song_instruments_count(s); i++) {
 		const struct tabby_song_instrument *in = tabby_song_instruments_get(s, i);
+		const char *mn = tabby_mo3_instrument_name(s, i, 0), *mf = tabby_mo3_instrument_name(s, i, 1);
 
 		pf(o, "ins %u ", (unsigned)i);
-		quoted(o, in ? in->name : "");
+		quoted(o, in ? in->name : mn ? mn : "");
 		put(o, " ", 1);
-		quoted(o, in ? in->filename : "");
+		quoted(o, in ? in->filename : mf ? mf : "");
 		put(o, "\n", 1);
 	}
 }

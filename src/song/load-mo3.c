@@ -491,11 +491,10 @@ static void song_values(struct mo3 *m)
 		struct tabby_song_channel *c = &q->channels[n];
 		const uint8_t vol = h[22 + n], pan = h[86 + n];
 
+		/* the raw bytes keep their defaults; the header holds the file's own */
 		c->volume = 64;
 		c->pan = 128;
 		c->flags = 0;
-		c->raw_volume = vol;
-		c->raw_pan = pan;
 		if ((uint32_t)n >= m->channels)
 			c->flags |= TABBY_CHANNEL_MUTED;
 		if (type == TABBY_SONG_FORMAT_IT)
@@ -518,21 +517,27 @@ static void song_values(struct mo3 *m)
 		for (n = 0; n < 16; n++) {
 			char *e = (char *)q->macros + 32 * (9 + n);
 
-			memset(e, 0, 32);
+			/* a write sets the text and its NUL, an empty slot only its first
+			 * byte; the rest of the slot keeps the default's bytes */
 			if (h[150 + n]) {
 				memcpy(e, "F0F0", 4);
 				put_hex(e + 4, h[150 + n] - 1u);
 				e[6] = 'z';
+				e[7] = 0;
+			} else {
+				e[0] = 0;
 			}
 		}
 		for (n = 0; n < 128; n++) {
 			char *e = (char *)q->macros + 32 * (25 + n);
 
-			memset(e, 0, 32);
 			if (h[166 + 2 * n + 1]) {
 				memcpy(e, "F0F0", 4);
 				put_hex(e + 4, h[166 + 2 * n + 1] - 1u);
 				put_hex(e + 6, h[166 + 2 * n]);
+				e[8] = 0;
+			} else {
+				e[0] = 0;
 			}
 		}
 	}
@@ -547,8 +552,12 @@ static void old_zxx(struct mo3 *m)
 
 	if ((m->type == TABBY_SONG_FORMAT_IT && cwtv >= 0x0100 && cwtv <= 0x0213)
 	    || (m->type == TABBY_SONG_FORMAT_S3M
-	        && ((cwtv >= 0x3100 && cwtv <= 0x3213) || (cwtv >= 0x1300 && cwtv <= 0x131F))))
-		memset(q->macros + 32 * 25, 0, 32 * 128);
+	        && ((cwtv >= 0x3100 && cwtv <= 0x3213) || (cwtv >= 0x1300 && cwtv <= 0x131F)))) {
+		int n;
+
+		for (n = 0; n < 128; n++)
+			q->macros[32 * (25 + n)] = 0;
+	}
 }
 
 /* ------------------------------------------------------------------------ */
@@ -572,8 +581,7 @@ static void envelope(const uint8_t *e, int shift, int xm, struct tabby_song_inst
 		ins->flags |= TABBY_INS_ENV_CARRY << sh;
 	if (which == TABBY_ENV_PITCH && (e[0] & 0x10))
 		ins->flags |= TABBY_INS_FILTER;
-	memset(env->ticks, 0, sizeof(env->ticks));
-	memset(env->values, 0, sizeof(env->values));
+	/* nodes past the stored count keep the instrument's defaults */
 	n = count < 25 ? count : 25;
 	for (i = 0; i < n; i++) {
 		int tick = (int)le16(e + 6 + 4 * i);
@@ -626,7 +634,6 @@ static void instrument_form(struct mo3 *m, const uint8_t *r, struct tabby_song_i
 	ins->fadeout = fade;
 	if (xm) {
 		for (i = 0; i < 120; i++) {
-			ins->note_map[i] = (uint8_t)(i + 1);
 			ins->sample_map[i] = 0;
 		}
 		for (i = 12; i < 108; i++)
@@ -644,9 +651,10 @@ static void instrument_form(struct mo3 *m, const uint8_t *r, struct tabby_song_i
 		return;
 	}
 	for (i = 0; i < 120; i++) {
-		const uint32_t note = le16(r + 4 + 4 * i) + 1;
+		/* 0-based, from the stored note's low byte */
+		const uint32_t note = r[4 + 4 * i];
 
-		ins->note_map[i] = (uint8_t)(note >= 1 && note <= 120 ? note : i + 1);
+		ins->note_map[i] = (uint8_t)(note < 120 ? note : i);
 		ins->sample_map[i] = (uint16_t)((le16(r + 4 + 4 * i + 2) + 1) & 0xFFFF);
 	}
 	ins->global_volume = (uint8_t)(m->type == TABBY_SONG_FORMAT_IT ? (gvol > 128 ? 128 : gvol) : 128);
@@ -720,7 +728,6 @@ static void sample_header(struct mo3 *m, struct tabby_song_sample *s, const uint
 	} else {
 		s->pan = 0;
 	}
-	s->raw_pan = (uint8_t)pan;
 	s->length = le32(r + 8);
 	s->loop_start = le32(r + 12);
 	s->loop_end = le32(r + 16);
@@ -781,12 +788,15 @@ struct lbits {
 	unsigned reg;
 };
 
+/* One control bit, or -1 once the stream is exhausted */
 static int lbit(struct lbits *b)
 {
 	b->reg <<= 1;
 	if ((b->reg & 0xFF) == 0) {
-		if (b->pos >= b->len)
-			return 0;   /* every read past the end is 0, and ends the loop it's in */
+		if (b->pos >= b->len) {
+			b->reg = 0;
+			return -1;
+		}
 		b->reg = (unsigned)b->d[b->pos++] * 2 + 1;
 	}
 	{
@@ -819,18 +829,31 @@ static void lossless(const uint8_t *d, size_t len, struct tabby_song_sample *s, 
 			int sign;
 			int32_t point;
 
-			if (sixteen && h < 5) {
-				do {
-					v = (v << 2) | ((uint32_t)lbit(&b) << 1);
-					v |= (uint32_t)lbit(&b);
-				} while (lbit(&b));
-			} else {
-				do {
-					v = (v << 1) | (uint32_t)lbit(&b);
-				} while (lbit(&b));
+			/* past the end of the stream a read gives 0 and leaves the loop it's in */
+			for (;;) {
+				int x, more;
+
+				x = lbit(&b);
+				if (x < 0)
+					break;
+				v = (v << 1) | (uint32_t)x;
+				if (sixteen && h < 5) {
+					x = lbit(&b);
+					if (x < 0)
+						break;
+					v = (v << 1) | (uint32_t)x;
+				}
+				more = lbit(&b);
+				if (more <= 0)
+					break;
 			}
-			for (k = 0; k < h; k++)
-				v = (v << 1) | (uint32_t)lbit(&b);
+			for (k = 0; k < h; k++) {
+				const int x = lbit(&b);
+
+				if (x < 0)
+					break;
+				v = (v << 1) | (uint32_t)x;
+			}
 			v &= mask;
 			if (v < 4) {
 				c = 1;
@@ -1572,7 +1595,7 @@ static int music(struct mo3 *m)
 		return TABBY_IMPORT_NOMEM;
 	if (m->ninst) {
 		imp->ins->mo3_records = (uint8_t *)tabby_import_alloc(imp, &imp->ins->mem,
-			(size_t)MO3_INS_RECORD * m->ninst);
+			(size_t)TABBY_MO3_INS_BYTES * m->ninst);
 		if (!imp->ins->mo3_records)
 			return TABBY_IMPORT_NOMEM;
 	}
@@ -1589,6 +1612,15 @@ static int music(struct mo3 *m)
 			return TABBY_IMPORT_FORMAT;
 		memcpy(imp->ins->mo3_records + (size_t)MO3_INS_RECORD * (i - 1), r.d + r.pos, MO3_INS_RECORD);
 		r.pos += MO3_INS_RECORD;
+		{
+			/* the names, kept in both modes */
+			char *names = (char *)imp->ins->mo3_records + (size_t)MO3_INS_RECORD * m->ninst
+				+ (size_t)2 * TABBY_SONG_TEXT_MAX * (i - 1);
+
+			tabby_song_to_utf8(name, nn, TABBY_SONG_CP437, 0, names, TABBY_SONG_TEXT_MAX);
+			tabby_song_to_utf8(file, fn, TABBY_SONG_CP437, 0, names + TABBY_SONG_TEXT_MAX,
+				TABBY_SONG_TEXT_MAX);
+		}
 		if (!mode)
 			continue;
 		ins = tabby_import_instrument(imp, i);
