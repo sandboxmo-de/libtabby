@@ -258,6 +258,22 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		endif()
 	endif()
 
+	# The BASS player isn't built yet, but its tables are checked against their generator.
+	add_executable(tabby-gen-bass-tables tools/gen-bass-tables.c)
+	set_target_properties(tabby-gen-bass-tables PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+	if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+		target_compile_options(tabby-gen-bass-tables PRIVATE -ffp-contract=off)
+	endif()
+	if(TABBY_HAVE_LIBM)
+		target_link_libraries(tabby-gen-bass-tables PRIVATE m)
+	endif()
+	if(TABBY_SH)
+		add_test(NAME bass-tables
+			COMMAND ${TABBY_SH} -c "\"$1\" | diff \"$2\" -" sh
+				$<TARGET_FILE:tabby-gen-bass-tables>
+				${PROJECT_SOURCE_DIR}/src/player/bass/bass_tables.h)
+	endif()
+
 	# Like the decode cases, the stream cases use files of every format.
 	if(TABBY_STREAM AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3 AND TABBY_DECODE_VORBIS
 	   AND TABBY_DECODE_FLAC)

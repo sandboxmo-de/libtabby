@@ -225,6 +225,14 @@ check-sfx-tables: | $(TESTDIR)
 	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
 	@echo "ok   src/sfx tables match their generator"
 
+# Rebuilds the BASS player's pitch and waveform tables and compares with the committed ones.
+# The generator checks its anchor values and fails if this machine's arithmetic gives others.
+check-bass-tables: | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -o $(TESTDIR)/gen-bass-tables tools/gen-bass-tables.c -lm
+	$(TESTDIR)/gen-bass-tables > $(TESTDIR)/bass_tables.h
+	cmp $(TESTDIR)/bass_tables.h src/player/bass/bass_tables.h
+	@echo "ok   src/player/bass tables match their generator"
+
 # Links a small program against libtabby.a and checks it pulls in nothing but libtabby, libc
 # and libm.
 check-reach: libtabby.a | $(TESTDIR)
@@ -232,7 +240,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
@@ -241,4 +249,5 @@ clean:
 .PHONY: all clean tabby-dump check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
-	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach
+	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables \
+	check-reach
