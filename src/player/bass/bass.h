@@ -4,23 +4,18 @@
  * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
-#ifndef SCHISM_PLAYER_BASS_H_
-#define SCHISM_PLAYER_BASS_H_
+#ifndef TABBY_PLAYER_BASS_H_
+#define TABBY_PLAYER_BASS_H_
 
-/* The BASS behaviour preset: a player that plays a loaded song the way the
- * BASS 2.0 library's module player does, with its own sequencer and mixer.
+/* The BASS rule sets' player: it plays a song model the way the BASS 2.0
+ * (or 1.8) library's module player does, with its own sequencer and mixer.
  * docs/bass-preset.md describes what it covers.
  *
- * The song comes from Schism's loaders. MO3 files loaded with LOAD_BASS
- * also keep what BASS reads from them that song_t has no room for (the
- * stored finetunes, the tracks' command lists, the header's flags and
- * mixing level) in a struct bass_song hung off song_t; for IT and S3M files
- * the player builds that from song_t itself. Pattern cells are converted
- * when the player reads a row, from wherever the format keeps them. */
+ * The song comes from the model through the BASS derivation
+ * (src/song/derive-bass.c), the same one the structural dump prints, and is
+ * copied into the player's own struct bass_song. */
 
-#include "headers.h"
-
-struct song;
+#include "bass-port.h"
 
 /* ------------------------------------------------------------------------ */
 /* The song as BASS holds it */
@@ -154,13 +149,6 @@ struct bass_sample_info {
 	uint8_t vib_type, vib_sweep, vib_depth, vib_rate; /* IT autovibrato */
 };
 
-/* where a bass_song's pattern cells come from */
-enum {
-	BASS_PAT_CELLS,         /* patterns: cells stored as they play (XM, MOD) */
-	BASS_PAT_MO3,           /* tracks: an MO3's tracks as the file stores them */
-	BASS_PAT_CSF,           /* csf: song_t's patterns, converted a cell at a time (IT, S3M) */
-};
-
 struct bass_song {
 	uint32_t flags;         /* BASS_FMT_* */
 	int level;              /* mixing level of the gain law */
@@ -177,49 +165,26 @@ struct bass_song {
 	uint8_t zxx_macro[128][2]; /* kind (as above), value */
 	int npatterns;
 	uint16_t *rows;         /* 0 where the pattern doesn't exist */
-	int source;             /* BASS_PAT_* */
-	struct bass_cell **patterns; /* BASS_PAT_CELLS: rows * channels cells each, or NULL */
-	/* BASS_PAT_MO3: track t is tracks[track_start[t]] up to track_start[t + 1];
-	 * track_of[pattern * channels + channel] is the track a pattern plays
-	 * on a channel, 0xFFFF for none */
-	uint8_t *tracks;
-	uint32_t *track_start;
-	int ntracks;
-	uint16_t *track_of;
-	/* BASS_PAT_CSF */
-	const struct song *csf;
-	uint8_t chn_used[64];   /* channels the gain law counts; the others play nothing */
-	uint8_t chn_drop[64];   /* notes, instruments and volumes dropped (IT muted, S3M AdLib or muted) */
-	uint8_t chn_drop_fx[64];/* effects dropped too (1.x S3M) */
-	int s3m, s3m_1x_first;  /* S3M; 1.x S3M: the first used channel, -1 for none */
-	uint8_t s3m_chnset[32];
 	int ninstruments;
 	struct bass_instrument *instruments; /* 1-based, [0] unused */
 	int nsamples;
 	struct bass_sample_info *samples;    /* 1-based, [0] unused */
+	/* the derivation the fields above were copied from; the cells come from it */
+	struct tabby_bass_song model;
+	size_t rows_bytes, instruments_bytes, samples_bytes;
 };
 
 #define BASS_PAN_SURROUND (-1)
 
-struct bass_song *bass_song_alloc(int npatterns, int ninstruments, int nsamples);
-void bass_song_free(struct bass_song *bs);
-int bass_song_alloc_pattern(struct bass_song *bs, int pattern, int rows, int channels);
-/* room for an MO3's tracks (bytes in all) and its pattern-to-track table;
- * the loader fills them in */
-int bass_song_alloc_tracks(struct bass_song *bs, size_t bytes, int ntracks);
-/* adds one MO3 track command (note, instrument or effect) to a cell */
-void bass_cell_add_mo3(struct bass_cell *c, const uint8_t cmd[2]);
+/* Fills bs from the sequence through the BASS derivation, allocating
+ * through mem. 0, or TABBY_SONG_ERR_NOMEM with nothing left allocated. */
+int bass_song_build(struct bass_song *bs, const tabby_song_sequence *q, int ruleset,
+	struct tabby_song_mem *mem);
+void bass_song_release(struct bass_song *bs, struct tabby_song_mem *mem);
+
 /* the cell at a row and channel of a pattern, empty outside the pattern */
 void bass_song_cell(const struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out);
 
-/* IT and S3M songs: the bass_song built from song_t, plus the header fields
- * song_t doesn't keep, read from the file's own bytes. behaviour is the
- * player's BASS_B_* set; only BASS_B_S3M_1X matters here. NULL for other
- * formats or when out of memory. */
-struct bass_song *bass_song_from_csf(struct song *csf, const void *data, size_t size, uint32_t behaviour);
-
-/* the IT mixing volume (0..128) as a level of the gain law */
-int bass_mixing_level(int mv);
 /* an IT C5speed as the log finetune BASS keeps with linear slides */
 int32_t bass_it_finetune(uint32_t c5speed);
 /* the same as BASS 1.x works it out, with double constants */
@@ -282,18 +247,20 @@ enum {
 
 struct bass_player;
 
-/* Builds a player for a loaded song. Takes song->bass if the loader made
- * one (and leaves it there), or makes its own from song_t and the file's
- * bytes (data, size). Returns NULL when out of memory (*err -2) or when the
- * song's format isn't one the preset plays (*err -3). The player starts at
- * order 0, row 0. */
-struct bass_player *bass_player_create(struct song *csf, uint32_t behaviour, unsigned rate, int *err,
-	const void *data, size_t size);
+/* Builds a player for a sequence bound to its instrument set and bank,
+ * allocating through mem, which the player keeps. ruleset is
+ * TABBY_SONG_RULES_BASS20 or _BASS18. Returns NULL with *err set to
+ * TABBY_SONG_ERR_NOMEM, or TABBY_PLAYER_ERR_CONTENT when the rule set can't
+ * play the content. The player starts at order 0, row 0. */
+struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
+	unsigned rate, struct tabby_song_mem *mem, int *err);
 void bass_player_destroy(struct bass_player *bp);
+/* the random generator's state; the player starts at 1 */
+void bass_player_set_seed(struct bass_player *bp, uint32_t seed);
 
 /* Changes the playback flags (the BASS_B_* bits that BASS_MusicPlayEx can
  * change). */
-void bass_player_set_flags(struct bass_player *bp, uint32_t behaviour);
+void bass_player_set_flags(struct bass_player *bp, uint32_t behavior);
 /* BASS_MusicSetAmplify: 0..100, larger values count as 100 */
 void bass_player_set_amplify(struct bass_player *bp, int amp);
 
@@ -306,15 +273,23 @@ int bass_player_play(struct bass_player *bp, int order, int row);
  * stop there. */
 void bass_player_set_loops(struct bass_player *bp, int count);
 
-/* One BASS_ChannelGetData call of frames frames at rate Hz: 16-bit or float
- * stereo. Returns the frames written, fewer at the end of the song. */
-size_t bass_player_render(struct bass_player *bp, unsigned rate, void *out, size_t frames, int is_float);
+/* A new output rate: allocates the accumulator for it and resets the mixer.
+ * 0, or -1 when out of memory, with the player as it was. */
+int bass_player_set_rate(struct bass_player *bp, unsigned rate);
+
+/* One BASS_ChannelGetData call of frames frames: 16-bit or float stereo.
+ * Returns the frames written, fewer at the end of the song. */
+size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int is_float);
 
 /* the row of the last frame delivered */
 void bass_player_position(const struct bass_player *bp, int *order, int *row);
 int bass_player_ended(const struct bass_player *bp);
+/* frames delivered since create or the last seek */
+uint64_t bass_player_delivered(const struct bass_player *bp);
+/* the order list as the player plays it */
+const uint8_t *bass_player_orders(const struct bass_player *bp, int *count);
 
 /* the gain law's numbers, for tests and the docs */
 void bass_player_gain(const struct bass_player *bp, int *x, int *shift, int *multiplier);
 
-#endif /* SCHISM_PLAYER_BASS_H_ */
+#endif /* TABBY_PLAYER_BASS_H_ */

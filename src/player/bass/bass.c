@@ -15,11 +15,8 @@
  * gain law, the filter) use double precision where BASS used the x87 at
  * double precision. */
 
-#include "headers.h"
-#include "engine-alloc.h"
-#include "player/sndfile.h"
-#include "player/bass.h"
-#include "player/bass_tables.h"
+#include "bass.h"
+#include "bass_tables.h"
 
 #include <math.h>
 
@@ -39,7 +36,8 @@
 struct bass_smp {
 	void *data;             /* the points, interleaved when stereo, plus the extra one */
 	int bits8;              /* 8-bit points, read times 256 */
-	int16_t *own;           /* the player's own 16-bit copy, when it needed one */
+	void *own;              /* the player's copy of the points, with the edge values in it */
+	size_t own_bytes;
 	int stereo;
 	uint32_t length;
 	uint32_t loop_start, loop_end;
@@ -143,14 +141,17 @@ struct bass_chan {
 };
 
 struct bass_player {
-	song_t *csf;
+	struct tabby_song_mem *mem;
+	const tabby_song_sequence *seq;
+	const tabby_song_bank *bank;
 	struct bass_song *bs;
-	int own_bs;
+	struct bass_song song;
 	uint32_t b;             /* BASS_B_* */
 	unsigned rate;
 
 	struct bass_smp *smp;   /* 1-based */
 	int nsmp;
+	size_t smp_bytes;
 
 	/* the pitch tables of this generation */
 	const uint32_t *lin_table, *pow_bits;
@@ -242,93 +243,82 @@ static int32_t tail_fade_k(const struct bass_smp *s, int c)
 	return (k > 1 && (uint32_t)k < s->length) ? k : 0;
 }
 
-/* The extra point after the sample (or the loop end), and the fade at the
- * end of a sample with no loop. */
-static void prepare_channel(struct bass_smp *s, int c, int notxm, int tail_fade)
-{
-	const uint32_t len = s->length;
-
-	if (s->loop && (s->loop_end == len || !s->sus)) {
-		uint32_t src;
-		if (s->loop == 1)
-			src = s->loop_start;
-		else
-			src = s->loop_end - (notxm ? 2 : 1);
-		if (src > s->loop_end)
-			src = s->loop_start;
-		smp_set(s, c, s->loop_end, smp_get(s, c, src));
-		if (s->loop_end < len)
-			smp_set(s, c, len, 0);
-	} else if (s->sus && s->sus_end == len) {
-		smp_set(s, c, len, (s->sus == 1) ? smp_get(s, c, s->sus_start) : smp_get(s, c, len ? len - 1 : 0));
-	} else {
-		smp_set(s, c, len, 0);
-		if (!s->loop && tail_fade) {
-			const int32_t k = tail_fade_k(s, c);
-			int32_t j;
-			for (j = 1; j < k; j++)
-				smp_set(s, c, len - j, smp_get(s, c, len - j) * j / k);
-		}
-	}
-}
-
-/* The player reads the loaded sample data where it is: the loader leaves
- * room after every sample for the extra point, and nothing else plays the
- * song's samples while the preset does. Only an 8-bit sample whose end gets
- * faded needs a 16-bit copy of its own, since the fade leaves values an
- * 8-bit point can't hold. */
+/* Each sample's points are copied into the player's memory with room for
+ * the point after the end, and the bank's BASS edge record is written into
+ * the copy: the point at the loop end, the one after the sample, and the
+ * faded tail. An 8-bit sample whose tail gets faded is copied widened to 16
+ * bits, since the fade leaves values an 8-bit point can't hold. */
 static int prepare_samples(struct bass_player *bp)
 {
-	song_t *csf = bp->csf;
-	int i, c;
+	const tabby_song_bank *bank = bp->bank;
+	int i;
 
-	/* song_t holds MAX_SAMPLES samples; any past that stay silent */
-	bp->nsmp = MIN(MAX(bp->bs->nsamples, csf_get_num_samples(csf)), MAX_SAMPLES);
-	bp->smp = engine_calloc(bp->nsmp + 1, sizeof(*bp->smp), ENGINE_MEM_SONG);
+	bp->nsmp = (int)tabby_song_bank_count(bank);
+	bp->smp_bytes = ((size_t)bp->nsmp + 1) * sizeof(*bp->smp);
+	bp->smp = tabby_song_mem_zalloc(bp->mem, bp->smp_bytes);
 	if (!bp->smp)
 		return -1;
 	for (i = 1; i <= bp->nsmp; i++) {
-		song_sample_t *ss = &csf->samples[i];
+		const struct tabby_song_sample *ss = tabby_song_bank_sample(bank, (uint32_t)i);
+		const struct tabby_edge_bass *edge = tabby_song_edge_bass(bank, (uint32_t)i);
 		struct bass_smp *s = &bp->smp[i];
-		const int nchan = (ss->flags & CHN_STEREO) ? 2 : 1;
+		const int nchan = (ss->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
 		const int tail_fade = (bp->b & BASS_B_TAIL_FADE) != 0;
+		size_t points, k;
+		uint32_t o;
 
-		if (!ss->data || !ss->length || (ss->flags & CHN_ADLIB))
+		if (!ss->data || !ss->length || (ss->flags & TABBY_SAMPLE_ADLIB) || !edge)
 			continue;
 		/* 1.x gives an IT sample of exactly 2 frames length 0 */
 		if ((bp->b & BASS_B_EFFECTS_1X) && is_it(bp) && ss->length == 2)
 			continue;
 		s->length = ss->length;
 		s->stereo = nchan == 2;
-		s->data = ss->data;
-		s->bits8 = !(ss->flags & CHN_16BIT);
-		if ((ss->flags & CHN_LOOP) && ss->loop_end > ss->loop_start) {
+		s->data = (void *)ss->data;
+		s->bits8 = !(ss->flags & TABBY_SAMPLE_16BIT);
+		if ((ss->flags & TABBY_SAMPLE_LOOP) && ss->loop_end > ss->loop_start) {
 			s->loop_start = ss->loop_start;
 			s->loop_end = MIN(ss->loop_end, ss->length);
 			if (s->loop_end > s->loop_start)
-				s->loop = (ss->flags & CHN_PINGPONGLOOP) ? 2 : 1;
+				s->loop = (ss->flags & TABBY_SAMPLE_PINGPONG) ? 2 : 1;
 		}
-		if ((ss->flags & CHN_SUSTAINLOOP) && ss->sustain_end > ss->sustain_start) {
+		if ((ss->flags & TABBY_SAMPLE_SUSTAIN) && ss->sustain_end > ss->sustain_start) {
 			s->sus_start = ss->sustain_start;
 			s->sus_end = MIN(ss->sustain_end, ss->length);
 			if (s->sus_end > s->sus_start)
-				s->sus = (ss->flags & CHN_PINGPONGSUSTAIN) ? 2 : 1;
+				s->sus = (ss->flags & TABBY_SAMPLE_SUS_PINGPONG) ? 2 : 1;
 		}
+		points = ((size_t)s->length + 1) * nchan;
 		if (s->bits8 && tail_fade && !s->loop && !(s->sus && s->sus_end == s->length)
 		    && (tail_fade_k(s, 0) || (s->stereo && tail_fade_k(s, 1)))) {
-			const size_t n = ((size_t)s->length + 1) * nchan;
-			int16_t *d = engine_alloc(n * sizeof(int16_t), ENGINE_MEM_SONG);
-			size_t k;
+			int16_t *d;
+			s->own_bytes = points * sizeof(int16_t);
+			d = tabby_song_mem_alloc(bp->mem, s->own_bytes);
 			if (!d)
 				return -1;
-			for (k = 0; k + nchan < n; k++)
+			for (k = 0; k + nchan < points; k++)
 				d[k] = (int16_t)(((const int8_t *)ss->data)[k] * 256);
-			s->own = d;
-			s->data = d;
+			for (; k < points; k++)
+				d[k] = 0;
 			s->bits8 = 0;
+			s->own = d;
+		} else {
+			const size_t w = s->bits8 ? 1 : 2;
+			s->own_bytes = points * w;
+			s->own = tabby_song_mem_alloc(bp->mem, s->own_bytes);
+			if (!s->own)
+				return -1;
+			memcpy(s->own, ss->data, (points - nchan) * w);
+			memset((uint8_t *)s->own + (points - nchan) * w, 0, nchan * w);
 		}
-		for (c = 0; c < nchan; c++)
-			prepare_channel(s, c, !is_xm(bp), tail_fade);
+		s->data = s->own;
+		for (o = 0; o < edge->count; o++) {
+			const struct tabby_edge_override *v = &edge->ov[o];
+			/* without TAIL_FADE only the frame after the end changes */
+			if (!tail_fade && !s->loop && v->frame < s->length)
+				continue;
+			smp_set(s, v->channel, v->frame, v->value);
+		}
 	}
 	return 0;
 }
@@ -1300,7 +1290,7 @@ static void update_voice(struct bass_player *bp, struct bass_chan *ch)
 			} else if (ch->short_ramp || !(bp->b & BASS_B_SLIDE_TICK_RAMP)) {
 				len = RAMP_FRAMES(bp->rate);
 			} else {
-				len = bp->rate * 125 / (bp->tempo * 50);
+				len = bp->tempo ? (int)(bp->rate * 125 / (bp->tempo * 50)) : 0;
 			}
 			if (len < 1)
 				len = 1;
@@ -2526,7 +2516,7 @@ static void run_tick(struct bass_player *bp)
 		bass_player_play(bp, 0, 0);
 		bp->loops = (loops > 0) ? loops - 1 : loops;
 		bp->delivered = delivered;
-		bp->tick_left = bp->rate * 125 / (tempo * 50);
+		bp->tick_left = tempo ? (int)(bp->rate * 125 / (tempo * 50)) : 0;
 		return;
 	}
 	if (bp->tick >= bp->speed + bp->extra_ticks) {
@@ -2606,7 +2596,9 @@ static void run_tick(struct bass_player *bp)
 	}
 	(void)i;
 
-	bp->tick_left = bp->rate * 125 / (bp->tempo * 50);
+	/* a tempo of 0 gives a quotient of 0, as the reference build's integer
+	 * division does on arm64 */
+	bp->tick_left = bp->tempo ? (int)(bp->rate * 125 / (bp->tempo * 50)) : 0;
 	if (bp->tick_left < 1)
 		bp->tick_left = 1;
 }
@@ -2644,7 +2636,7 @@ static inline int32_t surround_right(const struct bass_voice *v, int32_t L, int 
 /* One run of frames with no loop end, sample end or ramp end inside. The
  * sample layout (8 or 16 bits, mono or interleaved stereo) comes in as
  * constants so each layout gets its own copy of the loops. */
-static inline SCHISM_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n,
+static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n,
 	const int bits8, const int stereo)
 {
 	const int grouped = (bp->b & BASS_B_MMX) ? (n & ~3) : 0;
@@ -2893,12 +2885,15 @@ static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc
 static int acc_setup(struct bass_player *bp, unsigned rate)
 {
 	const int values = (int)(rate >> 6) * 4 + 4;
+	int32_t *acc;
 	if (bp->acc && bp->acc_rate == rate)
 		return 0;
-	engine_free(bp->acc, ENGINE_MEM_ENGINE);
-	bp->acc = engine_calloc(values, sizeof(int32_t), ENGINE_MEM_ENGINE);
-	if (!bp->acc)
+	acc = tabby_song_mem_zalloc(bp->mem, (size_t)values * sizeof(int32_t));
+	if (!acc)
 		return -1;
+	if (bp->acc)
+		tabby_song_mem_free(bp->mem, bp->acc, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+	bp->acc = acc;
 	bp->acc_frames = values / 2;
 	bp->piece = (int)(rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
 	bp->acc_rate = rate;
@@ -2948,18 +2943,23 @@ static void convert(struct bass_player *bp, void *out, size_t at, int n, int is_
 	memset(bp->acc + 2 * (bp->acc_frames - n), 0, (size_t)n * 2 * sizeof(int32_t));
 }
 
-size_t bass_player_render(struct bass_player *bp, unsigned rate, void *out, size_t frames, int is_float)
+int bass_player_set_rate(struct bass_player *bp, unsigned rate)
+{
+	if (rate == bp->acc_rate)
+		return 0;
+	if (acc_setup(bp, rate) < 0)
+		return -1;
+	mixer_reset(bp);
+	return 0;
+}
+
+size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int is_float)
 {
 	size_t done = 0;
 	int c;
 
 	if (!bp || !out || bp->ended)
 		return 0;
-	if (rate != bp->acc_rate) {
-		if (acc_setup(bp, rate) < 0)
-			return 0;
-		mixer_reset(bp);
-	}
 
 	while (done < frames) {
 		int n;
@@ -3088,6 +3088,18 @@ int bass_player_ended(const struct bass_player *bp)
 	return bp->ended;
 }
 
+uint64_t bass_player_delivered(const struct bass_player *bp)
+{
+	return bp->delivered;
+}
+
+const uint8_t *bass_player_orders(const struct bass_player *bp, int *count)
+{
+	if (count)
+		*count = bp ? bp->bs->norders : 0;
+	return bp ? bp->bs->orders : NULL;
+}
+
 /* what the behaviour flags fix outside the play loop: the pitch tables,
  * the IT tunings with linear slides, the piece size and the gain */
 static void apply_flags(struct bass_player *bp)
@@ -3097,9 +3109,10 @@ static void apply_flags(struct bass_player *bp)
 
 	bp->lin_table = x1 ? bass_lin_table_1x : bass_lin_table;
 	bp->pow_bits = x1 ? bass_pow_bits_1x : bass_pow_bits;
-	if (bp->own_bs && is_it(bp) && (bp->bs->flags & BASS_FMT_LINEAR)) {
-		for (i = 1; i <= bp->bs->nsamples && i <= MAX_SAMPLES; i++) {
-			const uint32_t c5 = bp->csf->samples[i].c5speed ? bp->csf->samples[i].c5speed : 8363;
+	if (bp->seq->profile.format == TABBY_SONG_FORMAT_IT && (bp->bs->flags & BASS_FMT_LINEAR)) {
+		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
+			const uint32_t c5s = tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed;
+			const uint32_t c5 = c5s ? c5s : 8363;
 			bp->bs->samples[i].tune = (uint32_t)(x1 ? bass_it_finetune_1x(c5) : bass_it_finetune(c5));
 		}
 	}
@@ -3108,9 +3121,9 @@ static void apply_flags(struct bass_player *bp)
 	compute_gain(bp);
 }
 
-void bass_player_set_flags(struct bass_player *bp, uint32_t behaviour)
+void bass_player_set_flags(struct bass_player *bp, uint32_t behavior)
 {
-	bp->b = behaviour;
+	bp->b = behavior;
 	apply_flags(bp);
 }
 
@@ -3120,37 +3133,36 @@ void bass_player_set_amplify(struct bass_player *bp, int amp)
 	compute_gain(bp);
 }
 
-struct bass_player *bass_player_create(song_t *csf, uint32_t behaviour, unsigned rate, int *err,
-	const void *data, size_t size)
+struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
+	unsigned rate, struct tabby_song_mem *mem, int *err)
 {
 	struct bass_player *bp;
+	int e;
 
 	*err = 0;
-	bp = engine_calloc(1, sizeof(*bp), ENGINE_MEM_ENGINE);
+	bp = tabby_song_mem_zalloc(mem, sizeof(*bp));
 	if (!bp) {
-		*err = -2;
+		*err = TABBY_SONG_ERR_NOMEM;
 		return NULL;
 	}
-	bp->csf = csf;
-	bp->b = behaviour;
+	bp->mem = mem;
+	bp->seq = q;
+	bp->bank = tabby_song_sequence_bank(q);
+	bp->b = behavior;
 	bp->amp = 50;
 	bp->rng = 1;
 	bp->loops = 0;
-	if (csf->bass) {
-		bp->bs = csf->bass;
-	} else {
-		bp->bs = bass_song_from_csf(csf, data, size, behaviour);
-		bp->own_bs = 1;
-		if (!bp->bs) {
-			engine_free(bp, ENGINE_MEM_ENGINE);
-			*err = -3;
-			return NULL;
-		}
+	e = bass_song_build(&bp->song, q, ruleset, mem);
+	if (e != 0) {
+		tabby_song_mem_free(mem, bp, sizeof(*bp));
+		*err = e == TABBY_SONG_ERR_NOMEM ? e : TABBY_PLAYER_ERR_CONTENT;
+		return NULL;
 	}
+	bp->bs = &bp->song;
 	build_pantab(bp, 50);
 	if (prepare_samples(bp) < 0 || acc_setup(bp, rate) < 0) {
 		bass_player_destroy(bp);
-		*err = -2;
+		*err = TABBY_SONG_ERR_NOMEM;
 		return NULL;
 	}
 	apply_flags(bp);
@@ -3158,19 +3170,27 @@ struct bass_player *bass_player_create(song_t *csf, uint32_t behaviour, unsigned
 	return bp;
 }
 
+void bass_player_set_seed(struct bass_player *bp, uint32_t seed)
+{
+	bp->rng = seed;
+}
+
 void bass_player_destroy(struct bass_player *bp)
 {
+	struct tabby_song_mem *mem;
 	int i;
 
 	if (!bp)
 		return;
+	mem = bp->mem;
 	if (bp->smp) {
 		for (i = 1; i <= bp->nsmp; i++)
-			engine_free(bp->smp[i].own, ENGINE_MEM_SONG);
-		engine_free(bp->smp, ENGINE_MEM_SONG);
+			if (bp->smp[i].own)
+				tabby_song_mem_free(mem, bp->smp[i].own, bp->smp[i].own_bytes);
+		tabby_song_mem_free(mem, bp->smp, bp->smp_bytes);
 	}
-	if (bp->own_bs)
-		bass_song_free(bp->bs);
-	engine_free(bp->acc, ENGINE_MEM_ENGINE);
-	engine_free(bp, ENGINE_MEM_ENGINE);
+	bass_song_release(&bp->song, mem);
+	if (bp->acc)
+		tabby_song_mem_free(mem, bp->acc, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+	tabby_song_mem_free(mem, bp, sizeof(*bp));
 }

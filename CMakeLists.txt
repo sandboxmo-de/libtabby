@@ -39,7 +39,8 @@ option(TABBY_DECODE_FLAC "Decode FLAC files (vendored dr_flac)" ON)
 option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs TABBY_DECODE and TABBY_SFX" ON)
 option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
-option(TABBY_BUILD_TOOLS "Build tabby-dump, the song model's structural dump" ${TABBY_TOP_LEVEL})
+option(TABBY_PLAYER "Build the players (tabby/player.h); needs TABBY_SONG" ON)
+option(TABBY_BUILD_TOOLS "Build tabby-dump and tabby-play" ${TABBY_TOP_LEVEL})
 set(TABBY_CONFIG "" CACHE FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
 option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
@@ -112,6 +113,10 @@ if(TABBY_SONG)
 		src/song/derive-it.c)
 endif()
 
+if(TABBY_SONG AND TABBY_PLAYER)
+	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c)
+endif()
+
 if(TABBY_DECODER_NAMES)
 	list(JOIN TABBY_DECODER_NAMES " | " TABBY_DECODER_MASK)
 else()
@@ -131,6 +136,7 @@ add_library(tabby::tabby ALIAS tabby)
 target_include_directories(tabby PUBLIC
 	$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
 	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_include_directories(tabby PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
 set_target_properties(tabby PROPERTIES
@@ -166,6 +172,14 @@ if(TABBY_SONG AND (TABBY_BUILD_TOOLS OR TABBY_BUILD_TESTS))
 	add_executable(tabby-dump tools/tabby-dump.c)
 	set_target_properties(tabby-dump PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 	target_link_libraries(tabby-dump PRIVATE tabby-song-dump)
+endif()
+
+# tabby-play, the player's render driver, with the reference renders' command line
+if(TABBY_SONG AND TABBY_PLAYER AND (TABBY_BUILD_TOOLS OR TABBY_BUILD_TESTS))
+	add_executable(tabby-play tools/tabby-play.c)
+	set_target_properties(tabby-play PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+	target_include_directories(tabby-play PRIVATE src)
+	target_link_libraries(tabby-play PRIVATE tabby)
 endif()
 
 # ---------------------------------------------------------------------------------------------

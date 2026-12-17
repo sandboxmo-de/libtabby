@@ -22,12 +22,15 @@ SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
 	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
+PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
+SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
+	$(PLAYER_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
-	include/tabby/song.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
-	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h
+	include/tabby/song.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
+	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
+	src/player/bass/bass.h src/player/bass/bass-port.h
 
 all: libtabby.a
 
@@ -47,6 +50,8 @@ src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
+src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
+src/player/bass/bass.o: src/player/bass/bass_tables.h
 
 # The structural dump of a module (TESTPLAN-song-loaders section 3), for comparing an import
 # with the reference's. Not part of all, since a cross build of the library needn't run it.
@@ -58,6 +63,11 @@ build/tabby-dump: tools/tabby-dump.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) lib
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tools/tabby-dump.c $(DUMP_SRCS) libtabby.a -lm
 
 tabby-dump: build/tabby-dump
+
+build/tabby-play: tools/tabby-play.c $(HEADERS) libtabby.a
+	mkdir -p build
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tools/tabby-play.c libtabby.a -lm
+tabby-play: build/tabby-play
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
@@ -246,7 +256,7 @@ clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean tabby-dump check check-song check-song-oom check-song-fuzz check-song-generated \
+.PHONY: all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables \
