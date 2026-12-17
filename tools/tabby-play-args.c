@@ -9,7 +9,8 @@
  * program:
  *
  *   -o FILE, -q/--quiet, -r HZ, -c 1|2, -l SECONDS, -s/--seed N, --loop,
- *   -b 8|16|24|32, --module-api[=ORDER[:ROW]], --behaviour NAME[:FLAGS],
+ *   -b 8|16|24|32, --module-api[=ORDER[:ROW]], --behaviour NAME[:FLAGS] (a BASS
+ *   rule set implies --module-api),
  *   --chunk FRAMES, --amplify N, --poslog N, -i MODE, --arena SIZE,
  *   --mem-limit SIZE, --mem-stats
  *
@@ -29,6 +30,7 @@
 
 static const struct { const char *name; uint32_t bit; } flag_names[] = {
 	{ "RAMP", BASS_B_RAMP }, { "RAMPS", BASS_B_RAMPS }, { "NONINTER", BASS_B_NONINTER },
+	{ "STOPBACK", BASS_B_STOPBACK },
 	{ "MMX", BASS_B_MMX }, { "SLIDE_TICK_RAMP", BASS_B_SLIDE_TICK_RAMP },
 	{ "FADE_AHEAD", BASS_B_FADE_AHEAD }, { "FLOAT_SIGN", BASS_B_FLOAT_SIGN },
 	{ "T20_IGNORED", BASS_B_T20_IGNORED }, { "TEMPO_511", BASS_B_TEMPO_511 },
@@ -369,6 +371,10 @@ int play_args_parse(int argc, char **argv, struct play_args *a, char *err, size_
 	if (a->interpolation && strcmp(a->interpolation, "linear"))
 		return fail(err, errlen, "interpolation %s isn't available: the BASS rule sets "
 			"interpolate linearly", a->interpolation);
+	/* the BASS presets play only through the module API, so naming one
+	 * turns module-API mode on, as in the reference program */
+	if (a->ruleset != TABBY_SONG_RULES_IT)
+		a->module_api = 1;
 	a->loops = a->loop ? -1 : 0;
 	a->ignore_back = !a->loop;
 	return 0;

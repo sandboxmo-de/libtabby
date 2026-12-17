@@ -86,6 +86,22 @@ int main(void)
 	CHECK(a.module_api && a.seek && a.seek_order == 7 && a.seek_row == 0 && a.poslog == 100);
 	CHECK(a.seed == 9 && !a.loop && a.loops == 0 && a.ignore_back == 1 && !strcmp(a.in, "MOD"));
 
+	/* the reference suites' call: no --module-api, which the BASS rule set
+	 * implies, so -b 32 is float; no --seed, so the seed is 1 */
+	CHECK(parse("-q -o OUT.wav -r 44100 --behaviour=bass20:0x2F01 --chunk=4096 -l 12.5 -b 32 "
+		"--amplify=60 --loop MOD", &a, err) == 0);
+	CHECK(a.module_api && !a.seek && a.seed == 1 && a.flags == 0x2F01 && a.loops == -1);
+	CHECK(play_args_format(&a, err, sizeof(err)) == TABBY_PLAYER_FLOAT);
+	CHECK(parse("-q -o OUT.wav -r 44100 --behaviour bass18:0x80 --chunk 4096 -l 3 -b 32 "
+		"--module-api=2:8 --poslog=1024 MOD", &a, err) == 0);
+	CHECK(a.module_api && a.seek && a.seek_order == 2 && a.seek_row == 8);
+	CHECK(play_args_format(&a, err, sizeof(err)) == TABBY_PLAYER_FLOAT);
+	CHECK(format_of("-o O -b 32 --behaviour bass20 I") == TABBY_PLAYER_FLOAT);
+	CHECK(format_of("-o O -b 32 --behaviour schism I") == TABBY_PLAYER_S32);
+	CHECK(parse("-o O --behaviour schism I", &a, err) == 0 && !a.module_api);
+	CHECK(parse("-o O --behaviour=bass20:+STOPBACK I", &a, err) == 0
+		&& a.flags == (BASS_B_PRESET_20 | BASS_B_STOPBACK));
+
 	/* the other example call */
 	CHECK(parse("-q -o OUT -r 44100 -b 16 -c 2 -l 25 --loop --seed 1 --module-api=3 --behaviour=bass20 "
 		"--chunk=4096 MODULE", &a, err) == 0);

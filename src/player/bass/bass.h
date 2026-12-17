@@ -202,6 +202,9 @@ enum {
 	BASS_B_RAMP = 0x0001,           /* BASS_MUSIC_RAMP */
 	BASS_B_RAMPS = 0x0002,          /* BASS_MUSIC_RAMPS */
 	BASS_B_NONINTER = 0x0004,       /* BASS_MUSIC_NONINTER */
+	BASS_B_STOPBACK = 0x0008,       /* BASS_MUSIC_STOPBACK: a Bxx or Cxx back to an earlier
+	                                   position counts as the song's end (1.x: an earlier order,
+	                                   and a keep or cut seek back counts too) */
 	/* mixer */
 	BASS_B_MMX = 0x0100,            /* four-frame groups with their own rounding, plus tail frames */
 	BASS_B_SLIDE_TICK_RAMP = 0x0200,/* slides and pan changes ramp over the whole tick */
