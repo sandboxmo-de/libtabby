@@ -21,6 +21,7 @@
  *   player-test math                geom's tables against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test mono FILE...        mono's call-size rule
+ *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
  *   player-test posloop-wav MODULE RULESET NAME CALL OUT.wav
  *                                   one pattern-loop seek scenario's output, for the WAV gate
@@ -45,6 +46,7 @@
 struct counting {
 	unsigned long calls, fail_at;
 	size_t live;
+	size_t ceiling;         /* refuse anything larger, when it isn't 0 */
 };
 
 static void *c_alloc(void *user, size_t size)
@@ -52,6 +54,8 @@ static void *c_alloc(void *user, size_t size)
 	struct counting *c = user;
 	c->calls++;
 	if (c->fail_at && c->calls == c->fail_at)
+		return NULL;
+	if (c->ceiling && size > c->ceiling)
 		return NULL;
 	c->live += size;
 	return malloc(size ? size : 1);
@@ -1427,6 +1431,120 @@ static int posloop_wav(char **argv)
 	return 0;
 }
 
+/* One cut or damaged module: if it imports, a player for it renders a
+ * second in calls of random sizes and formats, seeks with keep and
+ * play-through, and mutes a channel, and every byte comes back. A damaged
+ * length can ask for hundreds of megabytes, so allocations over 16 MB are
+ * refused and those imports end in NOMEM. Returns 1 for a failure. */
+static int fuzz_run(const char *name, const unsigned char *data, size_t size, int variant, uint32_t *x,
+	unsigned long *played)
+{
+	static float buf[2 * 4096];
+	struct counting c;
+	struct tabby_song_allocator a;
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_player *p = NULL;
+	const int rs = configs[variant & 1].ruleset;
+	size_t done = 0;
+	int e;
+
+	memset(&c, 0, sizeof(c));
+	c.ceiling = (size_t)16 << 20;
+	a.alloc = c_alloc;
+	a.free = c_free;
+	a.user = &c;
+	tabby_song_options_default(&so);
+	so.ruleset = rs;
+	so.allocator = &a;
+	e = tabby_song_import(data, size, &so, &song);
+	if (e != TABBY_SONG_OK)
+		return c.live != 0;
+	tabby_player_options_default(&po);
+	po.ruleset = rs;
+	po.rate = 44100;
+	po.channels = (variant & 2) ? 1 : 2;
+	po.loops = (variant & 4) ? -1 : 0;
+	po.playthrough = (variant & 8) != 0;
+	po.allocator = &a;
+	e = tabby_player_create(&p, song.sequence, &po);
+	tabby_song_release(&song);
+	if (e == TABBY_PLAYER_OK) {
+		static const int formats[] = { TABBY_PLAYER_S16, TABBY_PLAYER_FLOAT, TABBY_PLAYER_S32,
+			TABBY_PLAYER_S32_ADD };
+		(*played)++;
+		while (done < 44100) {
+			size_t n, got;
+			*x = *x * 1103515245u + 12345u;
+			n = 1 + (*x >> 8) % 4096;
+			if (done > 22050 && done < 22050 + 4096) {
+				tabby_player_seek(p, (int)((*x >> 4) % 8), (int)((*x >> 12) % 70), TABBY_SEEK_KEEP);
+				tabby_player_mute(p, (int)((*x >> 20) % 64), 1);
+			}
+			if (po.playthrough && done == 0)
+				tabby_player_seek(p, (int)((*x >> 4) % 4), (int)((*x >> 12) % 64), TABBY_SEEK_PLAYTHROUGH);
+			memset(buf, 0, sizeof(buf));
+			got = tabby_player_render(p, buf, n, formats[(*x >> 28) & 3]);
+			done += got;
+			if (got < n)
+				break;
+		}
+		tabby_player_destroy(p);
+	} else if (e != TABBY_PLAYER_ERR_NOMEM && e != TABBY_PLAYER_ERR_CONTENT && e != TABBY_PLAYER_ERR_ARGUMENT) {
+		fprintf(stderr, "FAIL fuzz %s: create gave %d\n", name, e);
+		return 1;
+	}
+	if (c.live) {
+		fprintf(stderr, "FAIL fuzz %s: %lu bytes left\n", name, (unsigned long)c.live);
+		return 1;
+	}
+	return 0;
+}
+
+/* Cut and damaged copies of each module through the player: 16 cuts and 48
+ * copies with 1 to 8 random bytes changed, over both rule sets, mono and
+ * stereo, with and without loops and the play-through seek */
+static int fuzz(int nfiles, char **files)
+{
+	int i, k, bad = 0;
+	unsigned long runs = 0, played = 0;
+	uint32_t x = 12345;
+
+	for (i = 0; i < nfiles && !bad; i++) {
+		size_t size = 0;
+		unsigned char *d = read_file(files[i], &size), *copy;
+		if (!d)
+			continue;
+		copy = malloc(size ? size : 1);
+		if (!copy) {
+			free(d);
+			return 1;
+		}
+		for (k = 0; k < 16 && !bad; k++) {
+			bad += fuzz_run(files[i], d, size * (size_t)k / 16, k, &x, &played);
+			runs++;
+		}
+		for (k = 0; k < 48 && !bad && size; k++) {
+			int m;
+			memcpy(copy, d, size);
+			for (m = 0; m < 1 + k % 8; m++) {
+				x = x * 1103515245u + 12345u;
+				copy[(x >> 8) % size] = (unsigned char)(x >> 24);
+			}
+			bad += fuzz_run(files[i], copy, size, k + 3, &x, &played);
+			runs++;
+		}
+		free(copy);
+		free(d);
+	}
+	if (bad)
+		fprintf(stderr, "FAIL player fuzz\n");
+	else
+		printf("ok   player fuzz: %d files, %lu modules, %lu played\n", nfiles, runs, played);
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1435,6 +1553,8 @@ int main(int argc, char **argv)
 		return posloop(argv[2]);
 	if (argc == 7 && !strcmp(argv[1], "posloop-wav"))
 		return posloop_wav(argv + 2);
+	if (argc >= 2 && !strcmp(argv[1], "fuzz"))
+		return fuzz(argc - 2, argv + 2);
 	if (argc >= 2 && !strcmp(argv[1], "mono"))
 		return mono(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
@@ -1460,7 +1580,7 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
-		"       | seeks|events|mute|rebind FILE... | mono FILE... | math | stopback DIR\n"
+		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
 		"       | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

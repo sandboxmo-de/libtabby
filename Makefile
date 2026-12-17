@@ -302,6 +302,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test formats tests/player/vectors
 	$(TESTDIR)/player-test seeks $(PLAYER_SEEK_FILES)
 	$(TESTDIR)/player-test mono $(PLAYER_FILES)
+	$(TESTDIR)/player-test fuzz $(PLAYER_FILES)
 	$(TESTDIR)/player-test events $(PLAYER_FILES)
 	$(TESTDIR)/player-test mute $(PLAYER_FILES)
 	$(TESTDIR)/player-test rebind $(PLAYER_FILES)
@@ -322,6 +323,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan formats tests/player/vectors
 	$(TESTDIR)/player-test-asan seeks $(PLAYER_SEEK_FILES)
 	$(TESTDIR)/player-test-asan mono $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan fuzz $(PLAYER_FILES)
 	$(TESTDIR)/player-test-asan events $(PLAYER_FILES)
 	$(TESTDIR)/player-test-asan mute $(PLAYER_FILES)
 	$(TESTDIR)/player-test-asan rebind $(PLAYER_FILES)
