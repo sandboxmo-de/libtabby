@@ -6,7 +6,8 @@
 """Writes small IT modules that make the BASS player read every kind of sample edge: no loop
 (with a faded tail), forward and ping-pong loops ending at or before the sample's end, sustain
 loops, 8 and 16 bits, mono and stereo. They're for regression checks of the player against its
-own earlier renders, not against a reference.
+own earlier renders, not against a reference. Two more have a jump back for the STOPBACK
+checks: p-back-order.it jumps from order 1 to order 0, p-back-row.it to the start of order 1.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -84,9 +85,10 @@ def pack_rows(rows, nrows):
     return u16(len(out)) + u16(nrows) + b'\0' * 4 + out
 
 
-def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125):
-    orders = bytes([0, 255])
-    pos = 192 + len(orders) + 4 * (len(smp) + 1) + 4
+def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125, orders=bytes([0, 255]), more=()):
+    """more: further patterns, each (rows, nrows)"""
+    pats = [(rows, nrows)] + list(more)
+    pos = 192 + len(orders) + 4 * (len(smp) + len(pats)) + 4
     body = b''
     shdr = []
     for s in smp:
@@ -99,17 +101,20 @@ def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125):
     for k, s in enumerate(smp):
         o = shdr[k] - pos
         body = body[:o] + sample_header(ptr=sptr[k], **s[0]) + body[o + 80:]
-    poff = pos + len(body)
-    body += pack_rows(rows, nrows)
+    poff = []
+    for prows, pn in pats:
+        poff.append(pos + len(body))
+        body += pack_rows(prows, pn)
     h = b'IMPM' + b'player'.ljust(26, b'\0') + bytes([4, 16])
-    h += u16(len(orders)) + u16(0) + u16(len(smp)) + u16(1) + u16(0x0214) + u16(0x0214)
+    h += u16(len(orders)) + u16(0) + u16(len(smp)) + u16(len(pats)) + u16(0x0214) + u16(0x0214)
     h += u16(flags) + u16(0)
     h += bytes([128, 48, speed, tempo, 128, 0]) + u16(0) + u32(0) + u32(0)
     h += bytes([32] * 64) + bytes([24] * 64)
     h += orders
     for o in shdr:
         h += u32(o)
-    h += u32(poff)
+    for o in poff:
+        h += u32(o)
     return h + b'\0\0\0\0' + body
 
 
@@ -153,6 +158,16 @@ def main():
             with open(os.path.join(OUT, name), 'wb') as f:
                 f.write(build(smp, rows))
             names.append(name)
+    # a looped note on order 0; order 1 jumps back on its row 8: Bxx to order 0, or
+    # B01 to its own row 0, which only 2.x counts as going back. Order 1 isn't the last
+    # one, since 1.x ignores a Bxx there without LOOP.
+    smp = [sample([wave(600, 8000, 1)], 16, False, LOOP, (100, 600))]
+    start = {0: [(0, {'note': 60, 'ins': 1})]}
+    for name, param in (('p-back-order.it', 0), ('p-back-row.it', 1)):
+        jump = {8: [(0, {'fx': 2, 'param': param})]}
+        with open(os.path.join(OUT, name), 'wb') as f:
+            f.write(build(smp, start, nrows=16, orders=bytes([0, 1, 0, 255]), more=[(jump, 16)]))
+        names.append(name)
     print('%d files' % len(names))
 
 

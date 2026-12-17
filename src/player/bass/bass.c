@@ -2564,6 +2564,17 @@ static void record_row(struct bass_player *bp)
 	bp->row_started = 1;
 }
 
+/* Whether a pending jump to (o, r) goes back, for STOPBACK. 2.x counts a
+ * Bxx or Cxx to a lower order, or to an earlier row of the same one. 1.x
+ * compares orders alone, and doesn't tell a seek from a pattern jump. Pattern
+ * loops and the wrap at the end never count. */
+static int back_jump(const struct bass_player *bp, int o, int r)
+{
+	if (bp->ruleset == TABBY_SONG_RULES_BASS18)
+		return (bp->jump_pending & (1 | 2 | 8)) && o < bp->order;
+	return (bp->jump_pending & (1 | 2)) && (o < bp->order || (o == bp->order && r < bp->row));
+}
+
 /* moves to the next row; returns 0 at the end of the song */
 static int next_row(struct bass_player *bp)
 {
@@ -2584,6 +2595,17 @@ static int next_row(struct bass_player *bp)
 			o++;
 			r = 0;
 		}
+	}
+	if ((bp->b & BASS_B_STOPBACK) && back_jump(bp, o, r)) {
+		/* without loops left the row holding the jump was the last one;
+		 * otherwise the jump is taken, using up a loop */
+		if (!bp->loops) {
+			bp->ended = 1;
+			return 0;
+		}
+		if (bp->loops > 0)
+			bp->loops--;
+		bp->wrapped = 1;
 	}
 	if (o != bp->order && bp->pattern >= 0 && bp->break_row && !(bp->jump_pending & 2)) {
 		r = bp->break_row;

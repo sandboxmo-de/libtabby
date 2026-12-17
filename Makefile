@@ -274,7 +274,7 @@ check-sfx-tables: | $(TESTDIR)
 	@echo "ok   src/sfx tables match their generator"
 
 $(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a build/geom-config | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
 		libtabby.a -lm
 
 $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
@@ -294,6 +294,7 @@ PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/
 check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test math
+	$(TESTDIR)/player-test stopback tests/player/vectors
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
@@ -311,6 +312,7 @@ $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SR
 
 check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan math
+	$(TESTDIR)/player-test-asan stopback tests/player/vectors
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test-asan oom tests/player/vectors
 	$(TESTDIR)/player-test-asan options tests/player/vectors

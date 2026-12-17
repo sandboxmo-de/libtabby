@@ -19,6 +19,7 @@
  *   player-test mute FILE...        mute and solo keep the channels running
  *   player-test rebind FILE...      rebinding to equal assets changes nothing
  *   player-test math                geom's tables against libtabby's pins
+ *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *
  * The render list holds the player's own earlier renders of the synthetic
  * modules that tools/gen-player-vectors.py writes. It's a regression check
@@ -31,6 +32,7 @@
 #include <string.h>
 
 #include "geom/dtab/dtab.h"
+#include "player/bass/bass.h"
 #include "tabby/asset.h"
 #include "tabby/player.h"
 #include "tabby/song.h"
@@ -977,10 +979,121 @@ static int math(void)
 	return 0;
 }
 
+/* A player for one of the jump-back vectors with the preset's flags plus
+ * STOPBACK, or NULL */
+static tabby_player *stopback_player(const char *dir, const char *name, int ruleset, int loops,
+	tabby_event_ring *ring)
+{
+	char path[1024];
+	struct tabby_player_options po;
+	tabby_player *p;
+
+	snprintf(path, sizeof(path), "%s/%s", dir, name);
+	p = player_for(path, ruleset, loops, 0, ring, NULL);
+	if (!p)
+		return NULL;
+	tabby_player_options_default(&po);
+	po.ruleset = ruleset;
+	po.rate = 44100;
+	po.loops = loops;
+	po.events = ring;
+	po.row_events = ring != NULL;
+	po.flags = (ruleset == TABBY_SONG_RULES_BASS18 ? BASS_B_PRESET_18 : BASS_B_PRESET_20) | BASS_B_STOPBACK;
+	if (tabby_player_set_options(p, &po) != TABBY_PLAYER_OK) {
+		tabby_player_destroy(p);
+		return NULL;
+	}
+	return p;
+}
+
+/* SPEC-player-bass 6.7 and the decomp's SPEC-position 6.4 and 10.1. Order 0
+ * and order 1 are 16 rows of 3 ticks of 882 frames; order 1 jumps back on
+ * its row 8, to order 0 or to its own row 0. */
+static int stopback(const char *dir)
+{
+	const size_t row = 3 * 882, minute = 60 * 44100;
+	tabby_event_ring *ring;
+	struct tabby_event ev;
+	tabby_player *p;
+	int k, bad = 0, wraps;
+	size_t got;
+
+	if (tabby_event_ring_create(&ring, 65536, NULL) != 0)
+		return 1;
+	for (k = 0; k < 2; k++) {
+		const int rs = configs[k].ruleset;
+
+		/* to order 0 with no loops: the jump's row is the last one played */
+		p = stopback_player(dir, "p-back-order.it", rs, 0, NULL);
+		got = p ? render_hash(p, minute, 4096, TABBY_PLAYER_S16, NULL) : 0;
+		if (got != 25 * row) {
+			fprintf(stderr, "FAIL stopback %s order: %zu frames\n", configs[k].name, got);
+			bad++;
+		}
+		tabby_player_destroy(p);
+
+		/* with LOOP the jump is taken, with a wrap event each time: after
+		 * rows 25, 50 and 75 */
+		p = stopback_player(dir, "p-back-order.it", rs, -1, ring);
+		got = p ? render_hash(p, 100 * row, 4096, TABBY_PLAYER_S16, NULL) : 0;
+		wraps = 0;
+		while (tabby_event_ring_pop(ring, &ev))
+			wraps += ev.type == TABBY_EVENT_SONG_WRAP;
+		if (got != 100 * row || wraps != 3) {
+			fprintf(stderr, "FAIL stopback %s loop: %zu frames, %d wraps\n", configs[k].name, got, wraps);
+			bad++;
+		}
+		tabby_player_destroy(p);
+
+		/* to an earlier row of the same order: an end in 2.x only */
+		p = stopback_player(dir, "p-back-row.it", rs, 0, NULL);
+		got = p ? render_hash(p, minute, 4096, TABBY_PLAYER_S16, NULL) : 0;
+		if (got != (k == 0 ? 25 * row : minute)) {
+			fprintf(stderr, "FAIL stopback %s row: %zu frames\n", configs[k].name, got);
+			bad++;
+		}
+		tabby_player_destroy(p);
+
+		/* a keep seek back to order 0 from order 1: 1.8 ends at once, 2.x
+		 * plays on */
+		p = stopback_player(dir, "p-back-order.it", rs, 0, NULL);
+		got = p ? render_hash(p, 20 * row, 4096, TABBY_PLAYER_S16, NULL) : 0;
+		if (!p || tabby_player_seek(p, 0, 4, TABBY_SEEK_KEEP) != TABBY_PLAYER_OK) {
+			bad++;
+		} else {
+			got = render_hash(p, 4 * row, 4096, TABBY_PLAYER_S16, NULL);
+			if (got != (k == 0 ? 4 * row : 0)) {
+				fprintf(stderr, "FAIL stopback %s seek: %zu frames\n", configs[k].name, got);
+				bad++;
+			}
+		}
+		tabby_player_destroy(p);
+
+		/* without the flag the jump back is only a jump */
+		{
+			char path[1024];
+			snprintf(path, sizeof(path), "%s/p-back-order.it", dir);
+			p = player_for(path, rs, 0, 0, NULL, NULL);
+			got = p ? render_hash(p, minute, 4096, TABBY_PLAYER_S16, NULL) : 0;
+			if (got != minute) {
+				fprintf(stderr, "FAIL stopback %s off: %zu frames\n", configs[k].name, got);
+				bad++;
+			}
+			tabby_player_destroy(p);
+		}
+	}
+	tabby_event_ring_destroy(ring);
+	if (!bad)
+		printf("ok   player stopback\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
 		return math();
+	if (argc == 3 && !strcmp(argv[1], "stopback"))
+		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
 		return seeks(argc - 2, argv + 2);
 	if (argc >= 2 && !strcmp(argv[1], "events"))
@@ -1002,6 +1115,6 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
-		"       | seeks|events|mute|rebind FILE... | math\n");
+		"       | seeks|events|mute|rebind FILE... | math | stopback DIR\n");
 	return 2;
 }
