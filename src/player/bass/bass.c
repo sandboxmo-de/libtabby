@@ -2943,12 +2943,28 @@ static void mixer_reset(struct bass_player *bp)
 	compute_gain(bp);
 }
 
-static void convert(struct bass_player *bp, void *out, size_t at, int n, int is_float)
+/* Converts n frames of the accumulator into out, as one of the
+ * TABBY_PLAYER_* formats. The 32-bit forms come from the accumulator the way
+ * the 16-bit form does (SPEC-player-bass 6.1): the mix-add form adds the
+ * value the 16-bit form saturates, the PCM form is the accumulator at full
+ * scale, wrapping. */
+static void convert(struct bass_player *bp, void *out, size_t at, int n, int format)
 {
 	const int32_t *acc = bp->acc;
 	int k;
 
-	if (is_float) {
+	if (format == TABBY_PLAYER_S32_ADD) {
+		int32_t *o = (int32_t *)out + at * 2;
+		const int sh = 16 - bp->shift;
+		for (k = 0; k < 2 * n; k++) {
+			const int32_t v = (sh >= 0) ? (acc[k] >> sh) : (int32_t)((uint32_t)acc[k] << -sh);
+			o[k] = (int32_t)((uint32_t)o[k] + (uint32_t)v);
+		}
+	} else if (format == TABBY_PLAYER_S32) {
+		int32_t *o = (int32_t *)out + at * 2;
+		for (k = 0; k < 2 * n; k++)
+			o[k] = (bp->shift >= 0) ? (int32_t)((uint32_t)acc[k] << bp->shift) : (acc[k] >> -bp->shift);
+	} else if (format == TABBY_PLAYER_FLOAT) {
 		float *o = (float *)out + at * 2;
 		int32_t div = (int32_t)(1u << (31 - bp->shift));
 		float scale;
@@ -2980,7 +2996,7 @@ int bass_player_set_rate(struct bass_player *bp, unsigned rate)
 	return 0;
 }
 
-size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int is_float)
+size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int format)
 {
 	size_t done = 0;
 	int c;
@@ -3008,7 +3024,7 @@ size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int 
 				if (ch->v.on)
 					mix_voice(bp, &ch->v, bp->acc, p);
 			}
-			convert(bp, out, done, p, is_float);
+			convert(bp, out, done, p, format);
 			done += p;
 			bp->delivered += p;
 			bp->tick_left -= p;

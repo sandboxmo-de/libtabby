@@ -244,6 +244,7 @@ check-player: $(TESTDIR)/player-test
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
+	$(TESTDIR)/player-test formats tests/player/vectors
 
 # Rebuilds the BASS player's pitch and waveform tables and compares with the committed ones.
 # The generator checks its anchor values and fails if this machine's arithmetic gives others.

@@ -10,6 +10,7 @@
  *   player-test write DIR LIST      writes LIST from the current renders
  *   player-test oom DIR             fails each allocation of create and set_options in turn
  *   player-test options DIR         argument errors of create and set_options
+ *   player-test formats DIR         the 32-bit forms against the 16-bit form
  *
  * The render list holds the player's own earlier renders of the synthetic
  * modules that tools/gen-player-vectors.py writes. It's a regression check
@@ -279,6 +280,78 @@ static int oom(const char *dir)
 	return bad != 0;
 }
 
+static tabby_player *make_player(const char *path, int ruleset)
+{
+	struct tabby_song song;
+	struct tabby_player_options po;
+	tabby_player *p = NULL;
+
+	if (import(path, ruleset, &song) != TABBY_SONG_OK)
+		return NULL;
+	tabby_player_options_default(&po);
+	po.ruleset = ruleset;
+	po.rate = 44100;
+	if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK)
+		p = NULL;
+	tabby_song_release(&song);
+	return p;
+}
+
+/* The mix-add form into a zeroed buffer, clipped, equals the 16-bit form;
+ * the PCM form's top 16 bits equal it wherever it doesn't clip. */
+static int formats(const char *dir)
+{
+	char names[64][64];
+	const int n = list_dir(dir, names, 64);
+	int i, k, bad = 0;
+	unsigned long frames = 0;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < 2; k++) {
+			char path[512];
+			tabby_player *a, *b, *c;
+			int16_t s16[1000 * 2];
+			int32_t add[1000 * 2], pcm[1000 * 2];
+
+			snprintf(path, sizeof(path), "%s/%s", dir, names[i]);
+			a = make_player(path, configs[k].ruleset);
+			b = make_player(path, configs[k].ruleset);
+			c = make_player(path, configs[k].ruleset);
+			if (!a || !b || !c)
+				return 1;
+			for (;;) {
+				const size_t na = tabby_player_render(a, s16, 1000, TABBY_PLAYER_S16);
+				size_t nb, nc, j;
+
+				memset(add, 0, sizeof(add));
+				nb = tabby_player_render(b, add, 1000, TABBY_PLAYER_S32_ADD);
+				nc = tabby_player_render(c, pcm, 1000, TABBY_PLAYER_S32);
+				if (na != nb || na != nc) {
+					bad++;
+					break;
+				}
+				for (j = 0; j < 2 * na; j++) {
+					const int32_t v = add[j] < -32768 ? -32768 : add[j] > 32767 ? 32767 : add[j];
+					if (v != s16[j])
+						bad++;
+					if (add[j] == s16[j] && (pcm[j] >> 16) != s16[j])
+						bad++;
+				}
+				frames += na;
+				if (na < 1000 || frames > 200000UL * (unsigned long)(i * 2 + k + 1))
+					break;
+			}
+			tabby_player_destroy(a);
+			tabby_player_destroy(b);
+			tabby_player_destroy(c);
+		}
+	if (bad)
+		fprintf(stderr, "FAIL formats: %d points differ\n", bad);
+	else
+		printf("ok   player formats: %lu frames in three forms\n", frames);
+	return bad != 0;
+}
+
 static int options(const char *dir)
 {
 	char names[64][64], path[512];
@@ -329,6 +402,8 @@ int main(int argc, char **argv)
 		return oom(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "options"))
 		return options(argv[2]);
-	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom DIR | options DIR\n");
+	if (argc == 3 && !strcmp(argv[1], "formats"))
+		return formats(argv[2]);
+	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR\n");
 	return 2;
 }

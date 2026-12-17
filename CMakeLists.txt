@@ -282,6 +282,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-options COMMAND tabby-player-test options
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-formats COMMAND tabby-player-test formats
+			${PROJECT_SOURCE_DIR}/tests/player/vectors)
 	endif()
 
 	# The BASS player's tables are checked against their generator.

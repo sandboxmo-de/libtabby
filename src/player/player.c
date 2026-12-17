@@ -204,14 +204,9 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
 {
 	if (!p || !out)
 		return 0;
-	switch (format) {
-	case TABBY_PLAYER_S16:
-		return bass_player_render(p->bass, out, frames, 0);
-	case TABBY_PLAYER_FLOAT:
-		return bass_player_render(p->bass, out, frames, 1);
-	default:
+	if (format < TABBY_PLAYER_S16 || format > TABBY_PLAYER_S32)
 		return 0;
-	}
+	return bass_player_render(p->bass, out, frames, format);
 }
 
 int tabby_player_seek(tabby_player *p, int order, int row, int mode)

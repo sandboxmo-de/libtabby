@@ -282,9 +282,10 @@ void bass_player_set_loops(struct bass_player *bp, int count);
  * 0, or -1 when out of memory, with the player as it was. */
 int bass_player_set_rate(struct bass_player *bp, unsigned rate);
 
-/* One BASS_ChannelGetData call of frames frames: 16-bit or float stereo.
- * Returns the frames written, fewer at the end of the song. */
-size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int is_float);
+/* One BASS_ChannelGetData call of frames frames, stereo, in a
+ * TABBY_PLAYER_* format. Returns the frames written, fewer at the end of the
+ * song. */
+size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int format);
 
 /* the row of the last frame delivered */
 void bass_player_position(const struct bass_player *bp, int *order, int *row);
