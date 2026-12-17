@@ -5,7 +5,7 @@
 
 """Checks tabby-play's mono renders against the traced BASS mono hashes (SPEC-player-bass 6.6).
 
-    python3 -I tools/check-bass-mono.py [--tabby-play PATH] [--work DIR] TSV ROOT...
+    python3 -I tools/check-bass-mono.py [--tabby-play PATH] [--work DIR] [--known PATH]... TSV ROOT...
 
 TSV is one of libtabby-specs' traces/bass-mono-*.tsv: the module's path, its sha256, the sha256
 of BASS's mono render, and a comparison column this script doesn't read. The rule set comes from
@@ -18,7 +18,10 @@ reference wrote them under a one-second stereo header). The hash is compared two
 data alone and over the whole WAV with that stereo header, and the line says which one matched.
 
 One line per module: match, differ, missing (no file at any root), changed (the file's sha256
-isn't the traced one) or error, then a total. The exit status is 0 when every module matched.
+isn't the traced one) or error, then a total. --known names a TSV path whose difference is
+expected: it's reported as "known" when it differs and doesn't fail the run, and as "match
+(known)" if it matches after all. The gate passes --known bass-tools/synth/silence.it, whose
+2.0.0.22 trace has no reference hash. The exit status is 0 when every module matched or is known.
 """
 
 import hashlib
@@ -67,12 +70,14 @@ def find(rel, roots):
 
 def main():
     args = sys.argv[1:]
-    play, work = 'build/tabby-play', None
+    play, work, known = 'build/tabby-play', None, set()
     while args and args[0].startswith('--'):
         if args[0] == '--tabby-play':
             play = args[1]
         elif args[0] == '--work':
             work = args[1]
+        elif args[0] == '--known':
+            known.add(args[1])
         else:
             sys.exit('unknown option ' + args[0])
         args = args[2:]
@@ -109,11 +114,13 @@ def main():
                     result = 'match file'
                 else:
                     result = 'differ (%d frames)' % (len(data) // 2)
+        if rel in known:
+            result = 'match (known)' if result.startswith('match') else 'known ' + result
         print('%s\t%s' % (rel, result), flush=True)
         key = result.split()[0]
         counts[key] = counts.get(key, 0) + 1
     print('total %s: %s' % (ruleset, ', '.join('%d %s' % (v, k) for k, v in sorted(counts.items()))))
-    sys.exit(0 if set(counts) == {'match'} else 1)
+    sys.exit(0 if set(counts) <= {'match', 'known'} else 1)
 
 
 main()
