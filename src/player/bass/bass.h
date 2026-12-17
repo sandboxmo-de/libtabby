@@ -16,6 +16,7 @@
  * copied into the player's own struct bass_song. */
 
 #include "bass-port.h"
+#include "player/player-internal.h"
 
 /* ------------------------------------------------------------------------ */
 /* The song as BASS holds it */
@@ -269,6 +270,9 @@ void bass_player_set_amplify(struct bass_player *bp, int amp);
  * from the start of the row. Returns 0, or -1 for a position outside the
  * song. */
 int bass_player_play(struct bass_player *bp, int order, int row);
+/* Where bass_player_play would start for (order, row): 0 with them updated,
+ * or -1 when it refuses the position */
+int bass_player_resolve(const struct bass_player *bp, int *order, int *row);
 
 /* How many more times the song wraps at its end: -1 for ever (LOOP), 0 to
  * stop there. */
@@ -282,6 +286,38 @@ int bass_player_set_rate(struct bass_player *bp, unsigned rate);
  * TABBY_PLAYER_* format. Returns the frames written, fewer at the end of the
  * song. */
 size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int format);
+
+/* The other seeks of SPEC-player-bass 6.7, BASS_ChannelSetPosition's:
+ * keep (cut 0) leaves the song state and the voices, cut (cut 1) stops the
+ * voices. Both drop the rest of the tick and restart the ramps. 0, or -1 for
+ * a position BASS refuses. */
+int bass_player_seek(struct bass_player *bp, int order, int row, int cut);
+
+/* The play-through seek's hooks (SPEC-player 4.2). bass_player_play is the
+ * restart. step runs one tick of the sequencer and says what it did;
+ * advance mixes the tick's frames and drops them, cutting the work into
+ * calls of call frames as a render would, with *call_left frames left in
+ * the current call. seek_done makes the row just started the reported
+ * position, with no frames delivered. */
+void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st);
+void bass_player_advance(struct bass_player *bp, int *call_left, int call);
+void bass_player_seek_done(struct bass_player *bp);
+int bass_player_loops(const struct bass_player *bp);
+/* the rows of the pattern an order names, 0 for none */
+int bass_player_rows(const struct bass_player *bp, int order);
+
+/* Channel bit masks; they take effect at the next render call */
+void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo);
+/* Where events go (NULL for nowhere), and whether row events are posted */
+void bass_player_set_events(struct bass_player *bp, tabby_event_ring *ring, int rows);
+/* A pattern was swapped: forget the converted row */
+void bass_player_refresh(struct bass_player *bp);
+
+/* Derives the instrument and sample records again from the sequence's
+ * bindings, for the next note-on. Voices playing keep the records they
+ * have; the records from before the previous rebind are freed, and voices
+ * still on them stop. A TABBY_PLAYER_* code. */
+int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q);
 
 /* the row of the last frame delivered */
 void bass_player_position(const struct bass_player *bp, int *order, int *row);

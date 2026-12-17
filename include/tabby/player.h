@@ -12,9 +12,10 @@
  * tabby_player_create() (and in tabby_player_set_options() for a new rate);
  * render, seek, position, mute and solo never allocate.
  *
- * Threads: create, destroy, set_options, seek and render on players that
- * share an asset must not overlap. A host that mixes on an audio thread
- * makes these calls under the lock its callback holds. */
+ * Threads: create, destroy, rebind, refresh, set_options, seek, mute, solo
+ * and render on players that share an asset must not overlap. A host that
+ * mixes on an audio thread makes these calls under the lock its callback
+ * holds. */
 
 #ifndef TABBY_PLAYER_H_
 #define TABBY_PLAYER_H_
@@ -22,6 +23,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "tabby/asset.h"
 #include "tabby/song.h"
 
 #ifdef __cplusplus
@@ -33,6 +35,7 @@ enum {
 	TABBY_PLAYER_OK = 0,
 	TABBY_PLAYER_ERR_ARGUMENT = -1,    /* NULL pointer, bad option, or a mode the rule set lacks */
 	TABBY_PLAYER_ERR_NOMEM = -2,
+	TABBY_PLAYER_ERR_UNSUPPORTED = -4, /* a call this build or rule set doesn't have yet */
 	TABBY_PLAYER_ERR_RULESET = -5,     /* the rule set isn't in this build */
 	TABBY_PLAYER_ERR_CONTENT = -6,     /* the rule set can't play this content */
 	TABBY_PLAYER_ERR_POSITION = -7,    /* a seek target outside the song */
@@ -51,7 +54,8 @@ enum {
 	TABBY_SEEK_RESET = 0,      /* the song's initial state, voices cut */
 	TABBY_SEEK_KEEP,           /* song state and voices kept, the tick's remainder dropped */
 	TABBY_SEEK_CUT,            /* song state kept, voices cut */
-	TABBY_SEEK_PLAYTHROUGH,    /* the state playing from the start to the row gives */
+	TABBY_SEEK_PLAYTHROUGH,    /* the state playing from the start to the row gives; needs
+	                              the playthrough option at create */
 };
 
 struct tabby_player_options {
@@ -65,6 +69,8 @@ struct tabby_player_options {
 	int amplify;               /* BASS: 0..100 */
 	const struct tabby_song_allocator *allocator; /* NULL: malloc and free */
 	int playthrough;           /* reserve the play-through seek's memory at create */
+	tabby_event_ring *events;  /* where render posts TABBY_EVENT_SONG_* events, or NULL */
+	int row_events;            /* post a row event at every row start too */
 };
 
 /* rate 48000, 2 channels, seed 1, loops 0, amplify 50, the rest 0 */
@@ -81,7 +87,7 @@ int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 void tabby_player_destroy(tabby_player *p);
 
 /* Changes the flags a rule set lets change while playing, the amplify level,
- * the loop count and the rate, between render calls. The rule set, the
+ * the loop count, the rate and the event ring, between render calls. The rule set, the
  * channel count, the seed and the allocator need a new player. On an error
  * nothing changes. */
 int tabby_player_set_options(tabby_player *p, const struct tabby_player_options *opt);
@@ -91,8 +97,11 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format);
 
 /* Moves to a row of an order. TABBY_PLAYER_ERR_POSITION for a target outside
- * the song, TABBY_PLAYER_ERR_ARGUMENT for a mode the rule set doesn't have;
- * either way nothing changes. */
+ * the song, TABBY_PLAYER_ERR_ARGUMENT for a mode the rule set doesn't have
+ * (or play-through on a player created without it); either way nothing
+ * changes. A play-through seek to a row that playing from the start never
+ * reaches starts there as the reset mode does. Every mode keeps the loop
+ * count. */
 int tabby_player_seek(tabby_player *p, int order, int row, int mode);
 
 struct tabby_player_position {
@@ -109,6 +118,27 @@ const uint8_t *tabby_player_orders(const tabby_player *p, int *count);
 
 /* Bytes the player holds through its allocator */
 size_t tabby_player_bytes(const tabby_player *p);
+
+/* Mute and solo act on the 64 pattern channels and take effect at the next
+ * render call. A muted channel keeps running and is mixed as before; only
+ * its voices' output, background voices included, is left out. While any
+ * channel is soloed, every channel that isn't is muted. They're player
+ * state; the song's own channel settings stay as they are. */
+int tabby_player_mute(tabby_player *p, int channel, int on);
+int tabby_player_solo(tabby_player *p, int channel, int on);
+
+/* Derives the player's instrument and sample records again from the
+ * sequence's current bindings, after tabby_song_sequence_bind(). Notes that
+ * start after it resolve into the new records; voices already playing keep
+ * what they resolved until the next rebind. The sequence must be bound to
+ * an instrument set and a bank (TABBY_PLAYER_ERR_ARGUMENT otherwise). On
+ * any error the player keeps what it had. */
+int tabby_player_rebind(tabby_player *p);
+
+/* After a pattern of the sequence was replaced (a live edit): rebuilds what
+ * the player derived from it. The BASS rule sets convert each row as they
+ * read it, so for them this only forgets the row they converted last. */
+int tabby_player_refresh(tabby_player *p, uint32_t pattern);
 
 #ifdef __cplusplus
 }

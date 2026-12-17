@@ -17,6 +17,7 @@
 
 #include "bass.h"
 #include "bass_tables.h"
+#include "player/player-internal.h"
 
 #include <math.h>
 
@@ -146,6 +147,21 @@ struct bass_chan {
 	int freq;
 };
 
+/* The records a rebind replaces: the instruments and sample infos derived
+ * from the instrument set and bank, and the samples as the mixer reads them.
+ * A generation holds a reference to its bank and instrument set. */
+struct bass_records {
+	tabby_song_bank *bank;
+	tabby_song_instruments *ins;
+	struct bass_instrument *instruments;
+	struct bass_sample_info *samples;
+	int ninstruments, nsamples;
+	size_t instruments_bytes, samples_bytes;
+	struct bass_smp *smp;   /* 1-based */
+	int nsmp;
+	size_t smp_bytes;
+};
+
 struct bass_player {
 	struct tabby_song_mem *mem;
 	const tabby_song_sequence *seq;
@@ -153,11 +169,17 @@ struct bass_player {
 	struct bass_song *bs;
 	struct bass_song song;
 	uint32_t b;             /* BASS_B_* */
+	int ruleset;
 	unsigned rate;
 
 	struct bass_smp *smp;   /* 1-based */
 	int nsmp;
 	size_t smp_bytes;
+	/* the records voices may still read after a rebind (rec_old), and the
+	 * current ones' bank and instrument set */
+	struct bass_records rec_old;
+	tabby_song_bank *rec_bank;
+	tabby_song_instruments *rec_ins;
 
 	/* the pitch tables of this generation */
 	const uint32_t *lin_table, *pow_bits;
@@ -187,14 +209,26 @@ struct bass_player {
 	/* mixer */
 	int tick_left;
 	int32_t *acc;           /* (rate >> 6) * 4 + 4 values */
+	int32_t *drop;          /* the same size: muted voices mix here and it's never read */
 	int acc_frames;
 	int piece;
 	unsigned acc_rate;
 
 	/* the rows' start frames, for the reported position */
 	uint64_t delivered;
+	uint64_t seek_base;     /* delivered at the last seek */
 	struct { uint64_t frame; int order, row; } hist[4];
 	int nhist;
+
+	/* what the last tick did, for events and the play-through seek */
+	int row_started, wrapped;
+
+	/* mute and solo: requested, and in effect since the render call began */
+	uint64_t mute_req, solo_req, muted;
+
+	/* events */
+	tabby_event_ring *events;
+	int row_events;
 };
 
 /* ------------------------------------------------------------------------ */
@@ -285,20 +319,31 @@ static int edge_window(struct bass_player *bp, struct bass_smp *s, const struct 
 /* Each sample is read where the bank holds it. The bank's BASS edge record
  * supplies the points the fork wrote into the data: the point at the loop
  * end, the one after the sample, and the faded tail (edge_window). */
-static int prepare_samples(struct bass_player *bp)
+static void free_samples(struct bass_player *bp, struct bass_smp *smp, int nsmp, size_t bytes)
 {
-	const tabby_song_bank *bank = bp->bank;
 	int i;
 
-	bp->nsmp = (int)tabby_song_bank_count(bank);
-	bp->smp_bytes = ((size_t)bp->nsmp + 1) * sizeof(*bp->smp);
-	bp->smp = tabby_song_mem_zalloc(bp->mem, bp->smp_bytes);
-	if (!bp->smp)
+	if (!smp)
+		return;
+	for (i = 1; i <= nsmp; i++)
+		if (smp[i].win)
+			tabby_song_mem_free(bp->mem, smp[i].win, smp[i].win_bytes);
+	tabby_song_mem_free(bp->mem, smp, bytes);
+}
+
+static int prepare_samples(struct bass_player *bp, const tabby_song_bank *bank, struct bass_records *r)
+{
+	int i;
+
+	r->nsmp = (int)tabby_song_bank_count(bank);
+	r->smp_bytes = ((size_t)r->nsmp + 1) * sizeof(*r->smp);
+	r->smp = tabby_song_mem_zalloc(bp->mem, r->smp_bytes);
+	if (!r->smp)
 		return -1;
-	for (i = 1; i <= bp->nsmp; i++) {
+	for (i = 1; i <= r->nsmp; i++) {
 		const struct tabby_song_sample *ss = tabby_song_bank_sample(bank, (uint32_t)i);
 		const struct tabby_edge_bass *edge = tabby_song_edge_bass(bank, (uint32_t)i);
-		struct bass_smp *s = &bp->smp[i];
+		struct bass_smp *s = &r->smp[i];
 		const int nchan = (ss->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
 		const int tail_fade = (bp->b & BASS_B_TAIL_FADE) != 0;
 
@@ -323,8 +368,11 @@ static int prepare_samples(struct bass_player *bp)
 			if (s->sus_end > s->sus_start)
 				s->sus = (ss->flags & TABBY_SAMPLE_SUS_PINGPONG) ? 2 : 1;
 		}
-		if (edge_window(bp, s, edge, tail_fade) < 0)
+		if (edge_window(bp, s, edge, tail_fade) < 0) {
+			free_samples(bp, r->smp, r->nsmp, r->smp_bytes);
+			r->smp = NULL;
 			return -1;
+		}
 	}
 	return 0;
 }
@@ -619,6 +667,14 @@ static void voice_set_loop(struct bass_chan *ch)
 
 static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n);
 
+/* Whether a voice is left out of the output: a channel's own voice, or a
+ * background voice of a muted channel (SPEC-player 7.2) */
+static int chan_muted(const struct bass_player *bp, const struct bass_chan *ch)
+{
+	const int c = (ch >= bp->ch && ch < bp->ch + 64) ? (int)(ch - bp->ch) : ch->master;
+	return c >= 0 && c < 64 && ((bp->muted >> c) & 1);
+}
+
 /* The fade-out of a voice that's about to be replaced or stopped: 220
  * frames down from where it is, mixed now into the frames about to be
  * output. */
@@ -630,6 +686,10 @@ static void fade_ahead(struct bass_player *bp, struct bass_chan *ch)
 	if (!ch->v.on || !(bp->b & (BASS_B_RAMP | BASS_B_RAMPS)) || !(bp->b & BASS_B_FADE_AHEAD))
 		return;
 	if (!ch->v.cur[0] && !ch->v.cur[1])
+		return;
+	/* the fade mixes a copy of the voice, so a muted one changes nothing
+	 * by leaving it out */
+	if (chan_muted(bp, ch))
 		return;
 	t = ch->v;
 	t.inc[0] = -(t.cur[0] / len);
@@ -2400,6 +2460,7 @@ static void record_row(struct bass_player *bp)
 	bp->hist[bp->nhist].order = bp->order;
 	bp->hist[bp->nhist].row = bp->row;
 	bp->nhist++;
+	bp->row_started = 1;
 }
 
 /* moves to the next row; returns 0 at the end of the song */
@@ -2446,6 +2507,7 @@ static int next_row(struct bass_player *bp)
 				bp->ended = 1;
 				return 0;
 			}
+			bp->wrapped = 1;
 			if (!at_break_row)
 				r = (o == bp->next_order) ? r : 0;
 		}
@@ -2519,9 +2581,12 @@ static void run_tick(struct bass_player *bp)
 		const int tempo = bp->tempo;
 		const uint64_t delivered = bp->delivered;
 		const int loops = bp->loops;
+		const uint64_t base = bp->seek_base;
 		bass_player_play(bp, 0, 0);
 		bp->loops = (loops > 0) ? loops - 1 : loops;
 		bp->delivered = delivered;
+		bp->seek_base = base;
+		bp->wrapped = 1;
 		bp->tick_left = tempo ? (int)(bp->rate * 125 / (tempo * 50)) : 0;
 		return;
 	}
@@ -2912,15 +2977,23 @@ static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc
 static int acc_setup(struct bass_player *bp, unsigned rate)
 {
 	const int values = (int)(rate >> 6) * 4 + 4;
-	int32_t *acc;
+	int32_t *acc, *drop;
 	if (bp->acc && bp->acc_rate == rate)
 		return 0;
 	acc = tabby_song_mem_zalloc(bp->mem, (size_t)values * sizeof(int32_t));
 	if (!acc)
 		return -1;
-	if (bp->acc)
+	drop = tabby_song_mem_zalloc(bp->mem, (size_t)values * sizeof(int32_t));
+	if (!drop) {
+		tabby_song_mem_free(bp->mem, acc, (size_t)values * sizeof(int32_t));
+		return -1;
+	}
+	if (bp->acc) {
 		tabby_song_mem_free(bp->mem, bp->acc, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+		tabby_song_mem_free(bp->mem, bp->drop, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+	}
 	bp->acc = acc;
+	bp->drop = drop;
 	bp->acc_frames = values / 2;
 	bp->piece = (int)(rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
 	bp->acc_rate = rate;
@@ -2996,40 +3069,83 @@ int bass_player_set_rate(struct bass_player *bp, unsigned rate)
 	return 0;
 }
 
+/* Mixes n frames of the current tick (n at most what's left of it) in
+ * pieces, into out from frame at, or nowhere when out is NULL. A muted
+ * channel's voices are mixed into the drop buffer, so they move on exactly
+ * as if they were heard. */
+static void mix_frames(struct bass_player *bp, void *out, size_t at, int n, int format)
+{
+	int c;
+
+	while (n > 0) {
+		const int p = MIN(n, bp->piece);
+		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+			if (ch->v.on)
+				mix_voice(bp, &ch->v, chan_muted(bp, ch) ? bp->drop : bp->acc, p);
+		}
+		if (out) {
+			convert(bp, out, at, p, format);
+		} else {
+			memmove(bp->acc, bp->acc + 2 * p, (size_t)(bp->acc_frames - p) * 2 * sizeof(int32_t));
+			memset(bp->acc + 2 * (bp->acc_frames - p), 0, (size_t)p * 2 * sizeof(int32_t));
+		}
+		at += p;
+		bp->delivered += p;
+		bp->tick_left -= p;
+		n -= p;
+	}
+}
+
+static void voices_off(struct bass_player *bp)
+{
+	int c;
+
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+		ch->v.on = 0;
+	}
+}
+
+/* One tick of the sequencer, with its events posted at frame at of the
+ * render call: a wrap or the end, then the row it started. */
+static void tick_with_events(struct bass_player *bp, size_t at)
+{
+	const uint64_t frame = bp->delivered - bp->seek_base;
+
+	bp->row_started = bp->wrapped = 0;
+	run_tick(bp);
+	if (!bp->events)
+		return;
+	if (bp->wrapped)
+		tabby_player_post(bp->events, TABBY_EVENT_SONG_WRAP, 0, 0, (uint32_t)at, frame);
+	if (bp->ended)
+		tabby_player_post(bp->events, TABBY_EVENT_SONG_END, 0, 0, (uint32_t)at, frame);
+	else if (bp->row_started && bp->row_events)
+		tabby_player_post(bp->events, TABBY_EVENT_SONG_ROW, bp->order, bp->row, (uint32_t)at, frame);
+}
+
 size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int format)
 {
 	size_t done = 0;
-	int c;
 
 	if (!bp || !out || bp->ended)
 		return 0;
+	/* mute and solo take effect at the start of a call */
+	bp->muted = bp->mute_req | (bp->solo_req ? ~bp->solo_req : 0);
 
 	while (done < frames) {
 		int n;
 		if (bp->tick_left <= 0) {
-			run_tick(bp);
+			tick_with_events(bp, done);
 			if (bp->ended) {
-				for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
-					struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
-					ch->v.on = 0;
-				}
+				voices_off(bp);
 				break;
 			}
 		}
 		n = (int)MIN((size_t)bp->tick_left, frames - done);
-		while (n > 0) {
-			const int p = MIN(n, bp->piece);
-			for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
-				struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
-				if (ch->v.on)
-					mix_voice(bp, &ch->v, bp->acc, p);
-			}
-			convert(bp, out, done, p, format);
-			done += p;
-			bp->delivered += p;
-			bp->tick_left -= p;
-			n -= p;
-		}
+		mix_frames(bp, out, done, n, format);
+		done += n;
 	}
 	return done;
 }
@@ -3077,24 +3193,33 @@ static void full_reset(struct bass_player *bp)
 		bp->bg[c].master = -1;
 }
 
-int bass_player_play(struct bass_player *bp, int order, int row)
+int bass_player_resolve(const struct bass_player *bp, int *order, int *row)
 {
-	int f;
+	int f = *order, r = *row;
 
-	if (order < 0 || order >= bp->bs->norders || row < 0)
+	if (f < 0 || f >= bp->bs->norders || r < 0)
 		return -1;
-	f = order;
 	if (!order_playable(bp, f)) {
 		if (bp->bs->orders[f] == 255)
 			return -1;
 		f = find_order(bp, f);
 		if (f < 0)
 			return -1;
-		row = 0;
+		r = 0;
 	}
-	if (row >= bp->bs->rows[bp->bs->orders[f]])
+	if (r >= bp->bs->rows[bp->bs->orders[f]])
 		return -1;
+	*order = f;
+	*row = r;
+	return 0;
+}
 
+int bass_player_play(struct bass_player *bp, int order, int row)
+{
+	int f = order;
+
+	if (bass_player_resolve(bp, &f, &row) < 0)
+		return -1;
 	full_reset(bp);
 	bp->next_order = f;
 	bp->next_row = row;
@@ -3102,9 +3227,137 @@ int bass_player_play(struct bass_player *bp, int order, int row)
 	bp->pattern = -1;
 	bp->order = -1;
 	bp->delivered = 0;
+	bp->seek_base = 0;
 	bp->nhist = 0;
 	mixer_reset(bp);
 	return 0;
+}
+
+/* BASS_ChannelSetPosition's validation (SPEC-player-bass 6.7): the order
+ * must be in the list, name a pattern (not --- or +++), and the row must be
+ * in that pattern */
+static int position_ok(const struct bass_player *bp, int order, int row)
+{
+	int pat;
+
+	if (order < 0 || order >= bp->bs->norders || row < 0)
+		return 0;
+	pat = bp->bs->orders[order];
+	return pat < 254 && pat < bp->bs->npatterns && row < bp->bs->rows[pat];
+}
+
+/* the reported position is the target from now on */
+static void history_at(struct bass_player *bp, int order, int row)
+{
+	bp->nhist = 1;
+	bp->hist[0].frame = bp->delivered;
+	bp->hist[0].order = order;
+	bp->hist[0].row = row;
+}
+
+int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
+{
+	int c;
+
+	if (!position_ok(bp, order, row))
+		return -1;
+	/* after the end, and with POSRESET to (0, 0), BASS does a full reset */
+	if (bp->ended || (cut && !order && !row))
+		return bass_player_play(bp, order, row);
+	if (cut) {
+		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+			ch->v.on = 0;
+			ch->stop_next = 0;
+		}
+	}
+	/* the rest of the tick goes, ramps start again from 0, and the row
+	 * plays from the next frame; a pattern delay or loop in progress is
+	 * canceled */
+	mixer_reset(bp);
+	bp->next_order = order;
+	bp->next_row = row;
+	bp->jump_pending = 8;
+	bp->break_row = 0;
+	bp->end_after_row = 0;
+	bp->tick = bp->speed;
+	bp->rep = bp->reps = bp->extra_ticks = 0;
+	for (c = 0; c < 64; c++)
+		bp->ch[c].loop_count = 0;
+	bp->seek_base = bp->delivered;
+	/* 2.x reports the target at once; 1.8 the row of the last frame
+	 * delivered, until the target's frames come */
+	if (bp->ruleset != TABBY_SONG_RULES_BASS18)
+		history_at(bp, order, row);
+	return 0;
+}
+
+void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)
+{
+	int c;
+
+	bp->row_started = bp->wrapped = 0;
+	run_tick(bp);
+	st->ended = bp->ended;
+	st->row_started = bp->row_started;
+	st->order = bp->order;
+	st->row = bp->row;
+	st->in_loop = 0;
+	for (c = 0; c < 64; c++)
+		if (bp->ch[c].loop_count)
+			st->in_loop = 1;
+	if (bp->ended)
+		voices_off(bp);
+}
+
+void bass_player_advance(struct bass_player *bp, int *call_left, int call)
+{
+	while (bp->tick_left > 0) {
+		const int n = MIN(bp->tick_left, *call_left);
+		mix_frames(bp, NULL, 0, n, TABBY_PLAYER_S16);
+		*call_left -= n;
+		if (*call_left <= 0)
+			*call_left = call;
+	}
+}
+
+void bass_player_seek_done(struct bass_player *bp)
+{
+	bp->seek_base = bp->delivered;
+	history_at(bp, bp->order, bp->row);
+}
+
+int bass_player_loops(const struct bass_player *bp)
+{
+	return bp->loops;
+}
+
+int bass_player_rows(const struct bass_player *bp, int order)
+{
+	int pat;
+
+	if (order < 0 || order >= bp->bs->norders)
+		return 0;
+	pat = bp->bs->orders[order];
+	return pat < bp->bs->npatterns ? bp->bs->rows[pat] : 0;
+}
+
+void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo)
+{
+	bp->mute_req = mute;
+	bp->solo_req = solo;
+}
+
+void bass_player_set_events(struct bass_player *bp, tabby_event_ring *ring, int rows)
+{
+	bp->events = ring;
+	bp->row_events = rows;
+}
+
+void bass_player_refresh(struct bass_player *bp)
+{
+	bp->bs->cached_pattern = -1;
+	bp->bs->cached_row = -1;
 }
 
 void bass_player_set_loops(struct bass_player *bp, int count)
@@ -3133,7 +3386,7 @@ int bass_player_ended(const struct bass_player *bp)
 
 uint64_t bass_player_delivered(const struct bass_player *bp)
 {
-	return bp->delivered;
+	return bp->delivered - bp->seek_base;
 }
 
 const uint8_t *bass_player_orders(const struct bass_player *bp, int *count)
@@ -3177,10 +3430,108 @@ void bass_player_set_amplify(struct bass_player *bp, int amp)
 	compute_gain(bp);
 }
 
+static int in_block(const void *p, const void *block, size_t bytes)
+{
+	return p && block && (uintptr_t)p >= (uintptr_t)block && (uintptr_t)p < (uintptr_t)block + bytes;
+}
+
+/* Frees the retired records. Voices still reading them stop first, and
+ * channels let go of them, so nothing points into freed memory. */
+static void free_old_records(struct bass_player *bp)
+{
+	struct bass_records *r = &bp->rec_old;
+	int c;
+
+	if (!r->instruments && !r->samples && !r->smp && !r->bank && !r->ins)
+		return;
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+		const int old_ip = in_block(ch->ip, r->instruments, r->instruments_bytes);
+		const int old_vip = in_block(ch->voice_ip, r->instruments, r->instruments_bytes);
+		const int old_si = in_block(ch->si, r->samples, r->samples_bytes);
+		const int old_smp = in_block(ch->v.smp, r->smp, r->smp_bytes);
+		if (old_ip)
+			ch->ip = NULL;
+		if (old_vip)
+			ch->voice_ip = NULL;
+		if (old_si)
+			ch->si = NULL;
+		if (old_smp || old_vip || old_si) {
+			ch->v.on = 0;
+			ch->v.cur[0] = ch->v.cur[1] = 0;
+			ch->v.ramp_left = 0;
+			ch->v.smp = NULL;
+		}
+	}
+	if (r->instruments)
+		tabby_song_mem_free(bp->mem, r->instruments, r->instruments_bytes);
+	if (r->samples)
+		tabby_song_mem_free(bp->mem, r->samples, r->samples_bytes);
+	free_samples(bp, r->smp, r->nsmp, r->smp_bytes);
+	tabby_song_bank_release(r->bank);
+	tabby_song_instruments_release(r->ins);
+	memset(r, 0, sizeof(*r));
+}
+
+int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q)
+{
+	tabby_song_bank *bank = tabby_song_sequence_bank(q);
+	tabby_song_instruments *ins = tabby_song_sequence_instruments(q);
+	struct bass_song t;
+	struct bass_records nr;
+	struct bass_song *bs = bp->bs;
+	int e;
+
+	memset(&nr, 0, sizeof(nr));
+	e = bass_song_build(&t, q, bp->ruleset, bp->mem);
+	if (e != 0)
+		return e == TABBY_SONG_ERR_NOMEM ? TABBY_PLAYER_ERR_NOMEM : TABBY_PLAYER_ERR_CONTENT;
+	if (prepare_samples(bp, bank, &nr) < 0) {
+		bass_song_release(&t, bp->mem);
+		return TABBY_PLAYER_ERR_NOMEM;
+	}
+	/* The records before the current ones go, then the current ones are
+	 * kept for the voices that resolved into them. */
+	free_old_records(bp);
+	bp->rec_old.bank = bp->rec_bank;
+	bp->rec_old.ins = bp->rec_ins;
+	bp->rec_old.instruments = bs->instruments;
+	bp->rec_old.instruments_bytes = bs->instruments_bytes;
+	bp->rec_old.samples = bs->samples;
+	bp->rec_old.samples_bytes = bs->samples_bytes;
+	bp->rec_old.smp = bp->smp;
+	bp->rec_old.nsmp = bp->nsmp;
+	bp->rec_old.smp_bytes = bp->smp_bytes;
+
+	bs->instruments = t.instruments;
+	bs->instruments_bytes = t.instruments_bytes;
+	bs->ninstruments = t.ninstruments;
+	bs->samples = t.samples;
+	bs->samples_bytes = t.samples_bytes;
+	bs->nsamples = t.nsamples;
+	t.instruments = NULL;
+	t.samples = NULL;
+	bass_song_release(&t, bp->mem);
+	bp->smp = nr.smp;
+	bp->nsmp = nr.nsmp;
+	bp->smp_bytes = nr.smp_bytes;
+
+	if (bank)
+		tabby_song_bank_retain(bank);
+	if (ins)
+		tabby_song_instruments_retain(ins);
+	bp->rec_bank = bank;
+	bp->rec_ins = ins;
+	bp->bank = bank;
+	apply_flags(bp);
+	return 0;
+}
+
 struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
 	unsigned rate, struct tabby_song_mem *mem, int *err)
 {
 	struct bass_player *bp;
+	struct bass_records r;
 	int e;
 
 	*err = 0;
@@ -3193,6 +3544,7 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 	bp->seq = q;
 	bp->bank = tabby_song_sequence_bank(q);
 	bp->b = behavior;
+	bp->ruleset = ruleset;
 	bp->amp = 50;
 	bp->rng = 1;
 	bp->loops = 0;
@@ -3204,11 +3556,24 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 	}
 	bp->bs = &bp->song;
 	build_pantab(bp, 50);
-	if (prepare_samples(bp) < 0 || acc_setup(bp, rate) < 0) {
+	memset(&r, 0, sizeof(r));
+	if (prepare_samples(bp, bp->bank, &r) < 0 || acc_setup(bp, rate) < 0) {
+		bp->smp = r.smp;
+		bp->nsmp = r.nsmp;
+		bp->smp_bytes = r.smp_bytes;
 		bass_player_destroy(bp);
 		*err = TABBY_SONG_ERR_NOMEM;
 		return NULL;
 	}
+	bp->smp = r.smp;
+	bp->nsmp = r.nsmp;
+	bp->smp_bytes = r.smp_bytes;
+	bp->rec_bank = tabby_song_sequence_bank(q);
+	bp->rec_ins = tabby_song_sequence_instruments(q);
+	if (bp->rec_bank)
+		tabby_song_bank_retain(bp->rec_bank);
+	if (bp->rec_ins)
+		tabby_song_instruments_retain(bp->rec_ins);
 	apply_flags(bp);
 	bass_player_play(bp, 0, 0);
 	return bp;
@@ -3222,19 +3587,18 @@ void bass_player_set_seed(struct bass_player *bp, uint32_t seed)
 void bass_player_destroy(struct bass_player *bp)
 {
 	struct tabby_song_mem *mem;
-	int i;
 
 	if (!bp)
 		return;
 	mem = bp->mem;
-	if (bp->smp) {
-		for (i = 1; i <= bp->nsmp; i++)
-			if (bp->smp[i].win)
-				tabby_song_mem_free(mem, bp->smp[i].win, bp->smp[i].win_bytes);
-		tabby_song_mem_free(mem, bp->smp, bp->smp_bytes);
-	}
+	free_old_records(bp);
+	free_samples(bp, bp->smp, bp->nsmp, bp->smp_bytes);
 	bass_song_release(&bp->song, mem);
-	if (bp->acc)
+	if (bp->acc) {
 		tabby_song_mem_free(mem, bp->acc, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+		tabby_song_mem_free(mem, bp->drop, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+	}
+	tabby_song_bank_release(bp->rec_bank);
+	tabby_song_instruments_release(bp->rec_ins);
 	tabby_song_mem_free(mem, bp, sizeof(*bp));
 }

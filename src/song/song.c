@@ -382,6 +382,26 @@ size_t tabby_song_sequence_bytes(const tabby_song_sequence *q)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Live edits: specified in tabby/song.h, not built yet */
+
+int tabby_song_sequence_replace_pattern(tabby_song_sequence *q, uint32_t pattern,
+	tabby_song_pattern_block *block)
+{
+	(void)q;
+	(void)pattern;
+	(void)block;
+	return TABBY_SONG_ERR_UNSUPPORTED;
+}
+
+int tabby_song_sequence_replace_orders(tabby_song_sequence *q, const uint8_t *orders, uint32_t count)
+{
+	(void)q;
+	(void)orders;
+	(void)count;
+	return TABBY_SONG_ERR_UNSUPPORTED;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Accessors */
 
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q)

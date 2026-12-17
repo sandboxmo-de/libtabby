@@ -30,7 +30,7 @@ HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
 	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
-	src/player/bass/bass.h src/player/bass/bass-port.h
+	src/player/bass/bass.h src/player/bass/bass-port.h src/player/player-internal.h
 
 all: libtabby.a
 
@@ -241,14 +241,43 @@ $(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS
 $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -Itools $(CFLAGS) -o $@ tests/player/play-args-test.c tools/tabby-play-args.c
 
+# The modules the player's behavior tests run over: its own synthetic modules and the loader
+# vectors (the play-through check, the slowest, skips the MOD and MO3 ones)
+PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
+	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
+	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3)
+PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
+	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m)
+
 # The BASS player against its own earlier renders of the synthetic modules, the out-of-memory
-# sweep of create, the option errors, and tabby-play's command line
+# sweep of create, the option errors, tabby-play's command line, the seek modes, events,
+# mute and solo, and rebinding
 check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
 	$(TESTDIR)/player-test formats tests/player/vectors
+	$(TESTDIR)/player-test seeks $(PLAYER_SEEK_FILES)
+	$(TESTDIR)/player-test events $(PLAYER_FILES)
+	$(TESTDIR)/player-test mute $(PLAYER_FILES)
+	$(TESTDIR)/player-test rebind $(PLAYER_FILES)
+
+# The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
+# for the time it takes.
+$(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ tests/player/player-test.c \
+		tools/dump/sha256.c $(SRCS) -lm
+
+check-player-asan: $(TESTDIR)/player-test-asan
+	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
+	$(TESTDIR)/player-test-asan oom tests/player/vectors
+	$(TESTDIR)/player-test-asan options tests/player/vectors
+	$(TESTDIR)/player-test-asan formats tests/player/vectors
+	$(TESTDIR)/player-test-asan seeks $(PLAYER_SEEK_FILES)
+	$(TESTDIR)/player-test-asan events $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan mute $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan rebind $(PLAYER_FILES)
 
 # Rebuilds the BASS player's pitch and waveform tables and compares with the committed ones.
 # The generator checks its anchor values and fails if this machine's arithmetic gives others.
@@ -274,5 +303,5 @@ clean:
 .PHONY: all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
-	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player \
+	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
 	check-reach

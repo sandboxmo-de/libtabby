@@ -139,6 +139,11 @@ target_include_directories(tabby PUBLIC
 target_include_directories(tabby PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
+# A player's events go on the effects pool's event ring; without the pool
+# there's no ring, and asking for events is an argument error.
+if(TABBY_SONG AND TABBY_PLAYER AND NOT TABBY_SFX)
+	target_compile_definitions(tabby PRIVATE TABBY_PLAYER_NO_EVENTS)
+endif()
 set_target_properties(tabby PROPERTIES
 	C_STANDARD 99
 	C_STANDARD_REQUIRED ON
@@ -284,6 +289,18 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-formats COMMAND tabby-player-test formats
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		file(GLOB TABBY_PLAYER_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/*.it
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/it/*.it ${PROJECT_SOURCE_DIR}/tests/song/vectors/xm/*.xm
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/s3m/*.s3m)
+		file(GLOB TABBY_PLAYER_MORE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mod/*.mod
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/*.mo3)
+		list(SORT TABBY_PLAYER_FILES)
+		list(SORT TABBY_PLAYER_MORE_FILES)
+		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES})
+		foreach(c events mute rebind)
+			add_test(NAME player-${c} COMMAND tabby-player-test ${c} ${TABBY_PLAYER_FILES}
+				${TABBY_PLAYER_MORE_FILES})
+		endforeach()
 		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)
 		set_target_properties(tabby-play-args-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-play-args-test PRIVATE src tools)
