@@ -380,6 +380,19 @@ for fl in (F_IT | F_NOTXM, F_S3M | F_NOTXM, 0):
         # the raw pan, raw volume and setting bytes keep their defaults
         lines.append('%d %d %d %s 0 64 0' % (n, pan, vol, fl_txt))
     case('o07-channels-%s' % TYPE_NAME[fl], container(m), all3(lines))
+# channels past the header's count are muted and keep volume 64 and pan 128, whatever the header
+# bytes say
+for fl in (F_IT | F_NOTXM, F_S3M | F_NOTXM):
+    pans = [32] * 2 + [0, 127, 255] + [64] * 59
+    vols = [20] * 2 + [10, 0, 64] + [30] * 59
+    m = simple(flags=fl, channels=2, hdr_kw=dict(chpan=pans, chvol=vols))
+    lines = ['[channels]']
+    for n in range(6):
+        if n < 2:
+            lines.append('%d 32 %d - 0 64 0' % (n, 20 if fl & F_IT else 64))
+        else:
+            lines.append('%d 128 64 mute 0 64 0' % n)
+    case('o07-past-count-%s' % TYPE_NAME[fl], container(m), all3(lines))
 
 # 8: macros, printed as their 32 bytes in hex
 def mac(text):

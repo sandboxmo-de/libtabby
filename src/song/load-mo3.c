@@ -495,8 +495,11 @@ static void song_values(struct mo3 *m)
 		c->volume = 64;
 		c->pan = 128;
 		c->flags = 0;
-		if ((uint32_t)n >= m->channels)
+		if ((uint32_t)n >= m->channels) {
+			/* past the header's count the header bytes don't apply */
 			c->flags |= TABBY_CHANNEL_MUTED;
+			continue;
+		}
 		if (type == TABBY_SONG_FORMAT_IT)
 			c->volume = (uint8_t)(vol > 64 ? 64 : vol);
 		if (type != TABBY_SONG_FORMAT_XM) {
