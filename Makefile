@@ -10,6 +10,33 @@ CFLAGS ?= -O2
 # A project header that sets the build masks (see include/tabby/config.h).
 TABBY_CONFIG ?=
 
+# The BASS player's ln, sin and powers of two come from geom's dtab module (geom 0.5.0 or
+# later, github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to this
+# one. TABBY_MATH=tables (the default) reads geom's tables; TABBY_MATH=libm calls the platform's
+# C library instead, as a comparison mode. GEOM_DTAB_EXTENDED=1 (the desktop default) adds the
+# extended tables for MO3's wider envelope inputs; builds for small targets set it to 0.
+TABBY_MATH ?= tables
+GEOM_DIR ?= $(firstword $(wildcard ../geom))
+GEOM_DTAB_EXTENDED ?= 1
+ifeq ($(GEOM_DIR),)
+$(error libtabby's player needs geom 0.5.0 or later: set GEOM_DIR, or put geom next to libtabby)
+endif
+ifeq ($(wildcard $(GEOM_DIR)/include/geom/dtab/dtab.h),)
+$(error GEOM_DIR=$(GEOM_DIR) has no include/geom/dtab/dtab.h)
+endif
+ifeq ($(shell grep -c _or_libm $(GEOM_DIR)/include/geom/dtab/dtab.h),0)
+$(error GEOM_DIR=$(GEOM_DIR) is older than geom 0.5.0, which has the _or_libm functions)
+endif
+GEOM_CFLAGS = -I$(GEOM_DIR)/include -DGEOM_DTAB=1
+ifeq ($(GEOM_DTAB_EXTENDED),1)
+GEOM_CFLAGS += -DGEOM_DTAB_EXTENDED=1
+endif
+ifeq ($(TABBY_MATH),libm)
+GEOM_CFLAGS += -DGEOM_DTAB_LIBM=1
+else ifneq ($(TABBY_MATH),tables)
+$(error TABBY_MATH is tables or libm, not $(TABBY_MATH))
+endif
+
 TABBY_CFLAGS = -std=c99 -Wall -Wextra -pedantic -ffp-contract=off -Iinclude
 ifneq ($(TABBY_CONFIG),)
 TABBY_CFLAGS += -DTABBY_USER_CONFIG='"$(abspath $(TABBY_CONFIG))"'
@@ -25,7 +52,8 @@ SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
 SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
-OBJS = $(SRCS:.c=.o)
+GEOM_OBJ = src/player/geom-dtab.o
+OBJS = $(SRCS:.c=.o) $(GEOM_OBJ)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
@@ -51,7 +79,17 @@ src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
 src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
-src/player/bass/bass.o: src/player/bass/bass_tables.h
+src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
+src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
+
+# geom's dtab module, compiled into libtabby.a with the settings above. build/geom-config
+# changes when they do, so a new setting rebuilds what depends on it.
+build/geom-config: FORCE
+	@mkdir -p build
+	@echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" | cmp -s - $@ || echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" > $@
+$(GEOM_OBJ): $(GEOM_DIR)/src/dtab/dtab.c $(GEOM_DIR)/include/geom/dtab/dtab.h build/geom-config
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -c -o $@ $<
+FORCE:
 
 # The structural dump of a module (TESTPLAN-song-loaders section 3), for comparing an import
 # with the reference's. Not part of all, since a cross build of the library needn't run it.
@@ -235,8 +273,9 @@ check-sfx-tables: | $(TESTDIR)
 	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
 	@echo "ok   src/sfx tables match their generator"
 
-$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c libtabby.a -lm
+$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a build/geom-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
+		libtabby.a -lm
 
 $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -Itools $(CFLAGS) -o $@ tests/player/play-args-test.c tools/tabby-play-args.c
@@ -254,6 +293,7 @@ PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/
 # mute and solo, and rebinding
 check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/play-args-test
+	$(TESTDIR)/player-test math
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
@@ -266,10 +306,11 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
 $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ tests/player/player-test.c \
-		tools/dump/sha256.c $(SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
 
 check-player-asan: $(TESTDIR)/player-test-asan
+	$(TESTDIR)/player-test-asan math
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test-asan oom tests/player/vectors
 	$(TESTDIR)/player-test-asan options tests/player/vectors
@@ -300,7 +341,7 @@ clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
+.PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \

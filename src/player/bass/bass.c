@@ -21,6 +21,8 @@
 
 #include <math.h>
 
+#include "geom/dtab/dtab.h"
+
 #define MAX_BG_VOICES 64
 #define RAMP_FRAMES(rate) ((rate) / 200)
 
@@ -378,6 +380,105 @@ static int prepare_samples(struct bass_player *bp, const tabby_song_bank *bank, 
 }
 
 /* ------------------------------------------------------------------------ */
+/* the math library (SPEC-player-bass 10)
+ *
+ * ln, sin and the powers of two come from geom's dtab module: its table
+ * where one is built, otherwise the C library, the rule of its _or_libm
+ * functions. An input past what those take (a channel count over 64, an
+ * envelope value past 16 bits) goes to the C library here, with the
+ * argument formed the same way. The reference build called exp2 for every
+ * pow(2, t). */
+
+static double m_ln(int n)
+{
+	int from;
+	const double v = geom_dtab_ln_or_libm(n, &from);
+	return from == GEOM_DTAB_FROM_NONE ? log((double)n) : v;
+}
+
+static double m_sin(int i)
+{
+	int from;
+	const double v = geom_dtab_sin_or_libm(i, &from);
+	return from == GEOM_DTAB_FROM_NONE ? sin(i * GEOM_DTAB_SIN_K) : v;
+}
+
+/* 2^(-k / 12) */
+static double m_arp(int k)
+{
+	int from;
+	const double v = geom_dtab_arp_or_libm(k, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2(-k / 12.0) : v;
+}
+
+/* 2^(-(pe - 1024) / 768) */
+static double m_penv(int pe)
+{
+	int from;
+	const double v = geom_dtab_penv_or_libm(pe, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)(pe - 1024) / 768.0) : v;
+}
+
+/* 2^(r * C1), C1 a float; 2.x resonance */
+static double m_res_c1(int r)
+{
+	int from;
+	const double v = geom_dtab_res_c1_or_libm(r, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2((double)r * (double)-0.031143074855208397f) : v;
+}
+
+/* 2^(-r * C); 1.x resonance */
+static double m_res_c(int r)
+{
+	int from;
+	const double v = geom_dtab_res_c_or_libm(r, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)r * 0.031143076087580063) : v;
+}
+
+/* 2^(x * C2) and 2^(x * C3), C2 and C3 floats; 2.x cutoff */
+static double m_cut_c2(int x)
+{
+	int from;
+	const double v = geom_dtab_cut_c2_or_libm(x, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2((double)x * (double)-0.0416666679084301f) : v;
+}
+
+static double m_cut_c3(int x)
+{
+	int from;
+	const double v = geom_dtab_cut_c3_or_libm(x, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2((double)x * (double)-0.05000000074505806f) : v;
+}
+
+/* 2^(-x / 24) and 2^(-x / 120); 1.x cutoff */
+static double m_cut_24(int x)
+{
+	int from;
+	const double v = geom_dtab_cut_24_or_libm(x, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)x / 24.0) : v;
+}
+
+static double m_cut_120(int x)
+{
+	int from;
+	const double v = geom_dtab_cut_120_or_libm(x, &from);
+	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)x / 120.0) : v;
+}
+
+/* A double to int32_t, truncated, with values outside the range going to the
+ * nearest end as the reference build's arm64 conversion does */
+static int32_t to_i32(double x)
+{
+	if (x >= 2147483647.0)
+		return INT32_MAX;
+	if (x <= -2147483648.0)
+		return INT32_MIN;
+	if (x != x)
+		return 0;
+	return (int32_t)x;
+}
+
+/* ------------------------------------------------------------------------ */
 /* gain and pan */
 
 /* BASS 1.x: n = max(nch, 6) in the logarithm and the divisor, a constant
@@ -387,7 +488,7 @@ static void compute_gain_1x(struct bass_player *bp)
 	const int n = MAX(bp->bs->nch, 6);
 	int x, m;
 
-	x = (int)(20.0 * log((double)n) + (double)bp->amp + (double)bp->bs->level - 64.0 + 20.0);
+	x = (int)(20.0 * m_ln(n) + (double)bp->amp + (double)bp->bs->level - 64.0 + 20.0);
 	if (x < 0)
 		x = 0;
 	m = 400 + ((x % 20) + 1) * 400 / 20;
@@ -407,7 +508,7 @@ static void compute_gain(struct bass_player *bp)
 		compute_gain_1x(bp);
 		return;
 	}
-	x = (int)(log((double)n3) * 20.0 + (double)(bp->amp + bs->level - 40));
+	x = (int)(m_ln(n3) * 20.0 + (double)(bp->amp + bs->level - 40));
 	if (plugins)
 		x += 20;
 	if (x < 0)
@@ -425,7 +526,7 @@ static void build_pantab(struct bass_player *bp, int sep)
 	int i;
 
 	for (i = 0; i < 128; i++) {
-		int t = (int)(sin(i * 0.024736950028266088) * 2.0 * (50 - sep)) + i;
+		int t = (int)(m_sin(i) * 2.0 * (50 - sep)) + i;
 		t = CLAMP(t, 0, 127);
 		bp->pantab[i] = t;
 		bp->pantab[255 - i] = 255 - t;
@@ -1108,22 +1209,22 @@ static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_
 	if (bp->b & BASS_B_FILTER_1X) {
 		/* 1.x: the tables in double with double constants, stored as
 		 * single; the extended range's cutoff stays in double */
-		const float cb = (float)(pow(2.0, -(double)cutoff / 24.0) * (double)bp->rate * 0.001217);
-		d = (float)pow(2.0, -(double)ch->resonance * 0.031143076087580063);
+		const float cb = (float)(m_cut_24(cutoff) * (double)bp->rate * 0.001217);
+		d = (float)m_res_c(ch->resonance);
 		if (ext) {
-			c = (double)cb * pow(2.0, -(double)cutoff / 120.0);
+			c = (double)cb * m_cut_120(cutoff);
 			if (c < 0.5)
 				c = 0.5;
 		} else {
 			c = cb;
 		}
 	} else {
-		d = (float)pow(2.0, (double)ch->resonance * (double)-0.031143074855208397f);
+		d = (float)m_res_c1(ch->resonance);
 		if (ext) {
-			double cc = (double)rk * pow(2.0, (double)cutoff * (double)-0.05000000074505806f);
+			double cc = (double)rk * m_cut_c3(cutoff);
 			c = (float)((cc < 0.5) ? 0.5 : cc);
 		} else {
-			c = (float)((double)rk * pow(2.0, (double)cutoff * (double)-0.0416666679084301f));
+			c = (float)((double)rk * m_cut_c2(cutoff));
 		}
 	}
 	E = (float)(c * c);
@@ -1279,7 +1380,7 @@ static void update_voice(struct bass_player *bp, struct bass_chan *ch)
 		} else if (bp->bs->flags & BASS_FMT_LINEAR) {
 			period -= pe - 1024;
 		} else {
-			period = (int)((double)period * pow(2.0, -(double)(pe - 1024) / 768.0));
+			period = to_i32((double)period * m_penv(pe));
 		}
 	}
 
@@ -1723,7 +1824,7 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 			if (fl & BASS_FMT_LINEAR) {
 				ch->arp_ofs = -64 * k;
 			} else {
-				ch->arp_ofs = (int)((double)ch->period * pow(2.0, -k / 12.0)) - ch->period;
+				ch->arp_ofs = (int)((double)ch->period * m_arp(k)) - ch->period;
 			}
 			break;
 		}
