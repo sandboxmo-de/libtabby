@@ -606,8 +606,10 @@ static int period_freq(const struct bass_player *bp, int period, uint32_t tune)
 			freq = (sh >= 0) ? (int)((bp->lin_table[x % 768] >> 8) >> MIN(sh, 31))
 				: (int)((bp->lin_table[x % 768] >> 8) << MIN(-sh, 8));
 		}
+		/* saturating: the odd tune can push a top-octave value past the int
+		 * range, and freq_step treats either end as the top step */
 		if (tune & 1)
-			freq = (int)((double)freq * (double)bits_float(BASS_ODD_BITS));
+			freq = to_i32((double)freq * (double)bits_float(BASS_ODD_BITS));
 		return freq;
 	}
 	if (period < 1)
