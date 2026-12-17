@@ -64,9 +64,9 @@ build/tabby-dump: tools/tabby-dump.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) lib
 
 tabby-dump: build/tabby-dump
 
-build/tabby-play: tools/tabby-play.c $(HEADERS) libtabby.a
+build/tabby-play: tools/tabby-play.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) libtabby.a
 	mkdir -p build
-	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tools/tabby-play.c libtabby.a -lm
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tools/tabby-play.c tools/tabby-play-args.c libtabby.a -lm
 tabby-play: build/tabby-play
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
@@ -238,9 +238,13 @@ check-sfx-tables: | $(TESTDIR)
 $(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c libtabby.a -lm
 
+$(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -Itools $(CFLAGS) -o $@ tests/player/play-args-test.c tools/tabby-play-args.c
+
 # The BASS player against its own earlier renders of the synthetic modules, the out-of-memory
-# sweep of create, and the option errors
-check-player: $(TESTDIR)/player-test
+# sweep of create, the option errors, and tabby-play's command line
+check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
+	$(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors

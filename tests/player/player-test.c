@@ -11,6 +11,8 @@
  *   player-test oom DIR             fails each allocation of create and set_options in turn
  *   player-test options DIR         argument errors of create and set_options
  *   player-test formats DIR         the 32-bit forms against the 16-bit form
+ *   player-test hashes SECONDS FILE...  prints render hashes of any modules, for
+ *                                   comparing two builds of the player
  *
  * The render list holds the player's own earlier renders of the synthetic
  * modules that tools/gen-player-vectors.py writes. It's a regression check
@@ -392,8 +394,66 @@ static int options(const char *dir)
 	return bad != 0;
 }
 
+/* Render hashes of any modules under both rule sets, looping, at two call
+ * sizes and in 16-bit and float. Unlike the render list these aren't
+ * committed: they're for checking that a change to the player leaves the
+ * output of a larger set of modules alone. */
+static int hashes(double seconds, int n, char **files)
+{
+	static const struct { unsigned call; int format; const char *name; } runs[] = {
+		{ 4096, TABBY_PLAYER_S16, "s16" }, { 4096, TABBY_PLAYER_FLOAT, "float" },
+		{ 1000, TABBY_PLAYER_S16, "s16" },
+	};
+	const size_t limit = (size_t)(seconds * 44100);
+	int i, k, r;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < 2; k++)
+			for (r = 0; r < 3; r++) {
+				struct tabby_song song;
+				struct tabby_player_options po;
+				tabby_player *p;
+				struct sha256 h;
+				float buf[4096 * 2];
+				size_t done = 0;
+				char hex[65];
+				int e = import(files[i], configs[k].ruleset, &song);
+
+				if (e != TABBY_SONG_OK) {
+					printf("%s %s import %d\n", files[i], configs[k].name, e);
+					break;
+				}
+				tabby_player_options_default(&po);
+				po.ruleset = configs[k].ruleset;
+				po.rate = 44100;
+				po.loops = -1;
+				e = tabby_player_create(&p, song.sequence, &po);
+				tabby_song_release(&song);
+				if (e != TABBY_PLAYER_OK) {
+					printf("%s %s create %d\n", files[i], configs[k].name, e);
+					break;
+				}
+				sha256_init(&h);
+				while (done < limit) {
+					const size_t want = limit - done < runs[r].call ? limit - done : runs[r].call;
+					const size_t got = tabby_player_render(p, buf, want, runs[r].format);
+					sha256_update(&h, buf, got * (runs[r].format == TABBY_PLAYER_FLOAT ? 8 : 4));
+					done += got;
+					if (got < want)
+						break;
+				}
+				tabby_player_destroy(p);
+				sha256_hex(&h, hex);
+				printf("%s %s %u %s %lu %s\n", files[i], configs[k].name, runs[r].call, runs[r].name,
+					(unsigned long)done, hex);
+			}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc >= 3 && !strcmp(argv[1], "hashes"))
+		return hashes(atof(argv[2]), argc - 3, argv + 3);
 	if (argc == 4 && !strcmp(argv[1], "renders"))
 		return check_renders(argv[2], argv[3]);
 	if (argc == 4 && !strcmp(argv[1], "write"))
@@ -404,6 +464,6 @@ int main(int argc, char **argv)
 		return options(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
-	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR\n");
+	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n");
 	return 2;
 }

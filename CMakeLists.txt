@@ -176,7 +176,7 @@ endif()
 
 # tabby-play, the player's render driver, with the reference renders' command line
 if(TABBY_SONG AND TABBY_PLAYER AND (TABBY_BUILD_TOOLS OR TABBY_BUILD_TESTS))
-	add_executable(tabby-play tools/tabby-play.c)
+	add_executable(tabby-play tools/tabby-play.c tools/tabby-play-args.c)
 	set_target_properties(tabby-play PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 	target_include_directories(tabby-play PRIVATE src)
 	target_link_libraries(tabby-play PRIVATE tabby)
@@ -284,6 +284,11 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-formats COMMAND tabby-player-test formats
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)
+		set_target_properties(tabby-play-args-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_include_directories(tabby-play-args-test PRIVATE src tools)
+		target_link_libraries(tabby-play-args-test PRIVATE tabby)
+		add_test(NAME play-args COMMAND tabby-play-args-test)
 	endif()
 
 	# The BASS player's tables are checked against their generator.
