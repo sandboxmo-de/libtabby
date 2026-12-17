@@ -37,6 +37,15 @@ Read them before opening anything outside this repository.
 
 ## Building
 
+The players need geom 0.5.0 or later (MIT, github.com/sandboxmo-de/geom) for the BASS player's
+ln, sin and powers of two. Put it in a `geom` folder next to libtabby, or point `GEOM_DIR` at it
+(`make GEOM_DIR=...`, `cmake -DGEOM_DIR=...`). `TABBY_MATH=tables` (the default) reads geom's
+tables, so every platform computes the same values; `TABBY_MATH=libm` calls the platform's C
+library instead, to compare with. Desktop builds include geom's extended tables (about 400 KB),
+which only MO3 envelope values outside IT's range reach; `GEOM_DTAB_EXTENDED=0` with make, or
+`TABBY_GEOM_EXTENDED=OFF` with CMake (the Wii default), leaves them out, and those inputs go to
+the C library.
+
 ```
 make            # builds libtabby.a with the default configuration
 make CC=... CFLAGS=...
@@ -45,6 +54,7 @@ make check      # builds the tests and runs them
 make check-ring-tsan   # the rings' producer-thread case under ThreadSanitizer
 make check-song-generated   # regenerates the song tables and vectors and compares (Python 3)
 make check-song-asan   # the song tests under AddressSanitizer and UndefinedBehaviorSanitizer
+make check-player-asan # the player tests under AddressSanitizer and UndefinedBehaviorSanitizer
 ```
 
 or with CMake (3.16 or later):
@@ -56,8 +66,8 @@ cmake -B build-wii -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Wii.cmake   # Wii, li
 
 The CMake build makes one static library, `tabby` (alias `tabby::tabby`). Its options are
 `TABBY_AX`, `TABBY_SFX`, `TABBY_DECODE`, `TABBY_DECODE_WAV`, `TABBY_DECODE_AU`,
-`TABBY_DECODE_MP3`, `TABBY_DECODE_VORBIS`, `TABBY_DECODE_FLAC`, `TABBY_STREAM`, `TABBY_SONG` (all on; `TABBY_STREAM` needs
-`TABBY_DECODE` and `TABBY_SFX`), `TABBY_CONFIG` (a project header, as with
+`TABBY_DECODE_MP3`, `TABBY_DECODE_VORBIS`, `TABBY_DECODE_FLAC`, `TABBY_STREAM`, `TABBY_SONG`, `TABBY_PLAYER` (all on; `TABBY_STREAM` needs
+`TABBY_DECODE` and `TABBY_SFX`), `TABBY_MATH`, `TABBY_GEOM_EXTENDED` and `GEOM_DIR` (above), `TABBY_CONFIG` (a project header, as with
 make), `TABBY_BUILD_TESTS`, `TABBY_BUILD_TOOLS` (`tabby-dump`) and `TABBY_INSTALL` (on when libtabby is the top-level project).
 
 A project can use it from a subdirectory:

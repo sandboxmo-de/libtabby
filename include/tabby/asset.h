@@ -37,6 +37,12 @@ enum {
 	TABBY_EVENT_VOICE_ENDED = 1, /* id: the voice; asset: its bank, or 0; detail: TABBY_VOICE_END_* */
 	TABBY_EVENT_BANK_IDLE = 2,   /* asset: the bank; bytes: the memory nothing reads any more */
 	TABBY_EVENT_UNDERRUN = 3,    /* id: the music (tabby/stream.h) that ran out of data */
+	/* From a player (tabby/player.h), posted by its render call. detail is
+	 * the frame within that call where the change is heard, and bytes the
+	 * frame counted from the player's create or last seek. */
+	TABBY_EVENT_SONG_ROW = 4,    /* id: the order; asset: the row that starts there */
+	TABBY_EVENT_SONG_WRAP = 5,   /* the song wrapped at its end */
+	TABBY_EVENT_SONG_END = 6,    /* the song ended: no frames follow */
 };
 
 /* Why a voice ended */

@@ -39,7 +39,8 @@ option(TABBY_DECODE_FLAC "Decode FLAC files (vendored dr_flac)" ON)
 option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs TABBY_DECODE and TABBY_SFX" ON)
 option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
-option(TABBY_BUILD_TOOLS "Build tabby-dump, the song model's structural dump" ${TABBY_TOP_LEVEL})
+option(TABBY_PLAYER "Build the players (tabby/player.h); needs TABBY_SONG" ON)
+option(TABBY_BUILD_TOOLS "Build tabby-dump and tabby-play" ${TABBY_TOP_LEVEL})
 set(TABBY_CONFIG "" CACHE FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
 option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
@@ -112,6 +113,45 @@ if(TABBY_SONG)
 		src/song/derive-it.c)
 endif()
 
+# The BASS player's ln, sin and powers of two come from geom's dtab module (geom 0.5.0 or later,
+# github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to libtabby.
+# TABBY_MATH=tables reads geom's tables; libm calls the platform's C library instead, as a
+# comparison mode. TABBY_GEOM_EXTENDED adds the extended tables for MO3's wider envelope
+# inputs; builds for small targets turn it off.
+set(TABBY_MATH "tables" CACHE STRING "Where the BASS player's ln, sin and powers of two come from: tables or libm")
+if(NINTENDO_WII)
+	set(TABBY_GEOM_EXTENDED_DEFAULT OFF)
+else()
+	set(TABBY_GEOM_EXTENDED_DEFAULT ON)
+endif()
+option(TABBY_GEOM_EXTENDED "Build geom's extended dtab tables into the player" ${TABBY_GEOM_EXTENDED_DEFAULT})
+set(GEOM_DIR "" CACHE PATH "geom's source folder (0.5.0 or later); empty means a geom folder next to libtabby")
+if(TABBY_SONG AND TABBY_PLAYER)
+	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c)
+	if(NOT TABBY_MATH STREQUAL "tables" AND NOT TABBY_MATH STREQUAL "libm")
+		message(FATAL_ERROR "tabby: TABBY_MATH is tables or libm, not ${TABBY_MATH}")
+	endif()
+	set(TABBY_GEOM_DIR "${GEOM_DIR}")
+	if(NOT TABBY_GEOM_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../geom")
+		get_filename_component(TABBY_GEOM_DIR "${PROJECT_SOURCE_DIR}/../geom" ABSOLUTE)
+	endif()
+	if(NOT EXISTS "${TABBY_GEOM_DIR}/include/geom/dtab/dtab.h")
+		message(FATAL_ERROR "tabby: the player needs geom 0.5.0 or later: set GEOM_DIR, or put geom next to libtabby")
+	endif()
+	file(STRINGS "${TABBY_GEOM_DIR}/include/geom/dtab/dtab.h" TABBY_GEOM_OR_LIBM REGEX "_or_libm")
+	if(NOT TABBY_GEOM_OR_LIBM)
+		message(FATAL_ERROR "tabby: ${TABBY_GEOM_DIR} is older than geom 0.5.0, which has the _or_libm functions")
+	endif()
+	list(APPEND TABBY_SOURCES ${TABBY_GEOM_DIR}/src/dtab/dtab.c)
+	set(TABBY_GEOM_DEFINITIONS GEOM_DTAB=1)
+	if(TABBY_GEOM_EXTENDED)
+		list(APPEND TABBY_GEOM_DEFINITIONS GEOM_DTAB_EXTENDED=1)
+	endif()
+	if(TABBY_MATH STREQUAL "libm")
+		list(APPEND TABBY_GEOM_DEFINITIONS GEOM_DTAB_LIBM=1)
+	endif()
+endif()
+
 if(TABBY_DECODER_NAMES)
 	list(JOIN TABBY_DECODER_NAMES " | " TABBY_DECODER_MASK)
 else()
@@ -131,8 +171,18 @@ add_library(tabby::tabby ALIAS tabby)
 target_include_directories(tabby PUBLIC
 	$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
 	$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+target_include_directories(tabby PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
+if(TABBY_SONG AND TABBY_PLAYER)
+	target_include_directories(tabby PRIVATE ${TABBY_GEOM_DIR}/include)
+	target_compile_definitions(tabby PRIVATE ${TABBY_GEOM_DEFINITIONS})
+endif()
+# A player's events go on the effects pool's event ring; without the pool
+# there's no ring, and asking for events is an argument error.
+if(TABBY_SONG AND TABBY_PLAYER AND NOT TABBY_SFX)
+	target_compile_definitions(tabby PRIVATE TABBY_PLAYER_NO_EVENTS)
+endif()
 set_target_properties(tabby PROPERTIES
 	C_STANDARD 99
 	C_STANDARD_REQUIRED ON
@@ -166,6 +216,14 @@ if(TABBY_SONG AND (TABBY_BUILD_TOOLS OR TABBY_BUILD_TESTS))
 	add_executable(tabby-dump tools/tabby-dump.c)
 	set_target_properties(tabby-dump PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 	target_link_libraries(tabby-dump PRIVATE tabby-song-dump)
+endif()
+
+# tabby-play, the player's render driver, with the reference renders' command line
+if(TABBY_SONG AND TABBY_PLAYER AND (TABBY_BUILD_TOOLS OR TABBY_BUILD_TESTS))
+	add_executable(tabby-play tools/tabby-play.c tools/tabby-play-args.c)
+	set_target_properties(tabby-play PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+	target_include_directories(tabby-play PRIVATE src)
+	target_link_libraries(tabby-play PRIVATE tabby)
 endif()
 
 # ---------------------------------------------------------------------------------------------
@@ -256,6 +314,60 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 				COMMAND ${TABBY_SH} ${PROJECT_SOURCE_DIR}/tests/sfx/check-sfx.sh
 					$<TARGET_FILE:tabby-sfx-check> ${TABBY_TEST_DIR}/sfx-check.txt)
 		endif()
+	endif()
+
+	if(TABBY_SONG AND TABBY_PLAYER)
+		add_executable(tabby-player-test tests/player/player-test.c tools/dump/sha256.c)
+		set_target_properties(tabby-player-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_include_directories(tabby-player-test PRIVATE src tools/dump ${TABBY_GEOM_DIR}/include)
+		target_compile_definitions(tabby-player-test PRIVATE ${TABBY_GEOM_DEFINITIONS})
+		add_test(NAME player-math COMMAND tabby-player-test math)
+		add_test(NAME player-stopback COMMAND tabby-player-test stopback ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-delay-repeat COMMAND tabby-player-test delay-repeat ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-gslide-delay COMMAND tabby-player-test gslide-delay ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-tremor-note COMMAND tabby-player-test tremor-note ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-posloop COMMAND tabby-player-test posloop ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		target_link_libraries(tabby-player-test PRIVATE tabby)
+		add_test(NAME player-renders COMMAND tabby-player-test renders
+			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
+		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-options COMMAND tabby-player-test options
+			${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-formats COMMAND tabby-player-test formats
+			${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		file(GLOB TABBY_PLAYER_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/*.it
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/it/*.it ${PROJECT_SOURCE_DIR}/tests/song/vectors/xm/*.xm
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/s3m/*.s3m)
+		file(GLOB TABBY_PLAYER_MORE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mod/*.mod
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/*.mo3)
+		list(SORT TABBY_PLAYER_FILES)
+		list(SORT TABBY_PLAYER_MORE_FILES)
+		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES})
+		foreach(c events mute rebind mono fuzz)
+			add_test(NAME player-${c} COMMAND tabby-player-test ${c} ${TABBY_PLAYER_FILES}
+				${TABBY_PLAYER_MORE_FILES})
+		endforeach()
+		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)
+		set_target_properties(tabby-play-args-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_include_directories(tabby-play-args-test PRIVATE src tools)
+		target_link_libraries(tabby-play-args-test PRIVATE tabby)
+		add_test(NAME play-args COMMAND tabby-play-args-test)
+	endif()
+
+	# The BASS player's tables are checked against their generator.
+	add_executable(tabby-gen-bass-tables tools/gen-bass-tables.c)
+	set_target_properties(tabby-gen-bass-tables PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+	if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+		target_compile_options(tabby-gen-bass-tables PRIVATE -ffp-contract=off)
+	endif()
+	if(TABBY_HAVE_LIBM)
+		target_link_libraries(tabby-gen-bass-tables PRIVATE m)
+	endif()
+	if(TABBY_SH)
+		add_test(NAME bass-tables
+			COMMAND ${TABBY_SH} -c "\"$1\" | diff \"$2\" -" sh
+				$<TARGET_FILE:tabby-gen-bass-tables>
+				${PROJECT_SOURCE_DIR}/src/player/bass/bass_tables.h)
 	endif()
 
 	# Like the decode cases, the stream cases use files of every format.

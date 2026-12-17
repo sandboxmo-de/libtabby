@@ -786,15 +786,18 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 			pf(o, "zxx %d %d %d\n", c, bs.zxx_kind[c], bs.zxx_value[c]);
 	}
 	pf(o, "patterns %u\n", (unsigned)bs.pattern_count);
-	for (p = 0; p < TABBY_BASS_PATTERNS; p++) {
+	for (p = 0; p < TABBY_BASS_PATTERNS && p < bs.rows_count; p++) {
 		uint32_t r;
 
 		if (!bs.rows[p])
 			continue;
 		pf(o, "pattern %u rows %u\n", (unsigned)p, (unsigned)bs.rows[p]);
-		for (r = 0; r < bs.rows[p]; r++)
+		for (r = 0; r < bs.rows[p]; r++) {
+			struct tabby_bass_cell row[64];
+
+			tabby_bass_row(&bs, q, p, r, row);
 			for (c = 0; c < 64; c++) {
-				const struct tabby_bass_cell *bc = &bs.cells[p][(size_t)r * 64 + c];
+				const struct tabby_bass_cell *bc = &row[c];
 				int k;
 
 				if (bc->note == 0 && bc->instrument == 0 && bc->count == 0)
@@ -804,6 +807,7 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 					pf(o, " %u:%u", bc->cmd[k], bc->param[k]);
 				put(o, "\n", 1);
 			}
+		}
 	}
 	pf(o, "samples %u\n", (unsigned)bs.sample_count);
 	for (i = 0; i < bs.sample_count; i++) {

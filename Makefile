@@ -10,6 +10,33 @@ CFLAGS ?= -O2
 # A project header that sets the build masks (see include/tabby/config.h).
 TABBY_CONFIG ?=
 
+# The BASS player's ln, sin and powers of two come from geom's dtab module (geom 0.5.0 or
+# later, github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to this
+# one. TABBY_MATH=tables (the default) reads geom's tables; TABBY_MATH=libm calls the platform's
+# C library instead, as a comparison mode. GEOM_DTAB_EXTENDED=1 (the desktop default) adds the
+# extended tables for MO3's wider envelope inputs; builds for small targets set it to 0.
+TABBY_MATH ?= tables
+GEOM_DIR ?= $(firstword $(wildcard ../geom))
+GEOM_DTAB_EXTENDED ?= 1
+ifeq ($(GEOM_DIR),)
+$(error libtabby's player needs geom 0.5.0 or later: set GEOM_DIR, or put geom next to libtabby)
+endif
+ifeq ($(wildcard $(GEOM_DIR)/include/geom/dtab/dtab.h),)
+$(error GEOM_DIR=$(GEOM_DIR) has no include/geom/dtab/dtab.h)
+endif
+ifeq ($(shell grep -c _or_libm $(GEOM_DIR)/include/geom/dtab/dtab.h),0)
+$(error GEOM_DIR=$(GEOM_DIR) is older than geom 0.5.0, which has the _or_libm functions)
+endif
+GEOM_CFLAGS = -I$(GEOM_DIR)/include -DGEOM_DTAB=1
+ifeq ($(GEOM_DTAB_EXTENDED),1)
+GEOM_CFLAGS += -DGEOM_DTAB_EXTENDED=1
+endif
+ifeq ($(TABBY_MATH),libm)
+GEOM_CFLAGS += -DGEOM_DTAB_LIBM=1
+else ifneq ($(TABBY_MATH),tables)
+$(error TABBY_MATH is tables or libm, not $(TABBY_MATH))
+endif
+
 TABBY_CFLAGS = -std=c99 -Wall -Wextra -pedantic -ffp-contract=off -Iinclude
 ifneq ($(TABBY_CONFIG),)
 TABBY_CFLAGS += -DTABBY_USER_CONFIG='"$(abspath $(TABBY_CONFIG))"'
@@ -22,12 +49,16 @@ SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
 	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
-OBJS = $(SRCS:.c=.o)
+PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
+SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
+	$(PLAYER_SRCS)
+GEOM_OBJ = src/player/geom-dtab.o
+OBJS = $(SRCS:.c=.o) $(GEOM_OBJ)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
-	include/tabby/song.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
-	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h
+	include/tabby/song.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
+	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
+	src/player/bass/bass.h src/player/bass/bass-port.h src/player/player-internal.h
 
 all: libtabby.a
 
@@ -47,6 +78,18 @@ src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
+src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
+src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
+src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
+
+# geom's dtab module, compiled into libtabby.a with the settings above. build/geom-config
+# changes when they do, so a new setting rebuilds what depends on it.
+build/geom-config: FORCE
+	@mkdir -p build
+	@echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" | cmp -s - $@ || echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" > $@
+$(GEOM_OBJ): $(GEOM_DIR)/src/dtab/dtab.c $(GEOM_DIR)/include/geom/dtab/dtab.h build/geom-config
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -c -o $@ $<
+FORCE:
 
 # The structural dump of a module (TESTPLAN-song-loaders section 3), for comparing an import
 # with the reference's. Not part of all, since a cross build of the library needn't run it.
@@ -58,6 +101,11 @@ build/tabby-dump: tools/tabby-dump.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) lib
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tools/tabby-dump.c $(DUMP_SRCS) libtabby.a -lm
 
 tabby-dump: build/tabby-dump
+
+build/tabby-play: tools/tabby-play.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) libtabby.a
+	mkdir -p build
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tools/tabby-play.c tools/tabby-play-args.c libtabby.a -lm
+tabby-play: build/tabby-play
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
@@ -225,6 +273,75 @@ check-sfx-tables: | $(TESTDIR)
 	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
 	@echo "ok   src/sfx tables match their generator"
 
+$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a build/geom-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
+		libtabby.a -lm
+
+$(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -Itools $(CFLAGS) -o $@ tests/player/play-args-test.c tools/tabby-play-args.c
+
+# The modules the player's behavior tests run over: its own synthetic modules and the loader
+# vectors (the play-through check, the slowest, skips the MOD and MO3 ones)
+PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
+	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
+	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3)
+PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
+	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m)
+
+# The BASS player against its own earlier renders of the synthetic modules, the out-of-memory
+# sweep of create, the option errors, tabby-play's command line, the seek modes, events,
+# mute and solo, and rebinding
+check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
+	$(TESTDIR)/play-args-test
+	$(TESTDIR)/player-test math
+	$(TESTDIR)/player-test stopback tests/player/vectors
+	$(TESTDIR)/player-test delay-repeat tests/player/vectors
+	$(TESTDIR)/player-test gslide-delay tests/player/vectors
+	$(TESTDIR)/player-test tremor-note tests/player/vectors
+	$(TESTDIR)/player-test posloop tests/player/vectors
+	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
+	$(TESTDIR)/player-test oom tests/player/vectors
+	$(TESTDIR)/player-test options tests/player/vectors
+	$(TESTDIR)/player-test formats tests/player/vectors
+	$(TESTDIR)/player-test seeks $(PLAYER_SEEK_FILES)
+	$(TESTDIR)/player-test mono $(PLAYER_FILES)
+	$(TESTDIR)/player-test fuzz $(PLAYER_FILES)
+	$(TESTDIR)/player-test events $(PLAYER_FILES)
+	$(TESTDIR)/player-test mute $(PLAYER_FILES)
+	$(TESTDIR)/player-test rebind $(PLAYER_FILES)
+
+# The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
+# for the time it takes.
+$(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+
+check-player-asan: $(TESTDIR)/player-test-asan
+	$(TESTDIR)/player-test-asan math
+	$(TESTDIR)/player-test-asan stopback tests/player/vectors
+	$(TESTDIR)/player-test-asan delay-repeat tests/player/vectors
+	$(TESTDIR)/player-test-asan gslide-delay tests/player/vectors
+	$(TESTDIR)/player-test-asan tremor-note tests/player/vectors
+	$(TESTDIR)/player-test-asan posloop tests/player/vectors
+	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
+	$(TESTDIR)/player-test-asan oom tests/player/vectors
+	$(TESTDIR)/player-test-asan options tests/player/vectors
+	$(TESTDIR)/player-test-asan formats tests/player/vectors
+	$(TESTDIR)/player-test-asan seeks $(PLAYER_SEEK_FILES)
+	$(TESTDIR)/player-test-asan mono $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan fuzz $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan events $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan mute $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan rebind $(PLAYER_FILES)
+
+# Rebuilds the BASS player's pitch and waveform tables and compares with the committed ones.
+# The generator checks its anchor values and fails if this machine's arithmetic gives others.
+check-bass-tables: | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -o $(TESTDIR)/gen-bass-tables tools/gen-bass-tables.c -lm
+	$(TESTDIR)/gen-bass-tables > $(TESTDIR)/bass_tables.h
+	cmp $(TESTDIR)/bass_tables.h src/player/bass/bass_tables.h
+	@echo "ok   src/player/bass tables match their generator"
+
 # Links a small program against libtabby.a and checks it pulls in nothing but libtabby, libc
 # and libm.
 check-reach: libtabby.a | $(TESTDIR)
@@ -232,13 +349,14 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean tabby-dump check check-song check-song-oom check-song-fuzz check-song-generated \
+.PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
-	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach
+	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
+	check-reach

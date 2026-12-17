@@ -206,6 +206,24 @@ size_t tabby_song_sequence_bytes(const tabby_song_sequence *q);
 int tabby_song_bank_prepare(tabby_song_bank *b, int ruleset);
 
 /* ------------------------------------------------------------------------ */
+/* Live edits (SPEC-player 7.1)
+ *
+ * Assets don't change after import, apart from these swaps. A tracker builds
+ * a new block of cells for one pattern outside the mix, through the model's
+ * allocator, then swaps it in under the lock that the mix holds; each player
+ * reads the new cells the next time it reads a row of that pattern, and
+ * calls tabby_player_refresh() if its rule set keeps derived cells. The old
+ * block is freed once no player holds it. A block may have a different row
+ * count. The order list is swapped the same way.
+ *
+ * Not built yet: both calls return TABBY_SONG_ERR_UNSUPPORTED and change
+ * nothing, and blocks can't be made yet. */
+typedef struct tabby_song_pattern_block tabby_song_pattern_block;
+int tabby_song_sequence_replace_pattern(tabby_song_sequence *q, uint32_t pattern,
+	tabby_song_pattern_block *block);
+int tabby_song_sequence_replace_orders(tabby_song_sequence *q, const uint8_t *orders, uint32_t count);
+
+/* ------------------------------------------------------------------------ */
 /* The profile */
 
 /* Import-rule results. Each field is 0 when the rule doesn't apply to the
