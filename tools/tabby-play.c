@@ -195,9 +195,16 @@ int main(int argc, char **argv)
 	while (done < limit) {
 		size_t want = (size_t)(limit - done < a.chunk ? limit - done : a.chunk), got;
 
-		/* with --poslog no read goes past the next logged frame */
+		/* With --poslog the position is printed at every multiple of N
+		 * frames, before the read from there, and no read goes past the
+		 * next one. */
 		if (a.poslog) {
 			const uint64_t to_mark = a.poslog - done % a.poslog;
+			if (done % a.poslog == 0) {
+				struct tabby_player_position pos;
+				tabby_player_position(p, &pos);
+				printf("poslog %llu %d %d\n", (unsigned long long)done, pos.order, pos.row);
+			}
 			if (to_mark < want)
 				want = (size_t)to_mark;
 		}
@@ -209,11 +216,6 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		done += got;
-		if (a.poslog && got && done % a.poslog == 0) {
-			struct tabby_player_position pos;
-			tabby_player_position(p, &pos);
-			printf("%llu %d %d\n", (unsigned long long)done, pos.order, pos.row);
-		}
 		if (got < want)
 			break;
 	}
