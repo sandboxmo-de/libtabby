@@ -1119,6 +1119,10 @@ static int trigger_note(struct bass_player *bp, struct bass_chan *ch, int n, int
 	}
 	start_voice(bp, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
+	/* 1.x starts an IT channel's tremor count again with each note; 2.x
+	 * keeps counting across notes */
+	if ((bp->b & BASS_B_EFFECTS_1X) && is_it(bp))
+		ch->tremor = 0;
 	if (ch->v.on && is_it(bp))
 		filter_update(bp, ch, -1);
 	return 1;

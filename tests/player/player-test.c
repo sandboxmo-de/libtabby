@@ -22,6 +22,7 @@
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test delay-repeat DIR    a delayed note under a pattern delay
  *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
+ *   player-test tremor-note DIR     IT tremor across two notes
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1625,6 +1626,44 @@ static int gslide_delay(const char *dir)
 	return bad != 0;
 }
 
+/* IT tremor I32 (new effects: on 3 ticks, off 2) at speed 6 with notes on
+ * rows 0 and 2, ramps off. Retail 1.8 counts again from the second note on
+ * tick 12; 2.0 carries on counting. */
+static int tremor_note(const char *dir)
+{
+	static int16_t buf[2 * 24 * 882];
+	char path[1024];
+	int k, t, bad = 0;
+
+	snprintf(path, sizeof(path), "%s/p-tremor-note.it", dir);
+	for (k = 0; k < 2; k++) {
+		tabby_player *p = player_for(path, configs[k].ruleset, 0, 0, NULL, NULL);
+		struct tabby_player_options po;
+		if (!p)
+			return 1;
+		tabby_player_options_default(&po);
+		po.ruleset = configs[k].ruleset;
+		po.rate = 44100;
+		po.flags = (k ? BASS_B_PRESET_18 : BASS_B_PRESET_20) & ~(uint32_t)(BASS_B_RAMP | BASS_B_RAMPS);
+		if (tabby_player_set_options(p, &po) != TABBY_PLAYER_OK
+		    || tabby_player_render(p, buf, 24 * 882, TABBY_PLAYER_S16) != 24 * 882)
+			bad++;
+		tabby_player_destroy(p);
+		for (t = 0; t < 24 && !bad; t++) {
+			const int count = (k && t >= 12) ? t - 12 : t;
+			const int on = buf[2 * (t * 882 + 441)] != 0;
+			if (on != (count % 5 < 3)) {
+				fprintf(stderr, "FAIL tremor note %s: tick %d is %s\n", configs[k].name, t,
+					on ? "on" : "off");
+				bad++;
+			}
+		}
+	}
+	if (!bad)
+		printf("ok   player tremor note\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1641,6 +1680,8 @@ int main(int argc, char **argv)
 		return delay_repeat(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "gslide-delay"))
 		return gslide_delay(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "tremor-note"))
+		return tremor_note(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1665,6 +1706,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

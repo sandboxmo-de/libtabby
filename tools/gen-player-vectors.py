@@ -11,7 +11,8 @@ checks: p-back-order.it jumps from order 1 to order 0, p-back-row.it to the star
 posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass 6.7: one
 channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
 2 to 5 four times (SB0 and SB3, or E60 and E63). p-delay-repeat.it has a delayed note
-under a pattern delay, p-filter-note.it a filtered note replaced by one with a Zxx.
+under a pattern delay, p-filter-note.it a filtered note replaced by one with a Zxx,
+p-tremor-note.it tremor across two notes.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -264,6 +265,14 @@ def main():
     with open(os.path.join(OUT, 'p-filter-note.it'), 'wb') as f:
         f.write(build(saw, rows, nrows=8, speed=6))
     names.append('p-filter-note.it')
+    # I32 on every row, with a note on rows 0 and 2: 1.x counts the tremor again from the
+    # second note, 2.x carries on counting
+    trem = {'fx': 9, 'param': 0x32}
+    rows = {0: [(0, dict(trem, note=60, ins=1))], 1: [(0, trem)],
+            2: [(0, dict(trem, note=60, ins=1))], 3: [(0, trem)]}
+    with open(os.path.join(OUT, 'p-tremor-note.it'), 'wb') as f:
+        f.write(build(smp, rows, nrows=8, speed=6))
+    names.append('p-tremor-note.it')
     print('%d files' % len(names))
 
 

@@ -230,7 +230,7 @@ enum {
 	BASS_B_SURROUND_1X = 0x1000000, /* a surround voice's right side is (-L) >> 15 without a ramp too */
 	BASS_B_EFFECTS_1X = 0x2000000,  /* Gxx to another sample of the instrument restarts it, panbrello
 	                                   only in instrument mode and never switched off, no S9E/S9F,
-	                                   2-frame IT samples silent */
+	                                   2-frame IT samples silent, IT tremor counted from each note */
 	BASS_B_S3M_1X = 0x4000000,      /* S3M channels set to 16 or more dropped whole, volume-only
 	                                   channels' volumes on the first used channel (read when the
 	                                   player is created) */
