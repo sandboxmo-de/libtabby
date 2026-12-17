@@ -1,0 +1,3176 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* The BASS behaviour preset's player: a sequencer and mixer that play a
+ * song the way BASS 2.0's module player does. docs/bass-preset.md has the
+ * formulas and what is and isn't covered.
+ *
+ * Layout of this file: sample preparation, the gain law, pitch, envelopes,
+ * the per-tick voice update, the effects, the row and order logic, and the
+ * mixer. Volumes and pans follow BASS's integer formulas exactly; the few
+ * floating-point steps (the step from a frequency, the logarithms of the
+ * gain law, the filter) use double precision where BASS used the x87 at
+ * double precision. */
+
+#include "headers.h"
+#include "engine-alloc.h"
+#include "player/sndfile.h"
+#include "player/bass.h"
+#include "player/bass_tables.h"
+
+#include <math.h>
+
+#define MAX_BG_VOICES 64
+#define RAMP_FRAMES(rate) ((rate) / 200)
+
+/* No fused multiply-adds, so the filter and step come out the same on every
+ * platform. */
+#if defined(__clang__)
+# pragma clang fp contract(off)
+#elif defined(__GNUC__)
+# pragma GCC optimize("fp-contract=off")
+#endif
+
+/* ------------------------------------------------------------------------ */
+
+struct bass_smp {
+	void *data;             /* the points, interleaved when stereo, plus the extra one */
+	int bits8;              /* 8-bit points, read times 256 */
+	int16_t *own;           /* the player's own 16-bit copy, when it needed one */
+	int stereo;
+	uint32_t length;
+	uint32_t loop_start, loop_end;
+	int loop;               /* 0 none, 1 forward, 2 ping-pong */
+	uint32_t sus_start, sus_end;
+	int sus;
+};
+
+struct bass_voice {
+	int on;
+	const struct bass_smp *smp;
+	uint32_t pos, frac;     /* 17.15 */
+	int32_t step;           /* negative while a ping-pong loop runs backwards */
+	int lmode;              /* the loop in use: 0 none, 1 forward, 2 ping-pong */
+	uint32_t lstart, lend;
+	int32_t cur[2], inc[2]; /* side volumes, 2^15 times what the mixer multiplies by */
+	int ramp_left;
+	int surround;
+	int filter;
+	int highpass;
+	float fa0, fb1, fb2;
+	float fy1[2], fy2[2];
+};
+
+struct env_state {
+	int pos;                /* ticks since the node */
+	int node;
+	int32_t value;          /* 16.16 */
+	int32_t slope;
+	int ended;
+};
+
+struct bass_chan {
+	struct bass_voice v;
+	int master;             /* background voices: the channel they came from, else -1 */
+
+	/* channel settings */
+	int chvol;
+	int chpan;              /* the channel's pan, 0..255, as pan effects leave it */
+	int surround;
+
+	/* the note */
+	int ins;                /* instrument (sample in sample mode) number */
+	int smpnum;
+	const struct bass_instrument *ip;
+	const struct bass_instrument *voice_ip; /* the instrument the sounding note started with */
+	const struct bass_sample_info *si;
+	int note;               /* the note as played, after the note map */
+	int last_note;          /* the note in the pattern */
+	int start_note;         /* the pattern note of the last note start; Gxx notes leave it */
+	int vol;                /* 0..64 */
+	int pan;                /* 0..255 */
+	int period;
+	int target;             /* tone portamento */
+	int keyon;
+	int fading;
+	int32_t fade;
+	int sgv;                /* sample global volume with instrument and random variation */
+	struct env_state env[3];
+	int env_off[3];         /* S77/S79/S7B */
+	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
+	int vib_store;          /* 1.x IT: the offset of the last vibrato tick that computed one */
+	int vc_vib;             /* XM volume column vibrato offset still applied */
+	int av_pos, av_acc, av_sweep; /* autovibrato */
+	int av_on;              /* IT: the channel runs its sample's autovibrato */
+	int av_ofs;             /* IT: the autovibrato's last period offset */
+	int cutoff, resonance;
+	int filter_mode;
+
+	/* effect state */
+	int vib_pos, vib_speed, vib_depth, vib_wave;
+	int trem_pos, trem_speed, trem_depth, trem_wave;
+	int panbr_pos, panbr_speed, panbr_depth, panbr_wave;
+	int panbr_on;           /* the held panbrello offset applies until the next note */
+	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan */
+	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_w, mem_t, mem_p,
+		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
+		mem_xp, mem_y;
+	int no_note;            /* a note cut or off since the last note */
+	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
+	int retrig;
+	int tremor;
+	int tremor_mute;        /* XM: tremor's off phase, kept through tick 0 */
+	int glissando;
+	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
+	int loop_row, loop_count;
+	int e6x_order, e6x_row; /* MOD/XM: the last E6x that started a count */
+	int sfx;                /* SFx macro */
+
+	/* this row */
+	struct bass_cell cell;
+	int delay;              /* tick a delayed note starts on, -1 none */
+	int cut_tick;           /* -1 none */
+	int keyoff_tick;        /* XM Kxx, -1 none */
+	int new_note;           /* the voice started this tick */
+	int short_ramp;         /* a 220-frame ramp event this tick */
+	int vv;                 /* voice volume this tick */
+	int vv_zero;            /* voice volume was 0 last tick */
+	int stop_next;          /* IT fade reached 0: the voice stops when the next tick starts */
+	int freq;
+};
+
+struct bass_player {
+	song_t *csf;
+	struct bass_song *bs;
+	int own_bs;
+	uint32_t b;             /* BASS_B_* */
+	unsigned rate;
+
+	struct bass_smp *smp;   /* 1-based */
+	int nsmp;
+
+	/* the pitch tables of this generation */
+	const uint32_t *lin_table, *pow_bits;
+
+	/* gain */
+	int amp;
+	int shift, multiplier, gain_x;
+	uint8_t pantab[256];
+
+	/* song state */
+	int order, row, next_order, next_row;
+	int jump_pending;
+	int pattern;
+	int tick, rep, reps;    /* tick in the row, repetition of the row (SEx), repetitions */
+	int extra_ticks;
+	int speed, tempo, gvol;
+	int ended;
+	int loops;              /* -1 for ever */
+	int break_flag;
+	int break_row;          /* XM: the row the next order starts at after an E6x loop */
+	int end_after_row;      /* MOD/XM: an E6x ends the song after this row */
+	uint32_t rng;
+
+	struct bass_chan ch[64];
+	struct bass_chan bg[MAX_BG_VOICES];
+
+	/* mixer */
+	int tick_left;
+	int32_t *acc;           /* (rate >> 6) * 4 + 4 values */
+	int acc_frames;
+	int piece;
+	unsigned acc_rate;
+
+	/* the rows' start frames, for the reported position */
+	uint64_t delivered;
+	struct { uint64_t frame; int order, row; } hist[4];
+	int nhist;
+};
+
+/* ------------------------------------------------------------------------ */
+/* random numbers: the C runtime's linear congruential generator */
+
+static int bass_rand(struct bass_player *bp)
+{
+	bp->rng = bp->rng * 214013u + 2531011u;
+	return (bp->rng >> 16) & 0x7FFF;
+}
+
+/* ------------------------------------------------------------------------ */
+/* samples */
+
+static int is_xm(const struct bass_player *bp) { return !(bp->bs->flags & BASS_FMT_NOTXM); }
+static int is_it(const struct bass_player *bp) { return (bp->bs->flags & BASS_FMT_IT) != 0; }
+static int is_s3m(const struct bass_player *bp) { return (bp->bs->flags & BASS_FMT_S3M) != 0; }
+static int is_mod(const struct bass_player *bp) { return (bp->bs->flags & BASS_FMT_MOD) != 0; }
+static int ins_mode(const struct bass_player *bp)
+{
+	return is_xm(bp) || (bp->bs->flags & BASS_FMT_INSTRUMENTS);
+}
+
+/* point i of channel c, as a 16-bit value */
+static int32_t smp_get(const struct bass_smp *s, int c, uint32_t i)
+{
+	const size_t at = (size_t)i * (s->stereo + 1) + c;
+	return s->bits8 ? (int32_t)((const int8_t *)s->data)[at] * 256 : ((const int16_t *)s->data)[at];
+}
+
+/* stores a 16-bit value; 8-bit samples only ever get one of their own
+ * points back */
+static void smp_set(struct bass_smp *s, int c, uint32_t i, int32_t v)
+{
+	const size_t at = (size_t)i * (s->stereo + 1) + c;
+	if (s->bits8)
+		((int8_t *)s->data)[at] = (int8_t)(v / 256);
+	else
+		((int16_t *)s->data)[at] = (int16_t)v;
+}
+
+/* the fade at the end of a sample without a loop: from k = |last / 512|,
+ * the last k - 1 points scaled by j/k; 0 when nothing changes */
+static int32_t tail_fade_k(const struct bass_smp *s, int c)
+{
+	int32_t k;
+	if (!s->length)
+		return 0;
+	k = smp_get(s, c, s->length - 1) / 512;
+	if (k < 0)
+		k = -k;
+	return (k > 1 && (uint32_t)k < s->length) ? k : 0;
+}
+
+/* The extra point after the sample (or the loop end), and the fade at the
+ * end of a sample with no loop. */
+static void prepare_channel(struct bass_smp *s, int c, int notxm, int tail_fade)
+{
+	const uint32_t len = s->length;
+
+	if (s->loop && (s->loop_end == len || !s->sus)) {
+		uint32_t src;
+		if (s->loop == 1)
+			src = s->loop_start;
+		else
+			src = s->loop_end - (notxm ? 2 : 1);
+		if (src > s->loop_end)
+			src = s->loop_start;
+		smp_set(s, c, s->loop_end, smp_get(s, c, src));
+		if (s->loop_end < len)
+			smp_set(s, c, len, 0);
+	} else if (s->sus && s->sus_end == len) {
+		smp_set(s, c, len, (s->sus == 1) ? smp_get(s, c, s->sus_start) : smp_get(s, c, len ? len - 1 : 0));
+	} else {
+		smp_set(s, c, len, 0);
+		if (!s->loop && tail_fade) {
+			const int32_t k = tail_fade_k(s, c);
+			int32_t j;
+			for (j = 1; j < k; j++)
+				smp_set(s, c, len - j, smp_get(s, c, len - j) * j / k);
+		}
+	}
+}
+
+/* The player reads the loaded sample data where it is: the loader leaves
+ * room after every sample for the extra point, and nothing else plays the
+ * song's samples while the preset does. Only an 8-bit sample whose end gets
+ * faded needs a 16-bit copy of its own, since the fade leaves values an
+ * 8-bit point can't hold. */
+static int prepare_samples(struct bass_player *bp)
+{
+	song_t *csf = bp->csf;
+	int i, c;
+
+	/* song_t holds MAX_SAMPLES samples; any past that stay silent */
+	bp->nsmp = MIN(MAX(bp->bs->nsamples, csf_get_num_samples(csf)), MAX_SAMPLES);
+	bp->smp = engine_calloc(bp->nsmp + 1, sizeof(*bp->smp), ENGINE_MEM_SONG);
+	if (!bp->smp)
+		return -1;
+	for (i = 1; i <= bp->nsmp; i++) {
+		song_sample_t *ss = &csf->samples[i];
+		struct bass_smp *s = &bp->smp[i];
+		const int nchan = (ss->flags & CHN_STEREO) ? 2 : 1;
+		const int tail_fade = (bp->b & BASS_B_TAIL_FADE) != 0;
+
+		if (!ss->data || !ss->length || (ss->flags & CHN_ADLIB))
+			continue;
+		/* 1.x gives an IT sample of exactly 2 frames length 0 */
+		if ((bp->b & BASS_B_EFFECTS_1X) && is_it(bp) && ss->length == 2)
+			continue;
+		s->length = ss->length;
+		s->stereo = nchan == 2;
+		s->data = ss->data;
+		s->bits8 = !(ss->flags & CHN_16BIT);
+		if ((ss->flags & CHN_LOOP) && ss->loop_end > ss->loop_start) {
+			s->loop_start = ss->loop_start;
+			s->loop_end = MIN(ss->loop_end, ss->length);
+			if (s->loop_end > s->loop_start)
+				s->loop = (ss->flags & CHN_PINGPONGLOOP) ? 2 : 1;
+		}
+		if ((ss->flags & CHN_SUSTAINLOOP) && ss->sustain_end > ss->sustain_start) {
+			s->sus_start = ss->sustain_start;
+			s->sus_end = MIN(ss->sustain_end, ss->length);
+			if (s->sus_end > s->sus_start)
+				s->sus = (ss->flags & CHN_PINGPONGSUSTAIN) ? 2 : 1;
+		}
+		if (s->bits8 && tail_fade && !s->loop && !(s->sus && s->sus_end == s->length)
+		    && (tail_fade_k(s, 0) || (s->stereo && tail_fade_k(s, 1)))) {
+			const size_t n = ((size_t)s->length + 1) * nchan;
+			int16_t *d = engine_alloc(n * sizeof(int16_t), ENGINE_MEM_SONG);
+			size_t k;
+			if (!d)
+				return -1;
+			for (k = 0; k + nchan < n; k++)
+				d[k] = (int16_t)(((const int8_t *)ss->data)[k] * 256);
+			s->own = d;
+			s->data = d;
+			s->bits8 = 0;
+		}
+		for (c = 0; c < nchan; c++)
+			prepare_channel(s, c, !is_xm(bp), tail_fade);
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* gain and pan */
+
+/* BASS 1.x: n = max(nch, 6) in the logarithm and the divisor, a constant
+ * of -44, and no plugin factor */
+static void compute_gain_1x(struct bass_player *bp)
+{
+	const int n = MAX(bp->bs->nch, 6);
+	int x, m;
+
+	x = (int)(20.0 * log((double)n) + (double)bp->amp + (double)bp->bs->level - 64.0 + 20.0);
+	if (x < 0)
+		x = 0;
+	m = 400 + ((x % 20) + 1) * 400 / 20;
+	bp->gain_x = x;
+	bp->shift = x / 20;
+	bp->multiplier = m / n;
+}
+
+static void compute_gain(struct bass_player *bp)
+{
+	const struct bass_song *bs = bp->bs;
+	const int plugins = (bs->flags & BASS_FMT_PLUGINS) != 0;
+	const int n3 = MAX(bs->nch, 0) + 3;
+	int x, m;
+
+	if (bp->b & BASS_B_GAIN_1X) {
+		compute_gain_1x(bp);
+		return;
+	}
+	x = (int)(log((double)n3) * 20.0 + (double)(bp->amp + bs->level - 40));
+	if (plugins)
+		x += 20;
+	if (x < 0)
+		x = 0;
+	m = 400 + ((x % 20) + 1) * 400 / 20;
+	if (plugins)
+		m = m * 3 / 7;
+	bp->gain_x = x;
+	bp->shift = x / 20;
+	bp->multiplier = m / n3;
+}
+
+static void build_pantab(struct bass_player *bp, int sep)
+{
+	int i;
+
+	for (i = 0; i < 128; i++) {
+		int t = (int)(sin(i * 0.024736950028266088) * 2.0 * (50 - sep)) + i;
+		t = CLAMP(t, 0, 127);
+		bp->pantab[i] = t;
+		bp->pantab[255 - i] = 255 - t;
+	}
+}
+
+void bass_player_gain(const struct bass_player *bp, int *x, int *shift, int *multiplier)
+{
+	if (x) *x = bp->gain_x;
+	if (shift) *shift = bp->shift;
+	if (multiplier) *multiplier = bp->multiplier;
+}
+
+/* ------------------------------------------------------------------------ */
+/* pitch */
+
+static float bits_float(uint32_t u)
+{
+	union { uint32_t u; float f; } c;
+	c.u = u;
+	return c.f;
+}
+
+static int note_period(const struct bass_player *bp, int n, const struct bass_chan *ch)
+{
+	const uint32_t t = ch->si ? ch->si->tune : 8363;
+	const uint32_t fl = bp->bs->flags;
+
+	if (n < 0)
+		n = 0;
+	if (fl & BASS_FMT_LINEAR)
+		return (145 - n) * 64 - ((int32_t)t >> 1);
+	if ((fl & BASS_FMT_NOTXM) && !(fl & BASS_FMT_MOD)) {
+		/* IT and S3M without linear slides: from the C5speed */
+		double p;
+		if (!t)
+			return 0;
+		p = (double)bits_float(bp->pow_bits[768 - 64 * (n % 12)]) * 229079296.0 / (double)t;
+		return (int)p >> (n / 12);
+	} else {
+		/* XM without linear slides and MOD: FT2's Amiga table */
+		const int j = (int)(t >> 4) + 8 * (n % 12);
+		const int f = t & 15;
+		int a, b;
+		if (j < 0 || j + 1 >= 112)
+			return 0;
+		a = bass_amiga_table[j];
+		b = bass_amiga_table[j + 1];
+		return (a + (b - a) * f / 16) >> (n / 12);
+	}
+}
+
+static int period_freq(const struct bass_player *bp, int period, uint32_t tune)
+{
+	const uint32_t fl = bp->bs->flags;
+	int freq;
+
+	if (fl & BASS_FMT_LINEAR) {
+		int x, sh;
+		if (fl & BASS_FMT_NOTXM) {
+			x = 15360 - period;
+			if (x < 0)
+				return 0;
+			sh = 28 - x / 768;
+			freq = (sh >= 0) ? (int)(bp->lin_table[x % 768] >> MIN(sh, 31)) : 0x7FFFFFFF;
+		} else {
+			x = 9216 - period;
+			if (x < 0)
+				return 0;
+			sh = 12 - x / 768;
+			freq = (sh >= 0) ? (int)((bp->lin_table[x % 768] >> 8) >> MIN(sh, 31))
+				: (int)((bp->lin_table[x % 768] >> 8) << MIN(-sh, 8));
+		}
+		if (tune & 1)
+			freq = (int)((double)freq * (double)bits_float(BASS_ODD_BITS));
+		return freq;
+	}
+	if (period < 1)
+		period = 1;
+	/* 2.0 plays MOD at the PAL clock, 1.x at the NTSC one like the rest */
+	return (int)((is_mod(bp) && !(bp->b & BASS_B_PITCH_1X) ? 14187578u : 14317456u) / (unsigned)period);
+}
+
+static int32_t freq_step(int freq, unsigned rate)
+{
+	double s = (double)(float)freq * 32768.0 / (double)(float)rate;
+	s = nearbyint(s);
+	if (s < 0 || s > 2147483647.0)
+		return 0x7FFFFFFF;
+	return (int32_t)s;
+}
+
+/* ------------------------------------------------------------------------ */
+/* envelopes */
+
+static void env_slope(struct env_state *e, const struct bass_env *env)
+{
+	const int n = e->node;
+	if (n + 1 < env->nodes && env->x[n + 1] > env->x[n])
+		e->slope = (int32_t)(((int32_t)env->y[n + 1] - env->y[n]) * 65536 / ((int32_t)env->x[n + 1] - env->x[n]));
+	else
+		e->slope = 0;
+}
+
+static void env_jump(struct env_state *e, const struct bass_env *env, int node)
+{
+	e->node = node;
+	e->pos = env->x[node];
+	e->value = (int32_t)env->y[node] * 65536;
+	env_slope(e, env);
+}
+
+static void env_reset(struct env_state *e, const struct bass_env *env)
+{
+	e->ended = 0;
+	if (env->nodes)
+		env_jump(e, env, 0);
+	else
+		e->pos = e->node = e->value = e->slope = 0;
+}
+
+/* The value to use this tick, then one tick on.
+ *
+ * XM: pos moves on a tick, the node's slope is added to the 16.16 value,
+ * and on reaching the next node the value becomes that node's. At the end
+ * of the loop in use (the sustain point while the key is down, else the
+ * loop) pos goes straight back to the loop's start and its value.
+ *
+ * The other formats (IT): see env_tick_it. */
+static int env_tick_xm(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	const int value = e->value >> 16;
+	int ls = -1, le = -1;
+
+	if (keyon && (env->flags & BASS_ENV_SUSTAIN)) {
+		ls = env->sus_start;
+		le = env->sus_start;
+	} else if (env->flags & BASS_ENV_LOOP) {
+		ls = env->loop_start;
+		le = env->loop_end;
+	}
+	if (le >= env->nodes || ls > le)
+		ls = le = -1;
+	if (e->node + 1 >= env->nodes && le < 0) {
+		e->ended = 1;
+		return value;
+	}
+	e->pos++;
+	if (le >= 0 && e->pos >= env->x[le])
+		env_jump(e, env, ls);
+	else if (e->node + 1 < env->nodes && e->pos >= env->x[e->node + 1])
+		env_jump(e, env, e->node + 1);
+	else
+		e->value += e->slope;
+	if (e->node + 1 >= env->nodes && le < 0)
+		e->ended = 1;
+	return value;
+}
+
+/* IT envelopes: the value used is the 16.16 value as it stands, then
+ *  1. with the sustain loop on and the key down, pos at the sustain end's x
+ *     jumps to the sustain start;
+ *  2. otherwise, short of the next node, pos at or past the loop end's x
+ *     jumps to the loop start;
+ *  3. otherwise (at the next node) the sustain loop, then (unless the
+ *     sustain loop holds) the loop, may jump as above; failing both the
+ *     envelope moves to the next node, taking its value exactly;
+ *  4. without a jump, pos and the value step on.
+ * So a node's own value only shows one tick after its x, and a loop from
+ * node a to node b runs x_b - x_a + 1 ticks per cycle. */
+static int env_tick_it(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	const int value = e->value >> 16;
+	const int n = e->node;
+	const int sus = keyon && (env->flags & BASS_ENV_SUSTAIN) && env->sus_end < env->nodes
+		&& env->sus_start <= env->sus_end;
+	const int loop = (env->flags & BASS_ENV_LOOP) && env->loop_end < env->nodes
+		&& env->loop_start <= env->loop_end;
+
+	if (sus && e->pos == env->x[env->sus_end]) {
+		env_jump(e, env, env->sus_start);
+		return value;
+	}
+	if (n + 1 < env->nodes && e->pos < env->x[n + 1]) {
+		if (loop && e->pos >= env->x[env->loop_end]) {
+			env_jump(e, env, env->loop_start);
+			return value;
+		}
+	} else {
+		if (sus && e->pos >= env->x[env->sus_end]) {
+			env_jump(e, env, env->sus_start);
+			return value;
+		}
+		if (!sus && loop && e->pos >= env->x[env->loop_end]) {
+			env_jump(e, env, env->loop_start);
+			return value;
+		}
+		if (n + 1 < env->nodes) {
+			e->node = n + 1;
+			e->value = (int32_t)env->y[n + 1] * 65536;
+			env_slope(e, env);
+		}
+		if (e->node + 1 >= env->nodes)
+			e->ended = 1;
+	}
+	e->pos++;
+	e->value += e->slope;
+	return value;
+}
+
+static int env_tick(struct env_state *e, const struct bass_env *env, int keyon, int xm)
+{
+	if (env->nodes < 2)
+		return e->value >> 16;
+	return xm ? env_tick_xm(e, env, keyon) : env_tick_it(e, env, keyon);
+}
+
+/* ------------------------------------------------------------------------ */
+/* voices */
+
+static void voice_set_loop(struct bass_chan *ch)
+{
+	struct bass_voice *v = &ch->v;
+	const struct bass_smp *s = v->smp;
+
+	v->lmode = 0;
+	if (!s)
+		return;
+	if (s->sus && ch->keyon) {
+		v->lmode = s->sus;
+		v->lstart = s->sus_start;
+		v->lend = s->sus_end;
+	} else if (s->loop) {
+		v->lmode = s->loop;
+		v->lstart = s->loop_start;
+		v->lend = s->loop_end;
+	}
+}
+
+static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n);
+
+/* The fade-out of a voice that's about to be replaced or stopped: 220
+ * frames down from where it is, mixed now into the frames about to be
+ * output. */
+static void fade_ahead(struct bass_player *bp, struct bass_chan *ch)
+{
+	struct bass_voice t;
+	const int len = RAMP_FRAMES(bp->rate);
+
+	if (!ch->v.on || !(bp->b & (BASS_B_RAMP | BASS_B_RAMPS)) || !(bp->b & BASS_B_FADE_AHEAD))
+		return;
+	if (!ch->v.cur[0] && !ch->v.cur[1])
+		return;
+	t = ch->v;
+	t.inc[0] = -(t.cur[0] / len);
+	t.inc[1] = -(t.cur[1] / len);
+	t.ramp_left = len;
+	mix_voice(bp, &t, bp->acc, MIN(len, bp->acc_frames));
+}
+
+static void voice_stop(struct bass_player *bp, struct bass_chan *ch, int fade)
+{
+	if (fade)
+		fade_ahead(bp, ch);
+	ch->v.on = 0;
+	ch->v.cur[0] = ch->v.cur[1] = 0;
+	ch->v.ramp_left = 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* the note */
+
+static const struct bass_sample_info *sample_info(const struct bass_player *bp, int s)
+{
+	return (s > 0 && s <= bp->bs->nsamples) ? &bp->bs->samples[s] : NULL;
+}
+
+/* the sample and note an instrument plays for a pattern note */
+static int map_note(const struct bass_player *bp, int ins, int n, int *note)
+{
+	*note = n;
+	if (!ins_mode(bp))
+		return ins;
+	if (ins <= 0 || ins > bp->bs->ninstruments || n < 0 || n >= 120)
+		return 0;
+	/* XM has no note map; an XM-made MO3's record can hold anything there */
+	*note = is_xm(bp) ? n : bp->bs->instruments[ins].note[n];
+	if (*note >= 120)
+		*note = n;
+	return bp->bs->instruments[ins].sample[n];
+}
+
+static int it_ins_mode(const struct bass_player *bp)
+{
+	return is_it(bp) && (bp->bs->flags & BASS_FMT_INSTRUMENTS);
+}
+
+/* The random pan. 2.0.0.22 draws once and clamps the result. Older builds
+ * clamp with a macro that evaluates the draw again at each comparison, so a
+ * pass takes two to four draws and the last one isn't clamped: a negative
+ * pan plays as surround and one past 255 as 255. */
+static int random_pan(struct bass_player *bp, int base, int rp)
+{
+	int first;
+
+	if (!(bp->b & BASS_B_RP_REDRAW)) {
+		const int x = base + bass_rand(bp) % (2 * rp) - rp;
+		return CLAMP(x, 0, 255);
+	}
+	first = (base + bass_rand(bp) % (2 * rp) - rp < 255) ? base + bass_rand(bp) % (2 * rp) - rp : 255;
+	if (first < 1)
+		return 0;
+	return (base + bass_rand(bp) % (2 * rp) - rp < 255) ? base + bass_rand(bp) % (2 * rp) - rp : 255;
+}
+
+/* One note-start pass of IT instrument mode. A full pass works out the
+ * sample global volume with the instrument's and its random volume (vol),
+ * then the random pan (pan); the pan-only pass skips the volume. */
+static void note_pass(struct bass_player *bp, struct bass_chan *ch, int vol, int pan)
+{
+	const struct bass_instrument *ip = ch->ip;
+	const struct bass_sample_info *si = ch->si;
+
+	if (!ip)
+		return;
+	if (vol) {
+		ch->sgv = (si ? si->global_volume : 64) * ip->global_volume >> 7;
+		if (ip->vol_swing)
+			ch->sgv = (100 - bass_rand(bp) % ip->vol_swing) * ch->sgv / 100;
+	}
+	/* the pan starts from the sample's default pan, else the instrument's,
+	 * else the channel's own (the one pan effects set) */
+	if (pan) {
+		int base = ch->chpan, surround = ch->surround;
+		if (si && si->pan >= 0)
+			base = si->pan, surround = 0;
+		else if (ip->pan >= 0)
+			base = ip->pan, surround = 0;
+		if (!surround)
+			ch->pan = ip->pan_swing ? random_pan(bp, base, ip->pan_swing) : base;
+		/* the pitch-pan offset from the note the channel has now; it
+		 * stays until the next pass that sets the pan (or S8x) */
+		ch->ppan = ip->pps ? (ch->note - ip->ppc) * ip->pps / 2 : 0;
+	}
+}
+
+static int play_note_number(const struct bass_player *bp, const struct bass_chan *ch, int n)
+{
+	if (is_xm(bp) && ch->si)
+		n += ch->si->relnote;
+	return n;
+}
+
+static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_value);
+
+/* note off for a background voice: released, and fading unless a volume
+ * envelope without a loop is still to run its course */
+static void bg_note_off(struct bass_chan *b)
+{
+	b->keyon = 0;
+	voice_set_loop(b);
+	if (!b->ip || !(b->ip->env[0].flags & BASS_ENV_ON) || (b->ip->env[0].flags & BASS_ENV_LOOP))
+		b->fading = 1;
+}
+
+static void move_to_background(struct bass_player *bp, struct bass_chan *ch, int action)
+{
+	int i;
+
+	for (i = 0; i < MAX_BG_VOICES; i++) {
+		struct bass_chan *b = &bp->bg[i];
+		if (b->v.on)
+			continue;
+		*b = *ch;
+		b->ip = ch->voice_ip;
+		/* the volume and pan the note had before this row's instrument
+		 * reset them; the last tick's tremolo or tremor stays in that
+		 * volume for good */
+		b->vol = CLAMP(ch->row_vol + ch->trem_ofs, 0, 64);
+		b->trem_ofs = 0;
+		b->pan = ch->row_pan;
+		/* it keeps the base period, without the last tick's vibrato and
+		 * arpeggio offsets */
+		b->vib_ofs = 0;
+		b->arp_ofs = 0;
+		b->master = (int)(ch - bp->ch);
+		b->new_note = b->short_ramp = 0;
+		if (action == 2) {
+			bg_note_off(b);
+		} else if (action == 3) {
+			b->fading = 1;
+		}
+		ch->v.on = 0;
+		ch->v.cur[0] = ch->v.cur[1] = 0;
+		return;
+	}
+	/* all busy: the old note is dropped */
+	ch->v.on = 0;
+	ch->v.cur[0] = ch->v.cur[1] = 0;
+}
+
+/* The old note when a new one starts. In IT instrument mode the channel's
+ * NNA (the old note's instrument's, or what S73..S76 made it) decides; a
+ * note that restarts the sample under shared Gxx cuts it instead. Elsewhere
+ * the old note fades out. */
+static void old_note_action(struct bass_player *bp, struct bass_chan *ch, int gxx_restart)
+{
+	int nna;
+
+	if (!ch->v.on)
+		return;
+	nna = (it_ins_mode(bp) && ch->voice_ip && !gxx_restart) ? ch->nna : 0;
+	if (nna == 0) {
+		/* the voice itself is restarted by the new note */
+		fade_ahead(bp, ch);
+	} else if (CLAMP(ch->row_vol + ch->trem_ofs, 0, 64) && ch->chvol && ch->sgv && ch->v.smp) {
+		move_to_background(bp, ch, nna);
+	} else {
+		/* a silent voice isn't copied, only replaced */
+		ch->v.on = 0;
+		ch->v.cur[0] = ch->v.cur[1] = 0;
+	}
+}
+
+static void start_voice(struct bass_player *bp, struct bass_chan *ch, int smpnum, uint32_t offset)
+{
+	struct bass_voice *v = &ch->v;
+	const struct bass_smp *s = (smpnum > 0 && smpnum <= bp->nsmp) ? &bp->smp[smpnum] : NULL;
+
+	if (!s || !s->data) {
+		v->on = 0;
+		return;
+	}
+	v->smp = s;
+	v->on = 1;
+	v->pos = offset;
+	v->frac = 0;
+	if (v->step < 0)
+		v->step = -v->step;
+	v->cur[0] = v->cur[1] = 0;
+	v->inc[0] = v->inc[1] = 0;
+	v->ramp_left = 0;
+	/* 1.x keeps the history over new notes in sample mode */
+	if (!(bp->b & BASS_B_FILTER_1X) || (bp->bs->flags & BASS_FMT_INSTRUMENTS))
+		v->fy1[0] = v->fy1[1] = v->fy2[0] = v->fy2[1] = 0;
+	voice_set_loop(ch);
+	ch->new_note = 1;
+}
+
+/* a new note on the channel; returns 0 if it plays nothing */
+static int trigger_note(struct bass_player *bp, struct bass_chan *ch, int n, int with_instr, uint32_t offset,
+	int have_offset, int gxx_restart)
+{
+	int note, smpnum, i;
+	const struct bass_sample_info *si;
+	const struct bass_smp *s;
+
+	smpnum = map_note(bp, ch->ins, n, &note);
+	si = sample_info(bp, smpnum);
+	if (!si || smpnum <= 0 || smpnum > bp->nsmp || !bp->smp[smpnum].data) {
+		if (is_it(bp) && ins_mode(bp) && ch->v.on)
+			return 0; /* an empty note map slot does nothing */
+		if (!si)
+			return 0;
+	}
+
+	old_note_action(bp, ch, gxx_restart);
+
+	/* Duplicate checks: every background voice of this channel playing
+	 * the new note's instrument, the one the NNA just moved included, is
+	 * tested with that instrument's DCT and gets its DCA on top of
+	 * whatever the NNA did. */
+	if (it_ins_mode(bp) && !gxx_restart && ch->ins > 0 && ch->ins <= bp->bs->ninstruments) {
+		const struct bass_instrument *nip = &bp->bs->instruments[ch->ins];
+		for (i = 0; i < MAX_BG_VOICES; i++) {
+			struct bass_chan *b = &bp->bg[i];
+			int dup = 0;
+			if (!b->v.on || b->master != (int)(ch - bp->ch) || b->ip != nip)
+				continue;
+			switch (nip->dct) {
+			case 1: dup = b->last_note == n; break;
+			case 2: dup = b->smpnum == smpnum; break;
+			case 3: dup = 1; break;
+			}
+			if (!dup)
+				continue;
+			switch (nip->dca) {
+			case 0: voice_stop(bp, b, 1); break;
+			case 1: bg_note_off(b); break;
+			case 2: b->fading = 1; break;
+			}
+		}
+	}
+
+	ch->smpnum = smpnum;
+	ch->si = si;
+	ch->last_note = n;
+	ch->start_note = n;
+	ch->note = note;
+	s = (smpnum > 0 && smpnum <= bp->nsmp) ? &bp->smp[smpnum] : NULL;
+
+	if (have_offset && s && offset >= s->length) {
+		if (bp->bs->flags & BASS_FMT_MODPLUG)
+			offset = s->loop ? s->loop_start : 0;
+		else if (is_it(bp) && (bp->bs->flags & BASS_FMT_ITNEW))
+			offset = 0;
+		else if ((is_it(bp) || is_s3m(bp) || is_mod(bp)) && s->loop)
+			offset = s->loop_start;
+		else
+			offset = 0xFFFFFFFF;
+	}
+
+	ch->keyon = 1;
+	ch->fading = 0;
+	ch->fade = is_xm(bp) || is_mod(bp) ? 32500 : 32767;
+	ch->nna = ch->ip ? ch->ip->nna : 0;
+	ch->period = note_period(bp, play_note_number(bp, ch, note), ch);
+	ch->vib_ofs = ch->arp_ofs = 0;
+	ch->vc_vib = 0;
+	if (is_xm(bp) ? !(ch->vib_wave & 4) : !(bp->b & BASS_B_VIBRATO_1X))
+		ch->vib_pos = 0;
+	if (is_xm(bp) && !(ch->trem_wave & 4))
+		ch->trem_pos = 0;
+	/* autovibrato: the position starts one step into the cycle */
+	ch->av_pos = 0;
+	ch->av_acc = 0;
+	ch->av_ofs = 0;
+	if (is_it(bp)) {
+		ch->av_on = si && si->vib_rate && si->vib_depth;
+		if (ch->av_on)
+			ch->av_pos = si->vib_rate;
+	}
+	if (ch->ip && is_xm(bp)) {
+		ch->av_pos = ch->ip->vib_rate;
+		ch->av_sweep = ch->ip->vib_sweep;
+	}
+
+	/* in IT instrument mode the sample global volume comes from the
+	 * note-start passes (note_passes) */
+	if (!it_ins_mode(bp) || !ch->ip)
+		ch->sgv = si ? si->global_volume : 64;
+
+	/* envelopes restart unless they carry */
+	if (ch->ip) {
+		for (i = 0; i < 3; i++)
+			if (!(ch->ip->env[i].flags & BASS_ENV_CARRY) || !with_instr)
+				env_reset(&ch->env[i], &ch->ip->env[i]);
+	}
+	if (is_it(bp) && ch->ip) {
+		if (ch->ip->cutoff & 0x80)
+			ch->cutoff = ch->ip->cutoff & 0x7F;
+		if (ch->ip->resonance & 0x80)
+			ch->resonance = ch->ip->resonance & 0x7F;
+	}
+
+	/* An XM instrument with "mute computer" leaves the voice's sample,
+	 * position and loop alone: a sounding voice carries on at the new
+	 * pitch and volume, with the note-on ramp. */
+	if (is_xm(bp) && ch->ip && ch->ip->mute) {
+		if (ch->v.on) {
+			ch->v.cur[0] = ch->v.cur[1] = 0;
+			ch->v.inc[0] = ch->v.inc[1] = 0;
+			ch->v.ramp_left = 0;
+			ch->new_note = 1;
+		}
+		return 1;
+	}
+	if (offset == 0xFFFFFFFF) {
+		ch->v.on = 0;
+		return 1;
+	}
+	start_voice(bp, ch, smpnum, offset);
+	ch->voice_ip = ch->ip;
+	if (ch->v.on && is_it(bp))
+		filter_update(bp, ch, -1);
+	return 1;
+}
+
+/* The volume and pan an instrument number resets. In IT instrument mode
+ * the pan is only reset by a note that starts (pan 0). */
+static void instrument_defaults(struct bass_player *bp, struct bass_chan *ch, int n, int pan)
+{
+	int note, smpnum;
+	const struct bass_sample_info *si;
+
+	smpnum = map_note(bp, ch->ins, (n >= 0) ? n : ch->last_note, &note);
+	si = sample_info(bp, smpnum);
+	if (!si && !is_xm(bp))
+		si = ch->si;
+	if (si)
+		ch->vol = si->volume;
+	if (!pan)
+		return;
+	if (si && si->pan >= 0) {
+		ch->pan = si->pan;
+		ch->surround = 0;
+	} else if (ch->ip && ch->ip->pan >= 0 && is_it(bp)) {
+		ch->pan = ch->ip->pan;
+		ch->surround = 0;
+	}
+}
+
+static void note_off(struct bass_player *bp, struct bass_chan *ch, int with_instr)
+{
+	/* every format without the IT flag: without a volume envelope and an
+	 * instrument number on the row the volume drops to 0 over a short ramp */
+	if (!is_it(bp)) {
+		ch->keyon = 0;
+		if (ch->ip && (ch->ip->env[0].flags & BASS_ENV_ON)) {
+			ch->fading = 1;
+		} else {
+			ch->fading = 1;
+			if (!with_instr) {
+				ch->vol = 0;
+				ch->short_ramp = 1;
+			}
+		}
+		return;
+	}
+	if (!(bp->bs->flags & BASS_FMT_INSTRUMENTS)) {
+		ch->keyon = 0;
+		return;
+	}
+	ch->keyon = 0;
+	if (ch->v.on && ch->v.smp && ch->v.smp->sus && ch->v.lmode) {
+		const struct bass_smp *s = ch->v.smp;
+		/* the sustain loop lets go: on into the normal loop */
+		if (s->loop) {
+			ch->v.lmode = s->loop;
+			ch->v.lstart = s->loop_start;
+			ch->v.lend = s->loop_end;
+			if (ch->v.pos >= s->loop_end)
+				ch->v.pos = s->loop_start;
+		} else {
+			ch->v.lmode = 0;
+		}
+		if (ch->v.step < 0)
+			ch->v.step = -ch->v.step;
+	}
+	if (!ch->ip || !(ch->ip->env[0].flags & BASS_ENV_ON) || (ch->ip->env[0].flags & BASS_ENV_LOOP))
+		ch->fading = 1;
+}
+
+/* ------------------------------------------------------------------------ */
+/* the IT filter */
+
+static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_value)
+{
+	struct bass_voice *v = &ch->v;
+	const int ext = (bp->bs->flags & BASS_FMT_EXTFILTER) != 0;
+	int cutoff = ch->cutoff;
+	const float rk = (float)bp->rate * 0.0012169999536126852f;
+	float d, E;
+	double c, cd, g, B;
+
+	if (env_value >= 0) {
+		cutoff = cutoff * env_value / 2049;
+		if (cutoff == 127 && env_value >= 2048)
+			cutoff = 126;
+	}
+	if (cutoff >= 127 && ch->resonance == 0) {
+		v->filter = 0;
+		return;
+	}
+	/* the tables: the exponent is the value times a single-precision
+	 * factor, kept unrounded (exact in double), the power in double, one
+	 * rounding to single at the end */
+	if (bp->b & BASS_B_FILTER_1X) {
+		/* 1.x: the tables in double with double constants, stored as
+		 * single; the extended range's cutoff stays in double */
+		const float cb = (float)(pow(2.0, -(double)cutoff / 24.0) * (double)bp->rate * 0.001217);
+		d = (float)pow(2.0, -(double)ch->resonance * 0.031143076087580063);
+		if (ext) {
+			c = (double)cb * pow(2.0, -(double)cutoff / 120.0);
+			if (c < 0.5)
+				c = 0.5;
+		} else {
+			c = cb;
+		}
+	} else {
+		d = (float)pow(2.0, (double)ch->resonance * (double)-0.031143074855208397f);
+		if (ext) {
+			double cc = (double)rk * pow(2.0, (double)cutoff * (double)-0.05000000074505806f);
+			c = (float)((cc < 0.5) ? 0.5 : cc);
+		} else {
+			c = (float)((double)rk * pow(2.0, (double)cutoff * (double)-0.0416666679084301f));
+		}
+	}
+	E = (float)(c * c);
+	cd = c * d;
+	if (ext) {
+		const float D = (float)((2.0 * d - (1.0 - 2.0 * d) / c) * c);
+		g = 1.0 / (((double)E + D) + 1.0);
+		B = ((double)E + E) + D;
+	} else {
+		g = 1.0 / ((cd + E) + d);
+		B = (((double)E + E) + (double)(float)cd) + d - 1.0;
+	}
+	v->highpass = ch->filter_mode == 1 && !(bp->b & BASS_B_FILTER_1X);
+	v->fa0 = (float)(v->highpass ? 1.0 - g : g);
+	v->fb1 = (float)(B * g);
+	v->fb2 = (float)((1.0 - g) - B * g);
+	v->filter = 1;
+}
+
+/* ------------------------------------------------------------------------ */
+/* per tick: volume, pan, frequency */
+
+static int waveform(struct bass_player *bp, int wave, int pos, int itnew, int it, int tremolo)
+{
+	const int u = pos & 127;
+	int w;
+
+	switch (wave & 3) {
+	default:
+	case 0:
+		w = bass_sine_table[u];
+		break;
+	case 1:
+		w = itnew ? 256 - 2 * u : 2 * u;
+		if (pos >= 128)
+			w = 256 - w;
+		break;
+	case 2:
+		w = (it && pos >= 128) ? 0 : 256;
+		break;
+	case 3:
+		w = bass_rand(bp) % (tremolo ? 256 : 257);
+		break;
+	}
+	return (pos >= 128) ? -w : w;
+}
+
+/* waveform 3 picks sine, ramp or square when the command runs */
+static int pick_wave(struct bass_player *bp, int x)
+{
+	if ((x & 3) == 3)
+		return (bass_rand(bp) % 3) | (x & 4);
+	return x;
+}
+
+/* IT sample autovibrato, once per tick in the channel's own pass: it runs
+ * whether or not the voice still sounds, and with the random waveform it
+ * draws every time */
+static void it_autovibrato(struct bass_player *bp, struct bass_chan *ch)
+{
+	const struct bass_sample_info *si = ch->si;
+	const int u = ch->av_pos & 127, first = ch->av_pos < 128;
+	int w, v;
+
+	if (!ch->av_on || !si)
+		return;
+	switch (si->vib_type & 3) {
+	default: case 0: w = bass_sine_table[u]; break;
+	case 1: w = first ? -2 * u : -(256 - 2 * u); break;
+	case 2: w = first ? 256 : 0; break;
+	case 3: w = bass_rand(bp) % 257; break;
+	}
+	/* the depth from before this tick, so a note's first tick gives 0 */
+	v = (ch->av_acc * w) >> 16;
+	ch->av_ofs = first ? -v : v;
+	ch->av_acc += si->vib_sweep;
+	if (ch->av_acc > si->vib_depth * 256)
+		ch->av_acc = si->vib_depth * 256;
+	ch->av_pos = (ch->av_pos + si->vib_rate) & 255;
+}
+
+static void update_voice(struct bass_player *bp, struct bass_chan *ch)
+{
+	const struct bass_instrument *ip = ch->ip;
+	const int xm = is_xm(bp), it = is_it(bp);
+	int vol, vv, pan, period, e, sep_surround = 0;
+
+	if (!ch->v.on)
+		return;
+
+	/* volume */
+	if (ch->fading && ip && ins_mode(bp)) {
+		ch->fade -= (int32_t)ip->fadeout;
+		if (ch->fade <= 0) {
+			/* IT: this tick ramps down to 0 like any other volume
+			 * change, and the voice stops silently when the next tick
+			 * starts */
+			ch->fade = 0;
+			if (it)
+				ch->stop_next = 1;
+		}
+	}
+	vol = ch->vol + ch->trem_ofs;
+	vol = CLAMP(vol, 0, 64);
+	if (it) {
+		uint32_t u = (uint32_t)bp->gvol * (uint32_t)vol * (uint32_t)ch->fade;
+		vv = (int)(((uint32_t)ch->chvol * (uint32_t)ch->sgv * (u >> 9)) >> 17);
+	} else {
+		vv = (int)(((uint32_t)bp->gvol * (uint32_t)vol * (uint32_t)ch->fade) >> 13);
+	}
+	if (ip && ins_mode(bp) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
+		e = env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm);
+		vv = e * vv >> 6;
+		if (it && ch->env[0].ended) {
+			ch->fading = 1;
+			/* a last value of 0 stops the voice with the 220-frame
+			 * fade from where the last tick left it */
+			if (ip->env[0].y[ip->env[0].nodes - 1] == 0) {
+				voice_stop(bp, ch, 1);
+				return;
+			}
+		}
+	}
+	ch->vv = vv;
+
+	/* pan */
+	pan = ch->pan;
+	if (ip && ins_mode(bp) && (ip->env[1].flags & BASS_ENV_ON) && !ch->env_off[1]) {
+		const int pe = env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
+		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
+	}
+	if (it) {
+		if (ch->panbr_on && (!(bp->b & BASS_B_EFFECTS_1X) || (bp->bs->flags & BASS_FMT_INSTRUMENTS)))
+			pan += ch->panbr_ofs;
+		if (bp->bs->flags & BASS_FMT_INSTRUMENTS)
+			pan += ch->ppan;
+		pan = CLAMP(pan, 0, 255);
+		/* separation 0..255; above 128 the result can leave 0..255. A
+		 * negative one plays as surround. Past 255 BASS reads beyond its
+		 * pan table, which can't be reproduced, so it's clamped. */
+		pan = bp->bs->separation * (pan - 128) / 128 + 128;
+		if (pan < 0)
+			sep_surround = 1;
+	}
+	pan = CLAMP(pan, 0, 255);
+
+	/* frequency */
+	period = ch->period + ch->vib_ofs + ch->arp_ofs;
+	if (ip && ins_mode(bp) && (ip->env[2].flags & BASS_ENV_ON) && !ch->env_off[2]) {
+		const int pe = env_tick(&ch->env[2], &ip->env[2], ch->keyon, xm);
+		if (ip->env[2].flags & BASS_ENV_FILTER) {
+			filter_update(bp, ch, pe);
+		} else if (bp->bs->flags & BASS_FMT_LINEAR) {
+			period -= pe - 1024;
+		} else {
+			period = (int)((double)period * pow(2.0, -(double)(pe - 1024) / 768.0));
+		}
+	}
+
+	/* autovibrato: XM's runs here, IT's in the channel's pass of the tick
+	 * (it_autovibrato), which background voices keep the last offset of */
+	if (xm && ip && ip->vib_depth && ip->vib_rate) {
+		const int u = ch->av_pos & 127, first = ch->av_pos < 128;
+		int w, d;
+		switch (ip->vib_type & 3) {
+		default: case 0: w = bass_sine_table[u]; break;
+		case 1: w = 256; break;
+		case 2: w = first ? -2 * u : -(256 - 2 * u); break;
+		case 3: w = first ? 2 * u : 256 - 2 * u; break;
+		}
+		d = ip->vib_depth * w >> 8;
+		if (ch->av_sweep > 0) {
+			ch->av_sweep--;
+			d = (ip->vib_sweep - ch->av_sweep) * d / ip->vib_sweep;
+		}
+		if (first)
+			d = -d;
+		period += d;
+		ch->av_pos = (ch->av_pos + ip->vib_rate) & 255;
+	} else if (it && ch->av_ofs) {
+		const int d = ch->av_ofs;
+		if (bp->bs->flags & BASS_FMT_LINEAR) {
+			period += d;
+		} else {
+			const double f = (double)bits_float(bp->pow_bits[MIN(abs(d), 768)]);
+			period = (int)((d > 0) ? period * f : period / f);
+		}
+	}
+
+	ch->freq = period_freq(bp, period, ch->si ? ch->si->tune : 0);
+	if (!(bp->bs->flags & BASS_FMT_LINEAR) && (bp->bs->flags & BASS_FMT_NOTXM) && period < 1
+	    && !(bp->bs->flags & BASS_FMT_MODPLUG)) {
+		voice_stop(bp, ch, 0);
+		return;
+	}
+
+	/* side volume targets and the step, with the ramp */
+	{
+		struct bass_voice *v = &ch->v;
+		int32_t tgt[2], vl = bp->multiplier * vv;
+		const int r = bp->pantab[pan];
+		int len, k;
+
+		/* a negative pan (the redrawn random pan, or one separation
+		 * pushed below 0) plays as surround */
+		v->surround = ch->surround || ch->pan < 0 || sep_surround;
+		if (v->surround) {
+			tgt[0] = vl * 128;
+			tgt[1] = 0;
+		} else {
+			tgt[0] = vl * (255 - r);
+			tgt[1] = vl * r;
+		}
+		k = freq_step(ch->freq, bp->rate);
+		v->step = (v->step < 0) ? -k : k;
+
+		if (!(bp->b & (BASS_B_RAMP | BASS_B_RAMPS))) {
+			v->cur[0] = tgt[0];
+			v->cur[1] = tgt[1];
+			v->ramp_left = 0;
+		} else {
+			if (ch->new_note) {
+				v->cur[0] = v->cur[1] = 0;
+				if (bp->b & BASS_B_RAMPS) {
+					const int h = smp_get(v->smp, 0, MIN(v->pos, v->smp->length)) >> 8;
+					len = (int)(((uint32_t)abs(h) * bp->rate) >> 14) + 1;
+				} else {
+					len = RAMP_FRAMES(bp->rate);
+				}
+			} else if (ch->short_ramp || !(bp->b & BASS_B_SLIDE_TICK_RAMP)) {
+				len = RAMP_FRAMES(bp->rate);
+			} else {
+				len = bp->rate * 125 / (bp->tempo * 50);
+			}
+			if (len < 1)
+				len = 1;
+			v->inc[0] = (tgt[0] - v->cur[0]) / len;
+			v->inc[1] = (tgt[1] - v->cur[1]) / len;
+			v->ramp_left = (v->inc[0] || v->inc[1]) ? len : 0;
+		}
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* effects */
+
+/* Dxy, Nxy, Wxy: returns the change on this tick */
+static int it_slide(struct bass_player *bp, int param, int tick)
+{
+	const int hi = param >> 4, lo = param & 15;
+	const int fast = (bp->bs->flags & BASS_FMT_FASTSLIDES) != 0;
+
+	if (lo == 15 && hi)
+		return tick ? 0 : hi;
+	if (hi == 15 && lo)
+		return tick ? 0 : -lo;
+	if (param == 0x0F)
+		return -15;
+	if (param == 0xF0)
+		return 15;
+	if (!hi)
+		return (tick || fast) ? -lo : 0;
+	if (!lo)
+		return (tick || fast) ? hi : 0;
+	if (is_s3m(bp))
+		return (tick || fast) ? -lo : 0;
+	return 0;
+}
+
+static void porta_to(struct bass_chan *ch, int speed)
+{
+	if (!ch->target || !speed)
+		return;
+	if (ch->period < ch->target) {
+		ch->period += speed;
+		if (ch->period > ch->target)
+			ch->period = ch->target;
+	} else if (ch->period > ch->target) {
+		ch->period -= speed;
+		if (ch->period < ch->target)
+			ch->period = ch->target;
+	}
+}
+
+/* BASS 1.x IT vibrato: the offset comes in steps of 16 period units
+ * (before the >> 2). Every tick that computes an offset stores it in the
+ * channel, and nothing else writes that value: rows without vibrato, tone
+ * portamento and new notes leave it as it is. With old effects, tick 0 of
+ * a row that isn't a repeat computes nothing and plays the stored offset,
+ * however many rows back the last vibrato tick was. */
+static void do_vibrato_1x(struct bass_player *bp, struct bass_chan *ch, int tick, int first)
+{
+	const int itnew = (bp->bs->flags & BASS_FMT_ITNEW) != 0;
+	int u;
+
+	if (!itnew && !tick && first) {
+		ch->vib_ofs = ch->vib_store;
+		return;
+	}
+	ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
+	u = ch->vib_depth * abs(waveform(bp, ch->vib_wave, ch->vib_pos, itnew, 1, 0));
+	u = ((itnew ? u >> 6 : u >> 5) + 1) & ~15;
+	if (itnew)
+		u = (ch->vib_pos < 128) ? -u : u;
+	else
+		u = (ch->vib_pos >= 128) ? -u : u;
+	ch->vib_ofs = ch->vib_store = u >> 2;
+}
+
+static void do_vibrato(struct bass_player *bp, struct bass_chan *ch, int tick, int first)
+{
+	const int it = is_it(bp);
+	const int itnew = it && (bp->bs->flags & BASS_FMT_ITNEW);
+	int w, v;
+
+	if (it && (bp->b & BASS_B_VIBRATO_1X)) {
+		do_vibrato_1x(bp, ch, tick, first);
+		return;
+	}
+	if (itnew) {
+		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
+	} else if (it) {
+		if (tick)
+			ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
+	} else if (!tick) {
+		return; /* XM, MOD, S3M: the last offset stays */
+	}
+	w = waveform(bp, ch->vib_wave, ch->vib_pos, itnew, it, 0);
+	if (w < 0) {
+		w = -w;
+		v = itnew ? -((ch->vib_depth * w) >> 6) : (ch->vib_depth * w) >> 5;
+		v = -v;
+	} else {
+		v = itnew ? -((ch->vib_depth * w) >> 6) : (ch->vib_depth * w) >> 5;
+	}
+	ch->vib_ofs = v >> 2;
+	if (!it)
+		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
+}
+
+static void do_tremolo(struct bass_player *bp, struct bass_chan *ch, int tick)
+{
+	const int it = is_it(bp);
+	const int itnew = it && (bp->bs->flags & BASS_FMT_ITNEW);
+	int w, v;
+
+	if (!tick && !itnew)
+		return;
+	w = waveform(bp, ch->trem_wave, ch->trem_pos, itnew, it, 1);
+	v = (ch->trem_depth * abs(w)) >> ((it || is_s3m(bp)) ? 7 : 6);
+	ch->trem_ofs = (w < 0) ? -v : v;
+	ch->trem_pos = (ch->trem_pos + ch->trem_speed) & 255;
+}
+
+static void set_tempo_slide(struct bass_player *bp, int p)
+{
+	int t = bp->tempo & 255;
+	if ((p >> 4) == 0) {
+		t -= p & 15;
+		if (t < 32)
+			t = 32;
+	} else if ((p >> 4) == 1) {
+		t += p & 15;
+		if (t > 255)
+			t = (bp->b & BASS_B_TEMPO_511) ? 511 : 255;
+	} else {
+		return;
+	}
+	bp->tempo = t;
+}
+
+static void retrig_volume(struct bass_chan *ch, int x)
+{
+	int v = ch->vol;
+	switch (x) {
+	case 1: v -= 1; break; case 2: v -= 2; break; case 3: v -= 4; break; case 4: v -= 8; break;
+	case 5: v -= 16; break; case 6: v = v * 2 / 3; break; case 7: v = v / 2; break;
+	case 9: v += 1; break; case 10: v += 2; break; case 11: v += 4; break; case 12: v += 8; break;
+	case 13: v += 16; break; case 14: v = v * 3 / 2; break; case 15: v = v * 2; break;
+	}
+	ch->vol = CLAMP(v, 0, 64);
+}
+
+static void retrigger(struct bass_player *bp, struct bass_chan *ch)
+{
+	if (!ch->smpnum)
+		return;
+	fade_ahead(bp, ch);
+	start_voice(bp, ch, ch->smpnum, 0);
+}
+
+/* the effects of a cell on one tick; tick 0 is the row's first */
+static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const struct bass_cell *c, int tick,
+	int first)
+{
+	const int it = is_it(bp), xm = is_xm(bp);
+	const uint32_t fl = bp->bs->flags;
+	int i, has_vib = 0;
+
+	/* arpeggio, tremolo and tremor act on one tick at a time */
+	ch->arp_ofs = 0;
+	ch->trem_ofs = 0;
+
+	for (i = 0; i < c->ncmd; i++) {
+		int cmd = c->cmd[i][0], p = c->cmd[i][1];
+		switch (cmd) {
+		case BC_VOLUME:
+			if (!tick && first) {
+				ch->vol = MIN(p, 64);
+				ch->short_ramp = 1;
+			}
+			break;
+		case BC_PAN:
+			if (!tick && first && !(fl & BASS_FMT_PT)) {
+				ch->pan = ch->chpan = p;
+				ch->surround = 0;
+			}
+			break;
+		case BC_VCSLIDE: {
+			const int kind = p / 10;
+			int amt = p % 10;
+			if (amt)
+				ch->mem_vc = amt;
+			else
+				amt = ch->mem_vc;
+			if (!first)
+				break;
+			if (kind == 0 && !tick) ch->vol += amt;
+			else if (kind == 1 && !tick) ch->vol -= amt;
+			else if (kind == 2 && tick) ch->vol += amt;
+			else if (kind == 3 && tick) ch->vol -= amt;
+			ch->vol = CLAMP(ch->vol, 0, 64);
+			break;
+		}
+		case BC_VCPORTADOWN:
+		case BC_VCPORTAUP:
+			if (!tick && p)
+				ch->mem_ef = 4 * p;
+			if (tick)
+				ch->period += (cmd == BC_VCPORTADOWN ? 4 : -4) * ch->mem_ef;
+			break;
+		case BC_TONEPORTA:
+			if (!tick) {
+				if (p) {
+					if (fl & BASS_FMT_GXXSHARES)
+						ch->mem_ef = p;
+					else
+						ch->mem_g = p;
+				}
+			} else {
+				porta_to(ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
+			}
+			break;
+		case BC_VIBRATO:
+		case BC_FINEVIBRATO:
+			if (!tick) {
+				if (p >> 4)
+					ch->vib_speed = 4 * (p >> 4);
+				if (p & 15)
+					ch->vib_depth = (cmd == BC_FINEVIBRATO) ? (p & 15) : 4 * (p & 15);
+			}
+			has_vib = 1;
+			do_vibrato(bp, ch, tick, first);
+			break;
+		case BC_XMVCVIBSPEED:
+			if (!tick && p)
+				ch->vib_speed = 4 * p;
+			has_vib = 1;
+			ch->vc_vib = 1;
+			do_vibrato(bp, ch, tick, first);
+			break;
+		case BC_XMVCVIBDEPTH:
+			if (!tick && p)
+				ch->vib_depth = 4 * p;
+			has_vib = 1;
+			ch->vc_vib = 1;
+			do_vibrato(bp, ch, tick, first);
+			break;
+		case BC_TONEPORTAVOL:
+			if (tick)
+				porta_to(ch, 4 * ch->mem_g);
+			goto xm_volslide;
+		case BC_VIBRATOVOL:
+			has_vib = 1;
+			do_vibrato(bp, ch, tick, first);
+			goto xm_volslide;
+		case BC_XMVOLSLIDE:
+		xm_volslide:
+			if (!tick && p)
+				ch->mem_a = p;
+			if (tick || !first) {
+				const int m = ch->mem_a;
+				if (m >> 4)
+					ch->vol += m >> 4;
+				else
+					ch->vol -= m & 15;
+				ch->vol = CLAMP(ch->vol, 0, 64);
+			}
+			break;
+		case BC_TREMOLO:
+			if (!tick) {
+				if (p >> 4) ch->trem_speed = 4 * (p >> 4);
+				if (p & 15) ch->trem_depth = p & 15;
+			}
+			do_tremolo(bp, ch, tick);
+			break;
+		case BC_VOLSLIDE: {
+			int d;
+			if (!tick && p)
+				ch->mem_d = p;
+			d = it_slide(bp, ch->mem_d, tick);
+			if (d) {
+				ch->vol = CLAMP(ch->vol + d, 0, 64);
+			}
+			break;
+		}
+		case BC_CHANVOLSLIDE: {
+			int d;
+			if (!tick && p)
+				ch->mem_n = p;
+			d = it_slide(bp, ch->mem_n, tick);
+			ch->chvol = CLAMP(ch->chvol + d, 0, 64);
+			break;
+		}
+		case BC_GLOBALSLIDE: {
+			int d;
+			if (!tick && p)
+				ch->mem_w = p;
+			d = it_slide(bp, ch->mem_w, tick);
+			bp->gvol = CLAMP(bp->gvol + d, 0, 128);
+			break;
+		}
+		case BC_XMGLOBALSLIDE:
+			if (!tick && p)
+				ch->mem_h = p;
+			if (tick) {
+				const int m = ch->mem_h;
+				bp->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
+				bp->gvol = CLAMP(bp->gvol, 0, 64);
+			}
+			break;
+		case BC_PORTADOWNIT:
+		case BC_PORTAUPIT: {
+			const int dir = (cmd == BC_PORTADOWNIT) ? 1 : -1;
+			int m;
+			if (!tick && p)
+				ch->mem_ef = p;
+			m = ch->mem_ef;
+			if (m >= 0xF0) {
+				if (!tick)
+					ch->period += dir * 4 * (m & 15);
+			} else if (m >= 0xE0) {
+				if (!tick)
+					ch->period += dir * (m & 15);
+			} else if (tick) {
+				ch->period += dir * 4 * m;
+			}
+			break;
+		}
+		case BC_PORTAUP:
+		case BC_PORTADOWN: {
+			int *mem = (cmd == BC_PORTAUP) ? &ch->mem_1 : &ch->mem_2;
+			if (!tick && p)
+				*mem = p;
+			if (tick || !first)
+				ch->period += ((cmd == BC_PORTAUP) ? -4 : 4) * *mem;
+			break;
+		}
+		case BC_XFINEUP:
+		case BC_XFINEDOWN: {
+			int *mem = (cmd == BC_XFINEUP) ? &ch->mem_x1 : &ch->mem_x2;
+			if (!tick) {
+				if (p & 15)
+					*mem = p & 15;
+				ch->period += ((cmd == BC_XFINEUP) ? -1 : 1) * *mem;
+			}
+			break;
+		}
+		case BC_ARPEGGIO: {
+			int k, x, y;
+			/* every tick of the row but tick 0 ramps short, J00 too */
+			if (tick)
+				ch->short_ramp = 1;
+			if (it || is_s3m(bp)) {
+				if (!tick && p)
+					ch->mem_j = p;
+				p = ch->mem_j;
+			}
+			if (!p)
+				break;
+			x = p >> 4;
+			y = p & 15;
+			k = xm ? (bp->speed - tick) % 3 : tick % 3;
+			if (k < 0)
+				k += 3;
+			k = (k == 0) ? 0 : (k == 1) ? x : y;
+			if (fl & BASS_FMT_LINEAR) {
+				ch->arp_ofs = -64 * k;
+			} else {
+				ch->arp_ofs = (int)((double)ch->period * pow(2.0, -k / 12.0)) - ch->period;
+			}
+			break;
+		}
+		case BC_OFFSET:
+			break; /* with the note */
+		case BC_SPEED:
+		case BC_TEMPO:
+		case BC_XMSPEED:
+		case BC_JUMP:
+		case BC_BREAK:
+		case BC_GLOBALVOL:
+			break; /* global, see row_globals() */
+		case BC_RETRIG: {
+			int y;
+			if (!tick && p)
+				ch->mem_q = p;
+			y = ch->mem_q & 15;
+			if (!y)
+				y = 1;
+			if (it) {
+				/* The count only moves on Qxy rows: a note starting on
+				 * one sets it to y, and every other tick of a Qxy row
+				 * counts down while the voice sounds. */
+				if (ch->new_note) {
+					ch->retrig = y;
+				} else if (ch->v.on && --ch->retrig <= 0) {
+					ch->retrig = y;
+					retrig_volume(ch, ch->mem_q >> 4);
+					retrigger(bp, ch);
+				}
+			} else if (tick && !(tick % y)) {
+				retrig_volume(ch, ch->mem_q >> 4);
+				retrigger(bp, ch);
+			}
+			break;
+		}
+		case BC_XMRETRIG: {
+			int y, k, others = 0;
+			if (!tick && p) {
+				if (p & 15) ch->mem_r = (ch->mem_r & 0xF0) | (p & 15);
+				if (p >> 4) ch->mem_r = (ch->mem_r & 15) | (p & 0xF0);
+			}
+			/* tick 0 counts only when the row has nothing else */
+			for (k = 0; k < c->ncmd; k++)
+				if (c->cmd[k][0] != BC_XMRETRIG)
+					others = 1;
+			if (!tick && others)
+				break;
+			/* compare, then count */
+			y = ch->mem_r & 15;
+			if (ch->retrig >= y) {
+				ch->retrig = 0;
+				retrig_volume(ch, ch->mem_r >> 4);
+				retrigger(bp, ch);
+				for (k = 0; k < c->ncmd; k++)
+					if (c->cmd[k][0] == BC_VOLUME)
+						ch->vol = MIN(c->cmd[k][1], 64);
+			}
+			ch->retrig++;
+			break;
+		}
+		case BC_TREMOR:
+		case BC_XMTREMOR: {
+			int on, off;
+			if (!tick && p)
+				ch->mem_i = p;
+			on = ch->mem_i >> 4;
+			off = ch->mem_i & 15;
+			if (cmd == BC_XMTREMOR || !(fl & BASS_FMT_ITNEW)) {
+				on++;
+				off++;
+			}
+			if (!on) on = 1;
+			if (!off) off = 1;
+			/* XM tremor only counts on ticks other than 0; tick 0 keeps
+			 * the state of the tick before */
+			if (cmd != BC_XMTREMOR || tick) {
+				ch->tremor_mute = ch->tremor % (on + off) >= on;
+				ch->tremor++;
+			}
+			ch->trem_ofs = ch->tremor_mute ? -64 : 0;
+			ch->short_ramp = 1;
+			break;
+		}
+		case BC_CHANVOL:
+			if (!tick)
+				ch->chvol = MIN(p, 64);
+			break;
+		case BC_PANSLIDE: {
+			int hi, lo;
+			if (!tick && p)
+				ch->mem_p = p;
+			hi = ch->mem_p >> 4;
+			lo = ch->mem_p & 15;
+			if (lo == 15 && hi) {
+				if (!tick) ch->pan -= 4 * hi;
+			} else if (hi == 15 && lo) {
+				if (!tick) ch->pan += 4 * lo;
+			} else if (!hi) {
+				if (tick) ch->pan += 4 * lo;
+			} else if (!lo) {
+				if (tick) ch->pan -= 4 * hi;
+			}
+			ch->pan = ch->chpan = CLAMP(ch->pan, 0, 255);
+			break;
+		}
+		case BC_XMPANSLIDE:
+		case BC_XMVCPANSLIDE:
+			if (cmd == BC_XMPANSLIDE && !tick && p)
+				ch->mem_xp = p;
+			if (cmd == BC_XMPANSLIDE)
+				p = ch->mem_xp;
+			if (tick) {
+				ch->pan += (p >> 4) ? (p >> 4) : -(p & 15);
+				ch->pan = CLAMP(ch->pan, 0, 255);
+			}
+			break;
+		case BC_PANBRELLO:
+			ch->panbr_on = 1;
+			if (p >> 4) ch->panbr_speed = p >> 4;
+			if (p & 15) ch->panbr_depth = p & 15;
+			if ((ch->panbr_wave & 3) == 3) {
+				/* the position byte counts ticks between draws, and the
+				 * offset holds from one draw to the next */
+				if (ch->panbr_pos >= ch->panbr_speed) {
+					ch->panbr_ofs = (ch->panbr_depth * (bass_rand(bp) % 513 - 256)) >> 5;
+					ch->panbr_pos = 0;
+				}
+				ch->panbr_pos = (ch->panbr_pos + 1) & 255;
+			} else {
+				const int w = waveform(bp, ch->panbr_wave, ch->panbr_pos, 0, 0, 0);
+				const int v = (ch->panbr_depth * abs(w)) >> 5;
+				ch->panbr_ofs = (w < 0) ? -v : v;
+				ch->panbr_pos = (ch->panbr_pos + ch->panbr_speed) & 255;
+			}
+			break;
+		case BC_KEYOFF:
+			if (!tick)
+				ch->keyoff_tick = p;
+			if (tick == ch->keyoff_tick && tick)
+				note_off(bp, ch, 0);
+			break;
+		case BC_ENVPOS:
+			if (!tick && ch->ip) {
+				int k;
+				for (k = 0; k < 2; k++) {
+					const struct bass_env *e = &ch->ip->env[k];
+					int n = 0;
+					while (n + 1 < e->nodes && e->x[n + 1] <= p)
+						n++;
+					if (!e->nodes)
+						continue;
+					env_jump(&ch->env[k], e, n);
+					if (p > e->x[n] && n + 1 < e->nodes) {
+						ch->env[k].value += ch->env[k].slope * (p - e->x[n]);
+						ch->env[k].pos = p;
+					}
+				}
+			}
+			break;
+		case BC_XMVCSLIDE:
+			if (tick) {
+				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
+				ch->vol = CLAMP(ch->vol, 0, 64);
+			}
+			break;
+		case BC_XMVCFINE:
+			if (!tick && first) {
+				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
+				ch->vol = CLAMP(ch->vol, 0, 64);
+			}
+			break;
+		case BC_XMEXTRA: {
+			const int x = p & 15;
+			switch (p >> 4) {
+			case 1:
+				if (!tick && (first || !xm)) {
+					if (x) ch->mem_e1 = x;
+					if (x || !(fl & BASS_FMT_PT)) ch->period -= 4 * ch->mem_e1;
+				}
+				break;
+			case 2:
+				if (!tick && (first || !xm)) {
+					if (x) ch->mem_e2 = x;
+					if (x || !(fl & BASS_FMT_PT)) ch->period += 4 * ch->mem_e2;
+				}
+				break;
+			case 3: if (!tick) ch->glissando = x; break;
+			case 4: if (!tick) ch->vib_wave = pick_wave(bp, x); break;
+			case 7: if (!tick) ch->trem_wave = pick_wave(bp, x); break;
+			case 9:
+				if (x ? (tick && !(tick % x)) : !tick)
+					retrigger(bp, ch);
+				break;
+			case 0xA:
+				if (!tick && (first || !xm)) {
+					if (x) ch->mem_ea = x;
+					ch->vol = MIN(ch->vol + ch->mem_ea, 64);
+				}
+				break;
+			case 0xB:
+				if (!tick && (first || !xm)) {
+					if (x) ch->mem_eb = x;
+					ch->vol = MAX(ch->vol - ch->mem_eb, 0);
+				}
+				break;
+			case 0xC:
+				if (tick == x) {
+					ch->vol = 0;
+					ch->short_ramp = 1;
+				}
+				break;
+			}
+			break;
+		}
+		case BC_SPECIAL: {
+			int x;
+			if (!tick) {
+				if (p)
+					ch->mem_s = p;
+				else
+					p = ch->mem_s;
+			} else if (!p) {
+				p = ch->mem_s;
+			}
+			x = p & 15;
+			switch (p >> 4) {
+			case 3: if (!tick) ch->vib_wave = pick_wave(bp, x); break;
+			case 4: if (!tick) ch->trem_wave = pick_wave(bp, x); break;
+			case 5: if (!tick) ch->panbr_wave = x; break;
+			case 7:
+				if (tick)
+					break;
+				switch (x) {
+				case 0: case 1: case 2: {
+					int k;
+					for (k = 0; k < MAX_BG_VOICES; k++) {
+						struct bass_chan *b = &bp->bg[k];
+						if (!b->v.on || b->master != (int)(ch - bp->ch))
+							continue;
+						if (x == 0) voice_stop(bp, b, 1);
+						else if (x == 1) { b->keyon = 0; voice_set_loop(b); }
+						else b->fading = 1;
+					}
+					break;
+				}
+				case 3: case 4: case 5: case 6: ch->nna = x - 3; break;
+				case 7: ch->env_off[0] = 1; break;
+				case 8: ch->env_off[0] = 0; break;
+				case 9: ch->env_off[1] = 1; break;
+				case 10: ch->env_off[1] = 0; break;
+				case 11: ch->env_off[2] = 1; break;
+				case 12: ch->env_off[2] = 0; break;
+				}
+				break;
+			case 8:
+				if (!tick) {
+					ch->pan = ch->chpan = 16 * x;
+					ch->surround = 0;
+					/* 1.x keeps the pitch-pan offset */
+					if (!(bp->b & BASS_B_EFFECTS_1X))
+						ch->ppan = 0;
+				}
+				break;
+			case 9:
+				if (!tick && x == 1)
+					ch->surround = 1;
+				if (!tick && x == 0xE && ch->v.step < 0 && !(bp->b & BASS_B_EFFECTS_1X))
+					ch->v.step = -ch->v.step;
+				if (!tick && x == 0xF && ch->v.step > 0 && !(bp->b & BASS_B_EFFECTS_1X))
+					ch->v.step = -ch->v.step;
+				break;
+			case 0xA: if (!tick) ch->mem_ohigh = x; break;
+			case 0xC:
+				if (tick == x || (x == 0 && !tick)) {
+					ch->vol = 0;
+					ch->short_ramp = 1;
+				}
+				break;
+			case 0xF: if (!tick) ch->sfx = x; break;
+			}
+			break;
+		}
+		case BC_MIDI:
+			if (!tick && it) {
+				int kind, val;
+				if (p < 0x80) {
+					kind = bp->bs->sfx_macro[ch->sfx & 15];
+					val = p;
+				} else {
+					kind = bp->bs->zxx_macro[p - 0x80][0];
+					val = bp->bs->zxx_macro[p - 0x80][1];
+				}
+				if (kind == 0)
+					ch->cutoff = val;
+				else if (kind == 1)
+					ch->resonance = val;
+				else if (kind == 2)
+					ch->filter_mode = val;
+				else
+					break;
+				if (ch->v.on)
+					filter_update(bp, ch, -1);
+			}
+			break;
+		}
+	}
+
+	/* without vibrato on the row the offset goes, except an XM volume
+	 * column vibrato's, which stays until a note or a pitch effect */
+	if (!has_vib && !tick && !(xm && ch->vc_vib))
+		ch->vib_ofs = 0;
+}
+
+static void channel_row_cell(struct bass_player *bp, struct bass_chan *ch, const struct bass_cell *c);
+
+/* tick-0 work for a channel's cell: instrument, note, then effects */
+static void channel_row(struct bass_player *bp, struct bass_chan *ch, const struct bass_cell *c)
+{
+	int i;
+
+	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
+	 * cell held the channel's current note, the last one that started, so
+	 * the slide turns back toward it */
+	if ((bp->b & BASS_B_GXX_INS_NOTE) && is_it(bp) && c->instr && !c->note && !ch->no_note) {
+		for (i = 0; i < c->ncmd; i++) {
+			if (c->cmd[i][0] == BC_TONEPORTA) {
+				struct bass_cell t = *c;
+				t.note = ch->start_note + 1;
+				channel_row_cell(bp, ch, &t);
+				return;
+			}
+		}
+	}
+	channel_row_cell(bp, ch, c);
+}
+
+static void channel_row_cell(struct bass_player *bp, struct bass_chan *ch, const struct bass_cell *c)
+{
+	const int it = is_it(bp), xm = is_xm(bp);
+	const uint32_t fl = bp->bs->flags;
+	const int playing = ch->v.on;
+	const int same_ins = c->instr && c->instr == ch->ins;
+	int porta = 0, i, has_offset = 0, pitch_fx = 0;
+	uint32_t offset = 0;
+
+	ch->row_vol = ch->vol;
+	ch->row_pan = ch->pan;
+
+	for (i = 0; i < c->ncmd; i++) {
+		const int cmd = c->cmd[i][0], p = c->cmd[i][1];
+		if (cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL)
+			porta = 1;
+		if (cmd == BC_OFFSET) {
+			if (p)
+				ch->mem_o = p;
+			has_offset = 1;
+		}
+		if (cmd == BC_RETRIG && p)
+			ch->mem_q = p;
+		if (cmd == BC_PORTAUP || cmd == BC_PORTADOWN || cmd == BC_PORTAUPIT || cmd == BC_PORTADOWNIT
+		    || cmd == BC_VIBRATO || cmd == BC_ARPEGGIO)
+			pitch_fx = 1;
+	}
+	if (has_offset)
+		offset = (uint32_t)ch->mem_o * 256 + (it ? (uint32_t)ch->mem_ohigh * 65536 : 0);
+
+	if (c->instr) {
+		ch->ins = c->instr;
+		ch->ip = (ins_mode(bp) && c->instr <= bp->bs->ninstruments) ? &bp->bs->instruments[c->instr] : NULL;
+		/* XM, MOD and MTM: an instrument number asks for the short ramp,
+		 * unless the row has a key off. It only shows where the voice
+		 * carries on, since a note start has its own ramp. IT and S3M
+		 * instrument numbers never do. */
+		if (!it && !is_s3m(bp) && c->note != BASS_NOTE_OFF)
+			ch->short_ramp = 1;
+		/* XM tremor and Rxy count again from an instrument number, on
+		 * a tone-porta row too; a note alone leaves both counts alone */
+		if (xm) {
+			ch->tremor = 0;
+			ch->tremor_mute = 0;
+			ch->retrig = 1;
+		}
+	}
+
+	/* The held panbrello offset stops applying at a note-start pass that
+	 * has a note in it, or an instrument number other than the one the
+	 * playing channel has. A Gxx row with a note keeps it unless it names
+	 * another instrument. 1.x never switches it off. */
+	if (!(bp->b & BASS_B_EFFECTS_1X)) {
+		if (c->note && c->note <= 120) {
+			if (!(porta && playing) || (c->instr && !same_ins))
+				ch->panbr_on = 0;
+		} else if (c->instr && !c->note && !ch->no_note && !(same_ins && playing)) {
+			ch->panbr_on = 0;
+		}
+	}
+
+	if (c->note && c->note <= 120) {
+		const int n = c->note - 1;
+		ch->no_note = 0;
+		if (porta && playing) {
+			int note, smpnum;
+			const struct bass_sample_info *keep = ch->si;
+			smpnum = map_note(bp, ch->ins, n, &note);
+			/* With Gxx sharing E/F's memory, another instrument (in 1.x
+			 * also another sample of the same one) starts its sample at
+			 * the old pitch and the slide goes on */
+			const int restart = (fl & BASS_FMT_GXXSHARES) && smpnum
+				&& ((c->instr && !same_ins) || ((bp->b & BASS_B_EFFECTS_1X) && smpnum != ch->smpnum));
+			if (it && restart) {
+				/* the new sample starts at the old pitch and the slide goes on */
+				const int period = ch->period;
+				trigger_note(bp, ch, n, 1, 0, 0, 1);
+				ch->period = period;
+				ch->target = note_period(bp, play_note_number(bp, ch, ch->note), ch);
+			} else {
+				if (!xm && sample_info(bp, smpnum))
+					ch->si = sample_info(bp, smpnum);
+				ch->target = note_period(bp, play_note_number(bp, ch, note), ch);
+				if (xm)
+					ch->si = keep;
+				else
+					ch->smpnum = smpnum ? smpnum : ch->smpnum;
+				if (!xm && smpnum)
+					ch->si = sample_info(bp, smpnum);
+			}
+			ch->last_note = n;
+			if (c->instr)
+				instrument_defaults(bp, ch, n, !it_ins_mode(bp));
+			/* IT with compatible Gxx: an instrument number on a Gxx
+			 * row restarts the envelopes that don't carry */
+			if (it_ins_mode(bp) && c->instr && ch->ip && !restart && !(fl & BASS_FMT_GXXSHARES)) {
+				for (i = 0; i < 3; i++)
+					if (!(ch->ip->env[i].flags & BASS_ENV_CARRY))
+						env_reset(&ch->env[i], &ch->ip->env[i]);
+			}
+			/* Gxx on a playing channel: a new instrument gets the full pass,
+			 * the same one only the volume (and the pan with compatible
+			 * Gxx); a note alone draws nothing */
+			if (it_ins_mode(bp) && c->instr) {
+				if (!same_ins)
+					note_pass(bp, ch, 1, 1);
+				else
+					note_pass(bp, ch, 1, !(fl & BASS_FMT_GXXSHARES));
+			}
+		} else {
+			if (c->instr)
+				instrument_defaults(bp, ch, n, 1);
+			if (trigger_note(bp, ch, n, c->instr != 0, offset, has_offset, 0)) {
+				ch->target = ch->period;
+				/* a pan-only pass, then with an instrument a full one */
+				if (it_ins_mode(bp)) {
+					note_pass(bp, ch, 0, 1);
+					if (c->instr)
+						note_pass(bp, ch, 1, 1);
+				}
+			}
+		}
+		ch->vc_vib = 0;
+		ch->vib_ofs = 0;
+	} else if (c->note == BASS_NOTE_OFF) {
+		note_off(bp, ch, c->instr != 0);
+		if (c->instr)
+			instrument_defaults(bp, ch, -1, 1);
+		ch->no_note = 1;
+	} else if (c->note == BASS_NOTE_CUT) {
+		voice_stop(bp, ch, 1);
+		ch->no_note = 1;
+	} else if (c->instr && (is_s3m(bp) || (it && !(fl & BASS_FMT_INSTRUMENTS)))) {
+		/* an instrument alone plays the channel's note again, unless the
+		 * last thing on the channel was a note cut or off */
+		if (!ch->no_note) {
+			instrument_defaults(bp, ch, ch->last_note, 1);
+			if (trigger_note(bp, ch, ch->last_note, 1, offset, has_offset, 0))
+				ch->target = ch->period;
+		}
+	} else if (c->instr) {
+		if (it_ins_mode(bp)) {
+			/* Nothing after a note cut or off. On a playing channel a
+			 * Gxx row or the channel's own instrument leaves the voice
+			 * running and only resets the volume, with the row's passes.
+			 * Otherwise the old voice gets the NNA and the instrument
+			 * starts on the channel's current note. */
+			if (ch->no_note) {
+				/* nothing */
+			} else if (playing && (porta || same_ins)) {
+				instrument_defaults(bp, ch, -1, 0);
+				/* Gxx with an instrument and no note: with shared Gxx
+				 * the envelopes restart and the pan resets too, with
+				 * compatible Gxx only the volume resets */
+				if (porta && (fl & BASS_FMT_GXXSHARES) && ch->ip) {
+					for (i = 0; i < 3; i++)
+						if (!(ch->ip->env[i].flags & BASS_ENV_CARRY))
+							env_reset(&ch->env[i], &ch->ip->env[i]);
+				}
+				if (porta)
+					note_pass(bp, ch, 1, (fl & BASS_FMT_GXXSHARES) != 0);
+				else
+					note_pass(bp, ch, 1, !(fl & BASS_FMT_ITNEW));
+			} else {
+				instrument_defaults(bp, ch, ch->last_note, 1);
+				if (trigger_note(bp, ch, ch->last_note, 1, offset, has_offset, 0)) {
+					ch->target = ch->period;
+					note_pass(bp, ch, 1, 1);
+				}
+			}
+		} else {
+			instrument_defaults(bp, ch, -1, 1);
+			if (xm && ch->ip) {
+				int k;
+				ch->fade = 32500;
+				ch->fading = 0;
+				ch->keyon = 1;
+				for (k = 0; k < 2; k++)
+					env_reset(&ch->env[k], &ch->ip->env[k]);
+			}
+		}
+	}
+	if (pitch_fx && !c->note)
+		ch->vc_vib = 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* rows and orders */
+
+static int order_playable(const struct bass_player *bp, int o)
+{
+	const int p = bp->bs->orders[o];
+	return p < bp->bs->npatterns && bp->bs->rows[p] != 0;
+}
+
+/* the next playable order from o, or -1 at the end of the song */
+static int find_order(const struct bass_player *bp, int o)
+{
+	const int it_s3m = is_it(bp) || is_s3m(bp);
+	for (; o < bp->bs->norders; o++) {
+		const int p = bp->bs->orders[o];
+		if (p == 255 && it_s3m)
+			return -1;
+		if (order_playable(bp, o))
+			return o;
+	}
+	return -1;
+}
+
+static void cell_at(const struct bass_player *bp, int c, struct bass_cell *out)
+{
+	bass_song_cell(bp->bs, bp->pattern, bp->row, c, out);
+}
+
+static int cell_delay(const struct bass_player *bp, const struct bass_chan *ch, const struct bass_cell *c)
+{
+	int i;
+	for (i = 0; i < c->ncmd; i++) {
+		const int cmd = c->cmd[i][0];
+		int p = c->cmd[i][1];
+		if (cmd == BC_SPECIAL && !p)
+			p = ch->mem_s; /* S00 repeats the last S command */
+		if (cmd == BC_SPECIAL && (p >> 4) == 0xD)
+			return p & 15;
+		if (cmd == BC_XMEXTRA && (p >> 4) == 0xD)
+			return p & 15;
+	}
+	(void)bp;
+	return 0;
+}
+
+/* speed, tempo, global volume, jumps, pattern loop and delay: everything
+ * that acts on the song, before the channels */
+/* E6x jumps back to the loop start; in XM the next order then starts at
+ * that row too, until the order changes */
+static void xm_loop_jump(struct bass_player *bp, struct bass_chan *ch)
+{
+	bp->next_order = bp->order;
+	bp->next_row = ch->loop_row;
+	bp->jump_pending = 4;
+	if (!is_mod(bp))
+		bp->break_row = ch->loop_row;
+}
+
+static void row_globals(struct bass_player *bp, int tick_)
+{
+	const int it = is_it(bp), xm = is_xm(bp);
+	int c, i;
+
+	for (c = 0; c < bp->bs->channels && c < 64; c++) {
+		const struct bass_cell *cell = &bp->ch[c].cell;
+		struct bass_chan *ch = &bp->ch[c];
+		/* A cell with a note delay skips its row-level commands (speed,
+		 * set tempo, jumps, breaks, pattern loop and delay); its global
+		 * volume and tempo slides run from the delay tick on. */
+		const int delayed = ch->delay != 0;
+		int tick = tick_;
+		if (delayed) {
+			if (bp->rep || tick_ < ch->delay)
+				continue;
+			tick = tick_ - ch->delay;
+		}
+		for (i = 0; i < cell->ncmd; i++) {
+			const int cmd = cell->cmd[i][0];
+			int p = cell->cmd[i][1];
+			if (delayed && cmd != BC_GLOBALVOL && cmd != BC_TEMPO)
+				continue;
+			switch (cmd) {
+			case BC_SPEED:
+				if (!tick && p)
+					bp->speed = p;
+				break;
+			case BC_XMSPEED:
+				if (tick)
+					break;
+				if (p < 0x20 || (bp->bs->flags & BASS_FMT_VBLANK)) {
+					if (p || !is_mod(bp))
+						bp->speed = p;
+				} else {
+					bp->tempo = p;
+				}
+				break;
+			case BC_TEMPO:
+				if (!tick && !p)
+					p = ch->mem_t;
+				else if (!tick)
+					ch->mem_t = p;
+				if (p >= 0x21) {
+					if (!tick && !delayed)
+						bp->tempo = p;
+				} else if (tick) {
+					if (p == 0x20 && !(bp->b & BASS_B_T20_IGNORED)) {
+						bp->tempo = 32;
+					} else {
+						set_tempo_slide(bp, p);
+					}
+				} else if (p == 0x20 && !(bp->b & BASS_B_T20_IGNORED) && !delayed) {
+					bp->tempo = 32;
+				}
+				break;
+			case BC_GLOBALVOL:
+				if (!tick)
+					bp->gvol = MIN(p, it ? 128 : 64);
+				break;
+			case BC_JUMP:
+				/* 1.x ignores a Bxx on the last order unless the song loops */
+				if ((bp->b & BASS_B_BXX_LAST) && !bp->loops && bp->order >= bp->bs->norders - 1)
+					break;
+				if (!tick && !bp->rep) {
+					bp->next_order = p;
+					if (!bp->jump_pending)
+						bp->next_row = 0;
+					bp->jump_pending |= 1;
+				}
+				break;
+			case BC_BREAK:
+				if (!tick && !bp->rep) {
+					if (!it)
+						p = (p >> 4) * 10 + (p & 15);
+					if (!(bp->jump_pending & 1))
+						bp->next_order = bp->order + 1;
+					bp->next_row = p;
+					bp->jump_pending |= 2;
+				}
+				break;
+			case BC_SPECIAL:
+				if (!p)
+					p = ch->mem_s;
+				if (tick || bp->rep)
+					break;
+				if ((p >> 4) == 0xE && !bp->reps)
+					bp->reps = p & 15;
+				else if ((p >> 4) == 6)
+					bp->extra_ticks += p & 15;
+				else if ((p >> 4) == 0xB) {
+					if (!(p & 15)) {
+						ch->loop_row = bp->row;
+					} else if (ch->loop_count) {
+						if (--ch->loop_count) {
+							bp->next_order = bp->order;
+							bp->next_row = ch->loop_row;
+							bp->jump_pending = 4;
+						} else {
+							ch->loop_row = bp->row + 1;
+						}
+					} else {
+						ch->loop_count = p & 15;
+						bp->next_order = bp->order;
+						bp->next_row = ch->loop_row;
+						bp->jump_pending = 4;
+					}
+				}
+				break;
+			case BC_XMEXTRA:
+				if (tick || bp->rep)
+					break;
+				if ((p >> 4) == 0xE && !bp->reps)
+					bp->reps = p & 15;
+				else if ((p >> 4) == 6) {
+					if (!(p & 15)) {
+						ch->loop_row = bp->row;
+						ch->e6x_order = -1;
+					} else if (ch->loop_count) {
+						if (--ch->loop_count)
+							xm_loop_jump(bp, ch);
+						ch->e6x_order = bp->order;
+						ch->e6x_row = bp->row;
+					} else {
+						/* A new count on an E6x when the channel's last
+						 * counting E6x sits on another row of this order:
+						 * two loops share a start and never finish, which
+						 * BASS takes as the end of the song. */
+						if (ch->e6x_order == bp->order && ch->e6x_row != bp->row)
+							bp->end_after_row = 1;
+						ch->e6x_order = bp->order;
+						ch->e6x_row = bp->row;
+						ch->loop_count = p & 15;
+						xm_loop_jump(bp, ch);
+					}
+				}
+				break;
+			}
+		}
+	}
+	(void)xm;
+}
+
+static void record_row(struct bass_player *bp)
+{
+	int i;
+	if (bp->nhist == 4) {
+		for (i = 0; i < 3; i++)
+			bp->hist[i] = bp->hist[i + 1];
+		bp->nhist = 3;
+	}
+	bp->hist[bp->nhist].frame = bp->delivered;
+	bp->hist[bp->nhist].order = bp->order;
+	bp->hist[bp->nhist].row = bp->row;
+	bp->nhist++;
+}
+
+/* moves to the next row; returns 0 at the end of the song */
+static int next_row(struct bass_player *bp)
+{
+	int o, r, at_break_row = 0;
+
+	if (bp->end_after_row && !bp->loops) {
+		bp->ended = 1;
+		return 0;
+	}
+	bp->end_after_row = 0;
+	if (bp->jump_pending) {
+		o = bp->next_order;
+		r = bp->next_row;
+	} else {
+		o = bp->order;
+		r = bp->row + 1;
+		if (bp->pattern < 0 || r >= bp->bs->rows[bp->pattern]) {
+			o++;
+			r = 0;
+		}
+	}
+	if (o != bp->order && bp->pattern >= 0 && bp->break_row && !(bp->jump_pending & 2)) {
+		r = bp->break_row;
+		at_break_row = 1;
+	}
+	if (o != bp->order)
+		bp->break_row = 0;
+	bp->jump_pending = 0;
+	if (o != bp->order || bp->pattern < 0) {
+		int f = find_order(bp, o);
+		if (f < 0) {
+			if (!bp->loops) {
+				bp->ended = 1;
+				return 0;
+			}
+			if (bp->loops > 0)
+				bp->loops--;
+			f = find_order(bp, bp->bs->restart);
+			if (f < 0)
+				f = find_order(bp, 0);
+			if (f < 0) {
+				bp->ended = 1;
+				return 0;
+			}
+			if (!at_break_row)
+				r = (o == bp->next_order) ? r : 0;
+		}
+		o = f;
+	}
+	bp->order = o;
+	bp->pattern = bp->bs->orders[o];
+	if (r >= bp->bs->rows[bp->pattern])
+		r = 0;
+	bp->row = r;
+	return 1;
+}
+
+/* Whether the row after this one holds an XM F00. BASS reads the next row
+ * as the last tick of the current one starts, so F00 acts a tick early. */
+static int next_row_stops(const struct bass_player *bp)
+{
+	int o = bp->order, r = bp->row + 1, p, c, i;
+
+	if (bp->jump_pending) {
+		o = bp->next_order;
+		r = bp->next_row;
+	} else if (bp->pattern < 0 || r >= bp->bs->rows[bp->pattern]) {
+		o++;
+		r = 0;
+	}
+	o = find_order(bp, o);
+	if (o < 0)
+		return 0;
+	p = bp->bs->orders[o];
+	if (r >= bp->bs->rows[p])
+		r = 0;
+	for (c = 0; c < bp->bs->channels; c++) {
+		struct bass_cell cell;
+		bass_song_cell(bp->bs, p, r, c, &cell);
+		for (i = 0; i < cell.ncmd; i++)
+			if (cell.cmd[i][0] == BC_XMSPEED && cell.cmd[i][1] == 0)
+				return 1;
+	}
+	return 0;
+}
+
+static void run_tick(struct bass_player *bp)
+{
+	int c, i;
+	const int nchan = MIN(bp->bs->channels, 64);
+
+	/* ramps stop where they are; voices that were silent start from 0 */
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+		ch->v.ramp_left = 0;
+		ch->v.inc[0] = ch->v.inc[1] = 0;
+		if (ch->vv_zero) {
+			ch->v.cur[0] = ch->v.cur[1] = 0;
+		}
+		if (ch->stop_next) {
+			ch->stop_next = 0;
+			ch->v.on = 0;
+			ch->v.cur[0] = ch->v.cur[1] = 0;
+		}
+		ch->new_note = 0;
+		ch->short_ramp = 0;
+	}
+
+	/* the next tick, or the next row */
+	bp->tick++;
+	if (is_xm(bp) && !(bp->bs->flags & BASS_FMT_VBLANK) && bp->loops
+	    && bp->tick == bp->speed + bp->extra_ticks - 1 && bp->rep >= bp->reps && next_row_stops(bp)) {
+		/* speed 0 ends the song; with LOOP it starts again from a full
+		 * reset, and this tick goes silent */
+		const int tempo = bp->tempo;
+		const uint64_t delivered = bp->delivered;
+		const int loops = bp->loops;
+		bass_player_play(bp, 0, 0);
+		bp->loops = (loops > 0) ? loops - 1 : loops;
+		bp->delivered = delivered;
+		bp->tick_left = bp->rate * 125 / (tempo * 50);
+		return;
+	}
+	if (bp->tick >= bp->speed + bp->extra_ticks) {
+		bp->tick = 0;
+		if (bp->rep < bp->reps) {
+			bp->rep++;
+		} else {
+			bp->rep = 0;
+			bp->reps = 0;
+			bp->extra_ticks = 0;
+			if (!next_row(bp))
+				return;
+			record_row(bp);
+			for (c = 0; c < nchan; c++) {
+				struct bass_chan *ch = &bp->ch[c];
+				cell_at(bp, c, &ch->cell);
+				ch->delay = cell_delay(bp, ch, &ch->cell);
+				ch->keyoff_tick = -1;
+			}
+		}
+	}
+
+	{
+		const int first = bp->rep == 0;
+		const int tick = bp->tick;
+
+		row_globals(bp, tick);
+		for (c = 0; c < nchan; c++) {
+			struct bass_chan *ch = &bp->ch[c];
+			if (ch->delay) {
+				if (tick < ch->delay || !first)
+					continue;
+				if (tick == ch->delay)
+					channel_row(bp, ch, &ch->cell);
+				if (is_it(bp))
+					it_autovibrato(bp, ch);
+				channel_effects(bp, ch, &ch->cell, tick - ch->delay, 1);
+				continue;
+			}
+			if (!tick && first)
+				channel_row(bp, ch, &ch->cell);
+			if (is_it(bp))
+				it_autovibrato(bp, ch);
+			channel_effects(bp, ch, &ch->cell, tick, first);
+		}
+	}
+
+	/* period limits */
+	for (c = 0; c < 64; c++) {
+		struct bass_chan *ch = &bp->ch[c];
+		const uint32_t fl = bp->bs->flags;
+		if (!ch->v.on || ch->new_note || (fl & BASS_FMT_MODPLUG))
+			continue;
+		if (!(fl & BASS_FMT_NOTXM)) {
+			ch->period = CLAMP(ch->period, (fl & BASS_FMT_LINEAR) ? 1537 : 1, 32767);
+		} else if (fl & BASS_FMT_LINEAR) {
+			if (fl & BASS_FMT_IT) {
+				if (ch->period > 15359)
+					voice_stop(bp, ch, 1);
+			} else {
+				if (ch->period < 1)
+					ch->period = 1;
+				if (ch->period > 9216)
+					voice_stop(bp, ch, 1);
+			}
+		}
+	}
+
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+		if (!ch->v.on) {
+			ch->vv_zero = 0;
+			continue;
+		}
+		update_voice(bp, ch);
+		ch->vv_zero = ch->v.on && ch->vv == 0;
+	}
+	(void)i;
+
+	bp->tick_left = bp->rate * 125 / (bp->tempo * 50);
+	if (bp->tick_left < 1)
+		bp->tick_left = 1;
+}
+
+/* ------------------------------------------------------------------------ */
+/* the mixer */
+
+static inline int32_t clamp16(int32_t v)
+{
+	return (v < -32768) ? -32768 : (v > 32767) ? 32767 : v;
+}
+
+static inline int64_t floor_div(int64_t a, int64_t b)
+{
+	int64_t q = a / b;
+	if ((a % b) && ((a < 0) != (b < 0)))
+		q--;
+	return q;
+}
+
+/* A surround voice's right multiplier: the left one mirrored. During a ramp
+ * the mixer shifts the negated left volume, which rounds the other way, so
+ * the right side is one step larger for most frames of the ramp; 1.x does
+ * that without a ramp too. */
+static inline int32_t surround_right(const struct bass_voice *v, int32_t L, int neg_first)
+{
+	return (v->ramp_left > 0 || neg_first) ? (int32_t)(-(int64_t)L >> 15) : -(L >> 15);
+}
+
+/* point i of channel c of the voice's sample (c is 0 for mono samples) */
+#define PT(c, i) (bits8 \
+	? (int32_t)((const int8_t *)v->smp->data)[(i) * (stereo + 1) + ((c) & stereo)] * 256 \
+	: (int32_t)((const int16_t *)v->smp->data)[(i) * (stereo + 1) + ((c) & stereo)])
+
+/* One run of frames with no loop end, sample end or ramp end inside. The
+ * sample layout (8 or 16 bits, mono or interleaved stereo) comes in as
+ * constants so each layout gets its own copy of the loops. */
+static inline SCHISM_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n,
+	const int bits8, const int stereo)
+{
+	const int grouped = (bp->b & BASS_B_MMX) ? (n & ~3) : 0;
+	const int noninter = (bp->b & BASS_B_NONINTER) != 0;
+	const int sur1x = (bp->b & BASS_B_SURROUND_1X) != 0;
+	const int64_t base = (int64_t)v->pos * 32768 + v->frac;
+	int k;
+
+	if (v->filter && (bp->b & BASS_B_FILTER_1X)) {
+		/* 1.x: the IIR summed in double (y2's term before y1's), the
+		 * history rounded to single but the output from the double sum,
+		 * and the ramp's gains in double */
+		const int ramp = v->ramp_left > 0;
+		double gl, gr, dl_inc = 0, dr_inc = 0;
+		int c;
+		if (ramp) {
+			gl = (double)v->cur[0] / 32768.0;
+			gr = v->surround ? -gl : (double)v->cur[1] / 32768.0;
+			dl_inc = (double)(float)((double)v->inc[0] / 32768.0);
+			dr_inc = v->surround ? -dl_inc : (double)(float)((double)v->inc[1] / 32768.0);
+		} else {
+			if (!v->cur[0] && !v->cur[1])
+				return;
+			gl = (double)(v->cur[0] >> 15);
+			gr = v->surround ? (double)((int32_t)(-(int64_t)v->cur[0] >> 15)) : (double)(v->cur[1] >> 15);
+		}
+		for (k = 0; k < n; k++) {
+			const int64_t p = base + (int64_t)k * v->step;
+			const int64_t ip = floor_div(p, 32768);
+			const int32_t f = (int32_t)(p - ip * 32768);
+			double y[2];
+			for (c = 0; c <= stereo; c++) {
+				const int32_t x0 = PT(c, ip), x = x0 + (((PT(c, ip + 1) - x0) * f) >> 15);
+				y[c] = ((double)x * v->fa0 + (double)v->fy2[c] * v->fb2) + (double)v->fy1[c] * v->fb1;
+				v->fy2[c] = v->fy1[c];
+				v->fy1[c] = (float)y[c];
+			}
+			if (!stereo)
+				y[1] = y[0];
+			acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)(int32_t)nearbyint(y[0] * gl));
+			acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)(int32_t)nearbyint(y[1] * gr));
+			if (ramp) {
+				gl += dl_inc;
+				gr += dr_inc;
+			}
+		}
+		return;
+	}
+	if (v->filter) {
+		/* filtered voices: every frame interpolated as a tail frame, the
+		 * IIR summed in double and kept in single, the gain a float. The
+		 * high-pass keeps y - x as its history, in double for the whole
+		 * call; only y2 gets it rounded to single, and the voice stores
+		 * it as single when the call ends. */
+		const int ramp = v->ramp_left > 0;
+		float gl, gr;
+		double hy1[2];
+		int c;
+		if (ramp) {
+			gl = (float)((float)v->cur[0] * (1.0f / 32768.0f));
+			gr = (float)((float)v->cur[1] * (1.0f / 32768.0f));
+		} else {
+			if (!(v->cur[0] >> 15) && !(v->cur[1] >> 15))
+				return;
+			gl = (float)(v->cur[0] >> 15);
+			gr = (float)(v->cur[1] >> 15);
+		}
+		hy1[0] = v->fy1[0];
+		hy1[1] = v->fy1[1];
+		for (k = 0; k < n; k++) {
+			const int64_t p = base + (int64_t)k * v->step;
+			const int64_t ip = floor_div(p, 32768);
+			const int32_t f = (int32_t)(p - ip * 32768);
+			float y[2];
+			for (c = 0; c <= stereo; c++) {
+				const int32_t x0 = PT(c, ip), x = x0 + (((PT(c, ip + 1) - x0) * f) >> 15);
+				if (v->highpass) {
+					const double t = ((double)x * v->fa0 + hy1[c] * v->fb1) + (double)v->fy2[c] * v->fb2;
+					y[c] = (float)t;
+					v->fy2[c] = (float)hy1[c];
+					hy1[c] = (double)y[c] - x;
+				} else {
+					const double t = ((double)x * v->fa0 + (double)v->fy1[c] * v->fb1) + (double)v->fy2[c] * v->fb2;
+					y[c] = (float)t;
+					v->fy2[c] = v->fy1[c];
+					v->fy1[c] = y[c];
+				}
+			}
+			if (!stereo)
+				y[1] = y[0];
+			{
+				const int32_t ol = (int32_t)nearbyint((double)y[0] * gl);
+				const int32_t orr = (int32_t)nearbyint((double)y[1] * gr);
+				if (v->surround) {
+					acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)ol);
+					acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] - (uint32_t)ol);
+				} else {
+					acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)ol);
+					acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)orr);
+				}
+			}
+			if (ramp) {
+				gl = (float)(gl + (float)((float)v->inc[0] * (1.0f / 32768.0f)));
+				gr = (float)(gr + (float)((float)v->inc[1] * (1.0f / 32768.0f)));
+			}
+		}
+		if (v->highpass) {
+			v->fy1[0] = (float)hy1[0];
+			v->fy1[1] = (float)hy1[1];
+		}
+		return;
+	}
+
+	for (k = 0; k < n; k++) {
+		const int64_t p = base + (int64_t)k * v->step;
+		const int64_t ip = floor_div(p, 32768);
+		const int32_t f = (int32_t)(p - ip * 32768);
+		const int32_t L = v->cur[0] + k * v->inc[0];
+		const int32_t R = v->cur[1] + k * v->inc[1];
+		int32_t sl, sr, vl, vr;
+		const int32_t a = PT(0, ip), b = PT(0, ip + 1);
+
+		if (k < grouped) {
+			if (noninter) {
+				sl = a;
+				sr = stereo ? PT(1, ip) : a;
+			} else {
+				sl = clamp16((a * (32767 - f) + b * f) >> 15);
+				sr = !stereo ? sl : clamp16((PT(1, ip) * (32767 - f) + PT(1, ip + 1) * f) >> 15);
+			}
+			vl = clamp16(L >> 15);
+			vr = clamp16(v->surround ? surround_right(v, L, sur1x) : R >> 15);
+		} else {
+			if (noninter) {
+				sl = a;
+				sr = stereo ? PT(1, ip) : a;
+			} else {
+				sl = a + (((b - a) * f) >> 15);
+				sr = !stereo ? sl : PT(1, ip) + (((PT(1, ip + 1) - PT(1, ip)) * f) >> 15);
+			}
+			vl = L >> 15;
+			vr = v->surround ? surround_right(v, L, sur1x) : R >> 15;
+		}
+		if (v->surround)
+			sr = sl;
+		acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)(sl * vl));
+		acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)(sr * vr));
+	}
+}
+
+#undef PT
+
+static void mix_run(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n)
+{
+	if (v->smp->bits8) {
+		if (v->smp->stereo)
+			mix_run_t(bp, v, acc, n, 1, 1);
+		else
+			mix_run_t(bp, v, acc, n, 1, 0);
+	} else {
+		if (v->smp->stereo)
+			mix_run_t(bp, v, acc, n, 0, 1);
+		else
+			mix_run_t(bp, v, acc, n, 0, 0);
+	}
+}
+
+static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n)
+{
+	while (n > 0 && v->on) {
+		const struct bass_smp *s = v->smp;
+		int cnt = n;
+		int64_t total;
+
+		/* loops and the sample end */
+		if (v->step >= 0) {
+			if (v->lmode == 1) {
+				while (v->pos >= v->lend)
+					v->pos += v->lstart - v->lend;
+			} else if (v->lmode == 2) {
+				if (v->pos >= v->lend) {
+					v->pos = 2 * v->lend - v->pos - 1;
+					v->step = -v->step;
+					v->frac = 32767 - v->frac;
+				}
+			} else if (v->pos >= s->length) {
+				v->on = 0;
+				break;
+			}
+		} else if (v->lmode == 2) {
+			if ((int32_t)v->pos < (int32_t)v->lstart) {
+				v->pos = 2 * v->lstart - v->pos - (is_xm(bp) ? 1 : 0);
+				v->step = -v->step;
+				v->frac = 32767 - v->frac;
+			}
+		} else if (v->lmode == 1) {
+			/* playing backwards (S9F) through a forward loop */
+			while ((int32_t)v->pos < (int32_t)v->lstart)
+				v->pos += v->lend - v->lstart;
+		} else if ((int32_t)v->pos < 0) {
+			v->on = 0;
+			break;
+		}
+		if (v->pos > s->length) {
+			v->on = 0;
+			break;
+		}
+
+		if (v->ramp_left > 0 && v->ramp_left < cnt)
+			cnt = v->ramp_left;
+		if (v->step > 0) {
+			const uint32_t end = v->lmode ? v->lend : s->length;
+			const int64_t d = MIN((int64_t)end - v->pos, 65535);
+			const int64_t fe = (d * 32768 - v->frac - 1) / v->step + 1;
+			if (fe < cnt)
+				cnt = (int)fe;
+		} else if (v->step < 0) {
+			const int64_t d = MIN((int64_t)v->pos - (v->lmode ? v->lstart : 0), 65535);
+			const int64_t fe = (d * 32768 + v->frac - 1) / -(int64_t)v->step + 1;
+			if (fe < cnt)
+				cnt = (int)fe;
+		}
+		if (cnt < 1)
+			cnt = 1;
+
+		mix_run(bp, v, acc, cnt);
+
+		total = (int64_t)v->frac + (int64_t)cnt * v->step;
+		{
+			const int64_t ip = floor_div(total, 32768);
+			v->pos = (uint32_t)((int64_t)v->pos + ip);
+			v->frac = (uint32_t)(total - ip * 32768);
+		}
+		if (v->ramp_left > 0) {
+			v->cur[0] += cnt * v->inc[0];
+			v->cur[1] += cnt * v->inc[1];
+			v->ramp_left -= cnt;
+			if (!v->ramp_left)
+				v->inc[0] = v->inc[1] = 0;
+		}
+		acc += 2 * cnt;
+		n -= cnt;
+	}
+}
+
+static int acc_setup(struct bass_player *bp, unsigned rate)
+{
+	const int values = (int)(rate >> 6) * 4 + 4;
+	if (bp->acc && bp->acc_rate == rate)
+		return 0;
+	engine_free(bp->acc, ENGINE_MEM_ENGINE);
+	bp->acc = engine_calloc(values, sizeof(int32_t), ENGINE_MEM_ENGINE);
+	if (!bp->acc)
+		return -1;
+	bp->acc_frames = values / 2;
+	bp->piece = (int)(rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
+	bp->acc_rate = rate;
+	bp->rate = rate;
+	return 0;
+}
+
+static void mixer_reset(struct bass_player *bp)
+{
+	int c;
+	if (bp->acc)
+		memset(bp->acc, 0, bp->acc_frames * 2 * sizeof(int32_t));
+	bp->tick_left = 0;
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+		ch->v.cur[0] = ch->v.cur[1] = 0;
+		ch->v.inc[0] = ch->v.inc[1] = 0;
+		ch->v.ramp_left = 0;
+	}
+	compute_gain(bp);
+}
+
+static void convert(struct bass_player *bp, void *out, size_t at, int n, int is_float)
+{
+	const int32_t *acc = bp->acc;
+	int k;
+
+	if (is_float) {
+		float *o = (float *)out + at * 2;
+		int32_t div = (int32_t)(1u << (31 - bp->shift));
+		float scale;
+		if (bp->shift == 0 && !(bp->b & BASS_B_FLOAT_SIGN))
+			scale = 1.0f / 2147483648.0f;
+		else
+			scale = 1.0f / (float)div;
+		for (k = 0; k < 2 * n; k++)
+			o[k] = (float)acc[k] * scale;
+	} else {
+		int16_t *o = (int16_t *)out + at * 2;
+		const int sh = 16 - bp->shift;
+		for (k = 0; k < 2 * n; k++) {
+			const int32_t v = (sh >= 0) ? (acc[k] >> sh) : (int32_t)((uint32_t)acc[k] << -sh);
+			o[k] = (int16_t)clamp16(v);
+		}
+	}
+	memmove(bp->acc, bp->acc + 2 * n, (size_t)(bp->acc_frames - n) * 2 * sizeof(int32_t));
+	memset(bp->acc + 2 * (bp->acc_frames - n), 0, (size_t)n * 2 * sizeof(int32_t));
+}
+
+size_t bass_player_render(struct bass_player *bp, unsigned rate, void *out, size_t frames, int is_float)
+{
+	size_t done = 0;
+	int c;
+
+	if (!bp || !out || bp->ended)
+		return 0;
+	if (rate != bp->acc_rate) {
+		if (acc_setup(bp, rate) < 0)
+			return 0;
+		mixer_reset(bp);
+	}
+
+	while (done < frames) {
+		int n;
+		if (bp->tick_left <= 0) {
+			run_tick(bp);
+			if (bp->ended) {
+				for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+					struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+					ch->v.on = 0;
+				}
+				break;
+			}
+		}
+		n = (int)MIN((size_t)bp->tick_left, frames - done);
+		while (n > 0) {
+			const int p = MIN(n, bp->piece);
+			for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+				struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+				if (ch->v.on)
+					mix_voice(bp, &ch->v, bp->acc, p);
+			}
+			convert(bp, out, done, p, is_float);
+			done += p;
+			bp->delivered += p;
+			bp->tick_left -= p;
+			n -= p;
+		}
+	}
+	return done;
+}
+
+/* ------------------------------------------------------------------------ */
+/* control */
+
+static void full_reset(struct bass_player *bp)
+{
+	const struct bass_song *bs = bp->bs;
+	int c;
+
+	bp->speed = bs->speed ? bs->speed : 6;
+	bp->tempo = bs->tempo ? bs->tempo : 125;
+	bp->gvol = bs->global_volume;
+	bp->tick = bp->speed;
+	bp->rep = bp->reps = bp->extra_ticks = 0;
+	bp->ended = 0;
+	bp->jump_pending = 0;
+	bp->break_row = 0;
+	bp->end_after_row = 0;
+	memset(bp->ch, 0, sizeof(bp->ch));
+	memset(bp->bg, 0, sizeof(bp->bg));
+	for (c = 0; c < 64; c++) {
+		struct bass_chan *ch = &bp->ch[c];
+		ch->master = -1;
+		ch->chvol = bs->chn_vol[c];
+		if (bs->chn_pan[c] == BASS_PAN_SURROUND) {
+			ch->pan = 128;
+			ch->surround = 1;
+		} else {
+			ch->pan = bs->chn_pan[c];
+		}
+		ch->chpan = ch->pan;
+		/* BASS's note 0 on a fresh channel: C-0, which for S3M is four
+		 * octaves below the C that plays at the C4speed (our note 60) */
+		ch->last_note = is_s3m(bp) ? 12 : 0;
+		ch->start_note = ch->last_note;
+		ch->cutoff = 127;
+		ch->e6x_order = -1;
+		ch->delay = 0;
+		ch->keyoff_tick = -1;
+	}
+	for (c = 0; c < MAX_BG_VOICES; c++)
+		bp->bg[c].master = -1;
+}
+
+int bass_player_play(struct bass_player *bp, int order, int row)
+{
+	int f;
+
+	if (order < 0 || order >= bp->bs->norders || row < 0)
+		return -1;
+	f = order;
+	if (!order_playable(bp, f)) {
+		if (bp->bs->orders[f] == 255)
+			return -1;
+		f = find_order(bp, f);
+		if (f < 0)
+			return -1;
+		row = 0;
+	}
+	if (row >= bp->bs->rows[bp->bs->orders[f]])
+		return -1;
+
+	full_reset(bp);
+	bp->next_order = f;
+	bp->next_row = row;
+	bp->jump_pending = 8;
+	bp->pattern = -1;
+	bp->order = -1;
+	bp->delivered = 0;
+	bp->nhist = 0;
+	mixer_reset(bp);
+	return 0;
+}
+
+void bass_player_set_loops(struct bass_player *bp, int count)
+{
+	bp->loops = count;
+}
+
+void bass_player_position(const struct bass_player *bp, int *order, int *row)
+{
+	int i;
+	*order = 0;
+	*row = 0;
+	for (i = bp->nhist - 1; i >= 0; i--) {
+		if (bp->hist[i].frame < bp->delivered || i == 0) {
+			*order = bp->hist[i].order;
+			*row = bp->hist[i].row;
+			return;
+		}
+	}
+}
+
+int bass_player_ended(const struct bass_player *bp)
+{
+	return bp->ended;
+}
+
+/* what the behaviour flags fix outside the play loop: the pitch tables,
+ * the IT tunings with linear slides, the piece size and the gain */
+static void apply_flags(struct bass_player *bp)
+{
+	const int x1 = (bp->b & BASS_B_PITCH_1X) != 0;
+	int i;
+
+	bp->lin_table = x1 ? bass_lin_table_1x : bass_lin_table;
+	bp->pow_bits = x1 ? bass_pow_bits_1x : bass_pow_bits;
+	if (bp->own_bs && is_it(bp) && (bp->bs->flags & BASS_FMT_LINEAR)) {
+		for (i = 1; i <= bp->bs->nsamples && i <= MAX_SAMPLES; i++) {
+			const uint32_t c5 = bp->csf->samples[i].c5speed ? bp->csf->samples[i].c5speed : 8363;
+			bp->bs->samples[i].tune = (uint32_t)(x1 ? bass_it_finetune_1x(c5) : bass_it_finetune(c5));
+		}
+	}
+	if (bp->acc_rate)
+		bp->piece = (int)(bp->acc_rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
+	compute_gain(bp);
+}
+
+void bass_player_set_flags(struct bass_player *bp, uint32_t behaviour)
+{
+	bp->b = behaviour;
+	apply_flags(bp);
+}
+
+void bass_player_set_amplify(struct bass_player *bp, int amp)
+{
+	bp->amp = CLAMP(amp, 0, 100);
+	compute_gain(bp);
+}
+
+struct bass_player *bass_player_create(song_t *csf, uint32_t behaviour, unsigned rate, int *err,
+	const void *data, size_t size)
+{
+	struct bass_player *bp;
+
+	*err = 0;
+	bp = engine_calloc(1, sizeof(*bp), ENGINE_MEM_ENGINE);
+	if (!bp) {
+		*err = -2;
+		return NULL;
+	}
+	bp->csf = csf;
+	bp->b = behaviour;
+	bp->amp = 50;
+	bp->rng = 1;
+	bp->loops = 0;
+	if (csf->bass) {
+		bp->bs = csf->bass;
+	} else {
+		bp->bs = bass_song_from_csf(csf, data, size, behaviour);
+		bp->own_bs = 1;
+		if (!bp->bs) {
+			engine_free(bp, ENGINE_MEM_ENGINE);
+			*err = -3;
+			return NULL;
+		}
+	}
+	build_pantab(bp, 50);
+	if (prepare_samples(bp) < 0 || acc_setup(bp, rate) < 0) {
+		bass_player_destroy(bp);
+		*err = -2;
+		return NULL;
+	}
+	apply_flags(bp);
+	bass_player_play(bp, 0, 0);
+	return bp;
+}
+
+void bass_player_destroy(struct bass_player *bp)
+{
+	int i;
+
+	if (!bp)
+		return;
+	if (bp->smp) {
+		for (i = 1; i <= bp->nsmp; i++)
+			engine_free(bp->smp[i].own, ENGINE_MEM_SONG);
+		engine_free(bp->smp, ENGINE_MEM_SONG);
+	}
+	if (bp->own_bs)
+		bass_song_free(bp->bs);
+	engine_free(bp->acc, ENGINE_MEM_ENGINE);
+	engine_free(bp, ENGINE_MEM_ENGINE);
+}
