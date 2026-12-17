@@ -39,6 +39,9 @@ enum {
 	TABBY_PLAYER_ERR_RULESET = -5,     /* the rule set isn't in this build */
 	TABBY_PLAYER_ERR_CONTENT = -6,     /* the rule set can't play this content */
 	TABBY_PLAYER_ERR_POSITION = -7,    /* a seek target outside the song */
+	/* not an error: a play-through seek whose row playing from the start
+	 * never reaches, so the player started there as the reset mode does */
+	TABBY_PLAYER_SEEK_UNREACHED = 1,
 };
 
 /* Output formats. Channels are interleaved, left first. */
@@ -100,8 +103,9 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * the song, TABBY_PLAYER_ERR_ARGUMENT for a mode the rule set doesn't have
  * (or play-through on a player created without it); either way nothing
  * changes. A play-through seek to a row that playing from the start never
- * reaches starts there as the reset mode does. Every mode keeps the loop
- * count. */
+ * reaches (the song ends, comes back to a row it has played, or runs 2^18
+ * ticks first) starts there as the reset mode does and returns
+ * TABBY_PLAYER_SEEK_UNREACHED. Every mode keeps the loop count. */
 int tabby_player_seek(tabby_player *p, int order, int row, int mode);
 
 struct tabby_player_position {

@@ -206,7 +206,7 @@ static int playthrough(tabby_player *p, int order, int row)
 		}
 	}
 	bass_player_set_loops(bp, loops);
-	return bass_player_play(bp, order, row) < 0 ? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_OK;
+	return bass_player_play(bp, order, row) < 0 ? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_SEEK_UNREACHED;
 }
 
 int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,

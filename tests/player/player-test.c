@@ -522,6 +522,8 @@ static void tail_hash(tabby_player *p, char *hex)
 
 #define MAX_ROWS 4096
 
+static unsigned char seen[256][256];
+
 /* The rows a song plays, each with the frame its first pass starts at,
  * from the row events of a render in 512-frame calls */
 static int first_rows(const char *path, int ruleset, uint64_t *frame, int *order, int *row)
@@ -529,7 +531,6 @@ static int first_rows(const char *path, int ruleset, uint64_t *frame, int *order
 	tabby_event_ring *ring;
 	tabby_player *p;
 	struct tabby_event ev;
-	static unsigned char seen[256][256];
 	int n = 0;
 	size_t done = 0;
 
@@ -563,15 +564,52 @@ static int first_rows(const char *path, int ruleset, uint64_t *frame, int *order
 	return n;
 }
 
+/* A row of the song that a minute of looped play never started: play-through
+ * returns TABBY_PLAYER_SEEK_UNREACHED and the reset mode's state if the
+ * song never gets there, or the state on the way as usual. -1 for a song
+ * that has no such row, 0 for a pass, 1 for a failure. */
+static int unreached(const char *path, int ruleset)
+{
+	tabby_player *a = player_for(path, ruleset, 0, 1, NULL, NULL);
+	tabby_player *b = player_for(path, ruleset, 0, 0, NULL, NULL);
+	char ha[65], hb[65];
+	int o, r, found = 0, res = -1;
+
+	if (!a || !b) {
+		tabby_player_destroy(a);
+		tabby_player_destroy(b);
+		return 1;
+	}
+	for (o = 0; o < 256 && !found; o++)
+		for (r = 0; r < 256 && !found; r++)
+			if (!seen[o][r] && tabby_player_seek(b, o, r, TABBY_SEEK_RESET) == TABBY_PLAYER_OK)
+				found = 1;
+	if (found) {
+		const int st = tabby_player_seek(a, o - 1, r - 1, TABBY_SEEK_PLAYTHROUGH);
+		if (st == TABBY_PLAYER_SEEK_UNREACHED) {
+			tail_hash(a, ha);
+			tail_hash(b, hb);
+			res = strcmp(ha, hb) != 0;
+		} else {
+			res = st != TABBY_PLAYER_OK;
+		}
+		if (res)
+			fprintf(stderr, "FAIL unreached %s %d:%d gave %d\n", path, o - 1, r - 1, st);
+	}
+	tabby_player_destroy(a);
+	tabby_player_destroy(b);
+	return res;
+}
+
 /* The play-through seek leaves the state rendering to the target in
  * 512-frame calls leaves (TESTPLAN-players 6): five targets per song, the
- * next 3 s hash-equal. Then the keep and cut seeks' validation and
- * reported position. */
+ * next 3 s hash-equal. A row the song never plays, as unreached() above.
+ * Then the keep and cut seeks' validation and reported position. */
 static int seeks(int nfiles, char **files)
 {
 	static uint64_t frame[MAX_ROWS];
 	static int order[MAX_ROWS], row[MAX_ROWS];
-	int i, k, t, bad = 0, checked = 0;
+	int i, k, t, bad = 0, checked = 0, nunreached = 0;
 
 	for (i = 0; i < nfiles; i++)
 		for (k = 0; k < 2; k++) {
@@ -610,6 +648,13 @@ static int seeks(int nfiles, char **files)
 				tabby_player_destroy(a);
 				tabby_player_destroy(b);
 				checked++;
+			}
+			if (n > 0) {
+				const int u = unreached(files[i], configs[k].ruleset);
+				if (u > 0)
+					bad++;
+				else if (u == 0)
+					nunreached++;
 			}
 			if (n > 1) {
 				/* keep and cut: refused outside the song, the target reported
@@ -653,7 +698,8 @@ static int seeks(int nfiles, char **files)
 	if (bad)
 		fprintf(stderr, "FAIL seeks: %d\n", bad);
 	else
-		printf("ok   player seeks: %d play-through targets\n", checked);
+		printf("ok   player seeks: %d play-through targets, %d rows a minute doesn't reach\n", checked,
+			nunreached);
 	return bad != 0;
 }
 
