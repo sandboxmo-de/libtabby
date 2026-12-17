@@ -296,6 +296,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test math
 	$(TESTDIR)/player-test stopback tests/player/vectors
 	$(TESTDIR)/player-test delay-repeat tests/player/vectors
+	$(TESTDIR)/player-test gslide-delay tests/player/vectors
 	$(TESTDIR)/player-test posloop tests/player/vectors
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test oom tests/player/vectors
@@ -318,6 +319,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan math
 	$(TESTDIR)/player-test-asan stopback tests/player/vectors
 	$(TESTDIR)/player-test-asan delay-repeat tests/player/vectors
+	$(TESTDIR)/player-test-asan gslide-delay tests/player/vectors
 	$(TESTDIR)/player-test-asan posloop tests/player/vectors
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test-asan oom tests/player/vectors

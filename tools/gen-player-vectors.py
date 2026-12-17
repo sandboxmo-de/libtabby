@@ -125,30 +125,26 @@ def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125, orders=bytes([0, 
 LOOP, SUS, PP, SPP = 0x10, 0x20, 0x40, 0x80
 
 
-def posloop_xm(points):
-    """posloop.xm: two channels, four orders playing patterns 0 to 3"""
-    def pat(note, loop):
-        rows = [{} for _ in range(16)]
-        if note:
-            rows[0][0] = (49, 1, 0x50, 0, 0)
-        if loop:
-            rows[2][0] = (0, 0, 0, 0x0E, 0x60)
-            rows[5][0] = (0, 0, 0, 0x0E, 0x63)
-        data = b''
-        for row in rows:
-            for c in range(2):
-                cell = row.get(c)
-                if not cell:
-                    data += b'\x80'
-                    continue
-                mask, body = 0x80, b''
-                for bit, v in enumerate(cell):
-                    if v:
-                        mask |= 1 << bit
-                        body += u8(v)
-                data += u8(mask) + body
-        return u32(9) + u8(0) + u16(16) + u16(len(data)) + data
-    pats = pat(True, True) + pat(False, True) + pat(False, False) + pat(False, False)
+def xm_pattern(rows, nchan):
+    """one packed XM pattern from a list of {channel: (note, ins, vol, fx, param)}"""
+    data = b''
+    for row in rows:
+        for c in range(nchan):
+            cell = row.get(c)
+            if not cell:
+                data += b'\x80'
+                continue
+            mask, body = 0x80, b''
+            for bit, v in enumerate(cell):
+                if v:
+                    mask |= 1 << bit
+                    body += u8(v)
+            data += u8(mask) + body
+    return u32(9) + u8(0) + u16(len(rows)) + u16(len(data)) + data
+
+
+def xm_song(pats, orders, nchan, points):
+    """an XM with one instrument holding the looped 16-bit sample points, speed 6"""
     prev, sd = 0, b''
     for v in points:
         sd += struct.pack('<h', v - prev)
@@ -160,9 +156,33 @@ def posloop_xm(points):
     ih += bytes(10) + bytes(4) + u16(0) + bytes(6) + bytes(2)
     ih = ih.ljust(263, b'\0')
     h = b'Extended Module: ' + b'player'.ljust(20, b'\0') + u8(0x1A) + b'player'.ljust(20, b'\0')
-    h += u16(0x0104) + u32(276) + u16(4) + u16(0) + u16(2) + u16(4) + u16(1) + u16(1) + u16(6) + u16(125)
-    h += bytes([0, 1, 2, 3]).ljust(256, b'\0')
-    return h + pats + ih + sh + sd
+    h += u16(0x0104) + u32(276) + u16(len(orders)) + u16(0) + u16(nchan) + u16(len(pats))
+    h += u16(1) + u16(1) + u16(6) + u16(125)
+    h += bytes(orders).ljust(256, b'\0')
+    return h + b''.join(pats) + ih + sh + sd
+
+
+def posloop_xm(points):
+    """posloop.xm: two channels, four orders playing patterns 0 to 3"""
+    def pat(note, loop):
+        rows = [{} for _ in range(16)]
+        if note:
+            rows[0][0] = (49, 1, 0x50, 0, 0)
+        if loop:
+            rows[2][0] = (0, 0, 0, 0x0E, 0x60)
+            rows[5][0] = (0, 0, 0, 0x0E, 0x63)
+        return xm_pattern(rows, 2)
+    pats = [pat(True, True), pat(False, True), pat(False, False), pat(False, False)]
+    return xm_song(pats, [0, 1, 2, 3], 2, points)
+
+
+def gslide_xm(points):
+    """p-gslide-delay.xm: a held note, then a row with EE2 and H02, then a row with H02"""
+    rows = [{0: (49, 1, 0x30, 0, 0)},
+            {1: (0, 0, 0, 0x0E, 0xE2), 2: (0, 0, 0, 0x11, 0x02)},
+            {2: (0, 0, 0, 0x11, 0x02)},
+            {}]
+    return xm_song([xm_pattern(rows, 3)], [0], 3, points)
 
 
 def kinds(bits, stereo):
@@ -224,6 +244,10 @@ def main():
     with open(os.path.join(OUT, 'posloop.xm'), 'wb') as f:
         f.write(posloop_xm(dc))
     names += ['posloop.it', 'posloop.xm']
+    # a global volume slide on a row with a pattern delay
+    with open(os.path.join(OUT, 'p-gslide-delay.xm'), 'wb') as f:
+        f.write(gslide_xm(dc))
+    names.append('p-gslide-delay.xm')
     # a delayed note under a pattern delay: row 1 holds a note with SD2 on channel 0 and SE2
     # on channel 1, so the note starts on ticks 2, 8 and 14 of the row's three plays
     rows = {0: [(0, {'note': 60, 'ins': 1})],

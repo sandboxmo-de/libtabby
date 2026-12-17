@@ -1768,7 +1768,11 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 		case BC_XMGLOBALSLIDE:
 			if (!tick && p)
 				ch->mem_h = p;
-			if (tick) {
+			/* Under a pattern delay retail BASS skips tick 1 of the row's
+			 * first play as well as tick 0, and slides on every tick of the
+			 * repeats, tick 0 included. Seen in its renders of an EEx row
+			 * with Hxy; the decomp's specs don't cover it. */
+			if (bp->reps ? (!first || tick >= 2) : tick != 0) {
 				const int m = ch->mem_h;
 				bp->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
 				bp->gvol = CLAMP(bp->gvol, 0, 64);

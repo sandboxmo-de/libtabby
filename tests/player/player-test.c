@@ -21,6 +21,7 @@
  *   player-test math                geom's tables against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test delay-repeat DIR    a delayed note under a pattern delay
+ *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1587,6 +1588,43 @@ static int delay_repeat(const char *dir)
 	return bad != 0;
 }
 
+/* An XM global volume slide on a row with EE2, ramps off: with speed 6 the
+ * row plays on ticks 6 to 23 and the next row, also sliding, on 24 to 29.
+ * Retail BASS 2.0 changes the volume on ticks 8 to 23 and 25 to 29. */
+static int gslide_delay(const char *dir)
+{
+	static int16_t buf[2 * 31 * 882];
+	char path[1024];
+	tabby_player *p;
+	struct tabby_player_options po;
+	int t, bad = 0;
+
+	snprintf(path, sizeof(path), "%s/p-gslide-delay.xm", dir);
+	p = player_for(path, configs[0].ruleset, 0, 0, NULL, NULL);
+	if (!p)
+		return 1;
+	tabby_player_options_default(&po);
+	po.ruleset = configs[0].ruleset;
+	po.rate = 44100;
+	po.flags = BASS_B_PRESET_20 & ~(uint32_t)(BASS_B_RAMP | BASS_B_RAMPS);
+	if (tabby_player_set_options(p, &po) != TABBY_PLAYER_OK
+	    || tabby_player_render(p, buf, 31 * 882, TABBY_PLAYER_S16) != 31 * 882)
+		bad++;
+	tabby_player_destroy(p);
+	for (t = 6; t < 30 && !bad; t++) {
+		const int moved = buf[2 * (t * 882 + 441)] != buf[2 * ((t - 1) * 882 + 441)];
+		const int want = (t >= 8 && t <= 23) || t >= 25;
+		if (moved != want) {
+			fprintf(stderr, "FAIL gslide delay: tick %d %s\n", t,
+				moved ? "changes the volume" : "keeps the volume");
+			bad++;
+		}
+	}
+	if (!bad)
+		printf("ok   player gslide delay\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1601,6 +1639,8 @@ int main(int argc, char **argv)
 		return mono(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "delay-repeat"))
 		return delay_repeat(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "gslide-delay"))
+		return gslide_delay(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1625,6 +1665,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
