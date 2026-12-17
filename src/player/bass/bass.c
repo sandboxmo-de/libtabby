@@ -899,6 +899,7 @@ static int play_note_number(const struct bass_player *bp, const struct bass_chan
 }
 
 static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_value);
+static void apply_zxx(struct bass_player *bp, struct bass_chan *ch, int p);
 
 /* note off for a background voice: released, and fading unless a volume
  * envelope without a loop is still to run its course */
@@ -2116,26 +2117,8 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 			break;
 		}
 		case BC_MIDI:
-			if (!tick && it) {
-				int kind, val;
-				if (p < 0x80) {
-					kind = bp->bs->sfx_macro[ch->sfx & 15];
-					val = p;
-				} else {
-					kind = bp->bs->zxx_macro[p - 0x80][0];
-					val = bp->bs->zxx_macro[p - 0x80][1];
-				}
-				if (kind == 0)
-					ch->cutoff = val;
-				else if (kind == 1)
-					ch->resonance = val;
-				else if (kind == 2)
-					ch->filter_mode = val;
-				else
-					break;
-				if (ch->v.on)
-					filter_update(bp, ch, -1);
-			}
+			if (!tick && it)
+				apply_zxx(bp, ch, p);
 			break;
 		}
 	}
@@ -2147,6 +2130,31 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 }
 
 static void channel_row_cell(struct bass_player *bp, struct bass_chan *ch, const struct bass_cell *c);
+
+/* An IT Zxx: the cutoff, resonance or filter mode its macro sets, and the
+ * sounding voice's coefficients */
+static void apply_zxx(struct bass_player *bp, struct bass_chan *ch, int p)
+{
+	int kind, val;
+
+	if (p < 0x80) {
+		kind = bp->bs->sfx_macro[ch->sfx & 15];
+		val = p;
+	} else {
+		kind = bp->bs->zxx_macro[p - 0x80][0];
+		val = bp->bs->zxx_macro[p - 0x80][1];
+	}
+	if (kind == 0)
+		ch->cutoff = val;
+	else if (kind == 1)
+		ch->resonance = val;
+	else if (kind == 2)
+		ch->filter_mode = val;
+	else
+		return;
+	if (ch->v.on)
+		filter_update(bp, ch, -1);
+}
 
 /* tick-0 work for a channel's cell: instrument, note, then effects */
 static void channel_row(struct bass_player *bp, struct bass_chan *ch, const struct bass_cell *c)
@@ -2198,6 +2206,13 @@ static void channel_row_cell(struct bass_player *bp, struct bass_chan *ch, const
 	}
 	if (has_offset)
 		offset = (uint32_t)ch->mem_o * 256 + (it ? (uint32_t)ch->mem_ohigh * 65536 : 0);
+	/* A Zxx takes effect before the cell's note does, so the fade-out the
+	 * note mixes ahead for the voice it replaces already runs through the
+	 * new coefficients. Running it again with the effects changes nothing. */
+	if (it && playing)
+		for (i = 0; i < c->ncmd; i++)
+			if (c->cmd[i][0] == BC_MIDI)
+				apply_zxx(bp, ch, c->cmd[i][1]);
 
 	if (c->instr) {
 		ch->ins = c->instr;
