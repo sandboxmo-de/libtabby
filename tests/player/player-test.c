@@ -1283,7 +1283,8 @@ static void posloop_note(tabby_player *p, char *rows, size_t len, int *lo, int *
 }
 
 /* Plays one scenario: 200000 frames without a seek, or at frames, the seek,
- * and 160000 more, in calls of up to call frames, with the traced flags
+ * and 160000 more, in calls of up to call frames that stop at every
+ * multiple of 1323 as the probe's position log does, with the traced flags
  * (LOOP, POSRESET for cut, no ramping). Notes the position every 1323
  * frames and right after the seek into rows when it isn't NULL, and writes
  * the 16-bit stereo output to wav when that isn't NULL. Returns 0, or -1
@@ -1334,7 +1335,9 @@ static int posloop_run(const char *path, int ruleset, int mode, size_t at, int o
 			}
 		}
 		want = total - done < call ? total - done : call;
-		if (rows && want > 1323 - done % 1323)
+		/* the probe reads the position every 1323 frames and never reads
+		 * past the next one, so its calls end there too */
+		if (want > 1323 - done % 1323)
 			want = 1323 - done % 1323;
 		if (!seeked && want > at - done)
 			want = at - done;

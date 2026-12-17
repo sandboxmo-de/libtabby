@@ -10,10 +10,10 @@
 
 MODULES is the folder with the traced posloop.it and posloop.xm. RENDERS holds the reference
 WAVs as <build>/<fmt>_<scenario>.wav, with build 2.0.0.22 (checked as bass20) or 1.8 (bass18).
-Each scenario is rendered by player-test posloop-wav, in calls of FRAMES frames (default 1: the
-probe's reads are one frame unless the trace says otherwise), and the sha256 of its data chunk is
-compared with the reference's. The row sequences are checked by player-test posloop, which
-make check runs.
+Each scenario is rendered by player-test posloop-wav, in calls of up to FRAMES frames (default
+4096, the probe's 16384-byte reads) that also stop at every multiple of 1323 frames, where the
+probe logs the position, and the sha256 of its data chunk is compared with the reference's.
+The row sequences are checked by player-test posloop, which make check runs.
 
 One line per run: match, differ (with the first differing frame), or missing, then a total. The
 exit status is 0 when every run matched.
@@ -43,7 +43,7 @@ def wav_data(path):
 
 def main():
     args = sys.argv[1:]
-    test, call, work = 'build/test/player-test', '1', None
+    test, call, work = 'build/test/player-test', '4096', None
     while args and args[0].startswith('--'):
         if args[0] == '--player-test':
             test = args[1]
