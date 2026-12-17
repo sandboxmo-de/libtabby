@@ -118,7 +118,7 @@ static int options_ok(const struct tabby_player_options *o)
 	if (o->events)
 		return 0;
 #endif
-	return o->rate >= 4000 && o->rate <= 192000 && o->channels == 2 && o->loops >= -1;
+	return o->rate >= 4000 && o->rate <= 192000 && (o->channels == 1 || o->channels == 2) && o->loops >= -1;
 }
 
 /* the row-visit record, sized for the order list and its patterns' rows */
@@ -258,6 +258,7 @@ int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 		p->bass = bass_player_create(sequence, ruleset, flags, o.rate, &p->mem, &err);
 		if (p->bass) {
 			bass_player_set_seed(p->bass, o.seed);
+			bass_player_set_channels(p->bass, o.channels);
 			bass_player_set_loops(p->bass, o.loops);
 			bass_player_set_amplify(p->bass, o.amplify);
 			bass_player_set_events(p->bass, o.events, o.row_events);

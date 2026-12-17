@@ -260,6 +260,8 @@ struct bass_player;
 struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
 	unsigned rate, struct tabby_song_mem *mem, int *err);
 void bass_player_destroy(struct bass_player *bp);
+/* 2 (the default) or 1 for BASS's mono mix; set before the first render */
+void bass_player_set_channels(struct bass_player *bp, int channels);
 /* the random generator's state; the player starts at 1 */
 void bass_player_set_seed(struct bass_player *bp, uint32_t seed);
 

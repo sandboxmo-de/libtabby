@@ -20,6 +20,7 @@
  *   player-test rebind FILE...      rebinding to equal assets changes nothing
  *   player-test math                geom's tables against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
+ *   player-test mono FILE...        mono's call-size rule
  *
  * The render list holds the player's own earlier renders of the synthetic
  * modules that tools/gen-player-vectors.py writes. It's a regression check
@@ -1088,10 +1089,84 @@ static int stopback(const char *dir)
 	return bad != 0;
 }
 
+/* the sha256 of frames mono frames rendered in calls of call frames */
+static int mono_hash(const char *path, int ruleset, size_t frames, size_t call, char *hex)
+{
+	struct tabby_song song;
+	struct tabby_player_options po;
+	tabby_player *p;
+	struct sha256 h;
+	int16_t buf[4096];
+	size_t done = 0;
+
+	if (import(path, ruleset, &song) != TABBY_SONG_OK)
+		return -1;
+	tabby_player_options_default(&po);
+	po.ruleset = ruleset;
+	po.rate = 44100;
+	po.channels = 1;
+	po.loops = -1;
+	if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK) {
+		tabby_song_release(&song);
+		return -1;
+	}
+	tabby_song_release(&song);
+	sha256_init(&h);
+	while (done < frames) {
+		const size_t want = frames - done < call ? frames - done : call;
+		const size_t got = tabby_player_render(p, buf, want, TABBY_PLAYER_S16);
+		sha256_update(&h, buf, got * 2);
+		done += got;
+		if (got < want)
+			break;
+	}
+	tabby_player_destroy(p);
+	sha256_hex(&h, hex);
+	return (int)(done == frames);
+}
+
+/* Mono mixes a call of n frames as a span of 2 * floor(n / 2) (SPEC-player-bass
+ * 6.6), so calls of an odd n give the stream calls of n - 1 give, and a call
+ * of 1 the one calls of 2 give. The lengths are whole numbers of spans
+ * (27720 is a multiple of 2, 4, ... 12), since a last short call starts a
+ * shorter span of its own. */
+static int mono(int nfiles, char **files)
+{
+	int i, k, n, bad = 0, checked = 0;
+
+	for (i = 0; i < nfiles; i++)
+		for (k = 0; k < 2; k++) {
+			char a[65], b[65];
+			if (mono_hash(files[i], configs[k].ruleset, 27720, 2, a) < 0)
+				continue;
+			for (n = 1; n <= 13; n += 2) {
+				const int even = n == 1 ? 2 : n - 1;
+				if (n > 1 && mono_hash(files[i], configs[k].ruleset, 27720, (size_t)even, a) < 0)
+					bad++;
+				if (mono_hash(files[i], configs[k].ruleset, 27720, (size_t)n, b) < 0 || strcmp(a, b)) {
+					fprintf(stderr, "FAIL mono %s %s: calls of %d and %d differ\n", files[i],
+						configs[k].name, n, even);
+					bad++;
+				}
+			}
+			if (mono_hash(files[i], configs[k].ruleset, 24 * 4094, 4094, a) < 0
+			    || mono_hash(files[i], configs[k].ruleset, 24 * 4094, 4095, b) < 0 || strcmp(a, b)) {
+				fprintf(stderr, "FAIL mono %s %s: calls of 4095 and 4094 differ\n", files[i], configs[k].name);
+				bad++;
+			}
+			checked++;
+		}
+	if (!bad)
+		printf("ok   player mono: %d renders\n", checked);
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
 		return math();
+	if (argc >= 2 && !strcmp(argv[1], "mono"))
+		return mono(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1115,6 +1190,6 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
-		"       | seeks|events|mute|rebind FILE... | math | stopback DIR\n");
+		"       | seeks|events|mute|rebind FILE... | mono FILE... | math | stopback DIR\n");
 	return 2;
 }

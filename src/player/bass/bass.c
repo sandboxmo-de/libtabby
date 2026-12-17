@@ -212,7 +212,12 @@ struct bass_player {
 	int tick_left;
 	int32_t *acc;           /* (rate >> 6) * 4 + 4 values */
 	int32_t *drop;          /* the same size: muted voices mix here and it's never read */
-	int acc_frames;
+	int acc_values;
+	int acc_frames;         /* acc_values / chans */
+	int chans;              /* 2, or 1 for BASS's mono mix (SPEC-player-bass 6.6) */
+	/* mono: frames mixed into acc and not delivered yet, and what's left of
+	 * the current BASS read (see render_mono) */
+	int pending, span_left;
 	int piece;
 	unsigned acc_rate;
 
@@ -1431,7 +1436,8 @@ static void update_voice(struct bass_player *bp, struct bass_chan *ch)
 		/* a negative pan (the redrawn random pan, or one separation
 		 * pushed below 0) plays as surround */
 		v->surround = ch->surround || ch->pan < 0 || sep_surround;
-		if (v->surround) {
+		if (v->surround || bp->chans == 1) {
+			/* mono output gives every voice a surround voice's left side */
 			tgt[0] = vl * 128;
 			tgt[1] = 0;
 		} else {
@@ -2842,9 +2848,12 @@ static inline TABBY_ALWAYS_INLINE int32_t pt_edge(const struct bass_smp *s, cons
 
 /* One run of frames with no loop end, sample end or ramp end inside. The
  * sample layout (8 or 16 bits, mono or interleaved stereo) comes in as
- * constants so each layout gets its own copy of the loops. */
+ * constants so each layout gets its own copy of the loops. In BASS's mono
+ * mix (mono set) each frame gets the left side's value alone: the voice
+ * plays as surround, so that's the surround left gain, and the sample's
+ * first channel. */
 static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n,
-	const int bits8, const int stereo, const int edge)
+	const int bits8, const int stereo, const int edge, const int mono)
 {
 	const int grouped = (bp->b & BASS_B_MMX) ? (n & ~3) : 0;
 	const int noninter = (bp->b & BASS_B_NONINTER) != 0;
@@ -2883,8 +2892,12 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct 
 			}
 			if (!stereo)
 				y[1] = y[0];
-			acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)(int32_t)nearbyint(y[0] * gl));
-			acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)(int32_t)nearbyint(y[1] * gr));
+			if (mono) {
+				acc[k] = (int32_t)((uint32_t)acc[k] + (uint32_t)(int32_t)nearbyint(y[0] * gl));
+			} else {
+				acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)(int32_t)nearbyint(y[0] * gl));
+				acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)(int32_t)nearbyint(y[1] * gr));
+			}
 			if (ramp) {
 				gl += dl_inc;
 				gr += dr_inc;
@@ -2920,7 +2933,18 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct 
 			float y[2];
 			for (c = 0; c <= stereo; c++) {
 				const int32_t x0 = PT(c, ip), x = x0 + (((PT(c, ip + 1) - x0) * f) >> 15);
-				if (v->highpass) {
+				/* mono output without a ramp adds y2's term before y1's
+				 * (the decomp's SPEC-mixer 6.5) */
+				if (mono && !ramp) {
+					const double y1 = v->highpass ? hy1[c] : (double)v->fy1[c];
+					const double t = ((double)x * v->fa0 + (double)v->fy2[c] * v->fb2) + y1 * v->fb1;
+					y[c] = (float)t;
+					v->fy2[c] = v->highpass ? (float)hy1[c] : v->fy1[c];
+					if (v->highpass)
+						hy1[c] = (double)y[c] - x;
+					else
+						v->fy1[c] = y[c];
+				} else if (v->highpass) {
 					const double t = ((double)x * v->fa0 + hy1[c] * v->fb1) + (double)v->fy2[c] * v->fb2;
 					y[c] = (float)t;
 					v->fy2[c] = (float)hy1[c];
@@ -2937,7 +2961,9 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct 
 			{
 				const int32_t ol = (int32_t)nearbyint((double)y[0] * gl);
 				const int32_t orr = (int32_t)nearbyint((double)y[1] * gr);
-				if (v->surround) {
+				if (mono) {
+					acc[k] = (int32_t)((uint32_t)acc[k] + (uint32_t)ol);
+				} else if (v->surround) {
 					acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)ol);
 					acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] - (uint32_t)ol);
 				} else {
@@ -2989,8 +3015,12 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct 
 		}
 		if (v->surround)
 			sr = sl;
-		acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)(sl * vl));
-		acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)(sr * vr));
+		if (mono) {
+			acc[k] = (int32_t)((uint32_t)acc[k] + (uint32_t)(sl * vl));
+		} else {
+			acc[2 * k] = (int32_t)((uint32_t)acc[2 * k] + (uint32_t)(sl * vl));
+			acc[2 * k + 1] = (int32_t)((uint32_t)acc[2 * k + 1] + (uint32_t)(sr * vr));
+		}
 	}
 }
 
@@ -3006,17 +3036,24 @@ static void mix_run(struct bass_player *bp, struct bass_voice *v, int32_t *acc, 
 	const int64_t top = floor_div(base > last ? base : last, 32768) + 1;
 	const int edge = top >= (int64_t)s->edge_from;
 
+#define MIX_RUN(b8, st) do { \
+		if (bp->chans == 1) \
+			edge ? mix_run_t(bp, v, acc, n, b8, st, 1, 1) : mix_run_t(bp, v, acc, n, b8, st, 0, 1); \
+		else \
+			edge ? mix_run_t(bp, v, acc, n, b8, st, 1, 0) : mix_run_t(bp, v, acc, n, b8, st, 0, 0); \
+	} while (0)
 	if (s->bits8) {
 		if (s->stereo)
-			edge ? mix_run_t(bp, v, acc, n, 1, 1, 1) : mix_run_t(bp, v, acc, n, 1, 1, 0);
+			MIX_RUN(1, 1);
 		else
-			edge ? mix_run_t(bp, v, acc, n, 1, 0, 1) : mix_run_t(bp, v, acc, n, 1, 0, 0);
+			MIX_RUN(1, 0);
 	} else {
 		if (s->stereo)
-			edge ? mix_run_t(bp, v, acc, n, 0, 1, 1) : mix_run_t(bp, v, acc, n, 0, 1, 0);
+			MIX_RUN(0, 1);
 		else
-			edge ? mix_run_t(bp, v, acc, n, 0, 0, 1) : mix_run_t(bp, v, acc, n, 0, 0, 0);
+			MIX_RUN(0, 0);
 	}
+#undef MIX_RUN
 }
 
 static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n)
@@ -3092,9 +3129,19 @@ static void mix_voice(struct bass_player *bp, struct bass_voice *v, int32_t *acc
 			if (!v->ramp_left)
 				v->inc[0] = v->inc[1] = 0;
 		}
-		acc += 2 * cnt;
+		acc += bp->chans * cnt;
 		n -= cnt;
 	}
+}
+
+/* The most frames mixed at a time: (rate >> 6) * 2 + 2 stereo frames, or
+ * without the + 2 under PIECE_1378. BASS counts the limit in 4-byte units, a
+ * stereo 16-bit frame, so in mono it covers twice as many frames
+ * (SPEC-player-bass 6.6); that's the whole accumulator. */
+static void set_piece(struct bass_player *bp)
+{
+	const int units = (int)(bp->acc_rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
+	bp->piece = units * (3 - bp->chans);
 }
 
 static int acc_setup(struct bass_player *bp, unsigned rate)
@@ -3112,15 +3159,16 @@ static int acc_setup(struct bass_player *bp, unsigned rate)
 		return -1;
 	}
 	if (bp->acc) {
-		tabby_song_mem_free(bp->mem, bp->acc, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
-		tabby_song_mem_free(bp->mem, bp->drop, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+		tabby_song_mem_free(bp->mem, bp->acc, (size_t)bp->acc_values * sizeof(int32_t));
+		tabby_song_mem_free(bp->mem, bp->drop, (size_t)bp->acc_values * sizeof(int32_t));
 	}
 	bp->acc = acc;
 	bp->drop = drop;
-	bp->acc_frames = values / 2;
-	bp->piece = (int)(rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
+	bp->acc_values = values;
+	bp->acc_frames = values / bp->chans;
 	bp->acc_rate = rate;
 	bp->rate = rate;
+	set_piece(bp);
 	return 0;
 }
 
@@ -3128,8 +3176,9 @@ static void mixer_reset(struct bass_player *bp)
 {
 	int c;
 	if (bp->acc)
-		memset(bp->acc, 0, bp->acc_frames * 2 * sizeof(int32_t));
+		memset(bp->acc, 0, (size_t)bp->acc_values * sizeof(int32_t));
 	bp->tick_left = 0;
+	bp->pending = bp->span_left = 0;
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
 		ch->v.cur[0] = ch->v.cur[1] = 0;
@@ -3144,42 +3193,50 @@ static void mixer_reset(struct bass_player *bp)
  * the 16-bit form does (SPEC-player-bass 6.1): the mix-add form adds the
  * value the 16-bit form saturates, the PCM form is the accumulator at full
  * scale, wrapping. */
+/* drops the first n frames of the accumulator */
+static void acc_shift(struct bass_player *bp, int n)
+{
+	const int v = n * bp->chans;
+	memmove(bp->acc, bp->acc + v, (size_t)(bp->acc_values - v) * sizeof(int32_t));
+	memset(bp->acc + (bp->acc_values - v), 0, (size_t)v * sizeof(int32_t));
+}
+
 static void convert(struct bass_player *bp, void *out, size_t at, int n, int format)
 {
 	const int32_t *acc = bp->acc;
+	const int ch = bp->chans, vals = ch * n;
 	int k;
 
 	if (format == TABBY_PLAYER_S32_ADD) {
-		int32_t *o = (int32_t *)out + at * 2;
+		int32_t *o = (int32_t *)out + at * ch;
 		const int sh = 16 - bp->shift;
-		for (k = 0; k < 2 * n; k++) {
+		for (k = 0; k < vals; k++) {
 			const int32_t v = (sh >= 0) ? (acc[k] >> sh) : (int32_t)((uint32_t)acc[k] << -sh);
 			o[k] = (int32_t)((uint32_t)o[k] + (uint32_t)v);
 		}
 	} else if (format == TABBY_PLAYER_S32) {
-		int32_t *o = (int32_t *)out + at * 2;
-		for (k = 0; k < 2 * n; k++)
+		int32_t *o = (int32_t *)out + at * ch;
+		for (k = 0; k < vals; k++)
 			o[k] = (bp->shift >= 0) ? (int32_t)((uint32_t)acc[k] << bp->shift) : (acc[k] >> -bp->shift);
 	} else if (format == TABBY_PLAYER_FLOAT) {
-		float *o = (float *)out + at * 2;
+		float *o = (float *)out + at * ch;
 		int32_t div = (int32_t)(1u << (31 - bp->shift));
 		float scale;
 		if (bp->shift == 0 && !(bp->b & BASS_B_FLOAT_SIGN))
 			scale = 1.0f / 2147483648.0f;
 		else
 			scale = 1.0f / (float)div;
-		for (k = 0; k < 2 * n; k++)
+		for (k = 0; k < vals; k++)
 			o[k] = (float)acc[k] * scale;
 	} else {
-		int16_t *o = (int16_t *)out + at * 2;
+		int16_t *o = (int16_t *)out + at * ch;
 		const int sh = 16 - bp->shift;
-		for (k = 0; k < 2 * n; k++) {
+		for (k = 0; k < vals; k++) {
 			const int32_t v = (sh >= 0) ? (acc[k] >> sh) : (int32_t)((uint32_t)acc[k] << -sh);
 			o[k] = (int16_t)clamp16(v);
 		}
 	}
-	memmove(bp->acc, bp->acc + 2 * n, (size_t)(bp->acc_frames - n) * 2 * sizeof(int32_t));
-	memset(bp->acc + 2 * (bp->acc_frames - n), 0, (size_t)n * 2 * sizeof(int32_t));
+	acc_shift(bp, n);
 }
 
 int bass_player_set_rate(struct bass_player *bp, unsigned rate)
@@ -3207,12 +3264,10 @@ static void mix_frames(struct bass_player *bp, void *out, size_t at, int n, int 
 			if (ch->v.on)
 				mix_voice(bp, &ch->v, chan_muted(bp, ch) ? bp->drop : bp->acc, p);
 		}
-		if (out) {
+		if (out)
 			convert(bp, out, at, p, format);
-		} else {
-			memmove(bp->acc, bp->acc + 2 * p, (size_t)(bp->acc_frames - p) * 2 * sizeof(int32_t));
-			memset(bp->acc + 2 * (bp->acc_frames - p), 0, (size_t)p * 2 * sizeof(int32_t));
-		}
+		else
+			acc_shift(bp, p);
 		at += p;
 		bp->delivered += p;
 		bp->tick_left -= p;
@@ -3248,6 +3303,53 @@ static void tick_with_events(struct bass_player *bp, size_t at)
 		tabby_player_post(bp->events, TABBY_EVENT_SONG_ROW, bp->order, bp->row, (uint32_t)at, frame);
 }
 
+/* Mono (SPEC-player-bass 6.6). BASS cuts a mono read to whole 4-byte units,
+ * so a call of n frames mixes a span of 2 * floor(n / 2) frames, and pieces
+ * start again at each span as they do at each call in stereo. A piece the
+ * call ends inside is mixed whole; the frames past the call's end stay in
+ * the accumulator and go out first in the next call. A span that starts in
+ * a call takes its length from that call. */
+static size_t render_mono(struct bass_player *bp, void *out, size_t frames, int format)
+{
+	const int span = frames >= 4 ? (int)MIN(frames, (size_t)0x40000000) & ~1 : 2;
+	size_t done = 0;
+
+	while (done < frames) {
+		int c, p, k;
+		if (bp->pending) {
+			k = (int)MIN((size_t)bp->pending, frames - done);
+			convert(bp, out, done, k, format);
+			bp->pending -= k;
+			bp->delivered += k;
+			done += k;
+			continue;
+		}
+		if (bp->tick_left <= 0) {
+			tick_with_events(bp, done);
+			if (bp->ended) {
+				voices_off(bp);
+				break;
+			}
+		}
+		if (bp->span_left <= 0)
+			bp->span_left = span;
+		p = MIN(MIN(bp->tick_left, bp->span_left), bp->piece);
+		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+			if (ch->v.on)
+				mix_voice(bp, &ch->v, chan_muted(bp, ch) ? bp->drop : bp->acc, p);
+		}
+		bp->tick_left -= p;
+		bp->span_left -= p;
+		k = (int)MIN((size_t)p, frames - done);
+		convert(bp, out, done, k, format);
+		bp->delivered += k;
+		bp->pending = p - k;
+		done += k;
+	}
+	return done;
+}
+
 size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int format)
 {
 	size_t done = 0;
@@ -3256,6 +3358,8 @@ size_t bass_player_render(struct bass_player *bp, void *out, size_t frames, int 
 		return 0;
 	/* mute and solo take effect at the start of a call */
 	bp->muted = bp->mute_req | (bp->solo_req ? ~bp->solo_req : 0);
+	if (bp->chans == 1)
+		return render_mono(bp, out, frames, format);
 
 	while (done < frames) {
 		int n;
@@ -3537,7 +3641,7 @@ static void apply_flags(struct bass_player *bp)
 		}
 	}
 	if (bp->acc_rate)
-		bp->piece = (int)(bp->acc_rate >> 6) * 2 + ((bp->b & BASS_B_PIECE_1378) ? 0 : 2);
+		set_piece(bp);
 	compute_gain(bp);
 }
 
@@ -3669,6 +3773,7 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 	bp->b = behavior;
 	bp->ruleset = ruleset;
 	bp->amp = 50;
+	bp->chans = 2;
 	bp->rng = 1;
 	bp->loops = 0;
 	e = bass_song_build(&bp->song, q, ruleset, mem);
@@ -3702,6 +3807,14 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 	return bp;
 }
 
+void bass_player_set_channels(struct bass_player *bp, int channels)
+{
+	bp->chans = channels == 1 ? 1 : 2;
+	bp->acc_frames = bp->acc_values / bp->chans;
+	set_piece(bp);
+	mixer_reset(bp);
+}
+
 void bass_player_set_seed(struct bass_player *bp, uint32_t seed)
 {
 	bp->rng = seed;
@@ -3718,8 +3831,8 @@ void bass_player_destroy(struct bass_player *bp)
 	free_samples(bp, bp->smp, bp->nsmp, bp->smp_bytes);
 	bass_song_release(&bp->song, mem);
 	if (bp->acc) {
-		tabby_song_mem_free(mem, bp->acc, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
-		tabby_song_mem_free(mem, bp->drop, (size_t)bp->acc_frames * 2 * sizeof(int32_t));
+		tabby_song_mem_free(mem, bp->acc, (size_t)bp->acc_values * sizeof(int32_t));
+		tabby_song_mem_free(mem, bp->drop, (size_t)bp->acc_values * sizeof(int32_t));
 	}
 	tabby_song_bank_release(bp->rec_bank);
 	tabby_song_instruments_release(bp->rec_ins);

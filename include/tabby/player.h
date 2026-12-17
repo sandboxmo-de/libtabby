@@ -66,7 +66,7 @@ struct tabby_player_options {
 	int ruleset;               /* TABBY_SONG_RULES_*; DEFAULT means the sequence's import rule set */
 	uint32_t flags;            /* the rule set's behavior flags; 0 means its own preset */
 	unsigned rate;             /* Hz, 4000..192000 */
-	int channels;              /* 1 or 2 */
+	int channels;              /* 2, or 1 for the rule set's mono mix */
 	uint32_t seed;             /* the random generator's seed */
 	int loops;                 /* further wraps at the end of the song: -1 for ever, 0 to stop */
 	int amplify;               /* BASS: 0..100 */
