@@ -34,10 +34,16 @@
 /* ------------------------------------------------------------------------ */
 
 struct bass_smp {
-	void *data;             /* the points, interleaved when stereo, plus the extra one */
+	const void *data;       /* the bank's points, interleaved when stereo */
 	int bits8;              /* 8-bit points, read times 256 */
-	void *own;              /* the player's copy of the points, with the edge values in it */
-	size_t own_bytes;
+	/* The bank's BASS edge record, as the mixer reads it: frames win_from to
+	 * length come from win (16-bit, interleaved), and frame lp_frame, when
+	 * it lies below the window, from lp_val. A run that reads at or past
+	 * edge_from goes through the edge kernel. */
+	uint32_t win_from, lp_frame, edge_from;
+	int16_t *win;
+	size_t win_bytes;
+	int16_t lp_val[2];
 	int stereo;
 	uint32_t length;
 	uint32_t loop_start, loop_end;
@@ -212,42 +218,73 @@ static int ins_mode(const struct bass_player *bp)
 	return is_xm(bp) || (bp->bs->flags & BASS_FMT_INSTRUMENTS);
 }
 
-/* point i of channel c, as a 16-bit value */
-static int32_t smp_get(const struct bass_smp *s, int c, uint32_t i)
+/* point i of channel c of the data as imported, as a 16-bit value */
+static int32_t smp_raw(const struct bass_smp *s, int c, uint32_t i)
 {
 	const size_t at = (size_t)i * (s->stereo + 1) + c;
 	return s->bits8 ? (int32_t)((const int8_t *)s->data)[at] * 256 : ((const int16_t *)s->data)[at];
 }
 
-/* stores a 16-bit value; 8-bit samples only ever get one of their own
- * points back */
-static void smp_set(struct bass_smp *s, int c, uint32_t i, int32_t v)
+/* point i of channel c as the mixer plays it, with the edge record */
+static int32_t smp_get(const struct bass_smp *s, int c, uint32_t i)
 {
-	const size_t at = (size_t)i * (s->stereo + 1) + c;
-	if (s->bits8)
-		((int8_t *)s->data)[at] = (int8_t)(v / 256);
-	else
-		((int16_t *)s->data)[at] = (int16_t)v;
+	if (s->win && i >= s->win_from)
+		return s->win[(size_t)(i - s->win_from) * (s->stereo + 1) + c];
+	if (i == s->lp_frame)
+		return s->lp_val[c];
+	return smp_raw(s, c, i);
 }
 
-/* the fade at the end of a sample without a loop: from k = |last / 512|,
- * the last k - 1 points scaled by j/k; 0 when nothing changes */
-static int32_t tail_fade_k(const struct bass_smp *s, int c)
+/* The sample's edge values in the form the mixer reads (struct bass_smp):
+ * the window from the first overridden frame in the last 64 to the frame
+ * after the end, and the one loop-end frame that can lie below it. Without
+ * TAIL_FADE the record's fade values are left out (SPEC-player-bass 4.4).
+ * An 8-bit sample is still read as 8 bits: only the point read depends on
+ * the width, so the 8-bit kernel on the widened edge values sums what the
+ * 16-bit kernel did on the fork's widened copy. */
+static int edge_window(struct bass_player *bp, struct bass_smp *s, const struct tabby_edge_bass *edge,
+	int tail_fade)
 {
-	int32_t k;
-	if (!s->length)
-		return 0;
-	k = smp_get(s, c, s->length - 1) / 512;
-	if (k < 0)
-		k = -k;
-	return (k > 1 && (uint32_t)k < s->length) ? k : 0;
+	const int nchan = s->stereo + 1;
+	const uint32_t len = s->length, near = len > 64 ? len - 64 : 0;
+	uint32_t o, from = len, f;
+	int c;
+
+	s->lp_frame = UINT32_MAX;
+	for (o = 0; o < edge->count; o++) {
+		const struct tabby_edge_override *v = &edge->ov[o];
+		if (!tail_fade && !s->loop && v->frame < len)
+			continue;
+		if (v->frame >= near) {
+			if (v->frame < from)
+				from = v->frame;
+		} else {
+			s->lp_frame = v->frame;
+			s->lp_val[v->channel & 1] = v->value;
+		}
+	}
+	s->win_from = from;
+	s->win_bytes = (size_t)(len - from + 1) * nchan * sizeof(int16_t);
+	s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
+	if (!s->win)
+		return -1;
+	for (f = from; f <= len; f++)
+		for (c = 0; c < nchan; c++)
+			s->win[(size_t)(f - from) * nchan + c] = (int16_t)(f < len ? smp_raw(s, c, f) : 0);
+	for (o = 0; o < edge->count; o++) {
+		const struct tabby_edge_override *v = &edge->ov[o];
+		if (!tail_fade && !s->loop && v->frame < len)
+			continue;
+		if (v->frame >= from)
+			s->win[(size_t)(v->frame - from) * nchan + (v->channel & 1)] = v->value;
+	}
+	s->edge_from = s->lp_frame < from ? s->lp_frame : from;
+	return 0;
 }
 
-/* Each sample's points are copied into the player's memory with room for
- * the point after the end, and the bank's BASS edge record is written into
- * the copy: the point at the loop end, the one after the sample, and the
- * faded tail. An 8-bit sample whose tail gets faded is copied widened to 16
- * bits, since the fade leaves values an 8-bit point can't hold. */
+/* Each sample is read where the bank holds it. The bank's BASS edge record
+ * supplies the points the fork wrote into the data: the point at the loop
+ * end, the one after the sample, and the faded tail (edge_window). */
 static int prepare_samples(struct bass_player *bp)
 {
 	const tabby_song_bank *bank = bp->bank;
@@ -264,8 +301,6 @@ static int prepare_samples(struct bass_player *bp)
 		struct bass_smp *s = &bp->smp[i];
 		const int nchan = (ss->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
 		const int tail_fade = (bp->b & BASS_B_TAIL_FADE) != 0;
-		size_t points, k;
-		uint32_t o;
 
 		if (!ss->data || !ss->length || (ss->flags & TABBY_SAMPLE_ADLIB) || !edge)
 			continue;
@@ -274,7 +309,7 @@ static int prepare_samples(struct bass_player *bp)
 			continue;
 		s->length = ss->length;
 		s->stereo = nchan == 2;
-		s->data = (void *)ss->data;
+		s->data = ss->data;
 		s->bits8 = !(ss->flags & TABBY_SAMPLE_16BIT);
 		if ((ss->flags & TABBY_SAMPLE_LOOP) && ss->loop_end > ss->loop_start) {
 			s->loop_start = ss->loop_start;
@@ -288,37 +323,8 @@ static int prepare_samples(struct bass_player *bp)
 			if (s->sus_end > s->sus_start)
 				s->sus = (ss->flags & TABBY_SAMPLE_SUS_PINGPONG) ? 2 : 1;
 		}
-		points = ((size_t)s->length + 1) * nchan;
-		if (s->bits8 && tail_fade && !s->loop && !(s->sus && s->sus_end == s->length)
-		    && (tail_fade_k(s, 0) || (s->stereo && tail_fade_k(s, 1)))) {
-			int16_t *d;
-			s->own_bytes = points * sizeof(int16_t);
-			d = tabby_song_mem_alloc(bp->mem, s->own_bytes);
-			if (!d)
-				return -1;
-			for (k = 0; k + nchan < points; k++)
-				d[k] = (int16_t)(((const int8_t *)ss->data)[k] * 256);
-			for (; k < points; k++)
-				d[k] = 0;
-			s->bits8 = 0;
-			s->own = d;
-		} else {
-			const size_t w = s->bits8 ? 1 : 2;
-			s->own_bytes = points * w;
-			s->own = tabby_song_mem_alloc(bp->mem, s->own_bytes);
-			if (!s->own)
-				return -1;
-			memcpy(s->own, ss->data, (points - nchan) * w);
-			memset((uint8_t *)s->own + (points - nchan) * w, 0, nchan * w);
-		}
-		s->data = s->own;
-		for (o = 0; o < edge->count; o++) {
-			const struct tabby_edge_override *v = &edge->ov[o];
-			/* without TAIL_FADE only the frame after the end changes */
-			if (!tail_fade && !s->loop && v->frame < s->length)
-				continue;
-			smp_set(s, v->channel, v->frame, v->value);
-		}
+		if (edge_window(bp, s, edge, tail_fade) < 0)
+			return -1;
 	}
 	return 0;
 }
@@ -2629,15 +2635,28 @@ static inline int32_t surround_right(const struct bass_voice *v, int32_t L, int 
 }
 
 /* point i of channel c of the voice's sample (c is 0 for mono samples) */
-#define PT(c, i) (bits8 \
+#define PT_DATA(c, i) (bits8 \
 	? (int32_t)((const int8_t *)v->smp->data)[(i) * (stereo + 1) + ((c) & stereo)] * 256 \
 	: (int32_t)((const int16_t *)v->smp->data)[(i) * (stereo + 1) + ((c) & stereo)])
+#define PT(c, i) (edge ? pt_edge(v->smp, bits8, stereo, (c) & stereo, (i)) : PT_DATA(c, i))
+
+/* a point read by a run that reaches the edge record */
+static inline TABBY_ALWAYS_INLINE int32_t pt_edge(const struct bass_smp *s, const int bits8, const int stereo,
+	int c, int64_t i)
+{
+	if (i >= (int64_t)s->win_from)
+		return s->win[(size_t)(i - s->win_from) * (stereo + 1) + c];
+	if (i == (int64_t)s->lp_frame)
+		return s->lp_val[c];
+	return bits8 ? (int32_t)((const int8_t *)s->data)[i * (stereo + 1) + c] * 256
+		: (int32_t)((const int16_t *)s->data)[i * (stereo + 1) + c];
+}
 
 /* One run of frames with no loop end, sample end or ramp end inside. The
  * sample layout (8 or 16 bits, mono or interleaved stereo) comes in as
  * constants so each layout gets its own copy of the loops. */
 static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n,
-	const int bits8, const int stereo)
+	const int bits8, const int stereo, const int edge)
 {
 	const int grouped = (bp->b & BASS_B_MMX) ? (n & ~3) : 0;
 	const int noninter = (bp->b & BASS_B_NONINTER) != 0;
@@ -2788,19 +2807,27 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_player *bp, struct 
 }
 
 #undef PT
+#undef PT_DATA
 
 static void mix_run(struct bass_player *bp, struct bass_voice *v, int32_t *acc, int n)
 {
-	if (v->smp->bits8) {
-		if (v->smp->stereo)
-			mix_run_t(bp, v, acc, n, 1, 1);
+	const struct bass_smp *s = v->smp;
+	/* the highest point the run reads is the one after the furthest frame */
+	const int64_t base = (int64_t)v->pos * 32768 + v->frac;
+	const int64_t last = base + (int64_t)(n - 1) * v->step;
+	const int64_t top = floor_div(base > last ? base : last, 32768) + 1;
+	const int edge = top >= (int64_t)s->edge_from;
+
+	if (s->bits8) {
+		if (s->stereo)
+			edge ? mix_run_t(bp, v, acc, n, 1, 1, 1) : mix_run_t(bp, v, acc, n, 1, 1, 0);
 		else
-			mix_run_t(bp, v, acc, n, 1, 0);
+			edge ? mix_run_t(bp, v, acc, n, 1, 0, 1) : mix_run_t(bp, v, acc, n, 1, 0, 0);
 	} else {
-		if (v->smp->stereo)
-			mix_run_t(bp, v, acc, n, 0, 1);
+		if (s->stereo)
+			edge ? mix_run_t(bp, v, acc, n, 0, 1, 1) : mix_run_t(bp, v, acc, n, 0, 1, 0);
 		else
-			mix_run_t(bp, v, acc, n, 0, 0);
+			edge ? mix_run_t(bp, v, acc, n, 0, 0, 1) : mix_run_t(bp, v, acc, n, 0, 0, 0);
 	}
 }
 
@@ -3185,8 +3212,8 @@ void bass_player_destroy(struct bass_player *bp)
 	mem = bp->mem;
 	if (bp->smp) {
 		for (i = 1; i <= bp->nsmp; i++)
-			if (bp->smp[i].own)
-				tabby_song_mem_free(mem, bp->smp[i].own, bp->smp[i].own_bytes);
+			if (bp->smp[i].win)
+				tabby_song_mem_free(mem, bp->smp[i].win, bp->smp[i].win_bytes);
 		tabby_song_mem_free(mem, bp->smp, bp->smp_bytes);
 	}
 	bass_song_release(&bp->song, mem);

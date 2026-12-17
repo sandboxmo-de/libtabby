@@ -272,7 +272,19 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		endif()
 	endif()
 
-	# The BASS player isn't built yet, but its tables are checked against their generator.
+	if(TABBY_SONG AND TABBY_PLAYER)
+		add_executable(tabby-player-test tests/player/player-test.c tools/dump/sha256.c)
+		set_target_properties(tabby-player-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_include_directories(tabby-player-test PRIVATE tools/dump)
+		target_link_libraries(tabby-player-test PRIVATE tabby)
+		add_test(NAME player-renders COMMAND tabby-player-test renders
+			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
+		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-options COMMAND tabby-player-test options
+			${PROJECT_SOURCE_DIR}/tests/player/vectors)
+	endif()
+
+	# The BASS player's tables are checked against their generator.
 	add_executable(tabby-gen-bass-tables tools/gen-bass-tables.c)
 	set_target_properties(tabby-gen-bass-tables PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 	if(CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")

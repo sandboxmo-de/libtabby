@@ -235,6 +235,16 @@ check-sfx-tables: | $(TESTDIR)
 	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
 	@echo "ok   src/sfx tables match their generator"
 
+$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c libtabby.a -lm
+
+# The BASS player against its own earlier renders of the synthetic modules, the out-of-memory
+# sweep of create, and the option errors
+check-player: $(TESTDIR)/player-test
+	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
+	$(TESTDIR)/player-test oom tests/player/vectors
+	$(TESTDIR)/player-test options tests/player/vectors
+
 # Rebuilds the BASS player's pitch and waveform tables and compares with the committed ones.
 # The generator checks its anchor values and fails if this machine's arithmetic gives others.
 check-bass-tables: | $(TESTDIR)
@@ -250,7 +260,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
@@ -259,5 +269,5 @@ clean:
 .PHONY: all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
-	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables \
+	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player \
 	check-reach
