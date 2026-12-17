@@ -138,8 +138,11 @@ int bass_song_build(struct bass_song *bs, const tabby_song_sequence *q, int rule
 		bass_song_release(bs, mem);
 		return TABBY_SONG_ERR_NOMEM;
 	}
-	for (i = 0; i < m->pattern_count && i < TABBY_BASS_PATTERNS; i++)
+	for (i = 0; i < m->pattern_count && i < m->rows_count; i++)
 		bs->rows[i] = (uint16_t)m->rows[i];
+	bs->seq = q;
+	bs->cached_pattern = -1;
+	bs->cached_row = -1;
 	for (i = 0; i < m->instrument_count; i++)
 		copy_instrument(&m->instruments[i], &bs->instruments[i + 1]);
 	for (i = 0; i < m->sample_count; i++)
@@ -147,17 +150,21 @@ int bass_song_build(struct bass_song *bs, const tabby_song_sequence *q, int rule
 	return 0;
 }
 
-void bass_song_cell(const struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out)
+void bass_song_cell(struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out)
 {
 	const struct tabby_bass_cell *c;
 	int k;
 
 	memset(out, 0, sizeof(*out));
-	if (pattern < 0 || pattern >= bs->npatterns || pattern >= TABBY_BASS_PATTERNS || row < 0
-	    || row >= bs->rows[pattern] || channel < 0 || channel >= bs->channels
-	    || !bs->model.cells[pattern])
+	if (pattern < 0 || pattern >= bs->npatterns || row < 0 || row >= bs->rows[pattern] || channel < 0
+	    || channel >= bs->channels || channel >= 64)
 		return;
-	c = &bs->model.cells[pattern][(size_t)row * 64 + (size_t)channel];
+	if (pattern != bs->cached_pattern || row != bs->cached_row) {
+		tabby_bass_row(&bs->model, bs->seq, (uint32_t)pattern, (uint32_t)row, bs->cached);
+		bs->cached_pattern = pattern;
+		bs->cached_row = row;
+	}
+	c = &bs->cached[channel];
 	out->note = c->note;
 	out->instr = c->instrument;
 	out->ncmd = c->count;

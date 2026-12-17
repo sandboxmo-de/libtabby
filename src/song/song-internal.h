@@ -498,7 +498,8 @@ struct tabby_bass_instrument {
 #define TABBY_BE_FILTER  0x10u
 #define TABBY_BE_CARRY   0x20u
 
-/* 256 XM patterns and the extra empty one */
+/* The structural dump prints the cells of patterns below this: 256 XM
+ * patterns and the extra empty one */
 #define TABBY_BASS_PATTERNS 257
 
 struct tabby_bass_song {
@@ -517,8 +518,13 @@ struct tabby_bass_song {
 	int zxx_kind[128];       /* -1 none */
 	int zxx_value[128];
 	uint32_t pattern_count;
-	uint32_t rows[TABBY_BASS_PATTERNS];
-	struct tabby_bass_cell *cells[TABBY_BASS_PATTERNS];   /* rows * 64, or NULL */
+	uint32_t *rows;          /* rows_count entries, 0 where a pattern has no cells */
+	uint32_t rows_count;     /* at least pattern_count and 256 */
+	/* what tabby_bass_row() needs: the format and the channels it reads */
+	int source;              /* TABBY_SONG_FORMAT_* */
+	uint32_t width;
+	int rule1x, first_used;  /* S3M: BASS 1.x's channel rule, its first used channel */
+	unsigned gus;            /* S3M */
 	uint32_t sample_count;
 	struct tabby_bass_sample *samples;
 	uint32_t instrument_count;
@@ -547,6 +553,12 @@ int tabby_bass_available(const tabby_song_sequence *q);
 int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 void tabby_bass_free(struct tabby_bass_song *bs);
+/* The cells of one row as BASS holds them, from the stored cells or MO3's
+ * tracks (SPEC-player-bass 3): out[c] for every channel c below 64, empty
+ * where nothing plays. The structural dump and the BASS player both read
+ * their cells through this. */
+void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t pattern,
+	uint32_t row, struct tabby_bass_cell out[64]);
 /* The BASS IT finetune of a C5 speed (SPEC-load-it 11.5) */
 int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset);
 /* The BASS mixing level of a mixing volume (SPEC-load-it 11.1) */

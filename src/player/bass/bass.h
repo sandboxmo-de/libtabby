@@ -169,8 +169,13 @@ struct bass_song {
 	struct bass_instrument *instruments; /* 1-based, [0] unused */
 	int nsamples;
 	struct bass_sample_info *samples;    /* 1-based, [0] unused */
-	/* the derivation the fields above were copied from; the cells come from it */
+	/* the derivation the fields above were copied from, and the sequence the
+	 * row conversion reads */
 	struct tabby_bass_song model;
+	const tabby_song_sequence *seq;
+	/* the last row converted */
+	int cached_pattern, cached_row;
+	struct tabby_bass_cell cached[64];
 	size_t rows_bytes, instruments_bytes, samples_bytes;
 };
 
@@ -183,7 +188,7 @@ int bass_song_build(struct bass_song *bs, const tabby_song_sequence *q, int rule
 void bass_song_release(struct bass_song *bs, struct tabby_song_mem *mem);
 
 /* the cell at a row and channel of a pattern, empty outside the pattern */
-void bass_song_cell(const struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out);
+void bass_song_cell(struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out);
 
 /* an IT C5speed as the log finetune BASS keeps with linear slides */
 int32_t bass_it_finetune(uint32_t c5speed);
