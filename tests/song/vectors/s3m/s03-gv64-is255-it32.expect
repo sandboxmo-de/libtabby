@@ -1,0 +1,30 @@
+@ it
+[song]
+speed 255
+tempo 125
+globalvol 128
+raw 255 32 64 176
+[derive bass]
+speed 255
+tempo 32
+globalvol 64
+@ bass20
+[song]
+speed 255
+tempo 125
+globalvol 128
+raw 255 32 64 176
+[derive bass]
+speed 255
+tempo 32
+globalvol 64
+@ bass18
+[song]
+speed 255
+tempo 125
+globalvol 128
+raw 255 32 64 176
+[derive bass]
+speed 255
+tempo 32
+globalvol 64

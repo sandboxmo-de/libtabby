@@ -1,0 +1,6 @@
+@ it
+[samples]
+smp 1 len 4608 * flags 16bit,stereo * data *
+@ bass20
+[samples]
+smp 1 len 100000 * flags 16bit,stereo * data *

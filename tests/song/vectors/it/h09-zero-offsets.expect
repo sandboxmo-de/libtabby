@@ -1,0 +1,9 @@
+@ it
+[instruments]
+ins 1 absent
+ins 2 absent
+[samples]
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin it data -
+smp 2 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin it data -
+[patterns]
+!pattern *

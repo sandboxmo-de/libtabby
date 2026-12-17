@@ -1,0 +1,14 @@
+@ it
+[orders]
+length 129
+[song]
+restart 0
+[derive it]
+orders 128
+[derive bass]
+unavailable
+@ bass20
+[profile]
+modwalk bass failed
+[derive bass]
+unavailable

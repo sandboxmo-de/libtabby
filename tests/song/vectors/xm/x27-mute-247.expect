@@ -1,0 +1,10 @@
+@ it
+[instruments]
+ins 1 fade 0 gvol 128 * mute -
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+@ bass20
+[instruments]
+ins 1 fade 0 gvol 128 * mute -
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0

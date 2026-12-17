@@ -1,0 +1,14 @@
+@ it
+[song]
+flags instruments,oldfx,compatgxx
+[derive bass]
+flags 00000000
+chn 31 128 64 0 0 0
+chn 32 128 64 0 0 0
+@ bass20
+[song]
+flags instruments,oldfx,compatgxx
+[derive bass]
+flags 00000000
+chn 31 128 64 0 0 0
+chn 32 128 64 0 0 0

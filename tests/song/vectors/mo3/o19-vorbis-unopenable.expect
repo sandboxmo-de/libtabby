@@ -1,0 +1,15 @@
+@ it
+[samples]
+smp 1 len 1000 * data 2da42fb1d7bd8524e83d5a1e332bad697c8769ba430770a19bec630eb8ffcaa8
+[info]
+warning mo3-silenced-samples 1
+@ bass20
+[samples]
+smp 1 len 1000 * data 2da42fb1d7bd8524e83d5a1e332bad697c8769ba430770a19bec630eb8ffcaa8
+[info]
+warning mo3-silenced-samples 1
+@ bass18
+[samples]
+smp 1 len 1000 * data 2da42fb1d7bd8524e83d5a1e332bad697c8769ba430770a19bec630eb8ffcaa8
+[info]
+warning mo3-silenced-samples 1

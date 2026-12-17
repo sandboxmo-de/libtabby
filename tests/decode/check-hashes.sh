@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Runs the decode test's "hashes" case and compares its lines with decode-hashes.txt, which
 # holds what the same case prints when it's built against the fork's decoder at 3977be19.

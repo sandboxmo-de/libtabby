@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 
 CC ?= cc
 AR ?= ar
@@ -20,12 +20,14 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 	src/decode/decode-vorbis.c src/decode/decode-flac.c
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS)
+SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
+	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c
+SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS)
 OBJS = $(SRCS:.c=.o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
-	src/decode/decode-internal.h src/sfx/sfx-internal.h src/stream/stream-internal.h \
-	src/tabby-internal.h src/tabby-atomic.h
+	include/tabby/song.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
+	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h
 
 all: libtabby.a
 
@@ -44,6 +46,18 @@ src/decode/decode-mp3.o: src/bundled/minimp3/minimp3.h
 src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
+src/song/text.o: src/song/codepage-tables.h
+
+# The structural dump of a module (TESTPLAN-song-loaders section 3), for comparing an import
+# with the reference's. Not part of all, since a cross build of the library needn't run it.
+DUMP_SRCS = tools/dump/song-dump.c tools/dump/sha256.c
+DUMP_HEADERS = tools/dump/song-dump.h tools/dump/sha256.h
+
+build/tabby-dump: tools/tabby-dump.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a
+	mkdir -p build
+	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tools/tabby-dump.c $(DUMP_SRCS) libtabby.a -lm
+
+tabby-dump: build/tabby-dump
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
@@ -146,6 +160,61 @@ $(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTD
 check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
+# The song model and its importers: unit cases, the synthetic files of TESTPLAN-song-loaders
+# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3) with their expected dump lines, the allocation-failure sweep over them,
+# and cut and damaged copies of them (fuzz-lite).
+$(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
+		libtabby.a -lm
+
+SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
+SONG_VECTORS = it xm s3m mod mo3
+
+check-song: $(TESTDIR)/song-test build/tabby-dump
+	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
+	for v in xm s3m mod mo3; do $(TESTDIR)/song-test vectors tests/song/vectors/$$v || exit 1; done
+
+check-song-oom: $(TESTDIR)/song-test
+	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test oom tests/song/vectors/$$v || exit 1; done
+
+check-song-fuzz: $(TESTDIR)/song-test
+	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
+
+# Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
+# fuzz case alone takes a minute or two this way.
+SAN_CFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
+$(TESTDIR)/song-test-asan: tests/song/song-test.c $(SONG_SRCS) $(DECODE_SRCS) $(DUMP_SRCS) $(DUMP_HEADERS) \
+		$(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -Isrc/song -Itools/dump $(SAN_CFLAGS) -o $@ tests/song/song-test.c \
+		$(SONG_SRCS) $(DECODE_SRCS) src/version.c $(DUMP_SRCS) -lm
+
+check-song-asan: $(TESTDIR)/song-test-asan
+	for c in $(SONG_CASES) oom fuzz; do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
+	for v in xm s3m mod mo3; do for c in vectors oom fuzz; do \
+		$(TESTDIR)/song-test-asan $$c tests/song/vectors/$$v || exit 1; done; done
+
+# Regenerates the song model's code page tables and vectors and compares them with the
+# committed ones. Needs Python 3, so it isn't part of check.
+check-song-generated: | $(TESTDIR)
+	$(PYTHON) tools/gen-codepage-tables.py > $(TESTDIR)/codepage-tables.h
+	cmp $(TESTDIR)/codepage-tables.h src/song/codepage-tables.h
+	rm -rf $(TESTDIR)/it-vectors
+	$(PYTHON) tools/gen-it-vectors.py $(TESTDIR)/it-vectors > /dev/null
+	diff -r $(TESTDIR)/it-vectors tests/song/vectors/it
+	rm -rf $(TESTDIR)/xm-vectors
+	$(PYTHON) tools/gen-xm-vectors.py $(TESTDIR)/xm-vectors > /dev/null
+	diff -r $(TESTDIR)/xm-vectors tests/song/vectors/xm
+	rm -rf $(TESTDIR)/s3m-vectors
+	$(PYTHON) tools/gen-s3m-vectors.py $(TESTDIR)/s3m-vectors > /dev/null
+	diff -r $(TESTDIR)/s3m-vectors tests/song/vectors/s3m
+	rm -rf $(TESTDIR)/mod-vectors
+	$(PYTHON) tools/gen-mod-vectors.py $(TESTDIR)/mod-vectors > /dev/null
+	diff -r $(TESTDIR)/mod-vectors tests/song/vectors/mod
+	rm -rf $(TESTDIR)/mo3-vectors
+	$(PYTHON) tools/gen-mo3-vectors.py $(TESTDIR)/mo3-vectors > /dev/null
+	diff -r $(TESTDIR)/mo3-vectors tests/song/vectors/mo3
+	@echo "ok   song tables and vectors match their generators"
+
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
 # isn't part of check.
 PYTHON ?= python3
@@ -160,14 +229,16 @@ check-sfx-tables: | $(TESTDIR)
 # and libm.
 check-reach: libtabby.a | $(TESTDIR)
 	CC="$(CC)" sh tools/check-reach.sh libtabby.a $(TESTDIR)/reach -DTABBY_REACH_AX \
-		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM
+		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: all clean check check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
+.PHONY: all clean tabby-dump check check-song check-song-oom check-song-fuzz check-song-generated \
+	check-song-asan \
+	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-reach

@@ -1,0 +1,21 @@
+@ it
+[samples]
+count 255
+[text]
+smp 255 "n254" ""
+[info]
+warning limit-ignored 1
+@ bass20
+[samples]
+count 255
+[text]
+smp 255 "n254" ""
+[info]
+warning limit-ignored 1
+@ bass18
+[samples]
+count 255
+[text]
+smp 255 "n254" ""
+[info]
+warning limit-ignored 1

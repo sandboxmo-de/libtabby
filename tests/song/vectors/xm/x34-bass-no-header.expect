@@ -1,0 +1,17 @@
+@ it
+[samples]
+count 1
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+env 0 flags 07 nodes 12 sus 255 255 loop 255 255 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0
+smp 1 120 -1 64 255 64 0 0 0 0 *
+@ bass20
+[profile]
+xmwalk bass differs
+[samples]
+count 1
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+env 0 flags 00 nodes 0 sus 0 0 loop 0 0
+env 1 flags 00 nodes 0 sus 0 0 loop 0 0
+smp 1 0 0 0 0 0 0 0 0 0 *

@@ -1,0 +1,20 @@
+@ bass20
+[derive bass]
+nch 2
+channels 5
+chn 0 51 64 0 0 0
+chn 1 204 64 0 1 0
+chn 2 204 64 1 1 0
+chn 4 51 64 1 0 0
+0 2 0 0 33:6
+0 4 61 1
+!0 1 *
+!0 0 *
+@ bass18
+[derive bass]
+nch 1
+channels 5
+chn 2 204 64 0 1 1
+chn 4 51 64 1 0 0
+0 4 61 1 15:30
+!0 2 *

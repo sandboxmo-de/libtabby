@@ -1,0 +1,10 @@
+@ it
+[samples]
+smp 1 len 8 * flags - * data e7c0d4c1d8e672f8c2b64e21b05084a0cd24af712939b8e3374c890b695b0efd
+smp 2 len 8 * flags - * data e303323f440391f87c9dc0879c68a8e4451259c6a87dbd0bf4d638cfeed57a00
+smp 3 len 8 * flags - * data 46bbcebef779d2df178e4735683d3453ff7dd293012db2f57cfd49f1b867bba1
+smp 4 len 8 * flags 16bit * data 4dec627a33e3babf33a508998c2f87f8ec346e3be4790926ca81f54de50aa5fc
+smp 5 len 8 * flags 16bit * data a3b86e0df14b90d519ec682c9426fb8b96213fb34ed388dc70ec00ad824ba818
+smp 6 len 8 * flags 16bit * data 7576c949c5cc386ebc9fd3f2c6aa577649c50497a4333891218fca5923c57c12
+smp 7 len 4 * flags stereo * data 42aa0b4d3498a6ce4bc75a81722352655d04b682107fdedb5b1bdd2f1a1ede63
+smp 8 len 4 * flags 16bit,stereo * data ea203edee03e478cf7b1120bc732c8ea7606f866f5913b313bec9f22db62dcf6

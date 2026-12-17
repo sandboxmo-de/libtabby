@@ -1,0 +1,10 @@
+@ it
+[derive bass]
+flags 00010001
+nch 33
+channels 33
+@ bass20
+[derive bass]
+flags 00010001
+nch 33
+channels 33

@@ -1,0 +1,5 @@
+@ it
+[samples]
+smp 1 len 8 loop 2 6 * origin mo3-it data ea3ad3b27fa430e0b4522b093f1be7292c62e977210148abc81b89f4e53f46b0
+[edge bass]
+smp 1 6:0:10240 8:0:0

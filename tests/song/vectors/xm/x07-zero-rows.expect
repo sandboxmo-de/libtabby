@@ -1,0 +1,11 @@
+@ it
+[patterns]
+!pattern 0 *
+pattern 1 rows 2 width 1 *
+0 0 C-5 000 .. .. .. ..
+@ bass20
+[profile]
+xmwalk bass differs
+[patterns]
+pattern 0 rows 64 width *
+pattern 1 rows 2 width 1 *

@@ -1,0 +1,18 @@
+@ it
+[samples]
+count 1
+smp 1 len 2 * data *
+[text]
+smp 1 "here" ""
+@ bass20
+[samples]
+count 1
+smp 1 len 2 * data *
+[text]
+smp 1 "here" ""
+@ bass18
+[samples]
+count 1
+smp 1 len 2 * data *
+[text]
+smp 1 "here" ""

@@ -1,0 +1,3 @@
+@ it
+[samples]
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 1020 rawvol 255 gvol 255 pan 508 rawpan 255 flags pan vib random 9 8 7 adlib - origin it data -

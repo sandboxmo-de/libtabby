@@ -1,0 +1,8 @@
+@ it
+[song]
+restart 3
+[derive it]
+!63 0 * B:*
+@ bass20
+[derive bass]
+restart 3

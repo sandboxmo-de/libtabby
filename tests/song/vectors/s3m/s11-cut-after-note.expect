@@ -1,0 +1,7 @@
+@ it
+[patterns]
+1 1 C-5 255 .. -:ff .. ..
+[derive it]
+1 1 C-5 255 .. -:ff
+[info]
+warning s3m-double-entry 0

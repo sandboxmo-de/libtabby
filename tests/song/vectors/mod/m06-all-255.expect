@@ -1,0 +1,9 @@
+@ it
+[orders]
+255 255 255 *
+[patterns]
+pattern 0 rows 64 *
+!pattern 1 *
+@ bass20
+[profile]
+modwalk bass differs

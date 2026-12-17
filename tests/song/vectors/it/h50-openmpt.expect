@@ -1,0 +1,26 @@
+@ it
+[compat]
+kPeriodsAreHertz 1
+kITShortSampleRetrig 1
+kITDoNotOverrideChannelPan 1
+kITPanningReset 1
+kITPitchPanSeparation 1
+kITEmptyNoteMapSlot 1
+kITPortamentoSwapResetsPos 1
+kITInitialNoteMemory 1
+kITDCTBehaviour 1
+kITSampleAndHoldPanbrello 1
+kITPortaNoNote 1
+kITFirstTickHandling 1
+kITMultiSampleInstrumentNumber 1
+kITPanbrelloHold 1
+kITNoSustainOnPortamento 1
+kITEmptyNoteMapSlotIgnoreCell 1
+kITOffsetWithInstrNumber 1
+kITDoublePortamentoSlides 1
+kITCarryAfterNoteOff 1
+kITCompatGxxCarryPortaWithIns 1
+[profile]
+codepage windows-1252
+[text]
+title "€\x07x"

@@ -1,0 +1,8 @@
+@ it
+[load]
+result ok
+@ bass20
+[load]
+result ok
+[profile]
+xmwalk bass *

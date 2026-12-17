@@ -1,0 +1,15 @@
+@ it
+[profile]
+source mo3 it
+[song]
+flags oldfx,compatgxx
+@ bass20
+[profile]
+source mo3 it
+[song]
+flags oldfx,compatgxx
+@ bass18
+[profile]
+source mo3 it
+[song]
+flags oldfx,compatgxx

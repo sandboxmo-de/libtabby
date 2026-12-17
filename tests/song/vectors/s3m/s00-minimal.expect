@@ -1,0 +1,159 @@
+@ it
+[load]
+result ok
+format s3m
+[profile]
+source s3m
+codepage cp437
+s3mrule 20
+s3mnote fade
+[song]
+flags oldfx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 64 176
+pansep 128
+restart 0
+created 1320
+facts 000002000000000000000000000000000000
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 *
+[channels]
+0 56 64 - 0 64 0
+1 200 64 - 0 64 8
+4 128 64 mute 0 64 255
+32 128 64 mute 0 64 0
+[derive it]
+orders 1
+pattern 0 rows 64 width 0 *
+[derive bass]
+flags 0000000a
+level 0
+nch 0
+channels 1
+speed 6
+tempo 125
+globalvol 64
+separation 128
+restart 0
+orders 1
+chn 0 51 64 0 0 0
+chn 1 204 64 0 0 0
+chn 4 204 64 0 1 0
+chn 32 0 0 0 0 0
+samples 0
+instruments 0
+[info]
+warning s3m-double-entry 0
+bassread s3m
+@ bass20
+[load]
+result ok
+format s3m
+[profile]
+source s3m
+codepage cp437
+s3mrule 20
+s3mnote ignored
+[song]
+flags oldfx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 64 176
+pansep 128
+restart 0
+created 1320
+facts 000002000000000000000000000000000000
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 *
+[channels]
+0 56 64 - 0 64 0
+1 200 64 - 0 64 8
+4 128 64 mute 0 64 255
+32 128 64 mute 0 64 0
+[derive it]
+orders 1
+pattern 0 rows 64 width 0 *
+[derive bass]
+flags 0000000a
+level 0
+nch 0
+channels 1
+speed 6
+tempo 125
+globalvol 64
+separation 128
+restart 0
+orders 1
+chn 0 51 64 0 0 0
+chn 1 204 64 0 0 0
+chn 4 204 64 0 1 0
+chn 32 0 0 0 0 0
+samples 0
+instruments 0
+[info]
+warning s3m-double-entry 0
+bassread s3m
+@ bass18
+[load]
+result ok
+format s3m
+[profile]
+source s3m
+codepage cp437
+s3mrule 1x
+s3mnote ignored
+[song]
+flags oldfx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 64 176
+pansep 128
+restart 0
+created 1320
+facts 000002000000000000000000000000000000
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 *
+[channels]
+0 56 64 - 0 64 0
+1 200 64 - 0 64 8
+4 128 64 mute 0 64 255
+32 128 64 mute 0 64 0
+[derive it]
+orders 1
+pattern 0 rows 64 width 0 *
+[derive bass]
+flags 0000000a
+level 0
+nch 0
+channels 1
+speed 6
+tempo 125
+globalvol 64
+separation 128
+restart 0
+orders 1
+chn 0 51 64 0 0 0
+chn 1 204 64 0 0 0
+chn 4 204 64 0 1 1
+chn 32 0 0 0 0 0
+samples 0
+instruments 0
+[info]
+warning s3m-double-entry 0
+bassread s3m

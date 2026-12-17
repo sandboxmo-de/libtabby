@@ -1,0 +1,9 @@
+@ it
+[samples]
+smp 1 * tune mo3:00000000:127:12831070 *
+@ bass20
+[samples]
+smp 1 * tune mo3:00000000:127:12831070 *
+@ bass18
+[samples]
+smp 1 * tune mo3:00000000:127:12831070 *

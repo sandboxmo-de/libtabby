@@ -1,0 +1,5 @@
+@ it
+[samples]
+smp 1 * flags - *
+smp 2 * flags loop *
+smp 3 * flags sus *

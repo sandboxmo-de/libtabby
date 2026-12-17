@@ -1,0 +1,9 @@
+@ it
+[samples]
+smp 1 len 40 * data 20cde51fb7dc0521531f138c16949e615164bc7af3c9f607d6a6f28cb96a9439
+@ bass20
+[samples]
+smp 1 len 40 * data 20cde51fb7dc0521531f138c16949e615164bc7af3c9f607d6a6f28cb96a9439
+@ bass18
+[samples]
+smp 1 len 40 * data 20cde51fb7dc0521531f138c16949e615164bc7af3c9f607d6a6f28cb96a9439

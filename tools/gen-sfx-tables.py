@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Makes the effects pool's tables:
 #
@@ -69,7 +69,7 @@ EPS = F(1, 10 ** 60)
 HEADER = ("/* SPDX-License-Identifier: MIT\n"
           " * Copyright (c) 2026 Sandbox Mode\n"
           " *\n"
-          " * Part of libtabby, under the MIT licence. The full text is in LICENSE.\n"
+          " * Part of libtabby, under the MIT license. The full text is in LICENSE.\n"
           " */\n\n")
 
 

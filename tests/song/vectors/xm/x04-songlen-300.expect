@@ -1,0 +1,12 @@
+@ it
+[orders]
+length 256
+000 001 002 000 001 002 000 001 002 000 001 002 000 001 002 000
+[counts]
+orders 256
+@ bass20
+[profile]
+xmwalk bass same
+[derive bass]
+orders 256
+000 001 002 000 001 002 000 001 002 000 001 002 000 001 002 000

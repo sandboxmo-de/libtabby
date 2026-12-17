@@ -1,0 +1,24 @@
+@ it
+[load]
+result ok
+[song]
+flags mono,oldfx
+tempo 40
+mixvol 48
+raw 6 40 64 48
+@ bass20
+[load]
+result ok
+[song]
+flags mono,oldfx
+tempo 40
+mixvol 48
+raw 6 40 64 48
+@ bass18
+[load]
+result ok
+[song]
+flags mono,oldfx
+tempo 40
+mixvol 48
+raw 6 40 64 48

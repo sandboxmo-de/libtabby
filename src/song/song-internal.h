@@ -1,0 +1,557 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* The song model's private side: the asset structs, the byte reader, the
+ * import context and what the importers share. Not installed. The dump tool
+ * and the tests include it too. */
+
+#ifndef TABBY_SONG_INTERNAL_H
+#define TABBY_SONG_INTERNAL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "tabby/config.h"
+#include "tabby/song.h"
+
+/* ------------------------------------------------------------------------ */
+/* Memory */
+
+/* An allocator and the bytes charged to it so far */
+struct tabby_song_mem {
+	struct tabby_song_allocator a;
+	size_t bytes;
+};
+
+void *tabby_song_mem_alloc(struct tabby_song_mem *m, size_t size);
+/* alloc plus zero fill */
+void *tabby_song_mem_zalloc(struct tabby_song_mem *m, size_t size);
+void tabby_song_mem_free(struct tabby_song_mem *m, void *p, size_t size);
+
+const struct tabby_song_allocator *tabby_song_libc_allocator(void);
+
+/* ------------------------------------------------------------------------ */
+/* The byte reader (SPEC-song section 4) */
+
+struct tabby_rd {
+	const uint8_t *d;
+	uint64_t len;    /* L */
+	uint64_t pos;    /* P */
+	int end;         /* E, sticky */
+	uint64_t wall;   /* W; 0 is no wall */
+};
+
+void tabby_rd_init(struct tabby_rd *r, const void *data, size_t len);
+/* 0 on success, -1 (and nothing changes) when t < 0 or t > L */
+int tabby_rd_seek(struct tabby_rd *r, int64_t t);
+int tabby_rd_seek_rel(struct tabby_rd *r, int64_t offset);
+int tabby_rd_seek_end(struct tabby_rd *r, int64_t offset);
+/* Copies up to n bytes, zero-fills the rest of buf, and returns the count */
+size_t tabby_rd_read(struct tabby_rd *r, void *buf, size_t n);
+/* One byte, 0..255, or -1 when nothing was copied */
+int tabby_rd_byte(struct tabby_rd *r);
+/* Like read without moving; clears E */
+size_t tabby_rd_peek(struct tabby_rd *r, void *buf, size_t n);
+/* P + n <= L */
+int tabby_rd_avail(const struct tabby_rd *r, uint64_t n);
+void tabby_rd_set_limit(struct tabby_rd *r, int64_t n);
+void tabby_rd_clear_limit(struct tabby_rd *r);
+void tabby_rd_clear_limit_seek(struct tabby_rd *r);
+
+/* Little-endian fields; short reads give the zero-filled value */
+uint32_t tabby_rd_u16le(struct tabby_rd *r);
+uint32_t tabby_rd_u32le(struct tabby_rd *r);
+
+/* ------------------------------------------------------------------------ */
+/* Assets */
+
+struct tabby_edge_it {
+	size_t bytes;    /* of the one block the four parts sit in */
+	void *before;    /* one frame: frame 0, which the 16 frames before the data repeat */
+	void *after;     /* one frame: frame length - 1, repeated by the 16 after */
+	void *loop;      /* 64 frames, or NULL */
+	void *sus;       /* 64 frames, or NULL */
+};
+
+struct tabby_edge_override {
+	uint32_t frame;
+	uint16_t channel;
+	int16_t value;
+};
+
+struct tabby_edge_bass {
+	struct tabby_edge_override *ov;
+	uint32_t count;
+};
+
+/* Which edge records a bank has */
+#define TABBY_EDGES_IT   0x1u
+#define TABBY_EDGES_BASS 0x2u
+
+struct tabby_song_bank {
+	uint32_t refs;
+	struct tabby_song_mem mem;
+	int format, codepage;
+	uint32_t count;
+	uint32_t cap;                         /* records allocated; at least count */
+	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */
+	size_t *data_size;                    /* bytes of each sample's data */
+	unsigned edges;                       /* TABBY_EDGES_* */
+	struct tabby_edge_it *edge_it;        /* count records, or NULL */
+	struct tabby_edge_bass *edge_bass;
+};
+
+struct tabby_song_instruments {
+	uint32_t refs;
+	struct tabby_song_mem mem;
+	int format, codepage;
+	uint32_t count;
+	/* MO3: count 826-byte records, then each instrument's UTF-8 name and
+	 * file name (TABBY_SONG_TEXT_MAX bytes each), or NULL */
+	uint8_t *mo3_records;
+	struct tabby_song_instrument **ins;   /* count pointers; NULL for absent */
+	tabby_song_bank *bank;
+};
+
+struct tabby_song_pattern {
+	int32_t rows;        /* -1 absent */
+	uint32_t width;      /* channels stored per row, 0..64 */
+	struct tabby_song_cell *cells;  /* rows * width, or NULL */
+};
+
+/* MO3's tracks form (SPEC-song 7.5, SPEC-load-mo3 5.1), in one block:
+ * the track starts, the track number of each (pattern, channel), then the
+ * track bytes as the file has them */
+struct tabby_mo3_tracks {
+	void *block;
+	size_t block_bytes;
+	uint32_t count;       /* tracks */
+	uint32_t *start;      /* count + 1 offsets into data */
+	uint16_t *map;        /* pattern_slots * width track numbers */
+	uint32_t width;       /* channels kept per pattern, min(channels, 64) */
+	uint8_t *data;
+};
+
+/* Bytes per instrument in mo3_records */
+#define TABBY_MO3_INS_BYTES (TABBY_SONG_MO3_INSTRUMENT_RECORD + 2 * TABBY_SONG_TEXT_MAX)
+/* Instrument n's stored name and file name from an MO3 file, or NULL */
+const char *tabby_mo3_instrument_name(const tabby_song_instruments *s, uint32_t n, int file);
+
+/* The longest format facts: MO3's header */
+#define TABBY_FACTS_MAX 422
+
+/* Importer warning counters, for the dump's [info] section */
+enum {
+	TABBY_WARN_IT_COPY_UNSET = 0,
+	TABBY_WARN_LIMIT_IGNORED,
+	TABBY_WARN_S3M_DOUBLE_ENTRY,
+	TABBY_WARN_S3M_TRUNCATED,   /* patterns cut short by the end of the file */
+	TABBY_WARN_MO3_CELL_OVERFLOW,  /* track commands past an entry's fourth slot */
+	TABBY_WARN_MO3_SILENCED,       /* samples left silent */
+	TABBY_WARN_MO3_ORDERS,         /* order entries past 256 */
+	TABBY_WARN_COUNT
+};
+
+struct tabby_song_sequence {
+	uint32_t refs;
+	struct tabby_song_mem mem;
+	struct tabby_song_profile profile;
+	struct tabby_song_settings settings;
+	struct tabby_song_channel channels[TABBY_SONG_CHANNELS];
+	uint8_t orders[256];
+	uint32_t order_length;
+	char *message;
+	size_t message_len, message_size;
+	uint8_t facts[TABBY_FACTS_MAX];
+	size_t facts_len;
+	struct tabby_song_history_entry *history;
+	uint32_t history_count;
+	/* Format facts the BASS player tests that aren't part of the facts run
+	 * the dump prints: the file's length, and for MOD the song length byte
+	 * at 950 (0 when the file is shorter) */
+	uint64_t file_length;
+	uint8_t mod_byte950;
+	uint32_t pattern_slots;
+	struct tabby_song_pattern *patterns;
+	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
+	uint8_t macros[TABBY_SONG_MACROS * 32];
+	uint32_t warnings[TABBY_WARN_COUNT];
+	struct tabby_song_omission *omitted;     /* room for omitted_cap */
+	uint32_t omitted_count, omitted_cap;
+	tabby_song_instruments *ins;
+	tabby_song_bank *bank;
+};
+
+/* Defaults of SPEC-song 8.1 and 10.1 */
+void tabby_song_sample_defaults(struct tabby_song_sample *s);
+void tabby_song_instrument_defaults(struct tabby_song_instrument *ins);
+void tabby_song_envelope_default(struct tabby_song_envelope *e, int which);
+/* IT's default macro table (SPEC-song 11) */
+void tabby_song_default_macros(uint8_t *macros);
+
+/* Builds the edge records for the given TABBY_EDGES_* bit. 0 or NOMEM. */
+int tabby_song_edges_make(tabby_song_bank *b, unsigned which);
+const struct tabby_edge_it *tabby_song_edge_it(const tabby_song_bank *b, uint32_t n);
+const struct tabby_edge_bass *tabby_song_edge_bass(const tabby_song_bank *b, uint32_t n);
+int tabby_song_sample_has_edges(const struct tabby_song_sample *s);
+
+/* Counting rules (SPEC-song 16) */
+int tabby_song_sample_is_empty(const struct tabby_song_sample *s);
+int tabby_song_instrument_is_empty(const struct tabby_song_instrument *ins);
+/* Pattern p empty in its IT-rules form; for IT that's the stored cells */
+int tabby_song_pattern_is_empty(const tabby_song_sequence *q, uint32_t p);
+uint32_t tabby_song_pattern_count_rule(const tabby_song_sequence *q);
+uint32_t tabby_song_sample_count_rule(const tabby_song_bank *b);
+uint32_t tabby_song_instrument_count_rule(const tabby_song_instruments *s);
+
+/* ------------------------------------------------------------------------ */
+/* Text (SPEC-song 13) */
+
+/* Converts up to n source bytes, stopping at a NUL, into UTF-8 in out (size
+ * outsize, always NUL-terminated). Returns the UTF-8 length. With
+ * message set, 0x0D and 0x0A become LF. */
+size_t tabby_song_to_utf8(const uint8_t *src, size_t n, int codepage, int message, char *out,
+	size_t outsize);
+/* The code point a byte maps to */
+uint32_t tabby_song_codepoint(uint8_t b, int codepage);
+
+/* ------------------------------------------------------------------------ */
+/* Imports */
+
+struct tabby_import {
+	struct tabby_rd rd;
+	int ruleset;          /* TABBY_SONG_RULES_IT, _BASS20 or _BASS18 */
+	int structure_only;
+	int nomem;            /* sticky: an allocation failed that ends the import */
+	int partial;          /* TABBY_SONG_OOM_PARTIAL */
+	tabby_song_sequence *q;
+	tabby_song_instruments *ins;
+	tabby_song_bank *bank;
+	struct tabby_song_mem scratch;
+};
+
+/* Importer results */
+enum {
+	TABBY_IMPORT_OK = 0,
+	TABBY_IMPORT_NOT_MINE = 1,
+	TABBY_IMPORT_FORMAT = 2,
+	TABBY_IMPORT_NOMEM = 3,
+};
+
+/* Frees every edge record of the bank (for tests that change sample data) */
+void tabby_song_bank_drop_edges(tabby_song_bank *b);
+
+/* Allocation helpers that set imp->nomem on failure */
+void *tabby_import_alloc(struct tabby_import *imp, struct tabby_song_mem *m, size_t size);
+/* For something a partial import can leave out: zero-filled memory, or NULL
+ * without touching imp->nomem. The caller then calls tabby_import_omit. */
+void *tabby_import_try_alloc(struct tabby_song_mem *m, size_t size);
+/* Records that kind/index didn't fit. In fail mode this sets imp->nomem and
+ * returns -1; in partial mode it lists the omission and returns 0. */
+int tabby_import_omit(struct tabby_import *imp, int kind, uint32_t index, size_t bytes);
+/* Room in the omission list for n entries, allocated only in partial mode.
+ * Essential: -1 and imp->nomem when it fails. */
+int tabby_import_reserve_omissions(struct tabby_import *imp, uint32_t n);
+/* Sets the bank's sample count, every record at its defaults */
+int tabby_import_samples(struct tabby_import *imp, uint32_t count);
+int tabby_import_instrument_slots(struct tabby_import *imp, uint32_t count);
+struct tabby_song_instrument *tabby_import_instrument(struct tabby_import *imp, uint32_t n);
+int tabby_import_pattern_slots(struct tabby_import *imp, uint32_t slots);
+/* Allocates pattern p with rows rows and width channels per row, all empty.
+ * NULL with no cells when rows or width is 0, or when the cells didn't fit
+ * (then the pattern keeps its row count and the omission is recorded; check
+ * imp->nomem). */
+struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t p, uint32_t rows,
+	uint32_t width);
+/* -1 only when the import has to stop (imp->nomem) */
+int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
+
+/* The shared sample reader (SPEC-song 8.5) */
+enum { TABBY_SR_MONO = 0, TABBY_SR_STEREO_INTERLEAVED, TABBY_SR_STEREO_SPLIT };
+enum {
+	TABBY_SR_SIGNED = 0, TABBY_SR_UNSIGNED, TABBY_SR_DELTA, TABBY_SR_IT214, TABBY_SR_IT215,
+};
+struct tabby_sr_format {
+	int bits;       /* 8 or 16 */
+	int layout;     /* TABBY_SR_MONO, ... */
+	int big_endian;
+	int encoding;   /* TABBY_SR_SIGNED, ... */
+};
+/* Reads sample n's data at the reader's position. 0, or -1 when an
+ * allocation failed. */
+int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f);
+/* The loop fix-up of SPEC-song 8.8 */
+void tabby_song_loop_fixup(struct tabby_song_sample *s);
+/* Gives sample n the one-point AdLib placeholder */
+int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n);
+
+int tabby_import_it(struct tabby_import *imp);
+int tabby_import_xm(struct tabby_import *imp);
+int tabby_import_s3m(struct tabby_import *imp);
+int tabby_import_mod(struct tabby_import *imp);     /* tagged */
+int tabby_import_mod15(struct tabby_import *imp);   /* untagged allowed */
+/* 1 when the importer would claim the file: its header reads in full and
+ * passes the format's tests. Detection asks before allocating anything. */
+int tabby_probe_it(const void *data, size_t size);
+int tabby_probe_xm(const void *data, size_t size);
+int tabby_probe_s3m(const void *data, size_t size);
+int tabby_probe_mod(const void *data, size_t size);
+int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_mo3(struct tabby_import *imp);
+int tabby_probe_mo3(const void *data, size_t size);
+/* The cell accessor's view of an MO3 entry (SPEC-load-mo3 5.3) */
+void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
+	struct tabby_song_cell *out);
+/* The track entry covering (p, row, ch): 1 with its commands, or 0 when no
+ * entry covers the row. *declared is the entry's command count, *whole the
+ * commands the track holds in full (fewer when it's cut short). */
+int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
+	const uint8_t **cmds, unsigned *declared, unsigned *whole);
+/* XM's envelope fix-ups (SPEC-load-xm 5.3) and auto-vibrato conversion
+ * (5.2), shared with MO3 files made from XM */
+void tabby_xm_fix_envelopes(struct tabby_song_instrument *ins);
+void tabby_xm_autovib(const uint8_t raw[4], int vib[4]);
+/* BASS's channel count for a MOD tag, 0 for one it doesn't accept */
+uint32_t tabby_mod_bass_tag(const uint8_t *tag);
+/* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
+ * tag at 1080 and the song length byte at 950 */
+int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned byte950);
+
+/* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
+#define TABBY_SR_ADPCM 5
+
+/* ------------------------------------------------------------------------ */
+/* The IT-rules form (SPEC-song 14.1) */
+
+/* Volume-column types: IT's, numbered as TABBY_CMD_IT_VOLUME..VIBRATO_DEPTH,
+ * and three from XM IT has no letter for */
+enum {
+	TABBY_ITR_VOL_NONE = 0,
+	TABBY_ITR_VOL_VOLUME = TABBY_CMD_IT_VOLUME,
+	TABBY_ITR_VOL_PAN = TABBY_CMD_IT_PAN,
+	TABBY_ITR_VOL_FINE_UP = TABBY_CMD_IT_FINE_VOLUME_UP,
+	TABBY_ITR_VOL_FINE_DOWN = TABBY_CMD_IT_FINE_VOLUME_DOWN,
+	TABBY_ITR_VOL_SLIDE_UP = TABBY_CMD_IT_VOLUME_SLIDE_UP,
+	TABBY_ITR_VOL_SLIDE_DOWN = TABBY_CMD_IT_VOLUME_SLIDE_DOWN,
+	TABBY_ITR_VOL_PITCH_DOWN = TABBY_CMD_IT_PITCH_DOWN,
+	TABBY_ITR_VOL_PITCH_UP = TABBY_CMD_IT_PITCH_UP,
+	TABBY_ITR_VOL_TONE_PORTAMENTO = TABBY_CMD_IT_TONE_PORTAMENTO,
+	TABBY_ITR_VOL_VIBRATO_DEPTH = TABBY_CMD_IT_VIBRATO_DEPTH,
+	TABBY_ITR_VOL_VIBRATO_SPEED,
+	TABBY_ITR_VOL_PAN_SLIDE_LEFT,
+	TABBY_ITR_VOL_PAN_SLIDE_RIGHT,
+};
+
+/* Effect types: the IT letters and the IT-rules types IT has no letter for */
+enum {
+	TABBY_ITR_FX_NONE = 0,
+	TABBY_ITR_FX_A = 1,
+	TABBY_ITR_FX_Z = 26,
+	TABBY_ITR_FX_SET_VOLUME,
+	TABBY_ITR_FX_KEY_OFF,
+	TABBY_ITR_FX_ENV_POS,
+	TABBY_ITR_FX_NOTE_SLIDE_UP,
+	TABBY_ITR_FX_NOTE_SLIDE_DOWN,
+	TABBY_ITR_FX_NOOP,
+};
+
+struct tabby_itr_cell {
+	uint16_t note, instrument;
+	uint8_t vt, vp, ft, fp;
+};
+
+struct tabby_itr_pattern {
+	int32_t rows;          /* -1 absent */
+	uint32_t width;
+	struct tabby_itr_cell *cells;
+};
+
+struct tabby_itr_song {
+	struct tabby_song_mem *mem;
+	uint8_t orders[256];
+	struct tabby_itr_pattern pat[240];
+	int dropped;           /* XM commands the conversion dropped */
+	/* MO3 (SPEC-load-mo3 8): effects and volume commands with no form in the
+	 * sub-format, notes past B-9, patterns past 239 */
+	unsigned long mo3_effects, mo3_volfx, mo3_notes, mo3_patterns;
+};
+
+/* Derives the IT-rules form, restart rewrite included. 0 or
+ * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
+int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s);
+void tabby_itr_free(struct tabby_itr_song *s);
+int tabby_itr_cell_empty(const struct tabby_itr_cell *c);
+/* The counts of SPEC-song 15 and 16 that read the cells and orders */
+void tabby_itr_counts(const struct tabby_itr_song *s, struct tabby_song_counts *out);
+/* One stored XM cell in IT-rules form (SPEC-load-xm 10.2); *dropped counts
+ * a command that didn't fit */
+void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out, int *dropped);
+/* An S3M cell's IT-rules form (SPEC-load-s3m 6.1); setting is the channel's
+ * setting byte, gus the sample headers' GUS address word */
+void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
+	struct tabby_itr_cell *out);
+/* A MOD period's IT-rules note (SPEC-load-mod 6.3) */
+uint16_t tabby_mod_it_note(uint32_t period);
+void tabby_itr_mod_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out);
+/* The S3M GUS address word from the format facts */
+unsigned tabby_s3m_gus(const tabby_song_sequence *q);
+/* The dump's mnemonics for the IT-rules types, or NULL */
+const char *tabby_itr_volume_name(int vt);
+const char *tabby_itr_effect_name(int ft);
+
+/* ------------------------------------------------------------------------ */
+/* What the BASS player derives from an IT import (SPEC-load-it 11) */
+
+/* BASS command numbers (SPEC-song appendix A), the ones the IT derivation
+ * produces */
+enum {
+	TABBY_BASS_ARPEGGIO = 0x03,
+	TABBY_BASS_TONE_PORTA = 0x06,
+	TABBY_BASS_VIBRATO = 0x07,
+	TABBY_BASS_TREMOLO = 0x0A,
+	TABBY_BASS_SET_PAN = 0x0B,
+	TABBY_BASS_OFFSET = 0x0C,
+	TABBY_BASS_JUMP = 0x0E,
+	TABBY_BASS_SET_VOLUME = 0x0F,
+	TABBY_BASS_BREAK = 0x10,
+	TABBY_BASS_GLOBAL_VOLUME = 0x16,
+	TABBY_BASS_IT_SPEED = 0x21,
+	TABBY_BASS_IT_VOLUME_SLIDE = 0x22,
+	TABBY_BASS_IT_PORTA_DOWN = 0x23,
+	TABBY_BASS_IT_PORTA_UP = 0x24,
+	TABBY_BASS_IT_TREMOR = 0x25,
+	TABBY_BASS_IT_RETRIG = 0x26,
+	TABBY_BASS_IT_FINE_VIBRATO = 0x27,
+	TABBY_BASS_IT_CHANNEL_VOLUME = 0x28,
+	TABBY_BASS_IT_CHANNEL_VOLUME_SLIDE = 0x29,
+	TABBY_BASS_IT_PAN_SLIDE = 0x2A,
+	TABBY_BASS_IT_SPECIAL = 0x2B,
+	TABBY_BASS_IT_TEMPO = 0x2C,
+	TABBY_BASS_IT_GLOBAL_VOLUME_SLIDE = 0x2D,
+	TABBY_BASS_PANBRELLO = 0x2E,
+	TABBY_BASS_MIDI_MACRO = 0x2F,
+	TABBY_BASS_IT_VOLCOL_SLIDE = 0x30,   /* parameter 0..39 */
+	TABBY_BASS_IT_VOLCOL_PITCH_DOWN = 0x31,
+	TABBY_BASS_IT_VOLCOL_PITCH_UP = 0x32,
+};
+
+#define TABBY_BASS_NOTE_OFF 0xFF
+#define TABBY_BASS_NOTE_CUT 0xFE
+
+struct tabby_bass_cell {
+	uint8_t note;           /* 0 none, 1..120, TABBY_BASS_NOTE_* */
+	uint8_t instrument;
+	uint8_t count;
+	uint16_t cmd[4];
+	uint8_t param[4];
+};
+
+struct tabby_bass_sample {
+	int32_t tune;           /* a finetune, or the C5 speed's 32 bits read as signed */
+	int relnote;
+	int vol, pan, gvol;     /* pan -1 for none */
+	int vibtype, sweep, depth, rate;
+	int silent;
+};
+
+struct tabby_bass_envelope {
+	unsigned flags;         /* TABBY_BE_* */
+	int nodes;
+	int loop_start, loop_end, sustain_start, sustain_end;
+	uint16_t ticks[25];
+	int32_t values[25];
+};
+
+struct tabby_bass_instrument {
+	int present;
+	uint8_t note_map[120];
+	uint16_t sample_map[120];
+	struct tabby_bass_envelope env[3];
+	uint32_t fade;
+	int gvol, pan, nna, dct, dca, pps, ppc, vswing, pswing, cutoff, reso;
+	int vibtype, sweep, depth, rate, mute;
+};
+
+/* BASS format flag word (SPEC-song appendix A) */
+#define TABBY_BF_LINEAR      0x00000001u
+#define TABBY_BF_S3M         0x00000002u
+#define TABBY_BF_FAST_SLIDES 0x00000004u
+#define TABBY_BF_NOT_XM      0x00000008u
+#define TABBY_BF_AMIGA       0x00000010u
+#define TABBY_BF_MOD         0x00000080u
+#define TABBY_BF_IT          0x00000100u
+#define TABBY_BF_INSTRUMENTS 0x00000200u
+#define TABBY_BF_GXX_SHARED  0x00000400u
+#define TABBY_BF_IT_NEW_FX   0x00000800u
+#define TABBY_BF_MODPLUG     0x00010000u
+#define TABBY_BF_VBLANK      0x00080000u
+#define TABBY_BF_PLUGINS     0x00100000u
+#define TABBY_BF_EXT_FILTER  0x00200000u
+
+/* BASS envelope flags (SPEC-song appendix A) */
+#define TABBY_BE_ON      0x01u
+#define TABBY_BE_SUSTAIN 0x02u
+#define TABBY_BE_LOOP    0x04u
+#define TABBY_BE_FILTER  0x10u
+#define TABBY_BE_CARRY   0x20u
+
+/* 256 XM patterns and the extra empty one */
+#define TABBY_BASS_PATTERNS 257
+
+struct tabby_bass_song {
+	struct tabby_song_mem *mem;
+	unsigned flags;
+	int level;
+	int nch;                 /* gain channel count */
+	int channels;            /* pattern channels */
+	int speed, tempo, globalvol, separation, restart;
+	int order_count;
+	uint8_t orders[256];
+	int chn_pan[64];         /* -1 surround */
+	int chn_vol[64];
+	uint8_t used[64], dropped[64], dropfx[64];
+	int sfx_kind[16];        /* -1 none */
+	int zxx_kind[128];       /* -1 none */
+	int zxx_value[128];
+	uint32_t pattern_count;
+	uint32_t rows[TABBY_BASS_PATTERNS];
+	struct tabby_bass_cell *cells[TABBY_BASS_PATTERNS];   /* rows * 64, or NULL */
+	uint32_t sample_count;
+	struct tabby_bass_sample *samples;
+	uint32_t instrument_count;
+	struct tabby_bass_instrument *instruments;
+};
+
+/* Derives into out (which keeps a pointer to mem for the free). 0 or
+ * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
+int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+int tabby_bass_derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+/* From the MO3 header and raw records (SPEC-load-mo3 10); patterns past
+ * TABBY_BASS_PATTERNS are counted but hold no cells */
+int tabby_bass_derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+/* 1 when the BASS player can start on the content (TESTPLAN 3.1,
+ * "unavailable") */
+int tabby_bass_available(const tabby_song_sequence *q);
+/* By the sequence's source format. TABBY_SONG_ERR_UNSUPPORTED for a format
+ * without a derivation yet. */
+int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
+	struct tabby_bass_song *out);
+void tabby_bass_free(struct tabby_bass_song *bs);
+/* The BASS IT finetune of a C5 speed (SPEC-load-it 11.5) */
+int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset);
+/* The BASS mixing level of a mixing volume (SPEC-load-it 11.1) */
+int tabby_bass_level(int mixing_volume);
+/* strtol(text, NULL, 16) on a macro slot's text, by the rule of SPEC-load-it 11.3 */
+long tabby_bass_hex_number(const char *text);
+
+#endif

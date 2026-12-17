@@ -1,0 +1,18 @@
+@ bass18
+[derive bass]
+smp 1 * silent
+!smp 2 * silent
+smp 3 * silent
+smp 4 * silent
+@ bass20
+[derive bass]
+!smp 1 * silent
+!smp 2 * silent
+smp 3 * silent
+smp 4 * silent
+@ it
+[derive bass]
+!smp 1 * silent
+!smp 2 * silent
+smp 3 * silent
+smp 4 * silent

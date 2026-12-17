@@ -1,0 +1,6 @@
+@ it
+[info]
+!history *
+[samples]
+count 1
+smp 1 * origin it data -

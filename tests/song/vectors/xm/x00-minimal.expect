@@ -1,0 +1,76 @@
+@ it
+[load]
+result ok
+format xm
+[profile]
+source xm
+codepage cp437
+xmwalk schism
+[song]
+flags instruments,linear,oldfx,compatgxx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 128 48
+restart 0
+created 0104 46617374547261636b6572204949000000000000
+facts -
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 *
+[channels]
+0 128 64 - 0 64 0
+3 128 64 - 0 64 0
+4 128 64 mute 0 64 0
+[derive it]
+orders 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+pattern 0 rows 64 width 0 *
+[counts]
+orders 1
+patterns 1
+channels 0
+[info]
+tracker -
+bassread xm
+@ bass20
+[load]
+result ok
+format xm
+[profile]
+source xm
+codepage cp437
+xmwalk bass same
+[song]
+flags instruments,linear,oldfx,compatgxx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 128 48
+restart 0
+created 0104 46617374547261636b6572204949000000000000
+facts -
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 *
+[channels]
+0 128 64 - 0 64 0
+3 128 64 - 0 64 0
+4 128 64 mute 0 64 0
+[derive it]
+orders 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+pattern 0 rows 64 width 0 *
+[counts]
+orders 1
+patterns 1
+channels 0
+[info]
+tracker -
+bassread xm

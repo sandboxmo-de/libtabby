@@ -1,0 +1,4 @@
+@ it
+[text]
+title "a\x22b\x5cc"
+smp 1 "q\x22" ""

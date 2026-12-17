@@ -1,0 +1,15 @@
+@ it
+[instruments]
+ins 1 fade 100 *
+[text]
+ins 1 "one" ""
+@ bass20
+[instruments]
+ins 1 fade 100 *
+[text]
+ins 1 "one" ""
+@ bass18
+[instruments]
+ins 1 fade 100 *
+[text]
+ins 1 "one" ""

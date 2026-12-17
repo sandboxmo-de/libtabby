@@ -1,0 +1,18 @@
+@ it
+[derive it]
+pattern 239 rows 1 *
+!pattern 240 *
+[info]
+warning mo3-dropped-patterns 2
+@ bass20
+[derive it]
+pattern 239 rows 1 *
+!pattern 240 *
+[info]
+warning mo3-dropped-patterns 2
+@ bass18
+[derive it]
+pattern 239 rows 1 *
+!pattern 240 *
+[info]
+warning mo3-dropped-patterns 2

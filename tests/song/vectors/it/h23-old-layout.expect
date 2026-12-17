@@ -1,0 +1,10 @@
+@ it
+[instruments]
+ins 1 fade 640 gvol 128 pan 128 setpan n nna 1 dct 1 dca 0 pps 0 ppc 61 * layout old mute -
+volenv flags on,loop,sus nodes 0 loop 30 40 sus 1 2
+ins 2 fade 640 * nna 0 dct 0 dca 0 *
+volenv flags on nodes 7 loop 0 0 sus 0 0 0:70 3:71 6:72 9:73 12:74 15:75 18:76
+volenv flags - nodes 25 loop 0 0 sus 0 0 0:0 1:10 2:20 3:30 4:40 5:50 6:60 7:70 8:80 9:90 10:100 11:110 12:120 13:130 14:140 15:150 16:160 17:170 18:180 19:190 20:200 21:210 22:220 23:230 24:240
+@ bass20
+[derive bass]
+ins 1 320 128 -1 1 1 0 0 61 0 0 0 0 0 0 0 0 0

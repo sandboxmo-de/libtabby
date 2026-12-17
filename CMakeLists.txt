@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # CMake build for libtabby, next to the Makefile. It builds one static library, `tabby`
 # (alias tabby::tabby), and can be used through add_subdirectory() or installed and found
@@ -38,6 +38,8 @@ option(TABBY_DECODE_VORBIS "Decode Ogg Vorbis files (vendored stb_vorbis)" ON)
 option(TABBY_DECODE_FLAC "Decode FLAC files (vendored dr_flac)" ON)
 option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs TABBY_DECODE and TABBY_SFX" ON)
+option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
+option(TABBY_BUILD_TOOLS "Build tabby-dump, the song model's structural dump" ${TABBY_TOP_LEVEL})
 set(TABBY_CONFIG "" CACHE FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
 option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
@@ -104,6 +106,12 @@ if(TABBY_STREAM)
 	list(APPEND TABBY_SOURCES src/stream/stream.c src/stream/music.c src/stream/ring.c)
 endif()
 
+if(TABBY_SONG)
+	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
+		src/song/samples.c src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c
+		src/song/derive-it.c)
+endif()
+
 if(TABBY_DECODER_NAMES)
 	list(JOIN TABBY_DECODER_NAMES " | " TABBY_DECODER_MASK)
 else()
@@ -145,6 +153,19 @@ include(CheckLibraryExists)
 check_library_exists(m pow "" TABBY_HAVE_LIBM)
 if(TABBY_HAVE_LIBM)
 	target_link_libraries(tabby PUBLIC m)
+endif()
+
+# ---------------------------------------------------------------------------------------------
+# tabby-dump, the song model's structural dump (TESTPLAN-song-loaders 3)
+
+if(TABBY_SONG AND (TABBY_BUILD_TOOLS OR TABBY_BUILD_TESTS))
+	add_library(tabby-song-dump STATIC tools/dump/song-dump.c tools/dump/sha256.c)
+	set_target_properties(tabby-song-dump PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+	target_include_directories(tabby-song-dump PUBLIC src/song tools/dump)
+	target_link_libraries(tabby-song-dump PUBLIC tabby)
+	add_executable(tabby-dump tools/tabby-dump.c)
+	set_target_properties(tabby-dump PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+	target_link_libraries(tabby-dump PRIVATE tabby-song-dump)
 endif()
 
 # ---------------------------------------------------------------------------------------------
@@ -272,6 +293,20 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		message(STATUS "tabby: some decoders are off, so the stream tests aren't registered")
 	endif()
 
+	if(TABBY_SONG)
+		add_executable(tabby-song-test tests/song/song-test.c)
+		set_target_properties(tabby-song-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_link_libraries(tabby-song-test PRIVATE tabby-song-dump)
+		foreach(c reader codepage compat_table sha256 tune macro_parse counting api vectors oom fuzz)
+			add_test(NAME song-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/it)
+		endforeach()
+		foreach(v xm s3m mod mo3)
+			foreach(c vectors oom fuzz)
+				add_test(NAME song-${v}-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
+			endforeach()
+		endforeach()
+	endif()
+
 	if(TABBY_SH)
 		set(TABBY_REACH_FLAGS)
 		if(TABBY_AX)
@@ -285,6 +320,9 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		endif()
 		if(TABBY_STREAM)
 			list(APPEND TABBY_REACH_FLAGS -DTABBY_REACH_STREAM)
+		endif()
+		if(TABBY_SONG)
+			list(APPEND TABBY_REACH_FLAGS -DTABBY_REACH_SONG)
 		endif()
 		add_test(NAME reach
 			COMMAND ${CMAKE_COMMAND} -E env CC=${CMAKE_C_COMPILER} NM=${CMAKE_NM}
@@ -315,6 +353,9 @@ if(TABBY_INSTALL)
 	endif()
 	if(TABBY_STREAM)
 		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/stream.h)
+	endif()
+	if(TABBY_SONG)
+		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/song.h)
 	endif()
 	install(FILES ${TABBY_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/tabby)
 

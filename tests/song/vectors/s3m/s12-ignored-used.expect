@@ -1,0 +1,21 @@
+@ it
+[patterns]
+0 1 ~~~ 000 .. .. .. ..
+[derive bass]
+nch 1
+channels 2
+chn 1 51 64 1 0 0
+@ bass20
+[patterns]
+0 1 *** 000 .. .. .. ..
+[derive bass]
+nch 1
+channels 2
+chn 1 51 64 1 0 0
+!0 1 *
+@ bass18
+[derive bass]
+nch 1
+channels 2
+chn 1 51 64 1 0 0
+1 1 0 0 15:40

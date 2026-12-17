@@ -1,0 +1,22 @@
+@ it
+[compat]
+kPeriodsAreHertz 1
+kITShortSampleRetrig 1
+kITDoNotOverrideChannelPan 1
+kITPanningReset 1
+kITPitchPanSeparation 1
+kITEmptyNoteMapSlot 1
+kITPortamentoSwapResetsPos 1
+kITInitialNoteMemory 1
+kITDCTBehaviour 1
+kITSampleAndHoldPanbrello 1
+kITPortaNoNote 1
+kITFirstTickHandling 1
+kITMultiSampleInstrumentNumber 1
+kITPanbrelloHold 1
+kITNoSustainOnPortamento 0
+kITEmptyNoteMapSlotIgnoreCell 0
+kITOffsetWithInstrNumber 0
+kITDoublePortamentoSlides 0
+kITCarryAfterNoteOff 0
+kITCompatGxxCarryPortaWithIns 0

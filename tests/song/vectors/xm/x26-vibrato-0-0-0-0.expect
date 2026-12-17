@@ -1,0 +1,14 @@
+@ it
+[samples]
+smp 1 * vib sine 0 0 0 *
+[instruments]
+autovib 0 0 0 0
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+@ bass20
+[samples]
+smp 1 * vib sine 0 0 0 *
+[instruments]
+autovib 0 0 0 0
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 0 0 0 0 0

@@ -1,0 +1,9 @@
+@ it
+[song]
+restart 300
+[derive it]
+pattern 1 rows 4 width *
+3 0 ... 000 .. B:2c
+@ bass20
+[derive bass]
+restart 0

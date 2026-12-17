@@ -1,0 +1,24 @@
+@ it
+[patterns]
+!pattern 0 *
+pattern 1 rows 64 width 0 *
+pattern 2 rows 64 width 1 *
+0 0 C-5 001 v:20 A:05 .. ..
+pattern 3 rows 64 width 2 *
+1 1 C#5 002 .. .. .. ..
+@ bass20
+[patterns]
+!pattern 0 *
+pattern 1 rows 64 width 0 *
+pattern 2 rows 64 width 1 *
+0 0 C-5 001 v:20 A:05 .. ..
+pattern 3 rows 64 width 2 *
+1 1 C#5 002 .. .. .. ..
+@ bass18
+[patterns]
+!pattern 0 *
+pattern 1 rows 64 width 0 *
+pattern 2 rows 64 width 1 *
+0 0 C-5 001 v:20 A:05 .. ..
+pattern 3 rows 64 width 2 *
+1 1 C#5 002 .. .. .. ..

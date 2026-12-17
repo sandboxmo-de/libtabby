@@ -1,0 +1,9 @@
+@ it
+[samples]
+smp 1 * vib ramp 255 32 64 *
+@ bass20
+[samples]
+smp 1 * vib ramp 255 32 64 *
+@ bass18
+[samples]
+smp 1 * vib ramp 255 32 64 *

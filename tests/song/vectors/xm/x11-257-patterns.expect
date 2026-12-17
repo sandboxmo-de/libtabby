@@ -1,0 +1,12 @@
+@ it
+[load]
+result ok
+[derive bass]
+unavailable
+[info]
+warning limit-ignored 1
+@ bass20
+[profile]
+xmwalk bass failed
+[derive bass]
+unavailable

@@ -1,0 +1,15 @@
+@ it
+[raw]
+sharedhdr 1 1
+[samples]
+smp 1 len 100 * data 6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a
+@ bass20
+[raw]
+sharedhdr 1 1
+[samples]
+smp 1 len 100 * data 6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a
+@ bass18
+[raw]
+sharedhdr 1 1
+[samples]
+smp 1 len 100 * data 6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a

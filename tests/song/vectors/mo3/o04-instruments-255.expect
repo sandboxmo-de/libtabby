@@ -1,0 +1,15 @@
+@ it
+[load]
+result ok
+[instruments]
+count 255
+@ bass20
+[load]
+result ok
+[instruments]
+count 255
+@ bass18
+[load]
+result ok
+[instruments]
+count 255

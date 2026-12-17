@@ -1,0 +1,7 @@
+@ it
+[patterns]
+0 0 C-5 001 xv:10 .. .. ..
+1 0 ... 255 xg:0f xff:ff .. ..
+!2 0 *
+[derive it]
+1 0 ... 000 -:ff G:f0

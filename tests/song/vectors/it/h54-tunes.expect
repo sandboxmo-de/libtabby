@@ -1,0 +1,16 @@
+@ bass20
+[derive bass]
+samples 5
+smp 1 -1408 0 64 -1 64 0 0 0 0 silent
+smp 2 -21422 0 64 -1 64 0 0 0 0 silent
+smp 3 -1408 0 64 -1 64 0 0 0 0 silent
+smp 4 2276 0 64 -1 64 0 0 0 0 silent
+smp 5 26194 0 64 -1 64 0 0 0 0 silent
+@ bass18
+[derive bass]
+samples 5
+smp 1 -1408 0 64 -1 64 0 0 0 0 silent
+smp 2 -21422 0 64 -1 64 0 0 0 0 silent
+smp 3 -1408 0 64 -1 64 0 0 0 0 silent
+smp 4 2276 0 64 -1 64 0 0 0 0 silent
+smp 5 26194 0 64 -1 64 0 0 0 0 silent

@@ -1,0 +1,5 @@
+@ it
+[patterns]
+pattern 0 rows 4 width 1 *
+0 0 C-5 001 xg:0f .. .. ..
+!1 0 *

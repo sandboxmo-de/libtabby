@@ -1,0 +1,15 @@
+@ it
+[load]
+result ok
+[samples]
+count 3999
+@ bass20
+[load]
+result ok
+[samples]
+count 3999
+@ bass18
+[load]
+result ok
+[samples]
+count 3999

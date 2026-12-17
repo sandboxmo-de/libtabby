@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
 /* A small program that uses the library the way a game would, for
  * tools/check-reach.sh to link and inspect. It touches every component that
  * the build turned on (TABBY_REACH_AX, TABBY_REACH_DECODE, TABBY_REACH_SFX,
- * TABBY_REACH_STREAM) and prints one line per call. */
+ * TABBY_REACH_STREAM, TABBY_REACH_SONG) and prints one line per call. */
 
 #include <stdio.h>
 #include <string.h>
@@ -43,6 +43,64 @@ static int reach_sfx(void)
 	printf("sfx    frame 1 left %ld, BASS volume at 50/100 %ld\n", (long)acc[2],
 	       (long)tabby_sfx_bass_attenuation(50, 100, TABBY_SFX_BASS20));
 	tabby_sfx_destroy(s);
+	return 0;
+}
+#endif
+
+#ifdef TABBY_REACH_SONG
+#include "tabby/song.h"
+
+/* an IT file with one 4-point sample and one empty 64-row pattern, imported
+ * with the default allocator and its edge records made for both rule sets */
+static int reach_song(void)
+{
+	static unsigned char f[384];
+	struct tabby_song song;
+	const struct tabby_song_sample *smp;
+	size_t n;
+
+	memset(f, 0, sizeof(f));
+	memcpy(f, "IMPM", 4);
+	f[0x20] = 1;                            /* one order */
+	f[0x24] = 1;                            /* one sample */
+	f[0x26] = 1;                            /* one pattern */
+	f[0x28] = 0x14; f[0x29] = 2;
+	f[0x2A] = 0x14; f[0x2B] = 2;
+	f[0x2C] = 9;
+	f[0x30] = 128; f[0x31] = 48; f[0x32] = 6; f[0x33] = 125; f[0x34] = 128;
+	memset(f + 0x40, 32, 64);
+	memset(f + 0x80, 64, 64);
+	f[0xC0] = 0;                            /* the order list */
+	n = 0xCD;                               /* past both offset tables and the MODU word */
+	f[0xC1] = (unsigned char)n;             /* sample header offset */
+	memcpy(f + n, "IMPS", 4);
+	f[n + 0x11] = 64;
+	f[n + 0x12] = 1;
+	f[n + 0x13] = 64;
+	f[n + 0x2E] = 1;
+	f[n + 0x30] = 4;
+	f[n + 0x3C] = 0xAC; f[n + 0x3D] = 0x20;
+	f[n + 0x48] = (unsigned char)(n + 80);
+	f[n + 0x49] = (unsigned char)((n + 80) >> 8);
+	n += 80;
+	f[n] = 1; f[n + 1] = 2; f[n + 2] = 3; f[n + 3] = 4;
+	n += 4;
+	f[0xC5] = (unsigned char)n;             /* pattern offset */
+	f[0xC6] = (unsigned char)(n >> 8);
+	f[n + 2] = 64;
+	n += 8 + 64;
+
+	if (tabby_song_import(f, n, NULL, &song) != TABBY_SONG_OK
+	    || tabby_song_bank_prepare(song.bank, TABBY_SONG_RULES_BASS20) != TABBY_SONG_OK) {
+		printf("song   failed\n");
+		return 1;
+	}
+	smp = tabby_song_bank_sample(song.bank, 1);
+	printf("song   %u sample, %lu points, %lu bytes held\n", (unsigned)tabby_song_bank_count(song.bank),
+	       smp ? (unsigned long)smp->length : 0ul,
+	       (unsigned long)(tabby_song_bank_bytes(song.bank) + tabby_song_instruments_bytes(song.instruments)
+	                       + tabby_song_sequence_bytes(song.sequence)));
+	tabby_song_release(&song);
 	return 0;
 }
 #endif
@@ -172,6 +230,9 @@ int main(void)
 #endif
 #ifdef TABBY_REACH_STREAM
 	fails += reach_stream();
+#endif
+#ifdef TABBY_REACH_SONG
+	fails += reach_song();
 #endif
 	return fails ? 1 : 0;
 }

@@ -1,0 +1,18 @@
+@ it
+[instruments]
+volenv flags on,loop,sus nodes 4 loop 3 3 sus 3 3 0:10 266:20 517:64 772:30
+panenv flags on nodes 2 loop 0 0 sus 0 0 0:32 512:64
+xmvol 4 1 0 0 0 0:10 266:20 5:80 4:30 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0
+xmpan 2 1 0 0 0 0:32 512:70 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0
+[derive bass]
+env 0 flags 01 nodes 4 sus 0 0 loop 0 0 0:10 266:20 5:80 4:30
+env 1 flags 01 nodes 2 sus 0 0 loop 0 0 0:32 512:70
+@ bass20
+[instruments]
+volenv flags on,loop,sus nodes 4 loop 3 3 sus 3 3 0:10 266:20 517:64 772:30
+panenv flags on nodes 2 loop 0 0 sus 0 0 0:32 512:64
+xmvol 4 1 0 0 0 0:10 266:20 5:80 4:30 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0
+xmpan 2 1 0 0 0 0:32 512:70 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0
+[derive bass]
+env 0 flags 01 nodes 4 sus 0 0 loop 0 0 0:10 266:20 5:80 4:30
+env 1 flags 01 nodes 2 sus 0 0 loop 0 0 0:32 512:70

@@ -1,0 +1,17 @@
+@ it
+[song]
+created 0105 *
+[patterns]
+pattern 0 rows 4 width 1 *
+1 0 C-5 001 .. .. .. ..
+[samples]
+count 1
+smp 1 len 4 * origin xm data -
+[text]
+smp 1 "s" ""
+ins 1 "i" ""
+@ bass20
+[profile]
+xmwalk bass *
+[samples]
+smp 1 len 4 * data -

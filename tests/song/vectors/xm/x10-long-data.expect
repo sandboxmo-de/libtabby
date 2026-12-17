@@ -1,0 +1,9 @@
+@ it
+[patterns]
+pattern 1 rows 2 width 1 *
+0 0 C#5 *
+@ bass20
+[load]
+result ok
+[profile]
+xmwalk bass failed

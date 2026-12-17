@@ -1,0 +1,18 @@
+@ it
+[samples]
+smp 1 len 6 * flags - * data 8a851bf25c8e814a97d9b96f1362bbe34570ce2f3194b93908b1ad78d4d66d10
+smp 2 len 2 * flags 16bit * data d18d8bdfdb32f63f88665c7356b3b39cf60d0601da0f264bd2f917001f9c63a6
+smp 3 len 2 * flags stereo * data ac49441bd928148d4c95ef73c583afd9eb85a9c7c9546b1d7221cfdd95dfaed3
+smp 4 len 1 * flags 16bit,stereo * data 3fe082173119c71b92fc5c05c66309f012f6a3f1c8b3ec90eff83f3529603d32
+@ bass20
+[samples]
+smp 1 len 6 * flags - * data 8a851bf25c8e814a97d9b96f1362bbe34570ce2f3194b93908b1ad78d4d66d10
+smp 2 len 2 * flags 16bit * data d18d8bdfdb32f63f88665c7356b3b39cf60d0601da0f264bd2f917001f9c63a6
+smp 3 len 2 * flags stereo * data ac49441bd928148d4c95ef73c583afd9eb85a9c7c9546b1d7221cfdd95dfaed3
+smp 4 len 1 * flags 16bit,stereo * data 3fe082173119c71b92fc5c05c66309f012f6a3f1c8b3ec90eff83f3529603d32
+@ bass18
+[samples]
+smp 1 len 6 * flags - * data 8a851bf25c8e814a97d9b96f1362bbe34570ce2f3194b93908b1ad78d4d66d10
+smp 2 len 2 * flags 16bit * data d18d8bdfdb32f63f88665c7356b3b39cf60d0601da0f264bd2f917001f9c63a6
+smp 3 len 2 * flags stereo * data ac49441bd928148d4c95ef73c583afd9eb85a9c7c9546b1d7221cfdd95dfaed3
+smp 4 len 1 * flags 16bit,stereo * data 3fe082173119c71b92fc5c05c66309f012f6a3f1c8b3ec90eff83f3529603d32

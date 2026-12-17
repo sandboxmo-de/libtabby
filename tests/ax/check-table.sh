@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Gate 0 of SPEC-ax (14.2): checks a 4096-byte big-endian polyphase table against the hashes in
 # SPEC-ax 10.1, as a whole and set by set.

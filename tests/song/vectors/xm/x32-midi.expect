@@ -1,0 +1,10 @@
+@ it
+[song]
+flags instruments,linear,oldfx,compatgxx,embedmidi
+[midi]
+start 5858000000000000000000000000000000000000000000000000000000000000
+@ bass20
+[song]
+flags instruments,linear,oldfx,compatgxx,embedmidi
+[midi]
+start 5858000000000000000000000000000000000000000000000000000000000000

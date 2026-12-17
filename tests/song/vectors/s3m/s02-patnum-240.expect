@@ -1,0 +1,15 @@
+@ it
+[load]
+result ok
+[patterns]
+pattern 239 rows 64 width 1 *
+@ bass20
+[load]
+result ok
+[patterns]
+pattern 239 rows 64 width 1 *
+@ bass18
+[load]
+result ok
+[patterns]
+pattern 239 rows 64 width 1 *

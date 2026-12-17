@@ -1,0 +1,4 @@
+@ it
+[instruments]
+notemap 00 01 02 03 04 05 *
+smpmap 0001 0001 0001 00c8 0001 *

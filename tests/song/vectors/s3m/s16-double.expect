@@ -1,0 +1,24 @@
+@ it
+[patterns]
+0 0 C-5 001 .. S:d0 .. ..
+1 0 C#5 002 .. S:d0 .. ..
+[derive it]
+!0 0 *
+!1 0 *
+[derive bass]
+!0 0 *
+!1 0 *
+[info]
+warning s3m-double-entry 2
+@ bass20
+[patterns]
+0 0 C-5 001 .. S:d0 .. ..
+1 0 C#5 002 .. S:d0 .. ..
+[derive it]
+!0 0 *
+!1 0 *
+[derive bass]
+!0 0 *
+!1 0 *
+[info]
+warning s3m-double-entry 2

@@ -1,0 +1,7 @@
+@ it
+[instruments]
+count 4
+ins 1 fade 0 gvol 128 pan 256 setpan n nna 3 dct 1 dca 1 pps -32 ppc 119 vswing 100 pswing 64 ifc 0 ifr 0 midi 0 prog 33 bank 4660 layout new mute -
+ins 2 fade 0 gvol 128 pan 256 setpan n nna 3 dct 1 dca 1 pps -32 ppc 119 vswing 100 pswing 64 ifc 0 ifr 0 midi 16 prog 33 bank 4660 layout new mute -
+ins 3 fade 0 gvol 128 pan 256 setpan n nna 3 dct 1 dca 1 pps -32 ppc 119 vswing 100 pswing 64 ifc 0 ifr 0 midi 32768 prog 33 bank 4660 layout new mute -
+ins 4 fade 0 gvol 128 pan 256 setpan n nna 3 dct 1 dca 1 pps -32 ppc 119 vswing 100 pswing 64 ifc 0 ifr 0 midi 65553 prog 33 bank 4660 layout new mute -

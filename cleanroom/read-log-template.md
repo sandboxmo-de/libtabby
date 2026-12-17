@@ -27,7 +27,7 @@ what was opened by accident and what was done about it.
 Anything outside the specs and this repository: which permissive source or public document was
 read, and what was taken from it (behaviour, a field layout, a test value).
 
-| Path or URL | Licence or kind | What was taken |
+| Path or URL | License or kind | What was taken |
 |---|---|---|
 | | | |
 

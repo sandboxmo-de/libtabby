@@ -1,0 +1,14 @@
+@ it
+[samples]
+smp 1 * vib ramp 255 7 1 *
+[instruments]
+autovib 2 3 7 1
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 2 3 7 1 0
+@ bass20
+[samples]
+smp 1 * vib ramp 255 7 1 *
+[instruments]
+autovib 2 3 7 1
+[derive bass]
+ins 1 0 128 -1 0 0 0 0 0 0 0 0 0 2 3 7 1 0

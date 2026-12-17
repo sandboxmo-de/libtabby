@@ -1,0 +1,12 @@
+@ it
+[instruments]
+count 255
+[samples]
+count 255
+[info]
+warning limit-ignored 1
+@ bass20
+[load]
+result ok
+[profile]
+xmwalk bass failed
