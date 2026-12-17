@@ -3499,8 +3499,9 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 		}
 	}
 	/* the rest of the tick goes, ramps start again from 0, and the row
-	 * plays from the next frame; a pattern delay or loop in progress is
-	 * canceled */
+	 * plays from the next frame. A pattern delay is canceled and the XM
+	 * loop break row dropped; every channel keeps its pattern-loop count
+	 * and start row (SPEC-player-bass 6.7) */
 	mixer_reset(bp);
 	bp->next_order = order;
 	bp->next_row = row;
@@ -3509,8 +3510,6 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 	bp->end_after_row = 0;
 	bp->tick = bp->speed;
 	bp->rep = bp->reps = bp->extra_ticks = 0;
-	for (c = 0; c < 64; c++)
-		bp->ch[c].loop_count = 0;
 	bp->seek_base = bp->delivered;
 	/* 2.x reports the target at once; 1.8 the row of the last frame
 	 * delivered, until the target's frames come */

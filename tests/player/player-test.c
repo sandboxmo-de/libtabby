@@ -21,6 +21,9 @@
  *   player-test math                geom's tables against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test mono FILE...        mono's call-size rule
+ *   player-test posloop DIR         seeks during a pattern loop against the traced rows
+ *   player-test posloop-wav MODULE RULESET NAME CALL OUT.wav
+ *                                   one pattern-loop seek scenario's output, for the WAV gate
  *
  * The render list holds the player's own earlier renders of the synthetic
  * modules that tools/gen-player-vectors.py writes. It's a regression check
@@ -1161,10 +1164,274 @@ static int mono(int nfiles, char **files)
 	return bad != 0;
 }
 
+static void put32le(unsigned char *p, uint32_t v)
+{
+	p[0] = (unsigned char)v;
+	p[1] = (unsigned char)(v >> 8);
+	p[2] = (unsigned char)(v >> 16);
+	p[3] = (unsigned char)(v >> 24);
+}
+
+/* The row sequences of traces/bass-posloop.txt in libtabby-specs: the
+ * position read every 1323 frames, repeats left out, "|" at the seek */
+static const struct { int ruleset; const char *name, *rows; } posloop_trace[] = {
+	{ TABBY_SONG_RULES_BASS20, "it_nat",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5" },
+	{ TABBY_SONG_RULES_BASS20, "it_early",
+	  "0.0 | 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2" },
+	{ TABBY_SONG_RULES_BASS20, "it_k01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS20, "it_c01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS20, "it_k03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS20, "it_c03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS20, "it_k10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.0 2.1 2.2 2.3 2.4 2.5" },
+	{ TABBY_SONG_RULES_BASS20, "it_c10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.0 2.1 2.2 2.3 2.4 2.5" },
+	{ TABBY_SONG_RULES_BASS20, "it_k20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS20, "it_c20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS20, "xm_nat",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3" },
+	{ TABBY_SONG_RULES_BASS20, "xm_early",
+	  "0.0 | 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS20, "xm_k01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS20, "xm_c01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS20, "xm_k03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS20, "xm_c03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS20, "xm_k10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.2 2.3 2.4 2.5 2.6 2.7" },
+	{ TABBY_SONG_RULES_BASS20, "xm_c10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.2 2.3 2.4 2.5 2.6 2.7" },
+	{ TABBY_SONG_RULES_BASS20, "xm_k20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS20, "xm_c20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS18, "it_nat",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5" },
+	{ TABBY_SONG_RULES_BASS18, "it_early",
+	  "0.0 | 0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2" },
+	{ TABBY_SONG_RULES_BASS18, "it_k01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS18, "it_c01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS18, "it_k03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS18, "it_c03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS18, "it_k10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.0 2.1 2.2 2.3 2.4 2.5" },
+	{ TABBY_SONG_RULES_BASS18, "it_c10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.0 2.1 2.2 2.3 2.4 2.5" },
+	{ TABBY_SONG_RULES_BASS18, "it_k20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 0.5 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS18, "it_c20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 0.5 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS18, "xm_nat",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3" },
+	{ TABBY_SONG_RULES_BASS18, "xm_early",
+	  "0.0 | 0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS18, "xm_k01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS18, "xm_c01",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4" },
+	{ TABBY_SONG_RULES_BASS18, "xm_k03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS18, "xm_c03",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 0.10 0.11 0.12 0.13 0.14 0.15 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2" },
+	{ TABBY_SONG_RULES_BASS18, "xm_k10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.2 2.3 2.4 2.5 2.6 2.7" },
+	{ TABBY_SONG_RULES_BASS18, "xm_c10",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 | 0.3 1.0 1.1 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.2 1.3 1.4 1.5 1.6 1.7 1.8 1.9 1.10 1.11 1.12 1.13 1.14 1.15 2.2 2.3 2.4 2.5 2.6 2.7" },
+	{ TABBY_SONG_RULES_BASS18, "xm_k20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 0.5 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+	{ TABBY_SONG_RULES_BASS18, "xm_c20",
+	  "0.0 0.1 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 0.2 0.3 0.4 0.5 | 0.5 2.0 2.1 2.2 2.3 2.4 2.5 2.6 2.7 2.8 2.9 2.10 2.11 2.12 2.13 2.14 2.15 3.0 3.1 3.2 3.3 3.4 3.5 3.6 3.7 3.8 3.9 3.10 3.11 3.12 3.13" },
+};
+
+/* name: the mode (k keep, c cut, early keep, nat none), the seek frame and
+ * the target, as tools/bass-posloop.py in libtabby-specs runs them */
+static const struct { const char *name; int mode, at, order, row; } posloop_scen[] = {
+	{ "nat", -1, 0, 0, 0 },
+	{ "early", TABBY_SEEK_KEEP, 2646, 0, 1 },
+	{ "k01", TABBY_SEEK_KEEP, 39690, 0, 1 }, { "c01", TABBY_SEEK_CUT, 39690, 0, 1 },
+	{ "k03", TABBY_SEEK_KEEP, 39690, 0, 3 }, { "c03", TABBY_SEEK_CUT, 39690, 0, 3 },
+	{ "k10", TABBY_SEEK_KEEP, 39690, 1, 0 }, { "c10", TABBY_SEEK_CUT, 39690, 1, 0 },
+	{ "k20", TABBY_SEEK_KEEP, 92610, 2, 0 }, { "c20", TABBY_SEEK_CUT, 92610, 2, 0 },
+};
+
+/* Appends the position to rows as "order.row", or " |" for the seek */
+static void posloop_note(tabby_player *p, char *rows, size_t len, int *lo, int *lr, int force)
+{
+	struct tabby_player_position pos;
+	const size_t l = strlen(rows);
+
+	tabby_player_position(p, &pos);
+	if (!force && pos.order == *lo && pos.row == *lr)
+		return;
+	snprintf(rows + l, len - l, "%s%d.%d", l ? " " : "", pos.order, pos.row);
+	*lo = pos.order;
+	*lr = pos.row;
+}
+
+/* Plays one scenario: 200000 frames without a seek, or at frames, the seek,
+ * and 160000 more, in calls of up to call frames, with the traced flags
+ * (LOOP, POSRESET for cut, no ramping). Notes the position every 1323
+ * frames and right after the seek into rows when it isn't NULL, and writes
+ * the 16-bit stereo output to wav when that isn't NULL. Returns 0, or -1
+ * when the module won't play. */
+static int posloop_run(const char *path, int ruleset, int mode, size_t at, int order, int row,
+	size_t call, char *rows, size_t rows_len, FILE *wav)
+{
+	struct tabby_song song;
+	struct tabby_player_options po;
+	tabby_player *p;
+	int16_t buf[2 * 4096];
+	const size_t total = mode < 0 ? 200000 : at + 160000;
+	size_t done = 0;
+	int lo = -1, lr = -1, seeked = mode < 0;
+
+	if (call > 4096)
+		call = 4096;
+	if (import(path, ruleset, &song) != TABBY_SONG_OK)
+		return -1;
+	tabby_player_options_default(&po);
+	po.ruleset = ruleset;
+	po.rate = 44100;
+	po.loops = -1;
+	po.flags = ruleset == TABBY_SONG_RULES_BASS18 ? BASS_B_PRESET_18 : BASS_B_PRESET_20 & ~BASS_B_RAMP;
+	if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK) {
+		tabby_song_release(&song);
+		return -1;
+	}
+	tabby_song_release(&song);
+	if (rows)
+		rows[0] = 0;
+	for (;;) {
+		size_t want, got;
+		if (rows && done % 1323 == 0)
+			posloop_note(p, rows, rows_len, &lo, &lr, 0);
+		if (done == total)
+			break;
+		if (!seeked && done == at) {
+			if (tabby_player_seek(p, order, row, mode) != TABBY_PLAYER_OK) {
+				tabby_player_destroy(p);
+				return -1;
+			}
+			seeked = 1;
+			if (rows) {
+				const size_t l = strlen(rows);
+				snprintf(rows + l, rows_len - l, " |");
+				posloop_note(p, rows, rows_len, &lo, &lr, 1);
+			}
+		}
+		want = total - done < call ? total - done : call;
+		if (rows && want > 1323 - done % 1323)
+			want = 1323 - done % 1323;
+		if (!seeked && want > at - done)
+			want = at - done;
+		got = tabby_player_render(p, buf, want, TABBY_PLAYER_S16);
+		if (wav && fwrite(buf, 4, got, wav) != got) {
+			tabby_player_destroy(p);
+			return -1;
+		}
+		done += got;
+		if (got < want)
+			break;
+	}
+	tabby_player_destroy(p);
+	return 0;
+}
+
+/* TESTPLAN-players 6: the pattern-loop seeks give the traced row sequences
+ * on both rule sets, for IT and XM */
+static int posloop(const char *dir)
+{
+	static char rows[8192];
+	int i, k, bad = 0, checked = 0;
+
+	for (i = 0; i < (int)(sizeof(posloop_trace) / sizeof(posloop_trace[0])); i++) {
+		char path[1024];
+		const char *name = posloop_trace[i].name;
+		snprintf(path, sizeof(path), "%s/posloop.%.2s", dir, name);
+		for (k = 0; k < (int)(sizeof(posloop_scen) / sizeof(posloop_scen[0])); k++)
+			if (!strcmp(posloop_scen[k].name, name + 3))
+				break;
+		if (posloop_run(path, posloop_trace[i].ruleset, posloop_scen[k].mode, (size_t)posloop_scen[k].at,
+			    posloop_scen[k].order, posloop_scen[k].row, 1323, rows, sizeof(rows), NULL) < 0
+		    || strcmp(rows, posloop_trace[i].rows)) {
+			fprintf(stderr, "FAIL posloop %s %s\n  got  %s\n  want %s\n", path,
+				posloop_trace[i].ruleset == TABBY_SONG_RULES_BASS18 ? "bass18" : "bass20", rows,
+				posloop_trace[i].rows);
+			bad++;
+		}
+		checked++;
+	}
+	if (!bad)
+		printf("ok   player posloop: %d traced row sequences\n", checked);
+	return bad != 0;
+}
+
+/* One scenario's output for the WAV gate: player-test posloop-wav MODULE
+ * bass20|bass18 NAME CALL OUT.wav */
+static int posloop_wav(char **argv)
+{
+	const int rs = !strcmp(argv[1], "bass18") ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20;
+	FILE *f;
+	long bytes;
+	int k, ok;
+	unsigned char h[44];
+
+	for (k = 0; k < (int)(sizeof(posloop_scen) / sizeof(posloop_scen[0])); k++)
+		if (!strcmp(posloop_scen[k].name, argv[2]))
+			break;
+	if (k == (int)(sizeof(posloop_scen) / sizeof(posloop_scen[0])) || atoi(argv[3]) < 1)
+		return 2;
+	f = fopen(argv[4], "wb");
+	if (!f)
+		return 1;
+	memset(h, 0, sizeof(h));
+	fwrite(h, 1, sizeof(h), f);
+	ok = posloop_run(argv[0], rs, posloop_scen[k].mode, (size_t)posloop_scen[k].at, posloop_scen[k].order,
+		posloop_scen[k].row, (size_t)atoi(argv[3]), NULL, 0, f) == 0;
+	bytes = ftell(f) - 44;
+	memcpy(h, "RIFF", 4);
+	put32le(h + 4, (uint32_t)(36 + bytes));
+	memcpy(h + 8, "WAVEfmt ", 8);
+	put32le(h + 16, 16);
+	h[20] = 1;
+	h[22] = 2;
+	put32le(h + 24, 44100);
+	put32le(h + 28, 44100 * 4);
+	h[32] = 4;
+	h[34] = 16;
+	memcpy(h + 36, "data", 4);
+	put32le(h + 40, (uint32_t)bytes);
+	fseek(f, 0, SEEK_SET);
+	fwrite(h, 1, sizeof(h), f);
+	if (fclose(f) != 0 || !ok) {
+		fprintf(stderr, "player-test: posloop-wav %s failed\n", argv[0]);
+		return 1;
+	}
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
 		return math();
+	if (argc == 3 && !strcmp(argv[1], "posloop"))
+		return posloop(argv[2]);
+	if (argc == 7 && !strcmp(argv[1], "posloop-wav"))
+		return posloop_wav(argv + 2);
 	if (argc >= 2 && !strcmp(argv[1], "mono"))
 		return mono(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
@@ -1190,6 +1457,7 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
-		"       | seeks|events|mute|rebind FILE... | mono FILE... | math | stopback DIR\n");
+		"       | seeks|events|mute|rebind FILE... | mono FILE... | math | stopback DIR\n"
+		"       | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

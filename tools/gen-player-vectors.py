@@ -8,6 +8,9 @@
 loops, 8 and 16 bits, mono and stereo. They're for regression checks of the player against its
 own earlier renders, not against a reference. Two more have a jump back for the STOPBACK
 checks: p-back-order.it jumps from order 1 to order 0, p-back-row.it to the start of order 1.
+posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass 6.7: one
+channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
+2 to 5 four times (SB0 and SB3, or E60 and E63).
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -121,6 +124,46 @@ def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125, orders=bytes([0, 
 LOOP, SUS, PP, SPP = 0x10, 0x20, 0x40, 0x80
 
 
+def posloop_xm(points):
+    """posloop.xm: two channels, four orders playing patterns 0 to 3"""
+    def pat(note, loop):
+        rows = [{} for _ in range(16)]
+        if note:
+            rows[0][0] = (49, 1, 0x50, 0, 0)
+        if loop:
+            rows[2][0] = (0, 0, 0, 0x0E, 0x60)
+            rows[5][0] = (0, 0, 0, 0x0E, 0x63)
+        data = b''
+        for row in rows:
+            for c in range(2):
+                cell = row.get(c)
+                if not cell:
+                    data += b'\x80'
+                    continue
+                mask, body = 0x80, b''
+                for bit, v in enumerate(cell):
+                    if v:
+                        mask |= 1 << bit
+                        body += u8(v)
+                data += u8(mask) + body
+        return u32(9) + u8(0) + u16(16) + u16(len(data)) + data
+    pats = pat(True, True) + pat(False, True) + pat(False, False) + pat(False, False)
+    prev, sd = 0, b''
+    for v in points:
+        sd += struct.pack('<h', v - prev)
+        prev = v
+    n = len(points)
+    sh = u32(2 * n) + u32(0) + u32(2 * n) + u8(64) + u8(0) + u8(1 | 16) + u8(128) + u8(0) + u8(0)
+    sh += b'\0' * 22
+    ih = u32(263) + b'\0' * 22 + u8(0) + u16(1) + u32(40) + bytes(96) + bytes(96)
+    ih += bytes(10) + bytes(4) + u16(0) + bytes(6) + bytes(2)
+    ih = ih.ljust(263, b'\0')
+    h = b'Extended Module: ' + b'player'.ljust(20, b'\0') + u8(0x1A) + b'player'.ljust(20, b'\0')
+    h += u16(0x0104) + u32(276) + u16(4) + u16(0) + u16(2) + u16(4) + u16(1) + u16(1) + u16(6) + u16(125)
+    h += bytes([0, 1, 2, 3]).ljust(256, b'\0')
+    return h + pats + ih + sh + sd
+
+
 def kinds(bits, stereo):
     """(name, flags, loop, sus) with a sample length of 600"""
     return [
@@ -168,6 +211,18 @@ def main():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(build(smp, start, nrows=16, orders=bytes([0, 1, 0, 255]), more=[(jump, 16)]))
         names.append(name)
+    # the pattern-loop seek scenario
+    dc = [4096] * 1000
+    smp = [sample([dc], 16, False, LOOP, (0, 1000), c5=44100)]
+    loop = {2: [(0, {'fx': 19, 'param': 0xB0})], 5: [(0, {'fx': 19, 'param': 0xB3})]}
+    first = dict(loop)
+    first[0] = [(0, {'note': 60, 'ins': 1})]
+    with open(os.path.join(OUT, 'posloop.it'), 'wb') as f:
+        f.write(build(smp, first, nrows=16, speed=6, orders=bytes([0, 1, 2, 3, 255]),
+                      more=[(loop, 16), ({}, 16), ({}, 16)]))
+    with open(os.path.join(OUT, 'posloop.xm'), 'wb') as f:
+        f.write(posloop_xm(dc))
+    names += ['posloop.it', 'posloop.xm']
     print('%d files' % len(names))
 
 

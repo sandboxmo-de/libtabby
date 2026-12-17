@@ -323,6 +323,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		target_compile_definitions(tabby-player-test PRIVATE ${TABBY_GEOM_DEFINITIONS})
 		add_test(NAME player-math COMMAND tabby-player-test math)
 		add_test(NAME player-stopback COMMAND tabby-player-test stopback ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-posloop COMMAND tabby-player-test posloop ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		target_link_libraries(tabby-player-test PRIVATE tabby)
 		add_test(NAME player-renders COMMAND tabby-player-test renders
 			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
