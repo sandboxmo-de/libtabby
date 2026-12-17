@@ -190,10 +190,6 @@ void bass_song_release(struct bass_song *bs, struct tabby_song_mem *mem);
 /* the cell at a row and channel of a pattern, empty outside the pattern */
 void bass_song_cell(struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out);
 
-/* an IT C5speed as the log finetune BASS keeps with linear slides */
-int32_t bass_it_finetune(uint32_t c5speed);
-/* the same as BASS 1.x works it out, with double constants */
-int32_t bass_it_finetune_1x(uint32_t c5speed);
 
 /* ------------------------------------------------------------------------ */
 /* Behaviour flags. BASS20 is the set that BASS 2.0.0.20 to 2.3.0.1 play

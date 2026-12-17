@@ -10,7 +10,6 @@
 
 #include "bass.h"
 
-#include <math.h>
 
 static void *zalloc(struct tabby_song_mem *mem, size_t n, size_t size, size_t *bytes)
 {
@@ -172,19 +171,4 @@ void bass_song_cell(struct bass_song *bs, int pattern, int row, int channel, str
 		out->cmd[k][0] = (uint8_t)c->cmd[k];
 		out->cmd[k][1] = c->param[k];
 	}
-}
-
-/* The finetune of an IT sample with linear slides: C5speed as 1/128
- * semitones from 8363 Hz, offset by 11 semitones, rounded with a cut-over
- * at 0.45. The constants are 1536/ln 2 and 1/8363 in single precision. */
-int32_t bass_it_finetune(uint32_t c5speed)
-{
-	double y = (double)2215.9794921875f * log((double)c5speed * (double)0.00011957431706832722f) - 1408.0;
-	return (int32_t)((y >= 0) ? (y + 0.55) : (y - 0.55));
-}
-
-int32_t bass_it_finetune_1x(uint32_t c5speed)
-{
-	double y = 2215.979582805273 * log((double)c5speed * 0.00011957431543704412) - 1408.0;
-	return (int32_t)((y >= 0) ? (y + 0.55) : (y - 0.55));
 }

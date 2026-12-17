@@ -29,8 +29,9 @@ int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
 	if (c5speed == 0)
 		c5speed = 8363;
 	if (ruleset == TABBY_SONG_RULES_BASS18) {
-		a = 1536.0 / log(2.0);
-		b = 1.0 / 8363.0;
+		/* BASS 1.8's own constants, just below 1536 / ln 2 and 1 / 8363 */
+		a = 2215.979582805273;
+		b = 0.00011957431543704412;
 	} else {
 		a = (double)(float)(1536.0 / log(2.0));
 		b = (double)(float)(1.0 / 8363.0);
