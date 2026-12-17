@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
 /* What the IT-rules player derives at start (SPEC-song 14.1): the IT-rules

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Writes the synthetic MOD test files of TESTPLAN-song-loaders 8.2 into tests/song/vectors/mod/:
 # for each case NAME, NAME.mod and NAME.expect, plus MANIFEST with every file's SHA-256.

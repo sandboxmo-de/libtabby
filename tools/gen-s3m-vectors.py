@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Writes the synthetic S3M test files of TESTPLAN-song-loaders 7.2 into tests/song/vectors/s3m/:
 # for each case NAME, NAME.s3m and NAME.expect, plus MANIFEST with every file's SHA-256.

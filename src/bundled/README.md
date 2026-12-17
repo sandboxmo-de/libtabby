@@ -7,7 +7,7 @@ src/decode/decode-flac.c for how they're built. They're the only
 third-party files in libtabby: minimp3 is CC0, stb_vorbis is used under its
 public-domain option and dr_flac under its public-domain option too (it
 also offers MIT-0), so none of them needs a notice in a program that links
-it. Each folder keeps its licence text.
+it. Each folder keeps its license text.
 
 minimp3 and stb_vorbis are the same upstream versions, with the same changes,
 that libopenmpt 0.8.9 bundles in its `include/minimp3` and
@@ -64,7 +64,7 @@ two `// libtabby` ones.
 ## dr_flac
 
 - `dr_flac/dr_flac.h`, `dr_flac/LICENSE` (public domain, or MIT-0, your
-  choice; the licence file has both)
+  choice; the license file has both)
 - Upstream: https://github.com/mackron/dr_libs, tag `flac-0.13.4`
   (commit 806ee9ada8ca9827b22f76827f739c290f37ba48), `dr_flac.h` v0.13.4,
   dated 2026-10-31, and `LICENSE` at the same tag. Both files are byte for

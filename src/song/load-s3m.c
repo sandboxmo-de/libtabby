@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
 /* The S3M importer (SPEC-load-s3m). Field names in comments are the ones

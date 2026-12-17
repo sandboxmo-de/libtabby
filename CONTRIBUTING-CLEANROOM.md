@@ -40,7 +40,7 @@ the read log is the record that the rules were kept.
   minimp3 (CC0), stb_vorbis (MIT or public domain), dr_flac (public domain or MIT-0), CORE-MATH (MIT), ymfm (BSD-3, as a test
   reference only), and the tracker references that the reference list marks as readable
   (Impulse Tracker's released source and documentation, ft2-clone, pt2-clone, OpenMPT's test
-  cases where their licence allows).
+  cases where their license allows).
 - Public documentation: format descriptions such as ITTECH.TXT and the XM, S3M and MOD format
   texts, psx-spx, Microsoft's DirectSound documentation, RFCs and similar.
 
@@ -58,7 +58,7 @@ they stay as released, apart from the fixes listed in `src/bundled/PATCHES.md`.
   Ghidra projects, and the unpacked BASS images.
 - The 989snd and DSE driver decomps: the decompiled output under the 989snd project's `work/`
   folder and the IRX disassembly behind the DSE specs.
-- Reference material that the reference list marks "spec writers only" (GPL, or licence
+- Reference material that the reference list marks "spec writers only" (GPL, or license
   unclear).
 
 If one of these gets opened by accident, stop, say so in the read log, and hand the area to
@@ -114,7 +114,7 @@ scanned against the GPL sources (Schism at the fork's tip, Dolphin's AX files, M
 files):
 
 - token clone detection with identifiers normalised: a shared run of **60 or more normalised
-  tokens**, outside licence headers and trivial code, is a hit;
+  tokens**, outside license headers and trivial code, is a hit;
 - identifier overlap with Schism's symbol table;
 - 8-word comment shingles against Schism's comments;
 - numeric tables: any array of 16 or more entries identical to one in a GPL file must be made by
@@ -151,7 +151,7 @@ Every source file starts like this:
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 ```
 

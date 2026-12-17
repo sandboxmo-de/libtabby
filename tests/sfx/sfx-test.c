@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
 /* Unit cases for the effects pool (include/tabby/sfx.h).

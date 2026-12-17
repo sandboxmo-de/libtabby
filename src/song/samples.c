@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Copyright (c) 2026 Sandbox Mode
  *
- * Part of libtabby, under the MIT licence. The full text is in LICENSE.
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
 /* The shared sample reader (SPEC-song 8.5), the loop fix-up (8.8), and the

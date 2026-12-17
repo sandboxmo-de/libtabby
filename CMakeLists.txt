@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # CMake build for libtabby, next to the Makefile. It builds one static library, `tabby`
 # (alias tabby::tabby), and can be used through add_subdirectory() or installed and found

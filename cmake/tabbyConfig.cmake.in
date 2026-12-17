@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Package config for find_package(tabby). Components name the parts the installed library
 # was built with: ax, sfx, decode, stream, and the decoders decode_wav, decode_au, decode_mp3,

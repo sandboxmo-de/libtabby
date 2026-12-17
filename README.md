@@ -1,7 +1,7 @@
 # libtabby
 
 TABBY is a C99 audio engine for tracker modules, sound banks and sound effects. This repository
-holds the library. It's licensed under the MIT licence (see `LICENSE`), and every file in it is
+holds the library. It's licensed under the MIT license (see `LICENSE`), and every file in it is
 either MIT or a vendored third-party file that keeps its own permissive terms and needs no
 notice in a binary.
 

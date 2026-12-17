@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Sandbox Mode
 #
-# Part of libtabby, under the MIT licence. The full text is in LICENSE.
+# Part of libtabby, under the MIT license. The full text is in LICENSE.
 #
 # Makes the MP3 and Vorbis test vectors for tests/decode/decode-test.c, with
 # --stream the longer ones for tests/stream/stream-test.c, and with --flac the
@@ -159,7 +159,7 @@ def stream_vectors(out):
         f.write("/* SPDX-License-Identifier: MIT\n"
                 " * Copyright (c) 2026 Sandbox Mode\n"
                 " *\n"
-                " * Part of libtabby, under the MIT licence. The full text is in LICENSE.\n"
+                " * Part of libtabby, under the MIT license. The full text is in LICENSE.\n"
                 " */\n\n"
                 "/* Longer MP3 and Vorbis vectors for tests/stream/stream-test.c, made by\n"
                 " * tools/gen-decode-vectors.py --stream with LAME and FFmpeg from %g Hz\n"
@@ -396,7 +396,7 @@ def flac_vectors(out):
         f.write("/* SPDX-License-Identifier: MIT\n"
                 " * Copyright (c) 2026 Sandbox Mode\n"
                 " *\n"
-                " * Part of libtabby, under the MIT licence. The full text is in LICENSE.\n"
+                " * Part of libtabby, under the MIT license. The full text is in LICENSE.\n"
                 " */\n\n"
                 "/* FLAC test vectors for tests/decode/decode-test.c and\n"
                 " * tests/stream/stream-test.c, made by tools/gen-decode-vectors.py --flac\n"
@@ -450,7 +450,7 @@ def main():
         f.write("/* SPDX-License-Identifier: MIT\n"
                 " * Copyright (c) 2026 Sandbox Mode\n"
                 " *\n"
-                " * Part of libtabby, under the MIT licence. The full text is in LICENSE.\n"
+                " * Part of libtabby, under the MIT license. The full text is in LICENSE.\n"
                 " */\n\n"
                 "/* MP3 and Vorbis test vectors for tests/decode/decode-test.c. */\n\n")
         f.write("/* Made by tools/gen-decode-vectors.py with LAME and FFmpeg from a\n"
