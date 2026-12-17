@@ -138,7 +138,8 @@ struct bass_chan {
 
 	/* this row */
 	struct bass_cell cell;
-	int delay;              /* tick a delayed note starts on, -1 none */
+	int delay;              /* the tick a delayed cell acts on */
+	int delayed;            /* the cell has a note delay (SD0 and ED0 count) */
 	int cut_tick;           /* -1 none */
 	int keyoff_tick;        /* XM Kxx, -1 none */
 	int new_note;           /* the voice started this tick */
@@ -2382,6 +2383,7 @@ static void cell_at(const struct bass_player *bp, int c, struct bass_cell *out)
 	bass_song_cell(bp->bs, bp->pattern, bp->row, c, out);
 }
 
+/* the cell's note delay, or -1 for none */
 static int cell_delay(const struct bass_player *bp, const struct bass_chan *ch, const struct bass_cell *c)
 {
 	int i;
@@ -2396,7 +2398,7 @@ static int cell_delay(const struct bass_player *bp, const struct bass_chan *ch, 
 			return p & 15;
 	}
 	(void)bp;
-	return 0;
+	return -1;
 }
 
 /* speed, tempo, global volume, jumps, pattern loop and delay: everything
@@ -2423,7 +2425,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 		/* A cell with a note delay skips its row-level commands (speed,
 		 * set tempo, jumps, breaks, pattern loop and delay); its global
 		 * volume and tempo slides run from the delay tick on. */
-		const int delayed = ch->delay != 0;
+		const int delayed = ch->delayed;
 		int tick = tick_;
 		if (delayed) {
 			if (bp->rep || tick_ < ch->delay)
@@ -2734,6 +2736,9 @@ static void run_tick(struct bass_player *bp)
 				struct bass_chan *ch = &bp->ch[c];
 				cell_at(bp, c, &ch->cell);
 				ch->delay = cell_delay(bp, ch, &ch->cell);
+				ch->delayed = ch->delay >= 0;
+				if (ch->delay < 0)
+					ch->delay = 0;
 				ch->keyoff_tick = -1;
 			}
 		}
@@ -2746,14 +2751,30 @@ static void run_tick(struct bass_player *bp)
 		row_globals(bp, tick);
 		for (c = 0; c < nchan; c++) {
 			struct bass_chan *ch = &bp->ch[c];
-			if (ch->delay) {
-				if (tick < ch->delay || !first)
+			if (ch->delayed) {
+				/* A delayed cell does its tick-0 work on tick x of every
+				 * play of the row, repeats under a pattern delay
+				 * included (the decomp's SPEC-formats 4.2). S6x's extra
+				 * ticks are numbered speed - x up to speed - 1, so a delay
+				 * landing on one acts there again. A delay of the speed or
+				 * more never acts. On the first play nothing runs before
+				 * tick x; on the repeats the effects run on those ticks
+				 * as on any tick but 0. */
+				const int t = tick >= bp->speed ? tick - bp->extra_ticks : tick;
+				int et;
+				if (ch->delay >= bp->speed || (first && tick < ch->delay))
 					continue;
-				if (tick == ch->delay)
+				if (t == ch->delay) {
 					channel_row(bp, ch, &ch->cell);
+					et = 0;
+				} else if (tick > ch->delay) {
+					et = tick - ch->delay;
+				} else {
+					et = tick + bp->speed - ch->delay;
+				}
 				if (is_it(bp))
 					it_autovibrato(bp, ch);
-				channel_effects(bp, ch, &ch->cell, tick - ch->delay, 1);
+				channel_effects(bp, ch, &ch->cell, et, 1);
 				continue;
 			}
 			if (!tick && first)

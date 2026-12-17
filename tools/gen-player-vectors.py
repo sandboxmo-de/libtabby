@@ -10,7 +10,8 @@ own earlier renders, not against a reference. Two more have a jump back for the 
 checks: p-back-order.it jumps from order 1 to order 0, p-back-row.it to the start of order 1.
 posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass 6.7: one
 channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
-2 to 5 four times (SB0 and SB3, or E60 and E63).
+2 to 5 four times (SB0 and SB3, or E60 and E63). p-delay-repeat.it has a delayed note
+under a pattern delay.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -223,6 +224,14 @@ def main():
     with open(os.path.join(OUT, 'posloop.xm'), 'wb') as f:
         f.write(posloop_xm(dc))
     names += ['posloop.it', 'posloop.xm']
+    # a delayed note under a pattern delay: row 1 holds a note with SD2 on channel 0 and SE2
+    # on channel 1, so the note starts on ticks 2, 8 and 14 of the row's three plays
+    rows = {0: [(0, {'note': 60, 'ins': 1})],
+            1: [(0, {'note': 60, 'ins': 1, 'fx': 19, 'param': 0xD2}), (1, {'fx': 19, 'param': 0xE2})]}
+    saw = [sample([wave(600, 8000, 3)], 16, False, LOOP, (100, 600))]
+    with open(os.path.join(OUT, 'p-delay-repeat.it'), 'wb') as f:
+        f.write(build(saw, rows, nrows=4, speed=6))
+    names.append('p-delay-repeat.it')
     print('%d files' % len(names))
 
 

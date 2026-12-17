@@ -20,6 +20,7 @@
  *   player-test rebind FILE...      rebinding to equal assets changes nothing
  *   player-test math                geom's tables against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
+ *   player-test delay-repeat DIR    a delayed note under a pattern delay
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1545,6 +1546,47 @@ static int fuzz(int nfiles, char **files)
 	return bad != 0;
 }
 
+/* A note with SD2 under SE2 starts again on tick 2 of every play of the row
+ * (the decomp's SPEC-formats 4.2): with no ramping, the 300 frames from each
+ * start equal the first play's. Without the rule the repeats carry on from
+ * where the sample was. */
+static int delay_repeat(const char *dir)
+{
+	static int16_t buf[2 * 4 * 6 * 882];
+	char path[1024];
+	int k, bad = 0;
+
+	snprintf(path, sizeof(path), "%s/p-delay-repeat.it", dir);
+	for (k = 0; k < 2; k++) {
+		tabby_player *p = player_for(path, configs[k].ruleset, 0, 0, NULL, NULL);
+		struct tabby_player_options po;
+		const size_t row = 6 * 882, start = row + 2 * 882;
+		int play;
+		if (!p)
+			return 1;
+		tabby_player_options_default(&po);
+		po.ruleset = configs[k].ruleset;
+		po.rate = 44100;
+		po.flags = (k ? BASS_B_PRESET_18 : BASS_B_PRESET_20) & ~(uint32_t)(BASS_B_RAMP | BASS_B_RAMPS);
+		if (tabby_player_set_options(p, &po) != TABBY_PLAYER_OK) {
+			tabby_player_destroy(p);
+			return 1;
+		}
+		if (tabby_player_render(p, buf, 4 * row, TABBY_PLAYER_S16) != 4 * row)
+			bad++;
+		tabby_player_destroy(p);
+		for (play = 1; play < 3; play++)
+			if (memcmp(buf + 2 * start, buf + 2 * (start + play * row), 300 * 4)) {
+				fprintf(stderr, "FAIL delay repeat %s: play %d doesn't start the note again\n",
+					configs[k].name, play + 1);
+				bad++;
+			}
+	}
+	if (!bad)
+		printf("ok   player delay repeat\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1557,6 +1599,8 @@ int main(int argc, char **argv)
 		return fuzz(argc - 2, argv + 2);
 	if (argc >= 2 && !strcmp(argv[1], "mono"))
 		return mono(argc - 2, argv + 2);
+	if (argc == 3 && !strcmp(argv[1], "delay-repeat"))
+		return delay_repeat(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1581,6 +1625,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
