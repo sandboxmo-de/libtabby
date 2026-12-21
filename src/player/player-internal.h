@@ -27,4 +27,9 @@ struct tabby_seek_step {
 	int in_loop;            /* a pattern loop is counting on some channel */
 };
 
+/* The IT-rules player behind a common player, or NULL; for the test tools */
+struct it_player;
+struct tabby_player;
+struct it_player *tabby_player_it_of(struct tabby_player *p);
+
 #endif

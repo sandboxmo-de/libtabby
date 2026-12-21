@@ -33,6 +33,7 @@ struct play_args {
 	int amplify;               /* --amplify, 50 */
 	unsigned long poslog;      /* --poslog, 0 for none */
 	const char *interpolation; /* -i, NULL when not given */
+	int interp;                /* TABBY_INTERP_* */
 	size_t arena;              /* --arena, 0 for none */
 	size_t mem_limit;          /* --mem-limit, 0 for none */
 	int mem_stats;             /* --mem-stats */

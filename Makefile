@@ -49,8 +49,10 @@ SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
 	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c
-PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
+PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c \
+	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
+	src/player/it/it-state.c
+SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
 GEOM_OBJ = src/player/geom-dtab.o
 OBJS = $(SRCS:.c=.o) $(GEOM_OBJ)
@@ -58,7 +60,8 @@ HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
 	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
-	src/player/bass/bass.h src/player/bass/bass-port.h src/player/player-internal.h
+	src/player/bass/bass.h src/player/bass/bass-port.h src/player/player-internal.h \
+	src/player/it/it.h
 
 all: libtabby.a
 
@@ -79,6 +82,8 @@ src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
 src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
+src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o: TABBY_CFLAGS += -Isrc
+src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
 src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
 
@@ -105,7 +110,18 @@ tabby-dump: build/tabby-dump
 build/tabby-play: tools/tabby-play.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) libtabby.a
 	mkdir -p build
 	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tools/tabby-play.c tools/tabby-play-args.c libtabby.a -lm
+
 tabby-play: build/tabby-play
+
+# The IT-rules player's tick dump, MIDI log and render hashes (a test tool)
+build/it-tick-dump: tools/it-tick-dump.c tools/dump/sha256.c $(HEADERS) libtabby.a
+	@mkdir -p build
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tools/it-tick-dump.c tools/dump/sha256.c libtabby.a -lm
+
+# The seek, saved-state and duration gates of the IT-rules player (a test tool)
+build/it-gates: tools/it-gates.c $(HEADERS) libtabby.a
+	@mkdir -p build
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -o $@ tools/it-gates.c libtabby.a -lm
 
 # Tests. The AX checks are gates 0 and 1 of SPEC-ax: the built-in polyphase table must match
 # its generator and the spec's hashes, and the probe's facts must equal the reference's.
@@ -318,6 +334,26 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test mute $(PLAYER_FILES)
 	$(TESTDIR)/player-test rebind $(PLAYER_FILES)
 
+# The IT-rules player: its own earlier renders, the output forms, seeks, events, mute, rebinding,
+# options, saved states (exactness, refusals, edited songs), the out-of-memory sweep and
+# damaged songs and states
+IT_PLAYER_CASES = forms seeks events mute rebind options states edits oom fuzz fuzz-states
+$(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/it-player-test.c tools/dump/sha256.c \
+		libtabby.a -lm
+
+check-it-player: $(TESTDIR)/it-player-test
+	$(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
+	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
+
+$(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+
+check-it-player-asan: $(TESTDIR)/it-player-test-asan
+	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
+	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(PLAYER_FILES) || exit 1; done
+
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
 $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -357,7 +393,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
@@ -367,4 +403,5 @@ clean:
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
+	check-it-player check-it-player-asan \
 	check-reach

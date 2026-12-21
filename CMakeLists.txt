@@ -52,7 +52,7 @@ option(TABBY_INSTALL "Add the install rules and the find_package(tabby) config" 
 set(TABBY_SOURCES src/version.c)
 
 if(TABBY_AX)
-	list(APPEND TABBY_SOURCES src/ax.c src/ax-coefs.c)
+	list(APPEND TABBY_SOURCES ports/wii/ax.c ports/wii/ax-coefs.c)
 endif()
 
 if(TABBY_SFX)
@@ -127,7 +127,9 @@ endif()
 option(TABBY_GEOM_EXTENDED "Build geom's extended dtab tables into the player" ${TABBY_GEOM_EXTENDED_DEFAULT})
 set(GEOM_DIR "" CACHE PATH "geom's source folder (0.5.0 or later); empty means a geom folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
-	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c)
+	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
+		src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c
+		src/player/it/it-player.c src/player/it/it-state.c)
 	if(NOT TABBY_MATH STREQUAL "tables" AND NOT TABBY_MATH STREQUAL "libm")
 		message(FATAL_ERROR "tabby: TABBY_MATH is tables or libm, not ${TABBY_MATH}")
 	endif()
@@ -345,6 +347,18 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES})
 		foreach(c events mute rebind mono fuzz)
 			add_test(NAME player-${c} COMMAND tabby-player-test ${c} ${TABBY_PLAYER_FILES}
+				${TABBY_PLAYER_MORE_FILES})
+		endforeach()
+		add_executable(tabby-it-player-test tests/player/it-player-test.c tools/dump/sha256.c)
+		set_target_properties(tabby-it-player-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_include_directories(tabby-it-player-test PRIVATE src tools/dump)
+		target_link_libraries(tabby-it-player-test PRIVATE tabby)
+		file(GLOB TABBY_IT_RENDER_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/*.it)
+		list(SORT TABBY_IT_RENDER_FILES)
+		add_test(NAME it-player-renders COMMAND tabby-it-player-test renders
+			${PROJECT_SOURCE_DIR}/tests/player/it-renders.txt ${TABBY_IT_RENDER_FILES})
+		foreach(c forms seeks events mute rebind options states edits oom fuzz fuzz-states)
+			add_test(NAME it-player-${c} COMMAND tabby-it-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()
 		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)

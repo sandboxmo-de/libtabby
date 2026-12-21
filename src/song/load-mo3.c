@@ -67,7 +67,7 @@ static int take(struct bits *b)
 
 /* A gamma length starting from v; running out of input ends it with the
  * bits read so far */
-static uint32_t gamma(struct bits *b, uint32_t v)
+static uint32_t gamma_length(struct bits *b, uint32_t v)
 {
 	int bit, more;
 
@@ -109,7 +109,7 @@ static size_t unpack(const uint8_t *in, size_t len, uint8_t *out, size_t size, s
 				break;
 			out[o++] = in[b.pos++];
 		} else {
-			uint32_t g = gamma(&b, 0);
+			uint32_t g = gamma_length(&b, 0);
 			int64_t off, n;
 			int bonus = 0, hi, lo;
 
@@ -132,7 +132,7 @@ static size_t unpack(const uint8_t *in, size_t len, uint8_t *out, size_t size, s
 				break;
 			n = hi * 2 + lo;
 			if (n == 0)
-				n = (int64_t)gamma(&b, 0) + 2;
+				n = (int64_t)gamma_length(&b, 0) + 2;
 			n += bonus;
 			if (n <= 0 || n > (int64_t)(size - o))
 				break;

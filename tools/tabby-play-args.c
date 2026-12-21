@@ -243,6 +243,7 @@ static void defaults(struct play_args *a)
 	a->bits = 16;
 	a->ruleset = TABBY_SONG_RULES_IT;
 	a->chunk = 16384;
+	a->interp = TABBY_INTERP_LINEAR;
 	a->amplify = 50;
 }
 
@@ -368,9 +369,19 @@ int play_args_parse(int argc, char **argv, struct play_args *a, char *err, size_
 		return fail(err, errlen, "no input file");
 	if (!a->out)
 		return fail(err, errlen, "no output file (-o)");
-	if (a->interpolation && strcmp(a->interpolation, "linear"))
-		return fail(err, errlen, "interpolation %s isn't available: the BASS rule sets "
-			"interpolate linearly", a->interpolation);
+	if (a->interpolation && strcmp(a->interpolation, "linear")) {
+		static const char *const names[] = { "nearest", "linear", "cubic", "polyphase" };
+		int k;
+
+		if (a->ruleset != TABBY_SONG_RULES_IT)
+			return fail(err, errlen, "interpolation %s isn't available: the BASS rule sets "
+				"interpolate linearly", a->interpolation);
+		for (k = 0; k < 4 && strcmp(a->interpolation, names[k]); k++)
+			;
+		if (k == 4)
+			return fail(err, errlen, "no interpolation called %s", a->interpolation);
+		a->interp = k;
+	}
 	/* the BASS presets play only through the module API, so naming one
 	 * turns module-API mode on, as in the reference program */
 	if (a->ruleset != TABBY_SONG_RULES_IT)

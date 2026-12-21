@@ -1,0 +1,1197 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* Tests of tabby/player.h with the IT rules.
+ *
+ *   it-player-test renders LIST FILE...  renders the files and compares with LIST
+ *   it-player-test write LIST FILE...    writes LIST from the current renders
+ *   it-player-test forms FILE...         the output forms and mono against each other
+ *   it-player-test seeks FILE...         where each seek mode lands, and refusals
+ *   it-player-test events FILE...        row, wrap, end and MIDI events
+ *   it-player-test mute FILE...          a muted channel keeps running
+ *   it-player-test rebind FILE...        a rebind to equal assets, the old ones released
+ *   it-player-test options FILE...       option errors and changes between renders
+ *   it-player-test states FILE...        saved states: exactness and refusals
+ *   it-player-test edits FILE...         states loaded into edited songs
+ *   it-player-test oom FILE...           each allocation of create failed in turn
+ *   it-player-test fuzz FILE...          cut and damaged modules through the player
+ *   it-player-test fuzz-states FILE...   damaged states with their check made good
+ *
+ * The render list holds the player's own earlier renders, a regression check
+ * of the player against itself; the reference renders and tick dumps are
+ * checked outside this repository, with tools/check-it-vectors.py. */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "player/it/it.h"
+#include "tabby/asset.h"
+#include "tabby/player.h"
+#include "tabby/song.h"
+#include "sha256.h"
+
+static int bad;
+
+#define CHECK(cond, ...) do { \
+	if (!(cond)) { \
+		fprintf(stderr, "FAIL line %d: ", __LINE__); \
+		fprintf(stderr, __VA_ARGS__); \
+		fprintf(stderr, "\n"); \
+		bad++; \
+	} \
+} while (0)
+
+/* ------------------------------------------------------------------------ */
+/* Helpers */
+
+struct counting {
+	unsigned long calls, fail_at;
+	size_t live;
+	size_t ceiling;         /* refuse anything larger, when it isn't 0 */
+};
+
+static void *c_alloc(void *user, size_t size)
+{
+	struct counting *c = user;
+
+	c->calls++;
+	if ((c->fail_at && c->calls == c->fail_at) || (c->ceiling && size > c->ceiling))
+		return NULL;
+	c->live += size;
+	return malloc(size ? size : 1);
+}
+
+static void c_free(void *user, void *ptr, size_t size)
+{
+	struct counting *c = user;
+
+	if (!ptr)
+		return;
+	c->live -= size;
+	free(ptr);
+}
+
+static void *read_file(const char *path, size_t *size)
+{
+	FILE *f = fopen(path, "rb");
+	unsigned char *d = NULL;
+	long n;
+
+	if (!f)
+		return NULL;
+	if (fseek(f, 0, SEEK_END) == 0 && (n = ftell(f)) >= 0 && fseek(f, 0, SEEK_SET) == 0) {
+		d = malloc(n ? (size_t)n : 1);
+		if (d && fread(d, 1, (size_t)n, f) != (size_t)n) {
+			free(d);
+			d = NULL;
+		}
+		*size = (size_t)n;
+	}
+	fclose(f);
+	return d;
+}
+
+static int import(const char *path, struct tabby_song *song, int structure_only)
+{
+	struct tabby_song_options so;
+	size_t size = 0;
+	void *d = read_file(path, &size);
+	int e;
+
+	if (!d)
+		return -1;
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	so.structure_only = structure_only;
+	e = tabby_song_import(d, size, &so, song);
+	free(d);
+	return e;
+}
+
+static void defaults(struct tabby_player_options *po)
+{
+	tabby_player_options_default(po);
+	po->ruleset = TABBY_SONG_RULES_IT;
+	po->rate = 44100;
+}
+
+/* A player for a file, or NULL when it doesn't import */
+static tabby_player *player_for(const char *path, const struct tabby_player_options *po)
+{
+	struct tabby_song song;
+	tabby_player *p = NULL;
+
+	if (import(path, &song, 0) != TABBY_SONG_OK)
+		return NULL;
+	if (tabby_player_create(&p, song.sequence, po) != TABBY_PLAYER_OK) {
+		CHECK(0, "%s: create", path);
+		p = NULL;
+	}
+	tabby_song_release(&song);
+	return p;
+}
+
+/* Renders up to calls calls of n frames as float into buf; returns the
+ * frames */
+static size_t render_float(tabby_player *p, float *buf, size_t calls, size_t n)
+{
+	size_t done = 0, i;
+
+	for (i = 0; i < calls; i++) {
+		const size_t got = tabby_player_render(p, buf + 2 * done, n, TABBY_PLAYER_FLOAT);
+
+		done += got;
+		if (got < n)
+			break;
+	}
+	return done;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Renders against the list */
+
+static const char *base_name(const char *path)
+{
+	const char *s = strrchr(path, '/');
+
+	return s ? s + 1 : path;
+}
+
+static void render_lines(int n, char **files, FILE *out)
+{
+	static const struct { int interp, channels; size_t call; const char *name; } runs[] = {
+		{ TABBY_INTERP_LINEAR, 2, 512, "linear" },
+		{ TABBY_INTERP_LINEAR, 1, 1000, "mono" },
+		{ TABBY_INTERP_NEAREST, 2, 997, "nearest" },
+		{ TABBY_INTERP_CUBIC, 2, 512, "cubic" },
+		{ TABBY_INTERP_POLYPHASE, 2, 512, "polyphase" },
+	};
+	int i;
+	size_t k;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < sizeof(runs) / sizeof(runs[0]); k++) {
+			struct tabby_player_options po;
+			tabby_player *p;
+			struct sha256 h;
+			int16_t buf[1000 * 2];
+			size_t done = 0;
+			char hex[65];
+
+			defaults(&po);
+			po.interpolation = runs[k].interp;
+			po.channels = runs[k].channels;
+			p = player_for(files[i], &po);
+			if (!p)
+				continue;
+			sha256_init(&h);
+			while (done < 5 * 44100) {
+				const size_t got = tabby_player_render(p, buf, runs[k].call, TABBY_PLAYER_S16);
+
+				sha256_update(&h, buf, got * 2 * (size_t)po.channels);
+				done += got;
+				if (got < runs[k].call)
+					break;
+			}
+			sha256_hex(&h, hex);
+			fprintf(out, "%s %s %lu %s\n", base_name(files[i]), runs[k].name, (unsigned long)done, hex);
+			tabby_player_destroy(p);
+		}
+}
+
+static void renders(const char *list, int n, char **files)
+{
+	FILE *t = tmpfile();
+	char *want, *got;
+	size_t wn = 0, gn;
+
+	if (!t) {
+		bad++;
+		return;
+	}
+	render_lines(n, files, t);
+	gn = (size_t)ftell(t);
+	rewind(t);
+	got = malloc(gn + 1);
+	want = read_file(list, &wn);
+	CHECK(got && fread(got, 1, gn, t) == gn && want && wn == gn && memcmp(want, got, gn) == 0,
+		"renders differ from %s", list);
+	fclose(t);
+	free(want);
+	free(got);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Output forms */
+
+/* The same song in all four forms, stereo and mono */
+static void forms(int n, char **files)
+{
+	int i, run;
+
+	for (run = 0; run < 2 * n; run++) {
+		struct tabby_player_options po;
+		tabby_player *p[4];
+		size_t done = 0, k;
+		int j;
+
+		i = run / 2;
+		defaults(&po);
+		po.channels = 1 + run % 2;
+		for (j = 0; j < 4; j++)
+			p[j] = player_for(files[i], &po);
+		while (p[0] && done < 10 * 44100) {
+			static int16_t s[2 * 1000];
+			static float f[2 * 1000];
+			static int32_t a[2 * 1000], q[2 * 1000];
+			const size_t got = tabby_player_render(p[0], s, 1000, TABBY_PLAYER_S16);
+			int wrong = 0;
+
+			for (k = 0; k < 2000; k++)
+				a[k] = (int32_t)k * 100000;
+			CHECK(tabby_player_render(p[1], f, 1000, TABBY_PLAYER_FLOAT) == got
+				&& tabby_player_render(p[2], a, 1000, TABBY_PLAYER_S32_ADD) == got
+				&& tabby_player_render(p[3], q, 1000, TABBY_PLAYER_S32) == got, "%s: lengths", files[i]);
+			for (k = 0; k < (size_t)po.channels * got; k++) {
+				const int32_t add = (int32_t)((uint32_t)a[k] - (uint32_t)((int32_t)k * 100000));
+				const int32_t clipped = add < -32768 ? -32768 : add > 32767 ? 32767 : add;
+
+				wrong += clipped != s[k] || (q[k] >> 16) != s[k];
+				if (clipped == add)
+					wrong += (float)q[k] / 2147483648.0f != f[k];
+			}
+			CHECK(!wrong, "%s: %d samples differ between forms near frame %lu", files[i], wrong, (unsigned long)done);
+			done += got;
+			if (got < 1000 || bad)
+				break;
+		}
+		for (j = 0; j < 4; j++)
+			tabby_player_destroy(p[j]);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Seeks */
+
+static void seeks(int n, char **files)
+{
+	static const int modes[] = { TABBY_SEEK_RESET, TABBY_SEEK_KEEP, TABBY_SEEK_CUT, TABBY_SEEK_PLAYTHROUGH };
+	int i;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		tabby_player *p, *q;
+		static float buf[2 * 512];
+		int count, m, o, tries = 0;
+
+		defaults(&po);
+		p = player_for(files[i], &po);
+		q = player_for(files[i], &po);
+		if (!p || !q) {
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			continue;
+		}
+		tabby_player_orders(p, &count);
+		CHECK(tabby_player_seek(p, -1, 0, TABBY_SEEK_RESET) == TABBY_PLAYER_ERR_POSITION
+			&& tabby_player_seek(p, count, 0, TABBY_SEEK_KEEP) == TABBY_PLAYER_ERR_POSITION
+			&& tabby_player_seek(p, 0, -1, TABBY_SEEK_CUT) == TABBY_PLAYER_ERR_POSITION
+			&& tabby_player_seek(p, 0, 0, 4) == TABBY_PLAYER_ERR_ARGUMENT, "%s: bad targets", files[i]);
+		for (o = 0; o < count && tries < 6; o++)
+			for (m = 0; m < 4; m++) {
+				struct tabby_player_position pos;
+				const uint8_t *orders = tabby_player_orders(p, &count);
+				const int row = o == 0 ? 5 : 3;
+				int e;
+
+				tabby_player_render(p, buf, 311, TABBY_PLAYER_FLOAT);
+				e = tabby_player_seek(p, o, row, modes[m]);
+				if (e < 0) {
+					CHECK(e == TABBY_PLAYER_ERR_POSITION, "%s: seek gave %d", files[i], e);
+					continue;
+				}
+				tries++;
+				tabby_player_position(p, &pos);
+				CHECK(pos.frames == 0, "%s: %lu frames after a seek", files[i], (unsigned long)pos.frames);
+				if (orders[o] >= 240)
+					continue;
+				if (tabby_player_render(p, buf, 1, TABBY_PLAYER_FLOAT) == 1) {
+					tabby_player_position(p, &pos);
+					CHECK(pos.order == o && pos.row == row, "%s: mode %d to %d/%d landed at %d/%d", files[i], m, o,
+						row, pos.order, pos.row);
+				}
+				if (modes[m] == TABBY_SEEK_PLAYTHROUGH && e == TABBY_PLAYER_OK && o == 0) {
+					/* the section offset is the frame where the row first plays */
+					uint64_t at = 0;
+					struct tabby_player_position r;
+
+					tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+					while (at <= pos.section_offset && tabby_player_render(q, buf, 1, TABBY_PLAYER_FLOAT) == 1) {
+						tabby_player_position(q, &r);
+						if (r.order == o && r.row == row)
+							break;
+						at++;
+					}
+					CHECK(at == pos.section_offset, "%s: section offset %lu, first played at %lu", files[i],
+						(unsigned long)pos.section_offset, (unsigned long)at);
+				}
+			}
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Events */
+
+static void events(int n, char **files)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		tabby_event_ring *ring, *tiny;
+		tabby_player *p, *plain, *full;
+		uint64_t done = 0, last = 0;
+		int wraps = 0, ends = 0, rows = 0;
+
+		if (tabby_event_ring_create(&ring, 65536, NULL) != 0 || tabby_event_ring_create(&tiny, 2, NULL) != 0) {
+			bad++;
+			return;
+		}
+		defaults(&po);
+		po.loops = 1;
+		plain = player_for(files[i], &po);
+		po.events = tiny;
+		po.row_events = po.midi_events = 1;
+		full = player_for(files[i], &po);
+		po.events = ring;
+		p = player_for(files[i], &po);
+		while (p && done < 300 * 44100) {
+			static int16_t a[2000], b[2000], c[2000];
+			const size_t got = tabby_player_render(p, a, 1000, TABBY_PLAYER_S16);
+			struct tabby_event ev;
+
+			/* events and MIDI messages never change the output, read or not */
+			CHECK(tabby_player_render(plain, b, 1000, TABBY_PLAYER_S16) == got && !memcmp(a, b, got * 4)
+				&& tabby_player_render(full, c, 1000, TABBY_PLAYER_S16) == got && !memcmp(a, c, got * 4),
+				"%s: events changed the output", files[i]);
+			while (tabby_event_ring_pop(ring, &ev)) {
+				CHECK(ev.detail <= got && ev.bytes == done + ev.detail && ev.bytes >= last,
+					"%s: type %u at %lu", files[i], ev.type, (unsigned long)ev.bytes);
+				last = ev.bytes;
+				rows += ev.type == TABBY_EVENT_SONG_ROW;
+				wraps += ev.type == TABBY_EVENT_SONG_WRAP;
+				if (ev.type == TABBY_EVENT_SONG_END) {
+					ends++;
+					CHECK(ev.bytes == done + got, "%s: end event frame", files[i]);
+				}
+				if (ev.type == TABBY_EVENT_SONG_MIDI) {
+					const unsigned bytes = (ev.asset >> 24) & 15;
+
+					CHECK(bytes >= 1 && bytes <= 7 && !(ev.asset & 0x70000000u), "%s: MIDI event form", files[i]);
+				}
+			}
+			done += got;
+			if (got < 1000 || bad)
+				break;
+		}
+		if (p && tabby_player_ended(p))
+			CHECK(ends == 1 && wraps <= 1 && (rows >= 1 || !done), "%s: %d wraps, %d ends, %d rows", files[i],
+				wraps, ends, rows);
+		CHECK(tabby_event_ring_dropped(ring) == 0, "%s: dropped events", files[i]);
+		tabby_player_destroy(p);
+		tabby_player_destroy(plain);
+		tabby_player_destroy(full);
+		tabby_event_ring_destroy(ring);
+		tabby_event_ring_destroy(tiny);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Mute and solo */
+
+/* With every channel muted the output is silent; after an unmute it's what
+ * the song would have played, once the tails that were ringing when the
+ * mute changed have died away. */
+static void mute(int n, char **files)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		tabby_player *p, *q;
+		int calls, c, wrong = 0, loud = 0;
+
+		defaults(&po);
+		po.loops = -1;
+		p = player_for(files[i], &po);
+		q = player_for(files[i], &po);
+		if (p && q) {
+			CHECK(tabby_player_mute(p, 64, 1) == TABBY_PLAYER_ERR_ARGUMENT
+				&& tabby_player_solo(p, -1, 1) == TABBY_PLAYER_ERR_ARGUMENT, "channel range");
+			for (c = 0; c < 64; c++)
+				tabby_player_mute(p, c, 1);
+			for (calls = 0; calls < 200; calls++) {
+				static int32_t a[2000], b[2000];
+				const size_t got = tabby_player_render(p, a, 1000, TABBY_PLAYER_S32);
+				size_t k;
+
+				if (tabby_player_render(q, b, 1000, TABBY_PLAYER_S32) != got) {
+					CHECK(0, "%s: a mute changed the length", files[i]);
+					break;
+				}
+				for (k = 0; k < 2 * got; k++) {
+					if (calls < 60)
+						loud += a[k] != 0;
+					if (calls >= 80)
+						wrong += a[k] != b[k];
+				}
+				if (calls == 60) {
+					for (c = 0; c < 64; c++)
+						tabby_player_mute(p, c, 0);
+					/* soloing everything mutes nothing */
+					for (c = 0; c < 64; c++)
+						tabby_player_solo(p, c, 1);
+				}
+				if (got < 1000)
+					break;
+			}
+			CHECK(!loud && !wrong, "%s: %d samples while muted, %d wrong after", files[i], loud, wrong);
+		}
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Rebind */
+
+static void rebind(int n, char **files)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_song song, other;
+		struct tabby_player_options po;
+		struct counting cnt;
+		struct tabby_song_allocator al;
+		tabby_player *p = NULL, *q = NULL;
+		int k, wrong = 0;
+
+		if (import(files[i], &song, 0) != TABBY_SONG_OK)
+			continue;
+		memset(&cnt, 0, sizeof(cnt));
+		al.alloc = c_alloc;
+		al.free = c_free;
+		al.user = &cnt;
+		defaults(&po);
+		po.loops = -1;
+		po.allocator = &al;
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: create", files[i]);
+		po.allocator = NULL;
+		q = player_for(files[i], &po);
+		for (k = 0; k < 120 && p && q; k++) {
+			static int16_t a[2 * 1500], b[2 * 1500];
+			const size_t got = tabby_player_render(p, a, 1500, TABBY_PLAYER_S16);
+
+			wrong += tabby_player_render(q, b, 1500, TABBY_PLAYER_S16) != got || memcmp(a, b, got * 4);
+			/* new records every few calls; the ones before are released, and
+			 * the voices playing keep reading them */
+			if (k % 7 == 3 && import(files[i], &other, 0) == TABBY_SONG_OK) {
+				tabby_song_sequence_bind(song.sequence, other.instruments, other.bank);
+				tabby_song_release(&other);
+				cnt.calls = 0;
+				CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK && cnt.calls == 0, "%s: rebind", files[i]);
+			}
+		}
+		CHECK(!wrong, "%s: a rebind changed %d calls", files[i], wrong);
+		tabby_song_sequence_bind(song.sequence, NULL, NULL);
+		CHECK(tabby_player_rebind(p) == TABBY_PLAYER_ERR_ARGUMENT, "%s: rebind to nothing", files[i]);
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+		tabby_song_release(&song);
+		CHECK(cnt.live == 0, "%s: %lu bytes left", files[i], (unsigned long)cnt.live);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Options */
+
+static void options(int n, char **files)
+{
+	struct tabby_player_options po, base;
+	struct tabby_song song;
+	tabby_player *p = NULL;
+	static int16_t buf[2 * 4096];
+	int i;
+
+	for (i = 0; i < n && import(files[i], &song, 0) != TABBY_SONG_OK; i++)
+		;
+	if (i == n) {
+		bad++;
+		return;
+	}
+	defaults(&base);
+#define REFUSED(change) do { \
+		po = base; \
+		change; \
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_ERR_ARGUMENT && !p, #change); \
+	} while (0)
+	REFUSED(po.rate = 3999);
+	REFUSED(po.rate = 192001);
+	REFUSED(po.channels = 3);
+	REFUSED(po.loops = -2);
+	REFUSED(po.interpolation = 5);
+	REFUSED(po.interpolation = -1);
+	/* its table isn't in the library yet */
+	REFUSED(po.interpolation = TABBY_INTERP_GAUSSIAN);
+#undef REFUSED
+	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK, "create");
+	for (i = 0; i < 200 && p; i++) {
+		po = base;
+		po.rate = 8000 + 611 * (unsigned)i;
+		po.interpolation = i % 4;
+		po.ramping = i & 1;
+		po.surround = (i >> 1) & 1;
+		po.ignore_backward_jumps = (i >> 2) & 1;
+		po.loops = -1;
+		CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_OK, "set_options");
+		tabby_player_render(p, buf, 1 + (size_t)(i * 37) % 4096, TABBY_PLAYER_S16);
+	}
+	po.channels = 1;
+	CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_ERR_ARGUMENT, "channel change");
+	tabby_player_destroy(p);
+	base.playthrough = 0;
+	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK
+		&& tabby_player_seek(p, 0, 0, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_ERR_ARGUMENT, "no play-through");
+	CHECK(tabby_player_duration(p) > 0, "duration");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Saved states */
+
+#define ST_CALL 300
+#define ST_CMP 200           /* calls compared after a save point */
+
+static uint32_t fnv(uint32_t h, const uint8_t *d, size_t n)
+{
+	while (n--)
+		h = (h ^ *d++) * 0x01000193u;
+	return h;
+}
+
+/* Makes a changed state's check good again */
+static void reseal(uint8_t *s, size_t size)
+{
+	const uint32_t h = fnv(fnv(0x811C9DC5u, s, 36), s + 40, size - 40);
+	int i;
+
+	for (i = 0; i < 4; i++)
+		s[36 + i] = (uint8_t)(h >> (8 * i));
+}
+
+static uint8_t *save(const tabby_player *p, size_t *size)
+{
+	uint8_t *s;
+
+	*size = tabby_player_save_state(p, NULL, 0);
+	s = malloc(*size ? *size : 1);
+	if (!s || !*size || tabby_player_save_state(p, s, *size) != *size) {
+		free(s);
+		return NULL;
+	}
+	return s;
+}
+
+static size_t largest;
+
+static void state_point(const char *name, const struct tabby_player_options *po, const float *whole, int k,
+	const char *other)
+{
+	static float buf[2 * ST_CALL * ST_CMP];
+	const float *want = whole + 2 * (size_t)ST_CALL * (size_t)k;
+	const size_t frames = (size_t)ST_CALL * ST_CMP, bytes = frames * 8;
+	struct tabby_player_options po2 = *po;
+	tabby_player *b = player_for(name, po), *f, *o;
+	struct tabby_player_position pb, pf;
+	size_t size, size2, j;
+	uint8_t *s, *before;
+	uint64_t mb = 0;
+
+	for (j = 0; j < (size_t)k; j++)
+		tabby_player_render(b, buf, ST_CALL, TABBY_PLAYER_FLOAT);
+	s = save(b, &size);
+	CHECK(s, "%s: save at %d", name, k);
+	if (!s) {
+		tabby_player_destroy(b);
+		return;
+	}
+	if (size > largest)
+		largest = size;
+	CHECK(tabby_player_save_state(b, s, size - 1) == size, "%s: a small buffer's size", name);
+
+	/* a fresh player at another rate takes the state and its rate */
+	po2.rate = 22050;
+	f = player_for(name, &po2);
+	CHECK(tabby_player_load_state(f, s, size) == TABBY_PLAYER_OK, "%s: load at %d", name, k);
+	tabby_player_position(b, &pb);
+	tabby_player_position(f, &pf);
+	CHECK(!memcmp(&pb, &pf, sizeof(pb)) && tabby_player_duration(b) == tabby_player_duration(f)
+		&& tabby_player_ended(b) == tabby_player_ended(f), "%s: position after a load", name);
+	CHECK(render_float(f, buf, ST_CMP, ST_CALL) == frames && !memcmp(buf, want, bytes), "%s: exact at %d", name, k);
+	CHECK(render_float(b, buf, ST_CMP, ST_CALL) == frames && !memcmp(buf, want, bytes), "%s: undisturbed at %d",
+		name, k);
+	CHECK(tabby_player_load_state(b, s, size) == TABBY_PLAYER_OK && render_float(b, buf, ST_CMP, ST_CALL) == frames
+		&& !memcmp(buf, want, bytes), "%s: reload at %d", name, k);
+
+	/* refusals change nothing */
+	before = save(b, &size2);
+#define REFUSE(player, st, n, what) \
+	CHECK(tabby_player_load_state(player, st, n) == TABBY_PLAYER_ERR_STATE, "%s: %s accepted", name, what)
+	for (j = 0; j < size; j += size > 800 ? size / 400 : 1) {
+		s[j] ^= (uint8_t)(1u << (j & 7));
+		REFUSE(b, s, size, "a flipped bit");
+		s[j] ^= (uint8_t)(1u << (j & 7));
+	}
+	for (j = 0; j < size; j += 1 + size / 50)
+		REFUSE(b, s, j, "a short state");
+	REFUSE(b, s, size - 1, "a state one byte short");
+	CHECK(tabby_player_load_state(b, NULL, size) == TABBY_PLAYER_ERR_ARGUMENT, "NULL state");
+	o = player_for(other, po);
+	if (o)
+		REFUSE(o, s, size, "another song's state");
+	tabby_player_destroy(o);
+	{
+		struct tabby_song song;
+		int data = 0;
+		uint32_t i;
+
+		if (import(name, &song, 1) == TABBY_SONG_OK) {
+			const struct tabby_song_bank *full = tabby_player_it_of(b)->bank;
+
+			for (i = 0; i < full->count; i++)
+				data |= full->samples[i].data != NULL;
+			o = NULL;
+			CHECK(tabby_player_create(&o, song.sequence, po) == TABBY_PLAYER_OK, "structure-only create");
+			if (data)
+				REFUSE(o, s, size, "a full song's state in a structure-only player");
+			tabby_player_destroy(o);
+			tabby_song_release(&song);
+		}
+	}
+	{
+		size_t size3;
+		uint8_t *after = save(b, &size3);
+
+		CHECK(before && after && size2 == size3 && !memcmp(before, after, size2), "%s: a refusal changed the player",
+			name);
+		free(after);
+	}
+	free(before);
+
+	/* mute and solo travel with the state */
+	tabby_player_mute(b, 3, 1);
+	tabby_player_solo(b, 9, 1);
+	free(s);
+	s = save(b, &size);
+	CHECK(s && tabby_player_load_state(f, s, size) == TABBY_PLAYER_OK, "load with a mute");
+	mb = tabby_player_it_of(b)->muted;
+	CHECK(mb == ~((uint64_t)1 << 9) && tabby_player_it_of(f)->muted == mb, "mute and solo");
+	free(s);
+	tabby_player_destroy(b);
+	tabby_player_destroy(f);
+}
+
+static void states(int n, char **files)
+{
+	static const int points[] = { 0, 1, 40, 321, 700 };
+	const size_t calls = 700 + ST_CMP;
+	float *whole = malloc(calls * ST_CALL * 8);
+	int i, tested = 0;
+	size_t k;
+
+	for (i = 0; whole && i < n; i++) {
+		struct tabby_player_options po;
+		tabby_player *p;
+		size_t got;
+
+		defaults(&po);
+		po.rate = 48000;
+		po.loops = -1;
+		p = player_for(files[i], &po);
+		if (!p)
+			continue;
+		got = render_float(p, whole, calls, ST_CALL);
+		tabby_player_destroy(p);
+		if (got < calls * ST_CALL)
+			continue;
+		tested++;
+		for (k = 0; k < sizeof(points) / sizeof(points[0]); k++)
+			state_point(files[i], &po, whole, points[k], files[(i + 1) % n]);
+
+		/* saved during a seek's declick, and with the MIDI log on */
+		{
+			tabby_player *a = player_for(files[i], &po), *b;
+			static float x[2 * 5000], y[2 * 5000];
+			size_t size;
+			uint8_t *s;
+
+			render_float(a, x, 1, 4999);
+			tabby_player_seek(a, 0, 7, TABBY_SEEK_PLAYTHROUGH);
+			render_float(a, x, 1, 60);
+			s = save(a, &size);
+			po.midi_events = 1;
+			b = player_for(files[i], &po);
+			CHECK(s && tabby_player_load_state(b, s, size) == TABBY_PLAYER_OK
+				&& render_float(a, x, 5, 1000) == render_float(b, y, 5, 1000) && !memcmp(x, y, sizeof(x)),
+				"%s: a state inside a declick", files[i]);
+			free(s);
+			tabby_player_destroy(a);
+			tabby_player_destroy(b);
+		}
+	}
+	CHECK(tested > 0, "no songs long enough");
+	free(whole);
+	if (!bad)
+		printf("     %d songs, largest state %lu bytes\n", tested, (unsigned long)largest);
+}
+
+/* ------------------------------------------------------------------------ */
+/* States and edited songs (SPEC-player-it-seek 5.8). The edits are made on
+ * the imported song before its player exists. */
+
+static uint8_t *state_at(const char *name, struct tabby_player_options *po, size_t frames, size_t *size)
+{
+	tabby_player *p = player_for(name, po);
+	static float buf[2 * 512];
+	uint8_t *s = NULL;
+
+	while (p && frames) {
+		const size_t n = frames < 512 ? frames : 512;
+
+		if (tabby_player_render(p, buf, n, TABBY_PLAYER_FLOAT) < n)
+			break;
+		frames -= n;
+	}
+	if (p && !frames)
+		s = save(p, size);
+	tabby_player_destroy(p);
+	return s;
+}
+
+static void edits(int n, char **files)
+{
+	int i, used[8] = { 0 };
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		struct tabby_song song;
+		tabby_player *p, *ref;
+		const struct it_player *ip;
+		size_t size = 0;
+		uint8_t *s;
+		int k, voice = -1;
+		uint32_t playing, order, smp = 0;
+
+		defaults(&po);
+		po.loops = -1;
+		s = state_at(files[i], &po, 12345, &size);
+		ref = player_for(files[i], &po);
+		if (!s || !ref || tabby_player_load_state(ref, s, size) != TABBY_PLAYER_OK) {
+			free(s);
+			tabby_player_destroy(ref);
+			continue;
+		}
+		ip = tabby_player_it_of(ref);
+		playing = ip->cur_pattern;
+		order = ip->cur_order;
+		for (k = 0; k < IT_VOICES; k++)
+			if (ip->v[k].has_data && voice < 0) {
+				voice = k;
+				smp = ip->v[k].smp;
+			}
+
+#define OPEN() do { \
+		p = NULL; \
+		CHECK(import(files[i], &song, 0) == TABBY_SONG_OK, "import"); \
+	} while (0)
+#define LOAD() (tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK \
+		? tabby_player_load_state(p, s, size) : -100)
+#define CLOSE() do { \
+		tabby_player_destroy(p); \
+		tabby_song_release(&song); \
+	} while (0)
+
+		/* another song identity, and none */
+		OPEN();
+		tabby_song_sequence_set_identity(song.sequence, 12);
+		CHECK(LOAD() == TABBY_PLAYER_ERR_STATE, "%s: another identity", files[i]);
+		CLOSE();
+
+		/* the playing pattern lost a row */
+		OPEN();
+		if (playing < song.sequence->pattern_slots && song.sequence->patterns
+		    && song.sequence->patterns[playing].rows > 1) {
+			song.sequence->patterns[playing].rows--;
+			CHECK(LOAD() == TABBY_PLAYER_ERR_STATE, "%s: the playing pattern's rows", files[i]);
+			used[0]++;
+		}
+		CLOSE();
+
+		/* an order inserted at the start: everything moves up by one */
+		OPEN();
+		if (song.sequence->orders[254] == 255) {
+			memmove(song.sequence->orders + 1, song.sequence->orders, 254);
+			song.sequence->orders[0] = 254;
+			song.sequence->order_length++;
+			CHECK(LOAD() == TABBY_PLAYER_OK, "%s: an inserted order", files[i]);
+			ip = tabby_player_it_of(p);
+			/* the restart rewrite of some formats rearranges the list further */
+			if (tabby_player_it_of(ref)->order_count > order
+			    && ip->order_count == tabby_player_it_of(ref)->order_count + 1
+			    && !memcmp(ip->itr.orders + 1, tabby_player_it_of(ref)->itr.orders, ip->order_count - 1)) {
+				const struct it_player *rp = tabby_player_it_of(ref);
+				const uint32_t from = rp->rec.row_at[order], to = ip->rec.row_at[order + 1];
+
+				CHECK(ip->cur_order == order + 1 && ip->reported_order == rp->reported_order + 1,
+					"%s: the playing order after an insert", files[i]);
+				for (k = 0; k < (int)(rp->rec.row_at[order + 1] - from); k++)
+					CHECK(((rp->rec.bits[(from + k) >> 3] >> ((from + k) & 7)) & 1)
+						== ((ip->rec.bits[(to + k) >> 3] >> ((to + k) & 7)) & 1), "%s: moved record row %d",
+						files[i], k);
+				used[1]++;
+			}
+		}
+		CLOSE();
+
+		if (voice >= 0) {
+			struct tabby_song_sample *S;
+			uint32_t keep;
+
+			/* a voice's sample cut short, and then lost altogether */
+			OPEN();
+			S = &song.bank->samples[smp - 1];
+			keep = S->length;
+			S->length = 1;
+			CHECK(LOAD() == TABBY_PLAYER_OK, "%s: a shorter sample", files[i]);
+			ip = tabby_player_it_of(p);
+			if (tabby_player_it_of(ref)->v[voice].plen > 1)
+				CHECK(!ip->v[voice].has_data && !ip->v[voice].plen && !ip->v[voice].tail[0], "%s: still playing",
+					files[i]);
+			S->length = keep;
+			CLOSE();
+			OPEN();
+			keep = song.bank->count;
+			song.bank->count = smp - 1;
+			k = LOAD();
+			ip = p ? tabby_player_it_of(p) : NULL;
+			if (k == TABBY_PLAYER_OK) {
+				static float buf[2 * 512];
+
+				CHECK(!ip->v[voice].has_data && !ip->v[voice].plen, "%s: a removed sample plays", files[i]);
+				tabby_player_render(p, buf, 512, TABBY_PLAYER_FLOAT);
+				used[2]++;
+			}
+			tabby_player_destroy(p);
+			p = NULL;
+			song.bank->count = keep;
+			CLOSE();
+
+			/* a sample no voice uses changes nothing now */
+			OPEN();
+			for (keep = 0; keep < song.bank->count; keep++) {
+				const struct it_player *rp = tabby_player_it_of(ref);
+
+				for (k = 0; k < IT_VOICES && rp->v[k].smp != keep + 1; k++)
+					;
+				if (k == IT_VOICES)
+					break;
+			}
+			if (keep < song.bank->count) {
+				static float a[2 * 512], b[2 * 512];
+
+				song.bank->samples[keep].volume = 1;
+				CHECK(LOAD() == TABBY_PLAYER_OK, "%s: an edited spare sample", files[i]);
+				tabby_player_render(p, a, 64, TABBY_PLAYER_FLOAT);
+				tabby_player_render(ref, b, 64, TABBY_PLAYER_FLOAT);
+				CHECK(!memcmp(a, b, 64 * 8), "%s: a spare sample changed the output", files[i]);
+				used[3]++;
+			}
+			CLOSE();
+		}
+		free(s);
+		tabby_player_destroy(ref);
+	}
+	CHECK(used[0] && used[1] && used[2], "edits not reached: %d %d %d", used[0], used[1], used[2]);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Out of memory */
+
+static void oom(int n, char **files)
+{
+	unsigned long sweeps = 0;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_song song;
+		struct counting c;
+		struct tabby_song_allocator a;
+		struct tabby_player_options po;
+		unsigned long total;
+		tabby_player *p;
+		static float buf[2 * 1000];
+		size_t size;
+		uint8_t *s;
+
+		if (import(files[i], &song, 0) != TABBY_SONG_OK)
+			continue;
+		memset(&c, 0, sizeof(c));
+		a.alloc = c_alloc;
+		a.free = c_free;
+		a.user = &c;
+		defaults(&po);
+		po.allocator = &a;
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: create", files[i]);
+		CHECK(tabby_player_bytes(p) == c.live, "%s: bytes", files[i]);
+		total = c.calls;
+		/* nothing after create allocates */
+		tabby_player_render(p, buf, 1000, TABBY_PLAYER_FLOAT);
+		tabby_player_seek(p, 0, 9, TABBY_SEEK_PLAYTHROUGH);
+		tabby_player_seek(p, 0, 3, TABBY_SEEK_CUT);
+		tabby_player_render(p, buf, 1000, TABBY_PLAYER_FLOAT);
+		s = save(p, &size);
+		CHECK(s && tabby_player_load_state(p, s, size) == TABBY_PLAYER_OK, "%s: state", files[i]);
+		free(s);
+		po.rate = 32000;
+		CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_OK && c.calls == total, "%s: a later allocation",
+			files[i]);
+		tabby_player_destroy(p);
+		for (c.fail_at = 1; c.fail_at <= total; c.fail_at++) {
+			c.calls = 0;
+			CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_ERR_NOMEM && !p && !c.live,
+				"%s: allocation %lu", files[i], c.fail_at);
+			sweeps++;
+		}
+		tabby_song_release(&song);
+	}
+	if (!bad)
+		printf("     %lu creates failed in turn\n", sweeps);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Fuzz */
+
+static uint32_t rnd = 12345;
+
+static uint32_t draw(void)
+{
+	rnd = rnd * 1103515245u + 12345u;
+	return rnd >> 4;
+}
+
+/* Renders about frames frames with seeks, option changes, states and mutes
+ * along the way */
+static void exercise(tabby_player *p, const struct tabby_player_options *base, size_t frames)
+{
+	static float buf[2 * 4096];
+	struct tabby_player_options po = *base;
+	size_t done = 0;
+
+	while (done < frames) {
+		const size_t n = 1 + draw() % 4096;
+		size_t got;
+
+		switch (draw() % 12) {
+		case 0:
+			tabby_player_seek(p, (int)(draw() % 8), (int)(draw() % 70), (int)(draw() % 4));
+			break;
+		case 1:
+			tabby_player_mute(p, (int)(draw() % 64), (int)(draw() & 1));
+			break;
+		case 2:
+			po.rate = 4000 + draw() % 188000;
+			po.interpolation = (int)(draw() % 4);
+			po.ramping = (int)(draw() & 1);
+			tabby_player_set_options(p, &po);
+			break;
+		case 3: {
+			size_t size;
+			uint8_t *s = save(p, &size);
+
+			CHECK(s && tabby_player_load_state(p, s, size) == TABBY_PLAYER_OK, "fuzz: own state refused");
+			free(s);
+			break;
+		}
+		default:
+			break;
+		}
+		memset(buf, 0, sizeof(buf));
+		got = tabby_player_render(p, buf, n, (int)(draw() % 4));
+		done += n;
+		if (got < n)
+			tabby_player_seek(p, 0, 0, TABBY_SEEK_CUT);
+	}
+}
+
+static int fuzz_run(const char *name, const uint8_t *data, size_t size, int variant)
+{
+	struct counting c;
+	struct tabby_song_allocator a;
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_event_ring *ring = NULL;
+	tabby_player *p = NULL;
+	int e, played = 0;
+
+	memset(&c, 0, sizeof(c));
+	c.ceiling = (size_t)16 << 20;
+	a.alloc = c_alloc;
+	a.free = c_free;
+	a.user = &c;
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	so.allocator = &a;
+	if (tabby_song_import(data, size, &so, &song) != TABBY_SONG_OK)
+		return 0;
+	tabby_event_ring_create(&ring, 64, NULL);
+	defaults(&po);
+	po.channels = (variant & 1) ? 1 : 2;
+	po.loops = (variant & 2) ? -1 : 0;
+	po.interpolation = (variant >> 2) & 3;
+	po.ignore_backward_jumps = (variant >> 4) & 1;
+	po.midi_events = 1;
+	po.events = ring;
+	po.allocator = &a;
+	e = tabby_player_create(&p, song.sequence, &po);
+	tabby_song_release(&song);
+	if (e == TABBY_PLAYER_OK) {
+		played = 1;
+		exercise(p, &po, 44100);
+		tabby_player_destroy(p);
+	}
+	CHECK(e == TABBY_PLAYER_OK || e == TABBY_PLAYER_ERR_NOMEM, "%s: create gave %d", name, e);
+	CHECK(c.live == 0, "%s: %lu bytes left", name, (unsigned long)c.live);
+	tabby_event_ring_destroy(ring);
+	return played;
+}
+
+/* 4 cuts and 8 copies with 1 to 8 random bytes changed */
+static void fuzz(int n, char **files)
+{
+	unsigned long played = 0;
+	int i, k;
+
+	for (i = 0; i < n && !bad; i++) {
+		size_t size = 0;
+		uint8_t *d = read_file(files[i], &size), *copy = malloc(size ? size : 1);
+
+		for (k = 0; d && copy && k < 4; k++)
+			played += (unsigned long)fuzz_run(files[i], d, size - size * (size_t)k / 8, k * 5);
+		for (k = 0; d && copy && size && k < 8; k++) {
+			int m;
+
+			memcpy(copy, d, size);
+			for (m = 0; m < 1 + k % 8; m++) {
+				const uint32_t at = draw();
+
+				copy[at % size] = (uint8_t)draw();
+			}
+			played += (unsigned long)fuzz_run(files[i], copy, size, k + 3);
+		}
+		free(copy);
+		free(d);
+	}
+	if (!bad)
+		printf("     %d files, %lu damaged songs played\n", n, played);
+}
+
+/* States with 1 to 4 random bytes changed and a good check: refused, or
+ * loaded and played without harm */
+static void fuzz_states(int n, char **files)
+{
+	unsigned long loaded = 0, refused = 0;
+	int i, k;
+
+	for (i = 0; i < n && !bad; i++) {
+		struct tabby_player_options po;
+		tabby_player *p;
+		size_t size = 0;
+		uint8_t *s, *copy;
+
+		defaults(&po);
+		po.loops = -1;
+		s = state_at(files[i], &po, 7777, &size);
+		p = player_for(files[i], &po);
+		copy = malloc(size ? size : 1);
+		for (k = 0; s && p && copy && k < 60; k++) {
+			int m;
+
+			memcpy(copy, s, size);
+			for (m = 0; m < 1 + k % 4; m++) {
+				const uint32_t at = draw();
+
+				copy[40 + at % (size - 40)] = (uint8_t)draw();
+			}
+			reseal(copy, size);
+			if (tabby_player_load_state(p, copy, size) == TABBY_PLAYER_OK) {
+				static float buf[2 * 4096];
+
+				loaded++;
+				tabby_player_render(p, buf, 4096, TABBY_PLAYER_S16);
+				tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT);
+			} else {
+				refused++;
+			}
+		}
+		free(copy);
+		free(s);
+		tabby_player_destroy(p);
+	}
+	if (!bad)
+		printf("     %lu damaged states loaded, %lu refused\n", loaded, refused);
+}
+
+int main(int argc, char **argv)
+{
+	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
+		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
+		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
+		{ "fuzz-states", fuzz_states },
+	};
+	size_t i;
+
+	if (argc >= 4 && !strcmp(argv[1], "renders")) {
+		renders(argv[2], argc - 3, argv + 3);
+	} else if (argc >= 4 && !strcmp(argv[1], "write")) {
+		FILE *f = fopen(argv[2], "w");
+
+		if (!f)
+			return 1;
+		render_lines(argc - 3, argv + 3, f);
+		return fclose(f) != 0 || bad;
+	} else {
+		for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+			if (argc >= 3 && !strcmp(argv[1], cases[i].name))
+				break;
+		if (i == sizeof(cases) / sizeof(cases[0])) {
+			fprintf(stderr, "usage: it-player-test CASE [LIST] FILE...\n");
+			return 2;
+		}
+		cases[i].run(argc - 2, argv + 2);
+	}
+	if (bad) {
+		fprintf(stderr, "FAIL it player %s: %d\n", argv[1], bad);
+		return 1;
+	}
+	printf("ok   it player %s\n", argv[1]);
+	return 0;
+}

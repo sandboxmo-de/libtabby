@@ -39,6 +39,7 @@ enum {
 	TABBY_PLAYER_ERR_RULESET = -5,     /* the rule set isn't in this build */
 	TABBY_PLAYER_ERR_CONTENT = -6,     /* the rule set can't play this content */
 	TABBY_PLAYER_ERR_POSITION = -7,    /* a seek target outside the song */
+	TABBY_PLAYER_ERR_STATE = -8,       /* a saved state that's damaged or doesn't fit this player */
 	/* not an error: a play-through seek whose row playing from the start
 	 * never reaches, so the player started there as the reset mode does */
 	TABBY_PLAYER_SEEK_UNREACHED = 1,
@@ -61,6 +62,18 @@ enum {
 	                              the playthrough option at create */
 };
 
+/* IT rules: interpolation */
+enum {
+	TABBY_INTERP_NEAREST = 0,
+	TABBY_INTERP_LINEAR,
+	TABBY_INTERP_CUBIC,
+	TABBY_INTERP_POLYPHASE,
+	TABBY_INTERP_GAUSSIAN,
+};
+
+/* playthrough's default: on for the IT rules, off for BASS */
+#define TABBY_PLAYTHROUGH_DEFAULT (-1)
+
 struct tabby_player_options {
 	size_t size;               /* sizeof(struct tabby_player_options) */
 	int ruleset;               /* TABBY_SONG_RULES_*; DEFAULT means the sequence's import rule set */
@@ -71,12 +84,23 @@ struct tabby_player_options {
 	int loops;                 /* further wraps at the end of the song: -1 for ever, 0 to stop */
 	int amplify;               /* BASS: 0..100 */
 	const struct tabby_song_allocator *allocator; /* NULL: malloc and free */
-	int playthrough;           /* reserve the play-through seek's memory at create */
+	int playthrough;           /* reserve the play-through seek's memory at create: 1, 0, or
+	                              TABBY_PLAYTHROUGH_DEFAULT */
 	tabby_event_ring *events;  /* where render posts TABBY_EVENT_SONG_* events, or NULL */
 	int row_events;            /* post a row event at every row start too */
+	/* IT rules only; the BASS rule sets ignore them */
+	int interpolation;         /* TABBY_INTERP_* */
+	int ramping;               /* volume ramps */
+	int surround;              /* surround voices play with the right side inverted */
+	int ignore_backward_jumps; /* position jumps to an earlier order are skipped */
+	int seek_declick;          /* a short fade from the last frame after a seek */
+	unsigned seek_mix_ms;      /* milliseconds a play-through seek mixes before its target */
+	int midi_events;           /* post the song's MIDI messages (TABBY_EVENT_SONG_MIDI) */
 };
 
-/* rate 48000, 2 channels, seed 1, loops 0, amplify 50, the rest 0 */
+/* rate 48000, 2 channels, seed 1, loops 0, amplify 50, playthrough
+ * TABBY_PLAYTHROUGH_DEFAULT, linear interpolation, ramping, surround and
+ * the seek declick on, seek_mix_ms 1000, the rest 0 */
 void tabby_player_options_default(struct tabby_player_options *opt);
 
 typedef struct tabby_player tabby_player;
@@ -103,19 +127,38 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * the song, TABBY_PLAYER_ERR_ARGUMENT for a mode the rule set doesn't have
  * (or play-through on a player created without it); either way nothing
  * changes. A play-through seek to a row that playing from the start never
- * reaches (the song ends, comes back to a row it has played, or runs 2^18
- * ticks first) starts there as the reset mode does and returns
+ * reaches (the song ends, comes back to a row it has played, or a limit of
+ * 2^18 ticks for BASS and 2^22 rows for the IT rules runs out) starts there as the reset mode does and returns
  * TABBY_PLAYER_SEEK_UNREACHED. Every mode keeps the loop count. */
 int tabby_player_seek(tabby_player *p, int order, int row, int mode);
 
 struct tabby_player_position {
 	int order, row;            /* of the last frame delivered */
 	uint64_t frames;           /* delivered since create or the last seek */
+	int tick;                  /* the tick within the row (IT rules; 0 for BASS) */
+	uint64_t section_offset;   /* IT rules: frames from the start of the song section a
+	                              play-through seek replayed to its target; 0 for BASS */
 };
 void tabby_player_position(const tabby_player *p, struct tabby_player_position *pos);
 
 /* 1 once the song has ended and its last frame has been delivered */
 int tabby_player_ended(const tabby_player *p);
+
+/* The frames the song plays from its start until it first loops or ends,
+ * at the player's current rate; 0 when the rule set has no definition */
+uint64_t tabby_player_duration(const tabby_player *p);
+
+/* Saves the play state into buf when it has room and returns the state's
+ * size in bytes; with buf NULL or too small it only returns the size. 0
+ * when the rule set has no saved states. */
+size_t tabby_player_save_state(const tabby_player *p, void *buf, size_t size);
+/* Loads a state saved by a player for the same song (or an edited copy of
+ * it). The options stay the player's own, apart from the rate, which becomes
+ * the one the state was saved at; tabby_player_set_options() changes it back.
+ * Mute and solo come from the state. A voice whose sample or instrument an
+ * edit removed stops. TABBY_PLAYER_ERR_STATE when the state doesn't fit; on
+ * any error nothing changes. */
+int tabby_player_load_state(tabby_player *p, const void *buf, size_t size);
 
 /* The order list as the rule set plays it */
 const uint8_t *tabby_player_orders(const tabby_player *p, int *count);
@@ -141,7 +184,8 @@ int tabby_player_rebind(tabby_player *p);
 
 /* After a pattern of the sequence was replaced (a live edit): rebuilds what
  * the player derived from it. The BASS rule sets convert each row as they
- * read it, so for them this only forgets the row they converted last. */
+ * read it, so for them this only forgets the row they converted last. The IT
+ * rules return TABBY_PLAYER_ERR_UNSUPPORTED until patterns can be replaced. */
 int tabby_player_refresh(tabby_player *p, uint32_t pattern);
 
 #ifdef __cplusplus

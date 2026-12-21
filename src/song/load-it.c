@@ -188,6 +188,10 @@ static uint32_t schism_compat_flags(const struct it_header *h, int bero)
 	for (i = 0; i < sizeof(schism_compat) / sizeof(schism_compat[0]); i++)
 		if (schism_compat[i].threshold >= v)
 			compat &= ~(1ul << schism_compat[i].flag);
+	/* Schism files saved before 2021-05-02 without linear slides play
+	 * Amiga slides on periods (SPEC-load-it 10.1) */
+	if (!(h->flags & 8) && 0x1087 >= v)
+		compat &= ~(1ul << TABBY_COMPAT_PERIODS_ARE_HERTZ);
 	return compat;
 }
 

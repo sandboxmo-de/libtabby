@@ -43,6 +43,10 @@ enum {
 	TABBY_EVENT_SONG_ROW = 4,    /* id: the order; asset: the row that starts there */
 	TABBY_EVENT_SONG_WRAP = 5,   /* the song wrapped at its end */
 	TABBY_EVENT_SONG_END = 6,    /* the song ended: no frames follow */
+	/* IT rules with the midi_events option: one piece of a MIDI message. id:
+	 * bytes 0..3 (byte k in bits 8k..8k + 7); asset: bytes 4..6 in bits 0..23,
+	 * the piece's byte count in bits 24..27, bit 31 when more pieces follow */
+	TABBY_EVENT_SONG_MIDI = 7,
 };
 
 /* Why a voice ended */

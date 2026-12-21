@@ -95,6 +95,7 @@ struct tabby_song_bank {
 	uint32_t refs;
 	struct tabby_song_mem mem;
 	int format, codepage;
+	int structure_only;                   /* imported without sample data on purpose */
 	uint32_t count;
 	uint32_t cap;                         /* records allocated; at least count */
 	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */

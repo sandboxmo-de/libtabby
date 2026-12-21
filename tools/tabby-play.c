@@ -10,7 +10,7 @@
  * rule set it's played with.
  *
  * Without --loop the song plays once: no wraps at its end, and the IT rules
- * would ignore backward jumps. With --loop it wraps for ever, and -l sets the
+ * ignore backward jumps. With --loop it wraps for ever, and -l sets the
  * length. */
 
 #include <stdio.h>
@@ -129,7 +129,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "tabby-play: %s\n", err);
 		fprintf(stderr, "usage: tabby-play -o OUT [-q] [-r HZ] [-c 1|2] [-l SECONDS] [-s N] [--loop]\n"
 			"         [-b 16|32] [--module-api[=ORDER[:ROW]]] [--behaviour NAME[:FLAGS]]\n"
-			"         [--chunk FRAMES] [--amplify N] [--poslog N] [-i linear]\n"
+			"         [--chunk FRAMES] [--amplify N] [--poslog N] [-i MODE]\n"
 			"         [--arena SIZE] [--mem-limit SIZE] [--mem-stats] IN\n");
 		return 2;
 	}
@@ -170,6 +170,8 @@ int main(int argc, char **argv)
 	po.seed = a.seed;
 	po.loops = a.loops;
 	po.amplify = a.amplify;
+	po.interpolation = a.interp;
+	po.ignore_backward_jumps = a.ignore_back;
 	po.allocator = &alloc;
 	e = tabby_player_create(&p, song.sequence, &po);
 	tabby_song_release(&song);
@@ -177,8 +179,10 @@ int main(int argc, char **argv)
 		fprintf(stderr, "tabby-play: %s: %s\n", a.in, player_error(e));
 		return 1;
 	}
-	/* the module API's seek is BASS_MusicPlayEx's, a full reset */
-	if (a.seek && (e = tabby_player_seek(p, a.seek_order, a.seek_row, TABBY_SEEK_RESET)) != TABBY_PLAYER_OK) {
+	/* the module API's seek: BASS_MusicPlayEx's full reset under the BASS
+	 * rules, a play-through under the IT rules */
+	if (a.seek && (e = tabby_player_seek(p, a.seek_order, a.seek_row, a.ruleset == TABBY_SONG_RULES_IT
+	    ? TABBY_SEEK_PLAYTHROUGH : TABBY_SEEK_RESET)) < 0) {
 		fprintf(stderr, "tabby-play: %s: can't seek to %d:%d: %s\n", a.in, a.seek_order, a.seek_row,
 			player_error(e));
 		tabby_player_destroy(p);

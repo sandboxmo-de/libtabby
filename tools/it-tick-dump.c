@@ -1,0 +1,364 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* The IT-rules player's tick dump (TESTPLAN-players 8), its MIDI log and
+ * render hashes. A test tool: it reads the player's internal state.
+ *
+ *   it-tick-dump [--chunk N] [--ticks N] [--middle] [--jump FRAME:MODE:ORDER:ROW]
+ *                [--dump FILE] [--midi-log FILE] [--hash] [--rate HZ] [--format s16|float]
+ *                [--interp N] [--loops N] [--no-ignore-back] IN
+ *
+ * Renders at 44100 Hz stereo, seed 1, with ignore_backward_jumps on, to the
+ * song's end (or, with --dump, for --ticks ticks, 3000 by default). --hash
+ * prints "sha256 of the 16-bit data:frames". */
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "tabby/player.h"
+#include "tabby/song.h"
+#include "tabby/asset.h"
+#include "player/player-internal.h"
+#include "player/it/it.h"
+#include "sha256.h"
+
+struct run {
+	FILE *dump;
+	long ticks, limit;
+	int stop;
+	/* tick start frames, for the MIDI log */
+	uint64_t *starts;
+	size_t nstarts, room;
+	uint64_t total;       /* frames delivered before the current call */
+	uint64_t call_base;
+	long cleanup;         /* messages still to come that a seek left behind */
+};
+
+static int cell_note(int n)
+{
+	return n;
+}
+
+/* The dump prints each left/right pair in the reference's field order,
+ * whose "left" is output channel 1 */
+static void print_voice(FILE *f, const struct it_player *ip, int i)
+{
+	const struct it_voice *v = &ip->v[i];
+	char fl[26];
+	int k;
+
+	for (k = 0; k < 25; k++)
+		fl[k] = (v->flags >> k) & 1 ? IT_FLAG_LETTERS[k] : '.';
+	fl[25] = 0;
+	fprintf(f, "v %d own %d flags %s note %d pnote %d pins %d ins %u smp %u pos %016llx inc %016llx plen %u loop %u %u",
+		i, v->owner, fl, v->note, v->pnote, v->pins, v->ins, v->smp, (unsigned long long)v->pos,
+		(unsigned long long)v->inc, v->plen, v->loop_start, v->loop_end);
+	fprintf(f, " freq %d ptarget %d c5 %u vol %d cvol %d ivol %d pan %d span %u vswing %d pswing %d fade %d",
+		v->freq, v->ptarget, v->c5, v->vol, v->cvol, v->ivol, v->pan, v->span, v->vswing, v->pswing, v->fade);
+	fprintf(f, " env %d %d %d fvol %d fpan %d calc %d tgt %d %d cur %d %d step %d %d rampn %d",
+		v->env[0], v->env[1], v->env[2], v->fvol, v->fpan, v->calc, v->tgt[1], v->tgt[0], v->cur[1], v->cur[0],
+		v->step[1], v->step[0], v->rampn);
+	fprintf(f, " cut %d res %d nna %d vib %d %d %d %d trem %d %d %d %d %d pbr %d %d %d %d %d avib %d %d",
+		v->cutoff, v->reso, v->nna, v->vib_type, v->vib_speed, v->vib_depth, v->vib_pos, v->trem_type,
+		v->trem_speed, v->trem_depth, v->trem_pos, v->trem_delta, v->pbr_type, v->pbr_speed, v->pbr_depth,
+		v->pbr_pos, v->pbr_delta, v->avib_depth, v->avib_pos);
+	fprintf(f, " cnt %d %d %d %d %d %d %u %d %d", v->delay, v->cut, v->retrig, v->tremor, v->pl_count, v->pl_row,
+		v->ns_count, v->ns_speed, v->ns_step);
+	fprintf(f, " mem %d %d %d %d %d %x %d %d %d %d %d %d %d %d", v->m_vslide, v->m_d, v->m_ef, v->m_g, v->m_i,
+		v->m_offset, v->m_j, v->m_n, v->m_p, v->m_q, v->m_s, v->m_t, v->m_w, v->macro);
+	{
+		const char *vn = v->r_vt ? tabby_itr_volume_name(v->r_vt) : ".";
+		const char *fn = v->r_ft ? tabby_itr_effect_name(v->r_ft) : ".";
+
+		fprintf(f, " rows %d %d %s %d %s %d", cell_note(v->r_note), v->r_ins, vn ? vn : "?", v->r_vp,
+			fn ? fn : "?", v->r_fp);
+	}
+	fprintf(f, " lastins %d macro %d cmd %s tail %d %d\n", v->lastins, v->macro,
+		v->rowcmd == IT_CMD_ARPEGGIO ? "J" : v->rowcmd == IT_CMD_TREMOR ? "I" : "-", v->tail[1], v->tail[0]);
+}
+
+static void hook(void *user, const struct it_player *ip, int ended)
+{
+	struct run *r = (struct run *)user;
+	FILE *f = r->dump;
+	int i;
+
+	if (r->nstarts == r->room) {
+		r->room = r->room ? r->room * 2 : 1024;
+		r->starts = realloc(r->starts, r->room * sizeof(*r->starts));
+		if (!r->starts)
+			exit(1);
+	}
+	r->starts[r->nstarts++] = r->call_base + ip->ev_frame;
+	if (f && r->ticks < r->limit) {
+		fprintf(f, "tick %ld order %u row %u tir %d speed %u tempo %u gvol %d pgvol %d remain %u extra %u "
+			"repeats %d len %u first %d\n", r->ticks, ip->cur_order, ip->cur_row,
+			(int32_t)(ip->speed - ip->remain), ip->speed, ip->tempo, ip->gvol, ip->pgvol, ip->remain,
+			ip->extra, ip->repeats, ended ? 0 : ip->tick_len, ip->first);
+		for (i = 0; i < IT_CHANNELS; i++)
+			print_voice(f, ip, i);
+		for (i = 0; i < ip->nmix; i++)
+			if (ip->mixlist[i] >= IT_CHANNELS)
+				print_voice(f, ip, ip->mixlist[i]);
+		fprintf(f, "mix %d", ip->nmix);
+		for (i = 0; i < ip->nmix; i++)
+			fprintf(f, " %d", ip->mixlist[i]);
+		fprintf(f, "\nrng %08x\n", ip->rng);
+		if (ended)
+			fprintf(f, "end\n");
+	}
+	r->ticks++;
+	if (f && r->ticks >= r->limit)
+		r->stop = 1;
+}
+
+static void *read_file(const char *path, size_t *size)
+{
+	FILE *f = fopen(path, "rb");
+	void *d;
+	long n;
+
+	if (!f)
+		return NULL;
+	fseek(f, 0, SEEK_END);
+	n = ftell(f);
+	fseek(f, 0, SEEK_SET);
+	d = malloc(n > 0 ? (size_t)n : 1);
+	if (!d || fread(d, 1, (size_t)n, f) != (size_t)n) {
+		fclose(f);
+		free(d);
+		return NULL;
+	}
+	fclose(f);
+	*size = (size_t)n;
+	return d;
+}
+
+static long tick_of(const struct run *r, uint64_t frame)
+{
+	size_t lo = 0, hi = r->nstarts;
+
+	/* the last tick that starts at or before frame */
+	while (lo < hi) {
+		const size_t mid = (lo + hi) / 2;
+
+		if (r->starts[mid] <= frame)
+			lo = mid + 1;
+		else
+			hi = mid;
+	}
+	return (long)lo - 1;
+}
+
+static void drain(tabby_event_ring *ring, struct run *r, FILE *log, uint64_t call_base)
+{
+	struct tabby_event ev;
+	uint8_t msg[64];
+	size_t len = 0;
+
+	while (tabby_event_ring_pop(ring, &ev)) {
+		size_t n, b;
+
+		if (ev.type != TABBY_EVENT_SONG_MIDI)
+			continue;
+		n = (ev.asset >> 24) & 15;
+		for (b = 0; b < n && len < sizeof(msg); b++)
+			msg[len++] = (uint8_t)(b < 4 ? ev.id >> (8 * b) : ev.asset >> (8 * (b - 4)));
+		if (ev.asset & 0x80000000u)
+			continue;
+		if (log) {
+			if (r->cleanup > 0)
+				fprintf(log, "post");
+			else
+				fprintf(log, "midi %ld", tick_of(r, call_base + ev.detail));
+			for (b = 0; b < len; b++)
+				fprintf(log, " %02X", msg[b]);
+			fprintf(log, "\n");
+		}
+		if (r->cleanup > 0)
+			r->cleanup--;
+		len = 0;
+	}
+}
+
+/* The messages waiting for the next render call: a length byte before each */
+static long count_pending(const struct it_player *ip)
+{
+	long n = 0;
+	size_t i = 0;
+
+	while (i < ip->midi_pending_len) {
+		i += 1 + (size_t)ip->midi_pending[i];
+		n++;
+	}
+	return n;
+}
+
+int main(int argc, char **argv)
+{
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	struct tabby_song song;
+	struct run r;
+	struct sha256 sh;
+	tabby_player *p;
+	tabby_event_ring *ring = NULL;
+	struct it_player *ip;
+	const char *in = NULL, *dump = NULL, *midi = NULL;
+	long chunk = 512, jump_frame = -1;
+	int at_end = 0, middle = 0, hash = 0, jump_mode = 0, jump_order = 0, jump_row = 0, fmt = TABBY_PLAYER_S16;
+	int interp = TABBY_INTERP_LINEAR, loops = 0, ignore_back = 1;
+	unsigned rate = 44100;
+	uint64_t frames = 0;
+	FILE *log = NULL;
+	void *data, *buf;
+	size_t size;
+	int i, e;
+
+	memset(&r, 0, sizeof(r));
+	r.limit = 3000;
+	for (i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "--chunk") && i + 1 < argc)
+			chunk = atol(argv[++i]);
+		else if (!strcmp(argv[i], "--ticks") && i + 1 < argc)
+			r.limit = atol(argv[++i]);
+		else if (!strcmp(argv[i], "--middle"))
+			middle = 1;
+		else if (!strcmp(argv[i], "--hash"))
+			hash = 1;
+		else if (!strcmp(argv[i], "--dump") && i + 1 < argc)
+			dump = argv[++i];
+		else if (!strcmp(argv[i], "--midi-log") && i + 1 < argc)
+			midi = argv[++i];
+		else if (!strcmp(argv[i], "--rate") && i + 1 < argc)
+			rate = (unsigned)atol(argv[++i]);
+		else if (!strcmp(argv[i], "--interp") && i + 1 < argc)
+			interp = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--loops") && i + 1 < argc)
+			loops = atoi(argv[++i]);
+		else if (!strcmp(argv[i], "--no-ignore-back"))
+			ignore_back = 0;
+		else if (!strcmp(argv[i], "--format") && i + 1 < argc) {
+			i++;
+			fmt = !strcmp(argv[i], "float") ? TABBY_PLAYER_FLOAT : TABBY_PLAYER_S16;
+		} else if (!strcmp(argv[i], "--jump") && i + 1 < argc) {
+			char mode[16];
+
+			if (sscanf(argv[++i], "%ld:%15[a-z]:%d:%d", &jump_frame, mode, &jump_order, &jump_row) != 4)
+				return 2;
+			jump_mode = !strcmp(mode, "keep") ? TABBY_SEEK_KEEP : !strcmp(mode, "cut") ? TABBY_SEEK_CUT
+				: !strcmp(mode, "reset") ? TABBY_SEEK_RESET : TABBY_SEEK_PLAYTHROUGH;
+		} else
+			in = argv[i];
+	}
+	if (!in || chunk < 1) {
+		fprintf(stderr, "usage: it-tick-dump [options] IN\n");
+		return 2;
+	}
+	data = read_file(in, &size);
+	if (!data)
+		return 1;
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	e = tabby_song_import(data, size, &so, &song);
+	free(data);
+	if (e != TABBY_SONG_OK) {
+		fprintf(stderr, "import error %d\n", e);
+		return 1;
+	}
+	if (midi && tabby_event_ring_create(&ring, 65536, NULL) != 0)
+		return 1;
+	tabby_player_options_default(&po);
+	po.ruleset = TABBY_SONG_RULES_IT;
+	po.rate = rate;
+	po.seed = 1;
+	po.loops = loops;
+	po.interpolation = interp;
+	po.ignore_backward_jumps = ignore_back;
+	po.events = ring;
+	po.midi_events = ring != NULL;
+	e = tabby_player_create(&p, song.sequence, &po);
+	tabby_song_release(&song);
+	if (e != TABBY_PLAYER_OK) {
+		fprintf(stderr, "player error %d\n", e);
+		return 1;
+	}
+	ip = tabby_player_it_of(p);
+	if (dump) {
+		r.dump = fopen(dump, "w");
+		if (!r.dump)
+			return 1;
+	}
+	if (midi) {
+		log = fopen(midi, "w");
+		if (!log)
+			return 1;
+	}
+	ip->hook = hook;
+	ip->hook_user = &r;
+	if (middle) {
+		int count;
+
+		tabby_player_orders(p, &count);
+		tabby_player_seek(p, count / 2, 0, TABBY_SEEK_PLAYTHROUGH);
+	}
+	buf = malloc((size_t)chunk * 2 * 4);
+	sha256_init(&sh);
+	while (!r.stop) {
+		long want = chunk;
+		size_t got;
+
+		if (jump_frame >= 0 && (uint64_t)jump_frame > frames && (uint64_t)jump_frame - frames < (uint64_t)want)
+			want = (long)((uint64_t)jump_frame - frames);
+		if (jump_frame >= 0 && ((uint64_t)jump_frame == frames || at_end)) {
+			const char *name = jump_mode == TABBY_SEEK_KEEP ? "keep" : jump_mode == TABBY_SEEK_CUT ? "cut"
+				: jump_mode == TABBY_SEEK_RESET ? "reset" : "play";
+			int k;
+
+			for (k = 0; k < 2; k++) {
+				FILE *f = k ? log : r.dump;
+
+				if (f)
+					fprintf(f, "seek %s %d %d frame %llu\n", name, jump_order, jump_row,
+						(unsigned long long)frames);
+			}
+			tabby_player_seek(p, jump_order, jump_row, jump_mode);
+			r.cleanup = count_pending(ip);
+			jump_frame = -1;
+			at_end = 0;
+			want = chunk;
+		}
+		r.call_base = frames;
+		got = tabby_player_render(p, buf, (size_t)want, fmt);
+		if (ring)
+			drain(ring, &r, log, frames);
+		if (got)
+			sha256_update(&sh, buf, got * 2 * (fmt == TABBY_PLAYER_S16 ? 2 : 4));
+		frames += got;
+		if (got < (size_t)want) {
+			/* a jump asked for past the end is made at the end */
+			if (jump_frame < 0)
+				break;
+			at_end = 1;
+		}
+	}
+	if (hash) {
+		char hex[65];
+
+		sha256_hex(&sh, hex);
+		printf("%s:%llu\n", hex, (unsigned long long)frames);
+	}
+	if (r.dump)
+		fclose(r.dump);
+	if (log)
+		fclose(log);
+	free(buf);
+	free(r.starts);
+	tabby_player_destroy(p);
+	tabby_event_ring_destroy(ring);
+	return 0;
+}

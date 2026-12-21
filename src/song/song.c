@@ -427,6 +427,12 @@ int tabby_song_instruments_format(const tabby_song_instruments *s, int *codepage
 	return s->format;
 }
 
+void tabby_song_sequence_set_identity(tabby_song_sequence *q, uint64_t identity)
+{
+	if (q)
+		q->settings.identity = identity;
+}
+
 const struct tabby_song_settings *tabby_song_sequence_settings(const tabby_song_sequence *q)
 {
 	return q ? &q->settings : NULL;
@@ -1021,6 +1027,32 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, tabby_probe_mod15, tabby_import_mod15 },
 };
 
+/* The song identity (SPEC-song 7.1): four 32-bit lanes over the file's
+ * 16-byte blocks, the leftover bytes into lane 0, then a 64-bit fold over the
+ * file size and the lanes. Never 0. */
+static uint64_t file_identity(const void *data, size_t size)
+{
+	const uint8_t *d = (const uint8_t *)data;
+	uint32_t lane[4] = { 0x811C9DC5u, 0x2545F491u, 0x9E3779B9u, 0x85EBCA6Bu };
+	uint64_t h = 0xCBF29CE484222325ull;
+	size_t i = 0;
+	int k;
+
+	for (; size - i >= 16; i += 16)
+		for (k = 0; k < 4; k++) {
+			const uint8_t *w = d + i + 4 * k;
+
+			lane[k] = (lane[k] ^ ((uint32_t)w[0] | (uint32_t)w[1] << 8 | (uint32_t)w[2] << 16
+				| (uint32_t)w[3] << 24)) * 0x01000193u;
+		}
+	for (; i < size; i++)
+		lane[0] = (lane[0] ^ d[i]) * 0x01000193u;
+	h = (h ^ (uint64_t)size) * 0x100000001B3ull;
+	for (k = 0; k < 4; k++)
+		h = (h ^ lane[k]) * 0x100000001B3ull;
+	return h ? h : 1;
+}
+
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out)
 {
@@ -1080,6 +1112,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		imp.q->profile.format = im->format;
 		imp.q->profile.ruleset = ruleset;
 		imp.bank->format = imp.ins->format = im->format;
+		imp.bank->structure_only = imp.structure_only;
 
 		r = im->fn(&imp);
 		if (imp.nomem)
@@ -1097,6 +1130,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 
 		imp.bank->codepage = imp.ins->codepage = imp.q->profile.codepage;
 		imp.q->file_length = size;
+		imp.q->settings.identity = file_identity(data, size);
 		/* SPEC-song 8.1: every record 1..N carries the importing format,
 		 * whether its header was read or not */
 		{
