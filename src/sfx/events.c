@@ -90,6 +90,16 @@ int tabby_event_post(tabby_event_ring *r, uint32_t type, uint32_t id, uint32_t a
 	return 1;
 }
 
+uint32_t tabby_event_room(tabby_event_ring *r)
+{
+	return r->mask + 1 - (tabby_load_relaxed(&r->head) - tabby_load_acquire(&r->tail));
+}
+
+void tabby_event_drop(tabby_event_ring *r, uint32_t n)
+{
+	tabby_store_relaxed(&r->dropped, tabby_load_relaxed(&r->dropped) + n);
+}
+
 int tabby_event_ring_pop(tabby_event_ring *r, struct tabby_event *ev)
 {
 	uint32_t tail;
