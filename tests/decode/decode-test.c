@@ -18,7 +18,8 @@
 /* WAV and AU files are built here for every encoding the readers take, with
  * the expected samples worked out from the values that went in. The MP3 and
  * Vorbis vectors in decode-vectors.h are LAME and FFmpeg encodings of a sine
- * made by tools/gen-decode-vectors.py. */
+ * made by tools/gen-decode-vectors.py, and the ones in floor0-vectors.h come
+ * with the samples tools/gen-vorbis-floor0-vectors.py worked out for them. */
 
 #include <math.h>
 #include <stdio.h>
@@ -29,6 +30,7 @@
 
 #include "decode-vectors.h"
 #include "flac-vectors.h"
+#include "floor0-vectors.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -956,6 +958,108 @@ static testresult_t test_tabby_decode_vorbis(void)
 	return TDT_PASS;
 }
 
+/* Copies a floor 0 vector with its setup header cut to `len` bytes */
+static uint8_t *tdt_floor0_cut(const struct f0v_vector *v, int len, size_t *n)
+{
+	const uint8_t *page = v->data + v->setup_page;
+	const int old_segs = page[26], segs = len / 255 + 1;
+	const uint8_t *packet = page + 27 + old_segs, *rest = packet + v->setup_len;
+	const size_t rest_len = v->size - (size_t)(rest - v->data);
+	uint8_t *d = malloc(v->size), *q = d;
+
+	memcpy(q, v->data, (size_t)v->setup_page + 27);
+	q += v->setup_page + 27;
+	q[-1] = (uint8_t)segs;
+	memset(q, 255, (size_t)segs);
+	q[segs - 1] = (uint8_t)(len % 255);
+	q += segs;
+	memcpy(q, packet, (size_t)len);
+	q += len;
+	memcpy(q, rest, rest_len);
+	*n = (size_t)(q - d) + rest_len;
+	return d;
+}
+
+/* Decodes the vector with `bits` bits of its floor 0 header, from bit `at` of
+ * it, set to `value` */
+static int tdt_floor0_patched(const struct f0v_vector *v, int at, int bits, unsigned value, struct tabby_pcm *pcm)
+{
+	uint8_t *d = malloc(v->size);
+	const size_t packet = (size_t)v->setup_page + 27 + v->data[v->setup_page + 26];
+	int i, r;
+
+	memcpy(d, v->data, v->size);
+	for (i = 0; i < bits; i++) {
+		const int b = v->floor_bit + at + i;
+		uint8_t *p = d + packet + b / 8;
+
+		*p = (uint8_t)((*p & ~(1u << (b % 8))) | (((value >> i) & 1u) << (b % 8)));
+	}
+	r = tabby_decode(d, v->size, NULL, pcm);
+	free(d);
+	return r;
+}
+
+static testresult_t test_tabby_decode_vorbis_floor0(void)
+{
+	struct tabby_decode_options opt;
+	struct tabby_pcm pcm;
+	size_t k, i;
+
+	for (k = 0; k < ARRAY_SIZE(f0v_vectors); k++) {
+		const struct f0v_vector *v = &f0v_vectors[k];
+		int len;
+
+		tdt_options(&opt, 0);
+		TDT_CHECK(tabby_decode(v->data, v->size, &opt, &pcm) == TABBY_DECODE_OK);
+		TDT_CHECK(pcm.codec == TABBY_DECODE_CODEC_VORBIS && !pcm.truncated);
+		TDT_CHECK(pcm.frames == (uint32_t)v->frames && pcm.channels == v->channels && pcm.rate == (uint32_t)v->rate);
+		for (i = 0; i < (size_t)pcm.frames * pcm.channels; i++)
+			TDT_CHECK_MSG(abs(pcm.s16[i] - v->pcm[i]) <= 1, "%s: sample %lu is %d, not %d", v->name,
+				(unsigned long)i, pcm.s16[i], v->pcm[i]);
+		tabby_decode_free(&pcm);
+
+		/* a setup header that ends before or inside the floor's header */
+		for (len = 0; len <= (v->floor_bit + 58) / 8; len++) {
+			size_t n;
+			uint8_t *d = tdt_floor0_cut(v, len, &n);
+			const int r = tabby_decode(d, n, &opt, &pcm);
+
+			free(d);
+			TDT_CHECK_MSG(r == TABBY_DECODE_ERR_CORRUPT, "%s: setup header cut to %d bytes: %d", v->name, len, r);
+		}
+
+		/* order, rate and map size of 0, and a first book that doesn't exist
+		 * or has no vectors */
+		TDT_CHECK(tdt_floor0_patched(v, 0, 8, 0, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		TDT_CHECK(tdt_floor0_patched(v, 8, 16, 0, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		TDT_CHECK(tdt_floor0_patched(v, 24, 16, 0, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		TDT_CHECK(tdt_floor0_patched(v, 58, 8, (unsigned)v->books, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		TDT_CHECK(tdt_floor0_patched(v, 58, 8, 255, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+		TDT_CHECK(tdt_floor0_patched(v, 58, 8, 0, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+
+		/* the largest values are allowed; the packets then mean something else */
+		TDT_CHECK(tdt_floor0_patched(v, 0, 8, 255, &pcm) == TABBY_DECODE_OK);
+		tabby_decode_free(&pcm);
+		TDT_CHECK(tdt_floor0_patched(v, 24, 16, 65535, &pcm) == TABBY_DECODE_OK);
+		tabby_decode_free(&pcm);
+		TDT_CHECK(tdt_floor0_patched(v, 40, 6, 63, &pcm) == TABBY_DECODE_OK);
+		tabby_decode_free(&pcm);
+
+		/* no amplitude bits: every floor 0 is unused */
+		TDT_CHECK(tdt_floor0_patched(v, 40, 6, 0, &pcm) == TABBY_DECODE_OK);
+		tabby_decode_free(&pcm);
+	}
+
+	/* a curve with a pole stays finite */
+	tdt_options(&opt, 0);
+	TDT_CHECK(tabby_decode(f0v_pole, sizeof(f0v_pole), &opt, &pcm) == TABBY_DECODE_OK);
+	for (i = 0; i < pcm.frames; i++)
+		TDT_CHECK(pcm.f32[i] - pcm.f32[i] == 0.0f);
+	tabby_decode_free(&pcm);
+	return TDT_PASS;
+}
+
 /* ------------------------------------------------------------------------ */
 /* the allocator */
 
@@ -1014,6 +1118,7 @@ static testresult_t test_tabby_decode_allocator(void)
 		{ tdv_cbr_mono, sizeof(tdv_cbr_mono) },
 		{ tdv_vbr_stereo, sizeof(tdv_vbr_stereo) },
 		{ tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo) },
+		{ f0v_stereo, sizeof(f0v_stereo) },
 		{ tdf_sine16_st, sizeof(tdf_sine16_st) },
 		{ tdf_unknown_len, sizeof(tdf_unknown_len) },
 	};
@@ -1106,7 +1211,7 @@ static testresult_t test_tabby_decode_malformed(void)
 	uint8_t data[TDT_FRAMES * 2 * 8];
 	int16_t s16[TDT_FRAMES * 2];
 	float f32[TDT_FRAMES * 2];
-	struct tdt_buf bases[9];
+	struct tdt_buf bases[12];
 	struct tdt_wav w;
 	struct tdt_alloc a;
 	uint32_t seed = 0x5eed1234;
@@ -1137,9 +1242,15 @@ static testresult_t test_tabby_decode_malformed(void)
 	tdt_bytes(&bases[7], tdf_noise8_mono, sizeof(tdf_noise8_mono));
 	tdt_init(&bases[8]);
 	tdt_bytes(&bases[8], tdf_unknown_len, sizeof(tdf_unknown_len));
+	tdt_init(&bases[9]);
+	tdt_bytes(&bases[9], f0v_mono, sizeof(f0v_mono));
+	tdt_init(&bases[10]);
+	tdt_bytes(&bases[10], f0v_stereo, sizeof(f0v_stereo));
+	tdt_init(&bases[11]);
+	tdt_bytes(&bases[11], f0v_pole, sizeof(f0v_pole));
 
 	/* every prefix of the small files, and a spread of them for the big ones */
-	for (b = 0; b < 9; b++) {
+	for (b = 0; b < 12; b++) {
 		for (n = 0; n <= bases[b].n; n += (n < 600 || bases[b].n < 1000) ? 1 : 37) {
 			testresult_t t;
 			memset(&a, 0, sizeof(a));
@@ -1152,8 +1263,8 @@ static testresult_t test_tabby_decode_malformed(void)
 	}
 
 	/* mutations: a few bytes changed, mostly in the headers, sometimes cut */
-	for (m = 0; m < 3600; m++) {
-		struct tdt_buf *base = &bases[m % 9];
+	for (m = 0; m < 4800; m++) {
+		struct tdt_buf *base = &bases[m % 12];
 		uint8_t *d = malloc(base->n);
 		int changes = 1 + (int)(tdt_rand(&seed) % 8), k;
 		testresult_t t;
@@ -1162,7 +1273,9 @@ static testresult_t test_tabby_decode_malformed(void)
 		n = base->n;
 		for (k = 0; k < changes; k++) {
 			const uint32_t r = tdt_rand(&seed);
-			const size_t span = (r & 1) ? (n < 96 ? n : 96) : n;
+			/* the floor 0 streams' setup headers end within 440 bytes */
+			const size_t head = m % 12 >= 9 ? 440 : 96;
+			const size_t span = (r & 1) ? (n < head ? n : head) : n;
 			const size_t at = (tdt_rand(&seed) % span);
 			switch ((r >> 1) % 4) {
 			case 0: d[at] = (uint8_t)(r >> 8); break;
@@ -1183,7 +1296,7 @@ static testresult_t test_tabby_decode_malformed(void)
 		}
 	}
 
-	for (b = 0; b < 9; b++)
+	for (b = 0; b < 12; b++)
 		free(bases[b].d);
 	return TDT_PASS;
 }
@@ -1400,6 +1513,7 @@ static const struct {
 	{ "arguments", test_tabby_decode_arguments },
 	{ "mp3", test_tabby_decode_mp3 },
 	{ "vorbis", test_tabby_decode_vorbis },
+	{ "vorbis_floor0", test_tabby_decode_vorbis_floor0 },
 	{ "flac", test_tabby_decode_flac },
 	{ "error_string", test_tabby_decode_error_string },
 	{ "allocator", test_tabby_decode_allocator },

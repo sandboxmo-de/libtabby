@@ -483,7 +483,7 @@ static int tdv_open_stb(struct tdv_state *t, struct tabby_dec_src *src)
 		t->alloc.alloc_buffer = NULL;
 		if (error == VORBIS_outofmem)
 			return TABBY_DECODE_ERR_NOMEM;
-		if (error == VORBIS_too_many_channels)
+		if (error == VORBIS_too_many_channels || error == VORBIS_feature_not_supported)
 			return TABBY_DECODE_ERR_UNSUPPORTED;
 		return TABBY_DECODE_ERR_CORRUPT;
 	}
@@ -944,7 +944,8 @@ static int tdv_seek(struct tabby_dec_reader *r, uint64_t target, uint64_t *at)
 	for (k = last; k-- > 1 && tries < 4;) {
 		const struct tdv_page *pg = &t->pages[k];
 
-		const int64_t end = (int64_t)pg->granule - t->d;
+		/* unsigned, as a damaged position can be anything */
+		const int64_t end = (int64_t)(pg->granule - (uint64_t)t->d);
 
 		if (!pg->pkt_end || pg->pkt_end <= t->audio_start || end < 0 || (uint64_t)end > target)
 			continue;

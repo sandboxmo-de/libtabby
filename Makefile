@@ -131,16 +131,24 @@ check-ax-probe: $(TESTDIR)/ax-probe
 	diff tests/ax/ax-probe-facts-576c976d.txt $(TESTDIR)/ax-probe-facts.txt
 	@echo "ok   probe facts match 576c976d"
 
-# The decode tests. "malformed" (every cut of the test files and 3600 random mutations) runs
+# The decode tests. "malformed" (every cut of the test files and 4800 random mutations) runs
 # on its own as the fuzz-lite check; the hashes must equal the fork's decoder at 3977be19.
-$(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h tests/decode/flac-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
+$(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h tests/decode/flac-vectors.h \
+		tests/decode/floor0-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
 
-DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis flac error_string allocator
+DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis vorbis_floor0 flac error_string allocator
 
 check-decode: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test $(DECODE_CASES)
 	sh tests/decode/check-hashes.sh $(TESTDIR)/decode-test $(TESTDIR)/decode-hashes.txt
+
+# Regenerates the Vorbis floor 0 vectors and compares them with the committed ones. Needs
+# Python 3, so it isn't part of check.
+check-floor0-generated: | $(TESTDIR)
+	$(PYTHON) tools/gen-vorbis-floor0-vectors.py $(TESTDIR)/floor0-vectors.h
+	cmp $(TESTDIR)/floor0-vectors.h tests/decode/floor0-vectors.h
+	@echo "ok   floor 0 vectors match their generator"
 
 check-decode-fuzz: $(TESTDIR)/decode-test
 	$(TESTDIR)/decode-test malformed
@@ -148,7 +156,7 @@ check-decode-fuzz: $(TESTDIR)/decode-test
 # Budgeted decoding, the MP3 length scan, the WAV cache header and formats
 # behind an ID3v2 tag
 $(TESTDIR)/step-test: tests/decode/step-test.c tests/decode/decode-vectors.h tests/decode/flac-vectors.h \
-		tests/stream/stream-vectors.h include/tabby/decode.h include/tabby/stream.h libtabby.a | $(TESTDIR)
+		tests/decode/floor0-vectors.h tests/stream/stream-vectors.h include/tabby/decode.h include/tabby/stream.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
 
 STEP_CASES = step_equal step_budget step_dest step_arguments scan_mp3 wav_cache id3_flac
@@ -177,7 +185,7 @@ check-sfx: $(TESTDIR)/sfx-test $(TESTDIR)/sfx-check $(TESTDIR)/asset-test
 # Streams and the music player. "fuzz" (cut and damaged files) runs on its own as the
 # fuzz-lite check.
 $(TESTDIR)/stream-test: tests/stream/stream-test.c tests/stream/stream-vectors.h tests/decode/decode-vectors.h tests/decode/flac-vectors.h \
-		include/tabby/stream.h src/stream/stream-internal.h libtabby.a | $(TESTDIR)
+		tests/decode/floor0-vectors.h include/tabby/stream.h src/stream/stream-internal.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ $< libtabby.a -lm
 
 STREAM_CASES = arguments equal seek window loop music_voice music_fade music_pause music_api allocator
@@ -357,6 +365,6 @@ clean:
 
 .PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
 	check-song-asan \
-	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
+	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
 	check-reach

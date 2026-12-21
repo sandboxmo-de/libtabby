@@ -13,8 +13,8 @@
  * Every stream check compares against tabby_decode() on the same bytes,
  * which tests/decode checks on its own. The files are the MP3, Vorbis and
  * FLAC vectors from tests/decode and the longer ones in stream-vectors.h (all
- * made by tools/gen-decode-vectors.py from sines), and WAV and AU files
- * built here from a seeded generator. */
+ * made by tools/gen-decode-vectors.py from sines), the Vorbis floor 0 vectors
+ * from tests/decode, and WAV and AU files built here from a seeded generator. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +24,7 @@
 
 #include "../decode/decode-vectors.h"
 #include "../decode/flac-vectors.h"
+#include "../decode/floor0-vectors.h"
 #include "stream-vectors.h"
 #include "stream/stream-internal.h"
 
@@ -239,6 +240,8 @@ static void tst_make_files(void)
 	tst_add("mp3_lowrate", tsv_mp3_lowrate, sizeof(tsv_mp3_lowrate), 1);
 	tst_add("vorbis_pages", tsv_vorbis_pages, sizeof(tsv_vorbis_pages), 1);
 	tst_add("vorbis_split", tsv_vorbis_split, sizeof(tsv_vorbis_split), 1);
+	for (k = 0; k < ARRAY_SIZE(f0v_vectors); k++)
+		tst_add(f0v_vectors[k].name, f0v_vectors[k].data, f0v_vectors[k].size, 1);
 	for (k = 0; k < ARRAY_SIZE(tdf_vectors); k++)
 		tst_add(tdf_vectors[k].name, tdf_vectors[k].data, tdf_vectors[k].size, 1);
 }

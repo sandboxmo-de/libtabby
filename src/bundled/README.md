@@ -12,8 +12,8 @@ it. Each folder keeps its license text.
 minimp3 and stb_vorbis are the same upstream versions, with the same changes,
 that libopenmpt 0.8.9 bundles in its `include/minimp3` and
 `include/stb_vorbis` folders, so a sample decoded here comes out the same as
-it does in libopenmpt. They started as byte-for-byte copies of libopenmpt
-0.8.9's copies; stb_vorbis has since had two small fixes (PATCHES.md). Neither file is
+it does in libopenmpt, apart from the Vorbis files PATCHES.md describes. They started as byte-for-byte copies of libopenmpt
+0.8.9's copies; stb_vorbis has since been patched (PATCHES.md). Neither file is
 compiled on its own: src/decode/decode-mp3.c and src/decode/decode-vorbis.c
 include them. dr_flac comes from upstream directly (below).
 
@@ -48,18 +48,18 @@ include them. dr_flac comes from upstream directly (below).
     caller-supplied buffer;
   - the `alloca` macro is no longer redefined for MinGW;
   - `STB_VORBIS_NO_STDIO` is no longer redefined.
-- Two more changes of our own, each marked `// libtabby`: a bound on the
-  value `lookup1_values()` converts to `int`, and an unsigned shift in the
-  page CRC read. PATCHES.md has both hunks and the reasons.
-- sha256 of libopenmpt's copy, which the file was before our two changes:
+- Changes of our own, each marked `// libtabby`: floor type 0, fixes for
+  undefined behavior on damaged files, and for valid files that decoded wrongly. PATCHES.md lists
+  them with the reasons.
+- sha256 of libopenmpt's copy, which the file was before our changes:
   c09188ae9cde711950ab24031074cbf5ded592a3561d4792436a7d5566b6f305
 - sha256 of the copy here:
-  1077b3209c64e397fe2745441892bf4b568da45c7a90caefadd13255729c8afd
+  f144392a9dbf8e35fb5a56944aa9416d41b8b663743368fe1237a43b829af620
 
 To check the files against upstream, fetch the upstream files at the commits
 above and diff them; the minimp3 and dr_flac files should be identical and
 the stb_vorbis diff should show only the four `// OpenMPT` changes and the
-two `// libtabby` ones.
+`// libtabby` ones.
 
 ## dr_flac
 

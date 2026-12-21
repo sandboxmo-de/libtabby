@@ -47,11 +47,12 @@ The format comes from the first bytes of the data, never from a file name.
 | WAV | `RIFF` ... `WAVE` | PCM 1-32 bit in 1-4 byte containers, IEEE float 32/64, A-law, mu-law, each plain or as `WAVE_FORMAT_EXTENSIBLE` |
 | AU | `.snd` | 1 (mu-law), 2-5 (8/16/24/32-bit linear), 6-7 (float 32/64), 27 (A-law) |
 | MP3 | an ID3v2 tag, or two MPEG audio frame headers in a row at the start | MPEG-1/2/2.5 layers I-III, through minimp3 |
-| Vorbis | `OggS` with a Vorbis identification header | everything stb_vorbis decodes, up to 16 channels |
+| Vorbis | `OggS` with a Vorbis identification header | floor types 0 and 1, up to 16 channels, through stb_vorbis |
 | FLAC | `fLaC` at the start of the data | native FLAC of 4 to 32 bits and 1 to 8 channels, through dr_flac |
 
 `RIFX`, `RF64`, other WAV format tags, other AU encodings and other codecs
-in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`.
+in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`,
+and so does a Vorbis stream with more than 16 channels.
 Anything else is `TABBY_DECODE_ERR_FORMAT`.
 
 An ID3v2 tag at the start is skipped before the format is detected: its
@@ -341,10 +342,9 @@ On some damaged pages stb_vorbis's push decoder returns without using any
 data, making any samples or setting an error, so a loop that waits for an
 error never ends. The reader stops as soon as a call makes no progress.
 
-Two undefined-behaviour reports that damaged files caused in stb_vorbis (a
-float-to-int conversion out of range in `lookup1_values()` and a signed left
-shift in the page CRC read) are fixed in the vendored copy; see
-`src/bundled/PATCHES.md`.
+The undefined behavior UBSan reported on damaged files, and some valid files
+that stb_vorbis decodes to the wrong samples, are fixed in the vendored copy;
+see `src/bundled/PATCHES.md`.
 
 ## Checks
 
@@ -357,11 +357,14 @@ shift in the page CRC read) are fixed in the vendored copy; see
   without a seek table, wasted bits, one with an unknown length) and checks
   them against hashes of the source samples, and the noise ones against
   the generator rewritten in C. `error_string` checks every code has a
-  string of its own. `make
+  string of its own. `vorbis_floor0` compares the floor 0 vectors with
+  the samples their generator worked out from the specification's formulas,
+  and checks that setup headers that are cut short or hold a bad value are
+  refused. `make
   check-decode` and the CTest `decode-*` tests run them.
 - The `malformed` case is the fuzz-lite check (`make check-decode-fuzz`,
   CTest `decode-fuzz-lite`): the test files cut at every length up to 600
-  bytes and at steps after that, and 3600 random mutations of them.
+  bytes and at steps after that, and 4800 random mutations of them.
 - The `hashes` case prints an FNV-1a hash of every sample the three vectors
   decode to, for each rounding and trim setting, and
   `tests/decode/check-hashes.sh` compares the lines with
@@ -393,3 +396,7 @@ shift in the page CRC read) are fixed in the vendored copy; see
   `tests/stream/stream-vectors.h`, and with `--flac`, the FLAC ones in
   `tests/decode/flac-vectors.h`, with the `flac` encoder and a small
   encoder of its own for 12-bit audio).
+- `tools/gen-vorbis-floor0-vectors.py` writes the Vorbis floor 0 streams in
+  `tests/decode/floor0-vectors.h` bit by bit, since current encoders only
+  write floor 1, along with the samples they decode to. `make
+  check-floor0-generated` runs it and compares the result.

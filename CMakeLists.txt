@@ -277,7 +277,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_executable(tabby-decode-test tests/decode/decode-test.c)
 		set_target_properties(tabby-decode-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_link_libraries(tabby-decode-test PRIVATE tabby)
-		foreach(c wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis flac
+		foreach(c wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis vorbis_floor0 flac
 		          error_string allocator)
 			add_test(NAME decode-${c} COMMAND tabby-decode-test ${c})
 		endforeach()
