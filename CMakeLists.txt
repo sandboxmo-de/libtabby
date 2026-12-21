@@ -127,7 +127,9 @@ endif()
 option(TABBY_GEOM_EXTENDED "Build geom's extended dtab tables into the player" ${TABBY_GEOM_EXTENDED_DEFAULT})
 set(GEOM_DIR "" CACHE PATH "geom's source folder (0.5.0 or later); empty means a geom folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
-	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c)
+	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
+		src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c
+		src/player/it/it-player.c)
 	if(NOT TABBY_MATH STREQUAL "tables" AND NOT TABBY_MATH STREQUAL "libm")
 		message(FATAL_ERROR "tabby: TABBY_MATH is tables or libm, not ${TABBY_MATH}")
 	endif()
