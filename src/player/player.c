@@ -220,13 +220,6 @@ static int playthrough(tabby_player *p, int order, int row)
 	return bass_player_play(bp, order, row) < 0 ? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_SEEK_UNREACHED;
 }
 
-/* The interpolation kernels the IT rules have in this build: the Gaussian
- * table isn't in it yet */
-static int it_options_ok(const struct tabby_player_options *o)
-{
-	return o->interpolation != TABBY_INTERP_GAUSSIAN;
-}
-
 static int create_it(tabby_player **out, tabby_song_sequence *sequence, const struct tabby_player_options *o)
 {
 	struct tabby_song_mem mem;
@@ -234,7 +227,7 @@ static int create_it(tabby_player **out, tabby_song_sequence *sequence, const st
 	tabby_song_bank *bank = tabby_song_sequence_bank(sequence);
 	int err;
 
-	if (!bank || !it_options_ok(o))
+	if (!bank)
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	mem.a = o->allocator ? *o->allocator : *tabby_song_libc_allocator();
 	mem.bytes = 0;
@@ -370,8 +363,6 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 	if (p->it) {
 		int err;
 
-		if (!it_options_ok(&o))
-			return TABBY_PLAYER_ERR_ARGUMENT;
 		err = it_player_set_options(p->it, &o);
 		if (err == 0) {
 			o.playthrough = p->opt.playthrough;

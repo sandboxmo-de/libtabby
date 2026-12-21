@@ -299,7 +299,7 @@ uint64_t it_duration(const struct it_player *ip)
 
 static int read_options(struct it_player *ip, const struct tabby_player_options *o)
 {
-	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_POLYPHASE)
+	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_GAUSSIAN)
 		return -1;
 	ip->interp = o->interpolation;
 	ip->ramping = o->ramping != 0;

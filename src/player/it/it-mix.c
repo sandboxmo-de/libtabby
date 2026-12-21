@@ -87,6 +87,14 @@ static int32_t kernel(const struct it_player *ip, const struct it_voice *v, cons
 			h2 += W[k] * point(rd, w + k - 3, ch);
 		return b16 ? ((h1 >> 1) + (h2 >> 1)) >> 14 : ((h1 >> 1) + (h2 >> 1)) >> 6;
 	}
+	case TABBY_INTERP_GAUSSIAN: {
+		const int16_t *G = it_gauss;
+		const uint32_t i = f >> 24;
+		const int32_t sum = G[255 - i] * point(rd, w - 1, ch) + G[511 - i] * point(rd, w, ch)
+			+ G[256 + i] * point(rd, w + 1, ch) + G[i] * point(rd, w + 2, ch);
+
+		return b16 ? sum >> 15 : sum >> 7;
+	}
 	default: {
 		const int32_t x0 = point(rd, w, ch);
 		return b16 ? x0 : x0 * 256;

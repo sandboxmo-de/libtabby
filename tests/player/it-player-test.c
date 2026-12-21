@@ -170,6 +170,7 @@ static void render_lines(int n, char **files, FILE *out)
 		{ TABBY_INTERP_NEAREST, 2, 997, "nearest" },
 		{ TABBY_INTERP_CUBIC, 2, 512, "cubic" },
 		{ TABBY_INTERP_POLYPHASE, 2, 512, "polyphase" },
+		{ TABBY_INTERP_GAUSSIAN, 2, 512, "gaussian" },
 	};
 	int i;
 	size_t k;
@@ -677,14 +678,12 @@ static void options(int n, char **files)
 	REFUSED(po.loops = -2);
 	REFUSED(po.interpolation = 5);
 	REFUSED(po.interpolation = -1);
-	/* its table isn't in the library yet */
-	REFUSED(po.interpolation = TABBY_INTERP_GAUSSIAN);
 #undef REFUSED
 	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK, "create");
 	for (i = 0; i < 200 && p; i++) {
 		po = base;
 		po.rate = 8000 + 611 * (unsigned)i;
-		po.interpolation = i % 4;
+		po.interpolation = i % 5;
 		po.ramping = i & 1;
 		po.surround = (i >> 1) & 1;
 		po.ignore_backward_jumps = (i >> 2) & 1;
@@ -1147,7 +1146,7 @@ static void exercise(tabby_player *p, const struct tabby_player_options *base, s
 			break;
 		case 2:
 			po.rate = 4000 + draw() % 188000;
-			po.interpolation = (int)(draw() % 4);
+			po.interpolation = (int)(draw() % 5);
 			po.ramping = (int)(draw() & 1);
 			tabby_player_set_options(p, &po);
 			break;
@@ -1195,7 +1194,7 @@ static int fuzz_run(const char *name, const uint8_t *data, size_t size, int vari
 	defaults(&po);
 	po.channels = (variant & 1) ? 1 : 2;
 	po.loops = (variant & 2) ? -1 : 0;
-	po.interpolation = (variant >> 2) & 3;
+	po.interpolation = variant % 5;
 	po.ignore_backward_jumps = (variant >> 4) & 1;
 	po.midi_events = 1;
 	po.events = ring;

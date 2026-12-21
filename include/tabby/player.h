@@ -68,7 +68,7 @@ enum {
 	TABBY_INTERP_LINEAR,
 	TABBY_INTERP_CUBIC,
 	TABBY_INTERP_POLYPHASE,
-	TABBY_INTERP_GAUSSIAN,
+	TABBY_INTERP_GAUSSIAN,     /* the PlayStation's */
 };
 
 /* playthrough's default: on for the IT rules, off for BASS */
