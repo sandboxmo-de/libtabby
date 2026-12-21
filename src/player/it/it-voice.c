@@ -300,7 +300,9 @@ static void step_envelope(struct it_player *ip, struct it_voice *v, const struct
 		fade = k == TABBY_ENV_VOLUME;
 	}
 	if (v->env[k] >= end) {
-		if (fade && E->nodes && E->values[E->nodes - 1] == 0)
+		/* a node that doesn't exist, the last one of an empty envelope
+		 * included, counts as value 0 */
+		if (fade && (!E->nodes || E->values[E->nodes - 1] == 0))
 			v->fade = 0;
 		v->env[k] = start;
 		if (fade)

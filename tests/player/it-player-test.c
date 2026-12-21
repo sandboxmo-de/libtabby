@@ -13,6 +13,7 @@
  *   it-player-test events FILE...        row, wrap, end and MIDI events
  *   it-player-test mute FILE...          a muted channel keeps running
  *   it-player-test rebind FILE...        a rebind to equal assets, the old ones released
+ *   it-player-test empty-envelope        a volume envelope with no nodes
  *   it-player-test options FILE...       option errors and changes between renders
  *   it-player-test states FILE...        saved states: exactness and refusals
  *   it-player-test edits FILE...         states loaded into edited songs
@@ -521,6 +522,134 @@ static void rebind(int n, char **files)
 
 /* ------------------------------------------------------------------------ */
 /* Options */
+
+static void w16(uint8_t *p, unsigned v)
+{
+	p[0] = (uint8_t)v;
+	p[1] = (uint8_t)(v >> 8);
+}
+
+/* An IT file in the old instrument layout: one looped 8-bit sample at a
+ * constant level, and one instrument with these envelope flags (1 on,
+ * 2 loop, 4 sustain) and no envelope nodes. A note plays on row 0 and is
+ * released on row 8 of 16. */
+static size_t empty_envelope_module(uint8_t *m, int flags)
+{
+	enum { TABLES = 192 + 2, INS = TABLES + 12 + 4, SMP = INS + 554, DATA = SMP + 80, PAT = DATA + 64 };
+	uint8_t *p;
+	int i;
+
+	memset(m, 0, PAT + 64);
+	memcpy(m, "IMPM", 4);
+	w16(m + 0x20, 2);             /* orders, instruments, samples, patterns */
+	w16(m + 0x22, 1);
+	w16(m + 0x24, 1);
+	w16(m + 0x26, 1);
+	w16(m + 0x28, 0x100);         /* versions below 2.00: the old layout */
+	w16(m + 0x2A, 0x100);
+	w16(m + 0x2C, 0x0D);          /* stereo, instruments, linear slides */
+	m[0x30] = 128;                /* global and mixing volume, speed, tempo, separation */
+	m[0x31] = 48;
+	m[0x32] = 6;
+	m[0x33] = 125;
+	m[0x34] = 128;
+	memset(m + 0x40, 32, 64);     /* channel pans, volumes */
+	memset(m + 0x80, 64, 64);
+	m[193] = 255;                 /* order 0, then the end */
+	w16(m + TABLES, INS);
+	w16(m + TABLES + 4, SMP);
+	w16(m + TABLES + 8, PAT);
+
+	p = m + INS;
+	memcpy(p, "IMPI", 4);
+	p[17] = (uint8_t)flags;
+	w16(p + 24, 2);               /* a slow fadeout: with 0 a fading note stops at once */
+	for (i = 0; i < 120; i++) {
+		p[64 + 2 * i] = (uint8_t)i;
+		p[65 + 2 * i] = 1;
+	}
+	memset(p + 0x1F8, 0xFF, 50);  /* the node list ends at once */
+
+	p = m + SMP;
+	memcpy(p, "IMPS", 4);
+	p[17] = 64;                   /* global volume, flags (data, loop), volume */
+	p[18] = 0x11;
+	p[19] = 64;
+	p[46] = 1;                    /* signed */
+	w16(p + 48, 64);              /* length, loop, C5 speed, data */
+	w16(p + 56, 64);
+	w16(p + 60, 8363);
+	w16(p + 72, DATA);
+	memset(m + DATA, 100, 64);
+
+	p = m + PAT;
+	w16(p, 23);
+	w16(p + 2, 16);
+	p += 8;
+	*p++ = 0x81;                  /* row 0: C-5, instrument 1 */
+	*p++ = 3;
+	*p++ = 60;
+	*p++ = 1;
+	p += 8;                       /* rows 0..7 end */
+	*p++ = 0x81;                  /* row 8: note off */
+	*p++ = 1;
+	*p++ = 255;
+	return PAT + 8 + 23;
+}
+
+/* SPEC-player-it-voice 7.1: with the envelope on and no sustain or loop in
+ * effect the note is silent from its first tick; otherwise only the
+ * position moves and the volume isn't scaled */
+static void empty_envelope(int n, char **files)
+{
+	static const int off = 960 * 6 * 8;   /* the note-off row's first frame at 48000 Hz */
+	static int32_t plain[2 * 100000], buf[2 * 100000];
+	int flags;
+
+	(void)n;
+	(void)files;
+	for (flags = 0; flags < 8; flags++) {
+		uint8_t m[1024];
+		const size_t size = empty_envelope_module(m, flags);
+		struct tabby_song_options so;
+		struct tabby_player_options po;
+		struct tabby_song song;
+		tabby_player *p = NULL;
+		size_t frames, k, held = 0, after = 0;
+
+		tabby_song_options_default(&so);
+		so.ruleset = TABBY_SONG_RULES_IT;
+		CHECK(tabby_song_import(m, size, &so, &song) == TABBY_SONG_OK, "empty envelope: import");
+		if (bad)
+			return;
+		CHECK(song.instruments->ins[0] && song.instruments->ins[0]->env[0].nodes == 0, "empty envelope: nodes");
+		defaults(&po);
+		po.rate = 48000;
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "empty envelope: create");
+		tabby_song_release(&song);
+		frames = tabby_player_render(p, flags ? buf : plain, 100000, TABBY_PLAYER_S32);
+		tabby_player_destroy(p);
+		CHECK(frames == 960 * 6 * 16, "empty envelope: %lu frames", (unsigned long)frames);
+		for (k = 0; k < frames; k++) {
+			const int32_t x = (flags ? buf : plain)[2 * k];
+
+			if (k < (size_t)off)
+				held += x != 0;
+			else if (k >= (size_t)off + 4800)
+				after += x != 0;
+		}
+		if ((flags & 7) == 1) {
+			CHECK(!held && !after, "empty envelope, on: %lu frames sound", (unsigned long)held);
+		} else {
+			/* off, looped, or held in the sustain: as without an envelope */
+			CHECK(held > (size_t)off - 100, "empty envelope, flags %d: %lu frames sound", flags, (unsigned long)held);
+			CHECK(!flags || !memcmp(plain, buf, (size_t)off * 8), "empty envelope, flags %d: level", flags);
+		}
+		/* the release ends a sustain with no loop behind it */
+		if (flags == 5)
+			CHECK(!after, "empty envelope, sustain: %lu frames after the release", (unsigned long)after);
+	}
+}
 
 static void options(int n, char **files)
 {
@@ -1165,7 +1294,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
-		{ "fuzz-states", fuzz_states },
+		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 	};
 	size_t i;
 
@@ -1180,7 +1309,7 @@ int main(int argc, char **argv)
 		return fclose(f) != 0 || bad;
 	} else {
 		for (i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
-			if (argc >= 3 && !strcmp(argv[1], cases[i].name))
+			if (argc >= 2 && !strcmp(argv[1], cases[i].name))
 				break;
 		if (i == sizeof(cases) / sizeof(cases[0])) {
 			fprintf(stderr, "usage: it-player-test CASE [LIST] FILE...\n");
