@@ -22,7 +22,7 @@ Read them before opening anything outside this repository.
 |---|---|
 | `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers) |
 | `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the IT, XM, S3M and MOD importers and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
-| `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from two small fixes in stb_vorbis (`PATCHES.md`) |
+| `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from the changes to stb_vorbis in `PATCHES.md` |
 | `tools/` | generators for the committed tables and test vectors, the reach check, and `tabby-dump` (the song model's structural dump; `make tabby-dump` builds it as `build/tabby-dump`) |
 | `config/` | example per-project build configurations |
 | `cmake/` | templates for the CMake build's config header and package config |

@@ -342,10 +342,9 @@ On some damaged pages stb_vorbis's push decoder returns without using any
 data, making any samples or setting an error, so a loop that waits for an
 error never ends. The reader stops as soon as a call makes no progress.
 
-Two undefined-behaviour reports that damaged files caused in stb_vorbis (a
-float-to-int conversion out of range in `lookup1_values()` and a signed left
-shift in the page CRC read) are fixed in the vendored copy; see
-`src/bundled/PATCHES.md`.
+The undefined behavior UBSan reported on damaged files, and some valid files
+that stb_vorbis decodes to the wrong samples, are fixed in the vendored copy;
+see `src/bundled/PATCHES.md`.
 
 ## Checks
 

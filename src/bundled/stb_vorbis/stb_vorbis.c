@@ -1710,7 +1710,7 @@ static int codebook_decode_scalar_raw(vorb *f, Codebook *c)
    assert(!c->sparse);
    for (i=0; i < c->entries; ++i) {
       if (c->codeword_lengths[i] == NO_CODE) continue;
-      if (c->codewords[i] == (f->acc & ((1 << c->codeword_lengths[i])-1))) {
+      if (c->codewords[i] == (f->acc & ((1U << c->codeword_lengths[i])-1))) { // libtabby: 1U
          if (f->valid_bits >= c->codeword_lengths[i]) {
             f->acc >>= c->codeword_lengths[i];
             f->valid_bits -= c->codeword_lengths[i];
@@ -2100,7 +2100,8 @@ static int residue_decode(vorb *f, Codebook *book, float *target, int offset, in
    if (rtype == 0) {
       int step = n / book->dimensions;
       for (k=0; k < step; ++k)
-         if (!codebook_decode_step(f, book, target+offset+k, n-offset-k, step))
+         // libtabby: a vector is always whole here, as step*dimensions <= n
+         if (!codebook_decode_step(f, book, target+offset+k, book->dimensions, step))
             return FALSE;
    } else {
       for (k=0; k < n; ) {
@@ -2751,14 +2752,20 @@ static void inverse_mdct(float *buffer, int n, vorb *f, int blocktype)
    // switch between them halfway.
 
    // this is iteration 0 of step 3
-   imdct_step3_iter0_loop(n >> 4, u, n2-1-n4*0, -(n >> 3), A);
-   imdct_step3_iter0_loop(n >> 4, u, n2-1-n4*1, -(n >> 3), A);
+   // libtabby: the last three iterations (ld-6 on) are done together below, and
+   // for n=64 and n=128 those include iteration 0 or 1
+   if (ld > 6) {
+      imdct_step3_iter0_loop(n >> 4, u, n2-1-n4*0, -(n >> 3), A);
+      imdct_step3_iter0_loop(n >> 4, u, n2-1-n4*1, -(n >> 3), A);
+   }
 
    // this is iteration 1 of step 3
-   imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*0, -(n >> 4), A, 16);
-   imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*1, -(n >> 4), A, 16);
-   imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*2, -(n >> 4), A, 16);
-   imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*3, -(n >> 4), A, 16);
+   if (ld > 7) { // libtabby
+      imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*0, -(n >> 4), A, 16);
+      imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*1, -(n >> 4), A, 16);
+      imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*2, -(n >> 4), A, 16);
+      imdct_step3_inner_r_loop(n >> 5, u, n2-1 - n8*3, -(n >> 4), A, 16);
+   }
 
    l=2;
    for (; l < (ld-3)>>1; ++l) {
@@ -3072,7 +3079,7 @@ void inverse_mdct_naive(float *buffer, int n)
 
 static float *get_window(vorb *f, int len)
 {
-   len <<= 1;
+   len *= 2; // libtabby: not a shift, as len is negative after a last block cut short by a damaged position
    if (len == f->blocksize_0) return f->window[0];
    if (len == f->blocksize_1) return f->window[1];
    return NULL;
@@ -3871,6 +3878,9 @@ static int start_decoder(vorb *f)
             if (values < 0) return error(f, VORBIS_invalid_setup);
             c->lookup_values = (uint32) values;
          } else {
+            // libtabby: refuse a product that doesn't fit the int sizes below
+            if (c->dimensions && c->entries > INT_MAX / (int) sizeof(c->multiplicands[0]) / c->dimensions)
+               return error(f, VORBIS_outofmem);
             c->lookup_values = c->entries * c->dimensions;
          }
          if (c->lookup_values == 0) return error(f, VORBIS_invalid_setup);
@@ -3883,27 +3893,29 @@ static int start_decoder(vorb *f)
          }
 
 #ifndef STB_VORBIS_DIVIDES_IN_CODEBOOK
-         if (c->lookup_type == 1) {
+         // libtabby: sparse type 2 books come here too. The decoder looks up a
+         // sparse book by its sorted index, so the vectors are stored in that order.
+         if (c->lookup_type == 1 || c->sparse) {
             int len, sparse = c->sparse;
             float last=0;
             // pre-expand the lookup1-style multiplicands, to avoid a divide in the inner loop
-            if (sparse) {
-               if (c->sorted_entries == 0) goto skip;
-               c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * c->sorted_entries * c->dimensions);
-            } else
-               c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * c->entries        * c->dimensions);
-            if (c->multiplicands == NULL) { setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_outofmem); }
+            if (sparse && c->sorted_entries == 0) goto skip;
             len = sparse ? c->sorted_entries : c->entries;
+            // libtabby: refuse a product that doesn't fit setup_malloc()'s int
+            if (len > INT_MAX / (int) sizeof(c->multiplicands[0]) / c->dimensions) { setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_outofmem); }
+            c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * len * c->dimensions);
+            if (c->multiplicands == NULL) { setup_temp_free(f,mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_outofmem); }
             for (j=0; j < len; ++j) {
                unsigned int z = sparse ? c->sorted_values[j] : j;
                unsigned int div=1;
+               last = 0; // libtabby: sequence_p sums within one vector
                for (k=0; k < c->dimensions; ++k) {
-                  int off = (z / div) % c->lookup_values;
+                  int off = c->lookup_type == 1 ? (z / div) % c->lookup_values : z * c->dimensions + k; // libtabby: type 2
                   float val = mults[off]*c->delta_value + c->minimum_value + last;
                   c->multiplicands[j*c->dimensions + k] = val;
                   if (c->sequence_p)
                      last = val;
-                  if (k+1 < c->dimensions) {
+                  if (c->lookup_type == 1 && k+1 < c->dimensions) { // libtabby: type 2 has no divisor
                      if (div > UINT_MAX / (unsigned int) c->lookup_values) {
                         setup_temp_free(f, mults,sizeof(mults[0])*c->lookup_values);
                         return error(f, VORBIS_invalid_setup);
@@ -3913,6 +3925,7 @@ static int start_decoder(vorb *f)
                }
             }
             c->lookup_type = 2;
+            c->sequence_p = 0; // libtabby: the sums are in multiplicands now
          }
          else
 #endif
@@ -3922,11 +3935,16 @@ static int start_decoder(vorb *f)
             c->multiplicands = (codetype *) setup_malloc(f, sizeof(c->multiplicands[0]) * c->lookup_values);
             if (c->multiplicands == NULL) { setup_temp_free(f, mults,sizeof(mults[0])*c->lookup_values); return error(f, VORBIS_outofmem); }
             for (j=0; j < (int) c->lookup_values; ++j) {
-               float val = mults[j] * c->delta_value + c->minimum_value + last;
+               float val;
+               if (c->lookup_type == 2 && j % c->dimensions == 0)
+                  last = 0; // libtabby: sequence_p sums within one vector
+               val = mults[j] * c->delta_value + c->minimum_value + last;
                c->multiplicands[j] = val;
                if (c->sequence_p)
                   last = val;
             }
+            if (c->lookup_type == 2)
+               c->sequence_p = 0; // libtabby: the sums are in multiplicands now
          }
 #ifndef STB_VORBIS_DIVIDES_IN_CODEBOOK
         skip:;
