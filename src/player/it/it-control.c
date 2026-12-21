@@ -58,6 +58,24 @@ const struct tabby_song_sample *it_sample(const struct it_player *ip, uint32_t n
 	return &ip->bank->samples[n - 1];
 }
 
+const struct tabby_song_instrument *it_voice_instrument(const struct it_player *ip, const struct it_voice *v)
+{
+	const tabby_song_instruments *set = v->ins_old ? ip->old.insset : ip->insset;
+
+	if (!v->ins || !set || v->ins > set->count)
+		return NULL;
+	return set->ins[v->ins - 1];
+}
+
+const struct tabby_song_sample *it_voice_sample(const struct it_player *ip, const struct it_voice *v)
+{
+	const tabby_song_bank *bank = v->smp_old ? ip->old.bank : ip->bank;
+
+	if (!v->smp || !bank || v->smp > bank->count)
+		return NULL;
+	return &bank->samples[v->smp - 1];
+}
+
 static int valid_sample(const struct it_player *ip, uint32_t n)
 {
 	return n >= 1 && n <= ip->nsamples;
@@ -685,7 +703,7 @@ static void restore_pan(struct it_voice *v)
 
 static void env_reset(struct it_player *ip, struct it_voice *v, int always, int porta)
 {
-	const struct tabby_song_instrument *I = v->ins ? it_instrument(ip, v->ins) : NULL;
+	const struct tabby_song_instrument *I = it_voice_instrument(ip, v);
 	int e;
 
 	if (v->ins) {
@@ -702,7 +720,7 @@ static void env_reset(struct it_player *ip, struct it_voice *v, int always, int 
 
 static void key_off(struct it_player *ip, struct it_voice *v)
 {
-	const struct tabby_song_instrument *I = v->ins ? it_instrument(ip, v->ins) : NULL;
+	const struct tabby_song_instrument *I = it_voice_instrument(ip, v);
 
 	v->flags |= IT_F_KEYOFF;
 	if (insmode(ip) && v->ins && !(v->flags & IT_F_VOLENV))
@@ -710,7 +728,7 @@ static void key_off(struct it_player *ip, struct it_voice *v)
 	if (!v->plen)
 		return;
 	if ((v->flags & IT_F_SUSTAIN) && v->smp) {
-		const struct tabby_song_sample *S = it_sample(ip, v->smp);
+		const struct tabby_song_sample *S = it_voice_sample(ip, v);
 
 		if (S && (S->flags & TABBY_SAMPLE_LOOP)) {
 			v->flags |= IT_F_LOOP;
@@ -835,7 +853,7 @@ static void nna(struct it_player *ip, int c, int ins, int n, int force)
 
 		if (i >= IT_CHANNELS && w->owner != c + 1)
 			continue;
-		if (!w->ins || !(J = it_instrument(ip, w->ins)))
+		if (!(J = it_voice_instrument(ip, w)))
 			continue;
 		switch (J->dct) {
 		case 1:
@@ -941,7 +959,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 	uint32_t s = 0;
 	const uint32_t smp1 = v->smp;
 	const int32_t ivol1 = v->ivol;
-	int changed, reset, had_keyoff;
+	int changed, reset, had_keyoff, retained = 0;
 
 	if (insmode(ip) ? i > ip->ninstruments : i > ip->nsamples)
 		return;
@@ -956,6 +974,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 
 		if (compat(ip, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !midi_instrument(I) && m == 0) {
 			v->ins = i;
+			v->ins_old = 0;
 			return;
 		}
 		s = valid_sample(ip, m) ? m : 0;
@@ -972,8 +991,9 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 	S = s ? it_sample(ip, s) : NULL;
 	if (from_cell && S)
 		v->vol = S->volume;
-	changed = (I ? i : 0) != v->ins || !v->has_data;
+	changed = (I ? i : 0) != v->ins || v->ins_old || !v->has_data;
 	v->ins = I ? i : 0;
+	v->ins_old = 0;
 	v->pins = 0;
 	if (S) {
 		v->ivol = I ? (S->global_volume * I->global_volume) >> 7 : S->global_volume;
@@ -982,7 +1002,8 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 	}
 	if (compat_gxx(ip) && porta && v->smp && s != v->smp && v->inc) {
 		s = v->smp;
-		S = it_sample(ip, s);
+		S = it_voice_sample(ip, v);
+		retained = 1;
 	}
 	if (compat(ip, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && I && !changed && s != smp1 && v->smp
 	    && !real_note(v->r_note))
@@ -1014,7 +1035,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 		return;
 	}
 	had_keyoff = (v->flags & IT_F_KEYOFF) != 0;
-	if (s == v->smp && v->has_data && v->plen) {
+	if (s == v->smp && (retained || !v->smp_old) && v->has_data && v->plen) {
 		if (porta && changed && I && compat(ip, TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO))
 			v->flags &= ~(IT_F_KEYOFF | IT_F_NOTEFADE);
 		return;
@@ -1036,7 +1057,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 	}
 	if (v->r_note == IT_NOTE_OFF && oldfx(ip) && s != smp1) {
 		if (v->smp) {
-			const struct tabby_song_sample *C = it_sample(ip, v->smp);
+			const struct tabby_song_sample *C = it_voice_sample(ip, v);
 			if (C)
 				set_sample_flags(v, C);
 		}
@@ -1050,6 +1071,8 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 	v->avib_depth = v->avib_pos = 0;
 	set_sample_flags(v, S);
 	v->smp = s;
+	if (!retained)
+		v->smp_old = 0;
 	v->has_data = S->data != NULL;
 	v->plen = S->length;
 	v->loop_start = S->loop_start;
@@ -1071,6 +1094,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 static void start_sample(struct it_voice *v, uint32_t s, const struct tabby_song_sample *S)
 {
 	v->smp = s;
+	v->smp_old = 0;
 	v->has_data = S->data != NULL;
 	v->plen = S->length;
 	v->loop_start = 0;
@@ -1108,6 +1132,7 @@ static void note_change(struct it_player *ip, int c, int note, int porta, int re
 	t = note;
 	s = v->smp;
 	I = insmode(ip) && v->ins ? it_instrument(ip, v->ins) : NULL;
+	v->ins_old = 0;
 	if (I && real_note(note)) {
 		const uint32_t m = I->sample_map[note - 1];
 
@@ -1214,7 +1239,7 @@ static void notes_and_instruments(struct it_player *ip, int c, int *porta)
 	}
 	if (ins && note == 0) {
 		if (insmode(ip)) {
-			const struct tabby_song_sample *S = v->smp ? it_sample(ip, v->smp) : NULL;
+			const struct tabby_song_sample *S = it_voice_sample(ip, v);
 
 			if (S)
 				v->vol = S->volume;
@@ -1785,7 +1810,7 @@ static void effect(struct it_player *ip, int c)
 
 				v->retrig = y;
 				if (compat(ip, TABBY_COMPAT_IT_SHORT_SAMPLE_RETRIG) && !v->plen
-				    && !midi_instrument(v->ins ? it_instrument(ip, v->ins) : NULL))
+				    && !midi_instrument(it_voice_instrument(ip, v)))
 					break;
 				if (x) {
 					static const int add[16] = { 0, -4, -8, -16, -32, -64, 0, 0, 0, 4, 8, 16, 32, 64, 0, 0 };
@@ -1923,7 +1948,7 @@ static void effect(struct it_player *ip, int c)
 		if (first) {
 			v->env[0] = v->env[1] = v->env[2] = p;
 			if (insmode(ip) && v->ins) {
-				const struct tabby_song_instrument *I = it_instrument(ip, v->ins);
+				const struct tabby_song_instrument *I = it_voice_instrument(ip, v);
 
 				if (I && (v->flags & IT_F_PANENV) && I->env[TABBY_ENV_PAN].nodes
 				    && p > I->env[TABBY_ENV_PAN].ticks[I->env[TABBY_ENV_PAN].nodes - 1])

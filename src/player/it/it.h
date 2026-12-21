@@ -7,8 +7,8 @@
 /* The IT-rules player: Schism Tracker's playback as the module API drives
  * it. The sequencer (rows, ticks, effects, notes, NNA, macros) is in
  * it-control.c, the per-tick voice update in it-voice.c, the mixer in
- * it-mix.c, and position, seeking, the row-visit record and saved states in
- * it-player.c. Section numbers in comments are the specs':
+ * it-mix.c, position, seeking and the row-visit record in it-player.c, and
+ * saved states in it-state.c. Section numbers in comments are the specs':
  * SPEC-player-it-control (control), -voice, -mixer and -seek. */
 
 #ifndef TABBY_PLAYER_IT_H_
@@ -80,6 +80,8 @@ struct it_voice {
 	uint32_t smp;              /* current sample number, 0 none */
 	uint32_t ins;              /* current instrument number, 0 none */
 	int has_data;              /* the voice has sample data to read */
+	/* the numbers above name records from before the last rebind */
+	int smp_old, ins_old;
 	int wrapped;               /* the mixer's wrapped mark */
 	int32_t freq, ptarget;
 	uint32_t c5;
@@ -157,11 +159,18 @@ typedef void (*it_tick_hook)(void *user, const struct it_player *ip, int ended);
 /* The row-start report (control 6.4): IT_ROW_GO or IT_ROW_STOP */
 typedef int (*it_row_fn)(struct it_player *ip, struct it_step *st);
 
+/* An instrument set and bank the player holds references on */
+struct it_records {
+	tabby_song_instruments *insset;
+	tabby_song_bank *bank;
+};
+
 struct it_player {
 	struct tabby_song_mem *mem;
 	const tabby_song_sequence *q;
-	const tabby_song_instruments *insset;
-	const tabby_song_bank *bank;
+	tabby_song_instruments *insset;
+	tabby_song_bank *bank;
+	struct it_records old;     /* what was bound before the last rebind */
 	struct tabby_itr_song itr;
 	int itr_made;
 	uint32_t ninstruments, nsamples;
@@ -280,6 +289,10 @@ int32_t it_slide(struct it_player *ip, struct it_voice *v, int32_t f, int k, int
 int it_wave(struct it_player *ip, int type, int pos);
 const struct tabby_song_instrument *it_instrument(const struct it_player *ip, uint32_t n);
 const struct tabby_song_sample *it_sample(const struct it_player *ip, uint32_t n);
+/* What a voice's own numbers name: the records it resolved, which a rebind
+ * leaves it until the next one */
+const struct tabby_song_instrument *it_voice_instrument(const struct it_player *ip, const struct it_voice *v);
+const struct tabby_song_sample *it_voice_sample(const struct it_player *ip, const struct it_voice *v);
 
 /* it-player.c */
 struct it_player *it_player_create(const tabby_song_sequence *q, const struct tabby_player_options *o,
@@ -293,8 +306,15 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut);
 uint64_t it_duration(const struct it_player *ip);
 int it_player_rebind(struct it_player *ip);
 int it_player_refresh(struct it_player *ip, uint32_t pattern);
+
+
+/* it-state.c */
 size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size);
+/* Sets the mute and solo masks and the rate too, all as saved */
 int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const void *buf, size_t size);
+/* Stops a voice whose instrument or sample is gone, or whose sample's data
+ * is now shorter than what the voice plays */
+void it_voice_recheck(const struct it_player *ip, struct it_voice *v);
 
 /* it-mix.c */
 void it_mix_piece(struct it_player *ip, int32_t *work, uint32_t n);

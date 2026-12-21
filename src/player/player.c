@@ -546,9 +546,16 @@ size_t tabby_player_save_state(const tabby_player *p, void *buf, size_t size)
 
 int tabby_player_load_state(tabby_player *p, const void *buf, size_t size)
 {
+	int e;
+
 	if (!p || !buf || !p->it)
 		return TABBY_PLAYER_ERR_ARGUMENT;
-	return it_player_load(p->it, &p->mute, &p->solo, buf, size);
+	e = it_player_load(p->it, &p->mute, &p->solo, buf, size);
+	if (e == TABBY_PLAYER_OK) {
+		p->opt.rate = p->it->rate;
+		p->it->muted = p->mute | (p->solo ? ~p->solo : 0);
+	}
+	return e;
 }
 
 const uint8_t *tabby_player_orders(const tabby_player *p, int *count)

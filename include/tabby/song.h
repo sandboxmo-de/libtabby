@@ -346,9 +346,16 @@ struct tabby_song_settings {
 	/* Created-with bytes: XM's 20 tracker-name bytes, MO3's VERS chunk */
 	uint8_t created_bytes[32];
 	int created_bytes_count;
+	/* Which song this is, from the source file's bytes: saved play states
+	 * load only into a sequence with the same value. Edits keep it. 0 means
+	 * not set. */
+	uint64_t identity;
 };
 
 const struct tabby_song_settings *tabby_song_sequence_settings(const tabby_song_sequence *q);
+/* Sets the song identity, for a host that copies a song to start a separate
+ * one or builds one without a source file */
+void tabby_song_sequence_set_identity(tabby_song_sequence *q, uint64_t identity);
 
 /* The message, UTF-8 with LF line breaks, and its length in bytes (no NUL
  * counted, though there is one after it). Never NULL. */

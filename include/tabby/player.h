@@ -127,8 +127,8 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * the song, TABBY_PLAYER_ERR_ARGUMENT for a mode the rule set doesn't have
  * (or play-through on a player created without it); either way nothing
  * changes. A play-through seek to a row that playing from the start never
- * reaches (the song ends, comes back to a row it has played, or runs 2^18
- * ticks first) starts there as the reset mode does and returns
+ * reaches (the song ends, comes back to a row it has played, or a limit of
+ * 2^18 ticks for BASS and 2^22 rows for the IT rules runs out) starts there as the reset mode does and returns
  * TABBY_PLAYER_SEEK_UNREACHED. Every mode keeps the loop count. */
 int tabby_player_seek(tabby_player *p, int order, int row, int mode);
 
@@ -153,8 +153,11 @@ uint64_t tabby_player_duration(const tabby_player *p);
  * when the rule set has no saved states. */
 size_t tabby_player_save_state(const tabby_player *p, void *buf, size_t size);
 /* Loads a state saved by a player for the same song (or an edited copy of
- * it). TABBY_PLAYER_ERR_STATE when it doesn't fit; on any error nothing
- * changes. */
+ * it). The options stay the player's own, apart from the rate, which becomes
+ * the one the state was saved at; tabby_player_set_options() changes it back.
+ * Mute and solo come from the state. A voice whose sample or instrument an
+ * edit removed stops. TABBY_PLAYER_ERR_STATE when the state doesn't fit; on
+ * any error nothing changes. */
 int tabby_player_load_state(tabby_player *p, const void *buf, size_t size);
 
 /* The order list as the rule set plays it */
@@ -181,7 +184,8 @@ int tabby_player_rebind(tabby_player *p);
 
 /* After a pattern of the sequence was replaced (a live edit): rebuilds what
  * the player derived from it. The BASS rule sets convert each row as they
- * read it, so for them this only forgets the row they converted last. */
+ * read it, so for them this only forgets the row they converted last. The IT
+ * rules return TABBY_PLAYER_ERR_UNSUPPORTED until patterns can be replaced. */
 int tabby_player_refresh(tabby_player *p, uint32_t pattern);
 
 #ifdef __cplusplus

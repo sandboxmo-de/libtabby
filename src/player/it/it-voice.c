@@ -479,7 +479,7 @@ static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const
 		}
 	}
 	if (v->smp) {
-		const struct tabby_song_sample *S = it_sample(ip, v->smp);
+		const struct tabby_song_sample *S = it_voice_sample(ip, v);
 
 		if (S && S->vib_depth) {
 			const int p = v->avib_pos & 255;
@@ -639,7 +639,7 @@ void it_voice_pass(struct it_player *ip)
 		if (idx >= IT_CHANNELS && !v->plen && !(v->flags & IT_F_ADLIB))
 			continue;
 		if (insmode && v->ins)
-			I = it_instrument(ip, v->ins);
+			I = it_voice_instrument(ip, v);
 		v->inc = 0;
 		v->fvol = 0;
 		v->fpan = v->pan + v->pswing;

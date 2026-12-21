@@ -313,6 +313,17 @@ static int read_options(struct it_player *ip, const struct tabby_player_options 
 	return 0;
 }
 
+/* Takes the sequence's current bindings, with a reference on each */
+static void bind_records(struct it_player *ip)
+{
+	ip->insset = tabby_song_sequence_instruments(ip->q);
+	ip->bank = tabby_song_sequence_bank(ip->q);
+	tabby_song_instruments_retain(ip->insset);
+	tabby_song_bank_retain(ip->bank);
+	ip->ninstruments = ip->insset ? tabby_song_instruments_count(ip->insset) : 0;
+	ip->nsamples = ip->bank ? tabby_song_bank_count(ip->bank) : 0;
+}
+
 void it_player_destroy(struct it_player *ip)
 {
 	struct tabby_song_mem *mem;
@@ -328,6 +339,10 @@ void it_player_destroy(struct it_player *ip)
 		tabby_song_mem_free(mem, ip->rec.list, sizeof(struct it_loop_entry) * ip->rec.phys);
 	if (ip->itr_made)
 		tabby_itr_free(&ip->itr);
+	tabby_song_instruments_release(ip->insset);
+	tabby_song_bank_release(ip->bank);
+	tabby_song_instruments_release(ip->old.insset);
+	tabby_song_bank_release(ip->old.bank);
 	tabby_song_mem_free(mem, ip, sizeof(*ip));
 }
 
@@ -335,7 +350,6 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	struct tabby_song_mem *mem, int *err)
 {
 	struct it_player *ip;
-	const tabby_song_instruments *ins = tabby_song_sequence_instruments((tabby_song_sequence *)q);
 	uint32_t o2, total = 0, e_max = 0, need;
 	int pass;
 
@@ -345,10 +359,6 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 		return NULL;
 	ip->mem = mem;
 	ip->q = q;
-	ip->insset = ins;
-	ip->bank = tabby_song_sequence_bank((tabby_song_sequence *)q);
-	ip->ninstruments = ins ? tabby_song_instruments_count(ins) : 0;
-	ip->nsamples = ip->bank ? tabby_song_bank_count(ip->bank) : 0;
 	ip->song_flags = q->settings.flags;
 	ip->compat = q->settings.compat;
 	memcpy(ip->macros, tabby_song_sequence_macros(q), sizeof(ip->macros));
@@ -361,6 +371,7 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 		tabby_song_mem_free(mem, ip, sizeof(*ip));
 		return NULL;
 	}
+	bind_records(ip);
 	it_ramp_lengths(ip);
 	ip->last_cells_row = -1;
 	ip->reported_order = ip->reported_row = 0;
@@ -576,7 +587,7 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 		return 0;
 	ip->posting = 1;
 	ip->ev_frame = 0;
-	ip->ev_at = ip->delivered;
+	ip->ev_at = 0;
 	it_midi_post_pending(ip);
 	ip->on_row = render_row;
 	while (done < frames && !ended) {
@@ -810,10 +821,22 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 
 int it_player_rebind(struct it_player *ip)
 {
-	ip->insset = tabby_song_sequence_instruments((tabby_song_sequence *)ip->q);
-	ip->bank = tabby_song_sequence_bank((tabby_song_sequence *)ip->q);
-	ip->ninstruments = ip->insset ? tabby_song_instruments_count(ip->insset) : 0;
-	ip->nsamples = ip->bank ? tabby_song_bank_count(ip->bank) : 0;
+	struct it_records gone = ip->old;
+	int i;
+
+	ip->old.insset = ip->insset;
+	ip->old.bank = ip->bank;
+	bind_records(ip);
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		/* a voice still on the records that go now takes the new ones */
+		v->ins_old = v->ins && !v->ins_old;
+		v->smp_old = v->smp && !v->smp_old;
+		it_voice_recheck(ip, v);
+	}
+	tabby_song_instruments_release(gone.insset);
+	tabby_song_bank_release(gone.bank);
 	return TABBY_PLAYER_OK;
 }
 
@@ -821,17 +844,5 @@ int it_player_refresh(struct it_player *ip, uint32_t pattern)
 {
 	(void)ip;
 	(void)pattern;
-	return TABBY_PLAYER_ERR_UNSUPPORTED;
-}
-
-size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size)
-{
-	(void)ip; (void)mute; (void)solo; (void)buf; (void)size;
-	return 0;
-}
-
-int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const void *buf, size_t size)
-{
-	(void)ip; (void)mute; (void)solo; (void)buf; (void)size;
 	return TABBY_PLAYER_ERR_UNSUPPORTED;
 }

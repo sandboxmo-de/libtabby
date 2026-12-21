@@ -214,8 +214,8 @@ static void stop_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, u
  * (SPEC-player-it-seek 4.6) */
 static void mix_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, uint32_t n, int muted, int mixing)
 {
-	const struct tabby_song_sample *S = v->smp ? it_sample(ip, v->smp) : NULL;
-	const struct tabby_edge_it *E = v->smp ? tabby_song_edge_it(ip->bank, v->smp) : NULL;
+	const struct tabby_song_sample *S = it_voice_sample(ip, v);
+	const struct tabby_edge_it *E = tabby_song_edge_it(v->smp_old ? ip->old.bank : ip->bank, v->smp);
 	uint32_t done = 0;
 
 	while (done < n) {
@@ -326,8 +326,8 @@ static void mix_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, ui
 					b = a;
 				}
 				if (ramp_start) {
-					v->acc[0] += v->step[0];
-					v->acc[1] += v->step[1];
+					v->acc[0] = wadd(v->acc[0], v->step[0]);
+					v->acc[1] = wadd(v->acc[1], v->step[1]);
 					lf = v->acc[0] >> 12;
 					rf = v->acc[1] >> 12;
 				} else {
