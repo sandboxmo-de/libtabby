@@ -432,8 +432,9 @@ from a seeded generator. The longer vectors include an 8 kHz MP3 whose
 bit reservoir reaches back several frames, a 24 kHz one whose reservoir
 reaches back 13 frames, an MP3 without a LAME tag, Vorbis with a page
 every 200 ms, and Vorbis whose pages were split so that most start
-inside a packet. The FLAC vectors from `tests/decode/flac-vectors.h` are
-in the list too, which brings them into every case below.
+inside a packet. The FLAC vectors from `tests/decode/flac-vectors.h` and
+the Vorbis floor 0 ones from `tests/decode/floor0-vectors.h` are in the
+list too, which brings them into every case below.
 
 | case | checks |
 |---|---|
@@ -471,9 +472,8 @@ shows the test reaches the orderings that matter.
 
 Under AddressSanitizer and UndefinedBehaviorSanitizer (built with
 `-fsanitize=address,undefined,float-cast-overflow`) the decode and stream
-tests, fuzz-lite included, are clean. The two reports stb_vorbis used to
-give on damaged files are fixed in the vendored copy
-(`src/bundled/PATCHES.md`).
+tests, fuzz-lite included, are clean. The vendored stb_vorbis has fixes
+for what they report on damaged files (`src/bundled/PATCHES.md`).
 
 `tools/check-reach.sh` covers the stream and music objects too: the
 reach program plays a Vorbis stream through the player, and no stream or

@@ -357,11 +357,14 @@ see `src/bundled/PATCHES.md`.
   without a seek table, wasted bits, one with an unknown length) and checks
   them against hashes of the source samples, and the noise ones against
   the generator rewritten in C. `error_string` checks every code has a
-  string of its own. `make
+  string of its own. `vorbis_floor0` compares the floor 0 vectors with
+  the samples their generator worked out from the specification's formulas,
+  and checks that setup headers that are cut short or hold a bad value are
+  refused. `make
   check-decode` and the CTest `decode-*` tests run them.
 - The `malformed` case is the fuzz-lite check (`make check-decode-fuzz`,
   CTest `decode-fuzz-lite`): the test files cut at every length up to 600
-  bytes and at steps after that, and 3600 random mutations of them.
+  bytes and at steps after that, and 4800 random mutations of them.
 - The `hashes` case prints an FNV-1a hash of every sample the three vectors
   decode to, for each rounding and trim setting, and
   `tests/decode/check-hashes.sh` compares the lines with
@@ -393,3 +396,7 @@ see `src/bundled/PATCHES.md`.
   `tests/stream/stream-vectors.h`, and with `--flac`, the FLAC ones in
   `tests/decode/flac-vectors.h`, with the `flac` encoder and a small
   encoder of its own for 12-bit audio).
+- `tools/gen-vorbis-floor0-vectors.py` writes the Vorbis floor 0 streams in
+  `tests/decode/floor0-vectors.h` bit by bit, since current encoders only
+  write floor 1, along with the samples they decode to. `make
+  check-floor0-generated` runs it and compares the result.

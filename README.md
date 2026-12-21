@@ -53,6 +53,7 @@ make TABBY_CONFIG=config/example-module-only.h
 make check      # builds the tests and runs them
 make check-ring-tsan   # the rings' producer-thread case under ThreadSanitizer
 make check-song-generated   # regenerates the song tables and vectors and compares (Python 3)
+make check-floor0-generated   # the same for the Vorbis floor 0 vectors
 make check-song-asan   # the song tests under AddressSanitizer and UndefinedBehaviorSanitizer
 make check-player-asan # the player tests under AddressSanitizer and UndefinedBehaviorSanitizer
 ```

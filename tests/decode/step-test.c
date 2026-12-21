@@ -22,6 +22,7 @@
 
 #include "decode-vectors.h"
 #include "flac-vectors.h"
+#include "floor0-vectors.h"
 #include "../stream/stream-vectors.h"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -140,6 +141,8 @@ static void ts_make_files(void)
 	ts_add("mp3_lowrate", tsv_mp3_lowrate, sizeof(tsv_mp3_lowrate), 1);
 	ts_add("vorbis_pages", tsv_vorbis_pages, sizeof(tsv_vorbis_pages), 0);
 	ts_add("vorbis_split", tsv_vorbis_split, sizeof(tsv_vorbis_split), 0);
+	for (k = 0; k < ARRAY_SIZE(f0v_vectors); k++)
+		ts_add(f0v_vectors[k].name, f0v_vectors[k].data, f0v_vectors[k].size, 0);
 	for (k = 0; k < ARRAY_SIZE(tdf_vectors); k++)
 		ts_add(tdf_vectors[k].name, tdf_vectors[k].data, tdf_vectors[k].size, 0);
 }
