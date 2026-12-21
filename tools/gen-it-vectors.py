@@ -911,6 +911,17 @@ packed = b'\x81\x10' + b'\x82\x01' + u8(60) + b'\x00' + b'\x82\x10' + b'\x00'
 f = build(pat=[pattern(None, packed=packed, nrows=2)])
 case('h43-copy-unset', f, it_only(['[patterns]', '!0 0 *', '0 1 C-5 000 .. .. .. ..', '1 1 C-5 000 .. .. .. ..',
                                    '[info]', 'warning it-copy-unset 1']))
+# each "same as before" bit alone on a channel that never had a value, next to a value read in
+# the same cell, then all four at once; a channel that has had values copies them within the
+# pattern, and in the next pattern it starts with none again
+packed = b'\x81\x12\x01' + b'\x82\x21' + u8(60) + b'\x83\x41' + u8(61) + b'\x84\x81' + u8(62) + b'\x85\xf0' + b'\0' \
+    + b'\x86\x0f' + u8(64) + b'\x02' + b'\x0a' + b'\x04\x13' + b'\0' + b'\x86\xf0' + b'\0'
+f = build(orders=[0, 1], pat=[pattern(None, packed=packed, nrows=3), pattern(None, packed=b'\x86\xf0\0', nrows=1)])
+case('h43-copy-unset-each', f, it_only(['[patterns]',
+                                        '0 0 ... 001 .. .. .. ..', '0 1 C-5 000 .. .. .. ..',
+                                        '0 2 C#5 000 .. .. .. ..', '0 3 D-5 000 .. .. .. ..', '!0 4 *',
+                                        '1 5 E-5 002 v:0a D:13 .. ..', '2 5 E-5 002 v:0a D:13 .. ..',
+                                        '[info]', 'warning it-copy-unset 6']))
 rows = [[(0, {'note': 60, 'vol': 125})], [(0, {'note': 60, 'vol': 213})], [(0, {'note': 60, 'vol': 64})],
         [(0, {'note': 60, 'vol': 203})]]
 f = build(pat=[pattern(rows)])
