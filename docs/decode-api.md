@@ -47,12 +47,12 @@ The format comes from the first bytes of the data, never from a file name.
 | WAV | `RIFF` ... `WAVE` | PCM 1-32 bit in 1-4 byte containers, IEEE float 32/64, A-law, mu-law, each plain or as `WAVE_FORMAT_EXTENSIBLE` |
 | AU | `.snd` | 1 (mu-law), 2-5 (8/16/24/32-bit linear), 6-7 (float 32/64), 27 (A-law) |
 | MP3 | an ID3v2 tag, or two MPEG audio frame headers in a row at the start | MPEG-1/2/2.5 layers I-III, through minimp3 |
-| Vorbis | `OggS` with a Vorbis identification header | everything stb_vorbis decodes, up to 16 channels |
+| Vorbis | `OggS` with a Vorbis identification header | floor types 0 and 1, up to 16 channels, through stb_vorbis |
 | FLAC | `fLaC` at the start of the data | native FLAC of 4 to 32 bits and 1 to 8 channels, through dr_flac |
 
 `RIFX`, `RF64`, other WAV format tags, other AU encodings and other codecs
 in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`,
-and so does a Vorbis stream that uses a feature stb_vorbis doesn't have.
+and so does a Vorbis stream with more than 16 channels.
 Anything else is `TABBY_DECODE_ERR_FORMAT`.
 
 An ID3v2 tag at the start is skipped before the format is detected: its

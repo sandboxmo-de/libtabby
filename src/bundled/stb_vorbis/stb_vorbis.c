@@ -13,7 +13,6 @@
 //
 // Limitations:
 //
-//   - floor 0 not supported (used in old ogg vorbis files pre-2004)
 //   - lossless sample-truncation at beginning ignored
 //   - cannot concatenate multiple vorbis streams
 //   - sample positions are 32-bit, limiting seekable 192Khz
@@ -379,7 +378,7 @@ enum STBVorbisError
 
    VORBIS_invalid_api_mixing,           // can't mix API modes
    VORBIS_outofmem,                     // not enough memory
-   VORBIS_feature_not_supported,        // uses floor 0
+   VORBIS_feature_not_supported,        // libtabby: valid, but not something this decoder can read
    VORBIS_too_many_channels,            // STB_VORBIS_MAX_CHANNELS is too small
    VORBIS_file_open_failure,            // fopen() failed
    VORBIS_seek_without_length,          // can't seek in unknown-length file
@@ -713,6 +712,11 @@ typedef struct
    uint8 amplitude_offset;
    uint8 number_of_books;
    uint8 book_list[16]; // varies
+   // libtabby: the bark map of each block size, as runs of spectrum lines that
+   // map to the same value
+   int runs[2];
+   uint16 *run_end[2];  // the line after the run's last one
+   double *run_cos[2];  // 2*cos(omega) of the run, padded to whole FLOOR0_CHUNKs
 } Floor0;
 
 typedef struct
@@ -863,6 +867,9 @@ struct stb_vorbis
    #else
    float *floor_buffers[STB_VORBIS_MAX_CHANNELS];
    #endif
+   // libtabby: floor 0's values for the current packet
+   float *floor0_coef[STB_VORBIS_MAX_CHANNELS];
+   float floor0_amp[STB_VORBIS_MAX_CHANNELS];
 
    uint32 current_loc; // sample location of next frame to decode
    int    current_loc_valid;
@@ -3090,13 +3097,135 @@ typedef int16 YTYPE;
 #else
 typedef int YTYPE;
 #endif
+
+// libtabby: floor 0, from section 6 of the Vorbis I specification
+
+// how many runs of the curve are worked out together, so that the compiler
+// can use vector instructions
+#define FLOOR0_CHUNK 16
+
+static double floor0_bark(double x)
+{
+   return 13.1*atan(.00074*x) + 2.24*atan(.0000000185*x*x) + .0001*x;
+}
+
+// called from setup, once per block size: the map of section 6.2.3, which
+// never decreases, for the n spectrum lines of a block
+static int floor0_init_map(vorb *f, Floor0 *g, int b, int n)
+{
+   double scale = g->bark_map_size / floor0_bark(.5*g->rate);
+   int most = n < g->bark_map_size ? n : g->bark_map_size;
+   int i, last=-1, runs=0;
+   most = (most + FLOOR0_CHUNK-1) / FLOOR0_CHUNK * FLOOR0_CHUNK;
+   g->run_end[b] = (uint16 *) setup_malloc(f, sizeof(uint16) * most);
+   g->run_cos[b] = (double *) setup_malloc(f, sizeof(double) * most);
+   if (g->run_end[b] == NULL || g->run_cos[b] == NULL) return error(f, VORBIS_outofmem);
+   for (i=0; i < n; ++i) {
+      int m = (int) floor(floor0_bark((double) g->rate*i / (2.0*n)) * scale);
+      if (m > g->bark_map_size-1) m = g->bark_map_size-1;
+      if (m > last) {
+         g->run_cos[b][runs++] = 2*cos(M_PI*m / g->bark_map_size);
+         last = m;
+      }
+      g->run_end[b][runs-1] = (uint16) (i+1);
+   }
+   g->runs[b] = runs;
+   for (i=runs; i < most; ++i)
+      g->run_cos[b][i] = 0;
+   return TRUE;
+}
+
+// section 6.2.2: reads channel i's amplitude and coefficients. Returns TRUE if
+// the channel has a curve, FALSE if it's unused in this packet, and -1 if the
+// packet can't be decoded.
+static int floor0_decode(vorb *f, Floor0 *g, int i)
+{
+   float *coef = f->floor0_coef[i];
+   float last = 0;
+   double amp = 0, unit = 1;
+   int bits, book, j, k;
+   Codebook *c;
+
+   // up to 63 bits, low bits first
+   for (bits = g->amplitude_bits; bits > 0; bits -= k) {
+      k = bits < 24 ? bits : 24;
+      amp += get_bits(f, k) * unit;
+      unit *= 1 << k;
+   }
+   if (f->valid_bits == INVALID_BITS || amp == 0) return FALSE;
+   book = get_bits(f, ilog(g->number_of_books));
+   if (f->valid_bits == INVALID_BITS) return FALSE;
+   if (book >= g->number_of_books) {
+      error(f, VORBIS_invalid_stream);
+      return -1;
+   }
+   c = f->codebooks + g->book_list[book];
+   for (j=0; j < g->order; j += c->dimensions) {
+      int n = g->order-j < c->dimensions ? g->order-j : c->dimensions;
+      for (k=0; k < n; ++k)
+         coef[j+k] = 0;
+      if (!codebook_decode(f, c, coef+j, n)) return FALSE; // end of packet
+      for (k=0; k < n; ++k)
+         coef[j+k] += last;
+      last = coef[j+n-1];
+   }
+   f->floor0_amp[i] = (float) (amp * g->amplitude_offset / (unit-1));
+   return TRUE;
+}
+
+// section 6.2.3: multiplies the n lines of target by the curve. The products
+// are the specification's, with its factors of 4 taken into the squares.
+static void floor0_curve(Floor0 *g, int b, float amp, float *coef, float *target)
+{
+   double c[256];
+   int m = g->order, runs = g->runs[b];
+   int i, j, k, r;
+
+   for (j=0; j < m; ++j)
+      c[j] = 2*cos(coef[j]);
+   for (i=r=0; r < runs; r += FLOOR0_CHUNK) {
+      double p[FLOOR0_CHUNK], q[FLOOR0_CHUNK];
+      double *w = g->run_cos[b] + r;
+      // the factors outside the products, and the odd coefficient
+      if (m & 1) {
+         for (k=0; k < FLOOR0_CHUNK; ++k) {
+            p[k] = 4 - w[k]*w[k];
+            q[k] = (w[k] - c[m-1]) * (w[k] - c[m-1]);
+         }
+      } else {
+         for (k=0; k < FLOOR0_CHUNK; ++k) {
+            p[k] = 2 - w[k];
+            q[k] = 2 + w[k];
+         }
+      }
+      for (j=0; j+1 < m; j += 2) {
+         double c0 = c[j], c1 = c[j+1];
+         for (k=0; k < FLOOR0_CHUNK; ++k) {
+            q[k] *= (w[k] - c0) * (w[k] - c0);
+            p[k] *= (w[k] - c1) * (w[k] - c1);
+         }
+      }
+      for (k=0; k < FLOOR0_CHUNK && r+k < runs; ++k) {
+         double x = .11512925 * (amp / (.5*sqrt(p[k]+q[k])) - g->amplitude_offset);
+         float v;
+         // damaged coefficients can put a pole on the line, or be infinite:
+         // keep the curve finite
+         if (!(x < 80)) x = 80;
+         v = (float) exp(x);
+         for (; i < g->run_end[b][r+k]; ++i)
+            LINE_OP(target[i], v);
+      }
+   }
+}
+
 static int do_floor(vorb *f, Mapping *map, int i, int n, float *target, YTYPE *finalY, uint8 *step2_flag)
 {
    int n2 = n >> 1;
    int s = map->chan[i].mux, floor;
    floor = map->submap_floor[s];
    if (f->floor_types[floor] == 0) {
-      return error(f, VORBIS_invalid_stream);
+      // libtabby
+      floor0_curve(&f->floor_config[floor].floor0, n == f->blocksize_1, f->floor0_amp[i], f->floor0_coef[i], target);
    } else {
       Floor1 *g = &f->floor_config[floor].floor1;
       int j,q;
@@ -3221,7 +3350,13 @@ static int vorbis_decode_packet_rest(vorb *f, int *len, Mode *m, int left_start,
       zero_channel[i] = FALSE;
       floor = map->submap_floor[s];
       if (f->floor_types[floor] == 0) {
-         return error(f, VORBIS_invalid_stream);
+         // libtabby
+         int used = floor0_decode(f, &f->floor_config[floor].floor0, i);
+         if (used < 0) return FALSE;
+         zero_channel[i] = !used;
+         #ifdef STB_VORBIS_NO_DEFER_FLOOR
+         if (used) do_floor(f, map, i, n, f->floor_buffers[i], NULL, NULL);
+         #endif
       } else {
          Floor1 *g = &f->floor_config[floor].floor1;
          if (get_bits(f, 1)) {
@@ -3603,6 +3738,7 @@ static int start_decoder(vorb *f)
    uint8 header[6], x,y;
    int len,i,j,k, max_submaps = 0;
    int longest_floorlist=0;
+   int longest_floor0=0; // libtabby: the highest floor 0 order
 
    // first page, first packet
    f->first_decode = TRUE;
@@ -3968,6 +4104,7 @@ static int start_decoder(vorb *f)
    f->floor_count = get_bits(f, 6)+1;
    f->floor_config = (Floor *)  setup_malloc(f, f->floor_count * sizeof(*f->floor_config));
    if (f->floor_config == NULL) return error(f, VORBIS_outofmem);
+   memset(f->floor_config, 0, f->floor_count * sizeof(*f->floor_config)); // libtabby: vorbis_deinit() reads the pointers
    for (i=0; i < f->floor_count; ++i) {
       f->floor_types[i] = get_bits(f, 16);
       if (f->floor_types[i] > 1) return error(f, VORBIS_invalid_setup);
@@ -3981,7 +4118,19 @@ static int start_decoder(vorb *f)
          g->number_of_books = get_bits(f,4) + 1;
          for (j=0; j < g->number_of_books; ++j)
             g->book_list[j] = get_bits(f,8);
-         return error(f, VORBIS_feature_not_supported);
+         // libtabby
+         if (f->valid_bits == INVALID_BITS) return error(f, VORBIS_invalid_setup);
+         if (g->order < 1 || g->rate < 1 || g->bark_map_size < 1) return error(f, VORBIS_invalid_setup);
+         for (j=0; j < g->number_of_books; ++j) {
+            Codebook *c;
+            if (g->book_list[j] >= f->codebook_count) return error(f, VORBIS_invalid_setup);
+            c = f->codebooks + g->book_list[j];
+            if (c->lookup_type == 0 || c->dimensions < 1) return error(f, VORBIS_invalid_setup);
+         }
+         if (!floor0_init_map(f, g, 0, f->blocksize_0 >> 1)) return FALSE;
+         if (!floor0_init_map(f, g, 1, f->blocksize_1 >> 1)) return FALSE;
+         if (g->order > longest_floor0)
+            longest_floor0 = g->order;
       } else {
          stbv__floor_ordering p[31*8+2];
          Floor1 *g = &f->floor_config[i].floor1;
@@ -4164,7 +4313,10 @@ static int start_decoder(vorb *f)
       f->channel_buffers[i] = (float *) setup_malloc(f, sizeof(float) * f->blocksize_1);
       f->previous_window[i] = (float *) setup_malloc(f, sizeof(float) * f->blocksize_1/2);
       f->finalY[i]          = (int16 *) setup_malloc(f, sizeof(int16) * longest_floorlist);
-      if (f->channel_buffers[i] == NULL || f->previous_window[i] == NULL || f->finalY[i] == NULL) return error(f, VORBIS_outofmem);
+      f->floor0_coef[i]     = (float *) setup_malloc(f, sizeof(float) * longest_floor0); // libtabby
+      if (f->channel_buffers[i] == NULL || f->previous_window[i] == NULL) return error(f, VORBIS_outofmem);
+      // libtabby: with floors of only one type, the other one's array has size 0 and may be NULL
+      if ((longest_floorlist && f->finalY[i] == NULL) || (longest_floor0 && f->floor0_coef[i] == NULL)) return error(f, VORBIS_outofmem);
       memset(f->channel_buffers[i], 0, sizeof(float) * f->blocksize_1);
       #ifdef STB_VORBIS_NO_DEFER_FLOOR
       f->floor_buffers[i]   = (float *) setup_malloc(f, sizeof(float) * f->blocksize_1/2);
@@ -4272,6 +4424,17 @@ static void vorbis_deinit(stb_vorbis *p)
       }
       setup_free(p, p->codebooks);
    }
+   // libtabby
+   if (p->floor_config) {
+      for (i=0; i < p->floor_count; ++i) {
+         if (p->floor_types[i] == 0) {
+            for (j=0; j < 2; ++j) {
+               setup_free(p, p->floor_config[i].floor0.run_end[j]);
+               setup_free(p, p->floor_config[i].floor0.run_cos[j]);
+            }
+         }
+      }
+   }
    setup_free(p, p->floor_config);
    setup_free(p, p->residue_config);
    if (p->mapping) {
@@ -4287,6 +4450,7 @@ static void vorbis_deinit(stb_vorbis *p)
       setup_free(p, p->floor_buffers[i]);
       #endif
       setup_free(p, p->finalY[i]);
+      setup_free(p, p->floor0_coef[i]); // libtabby
    }
    for (i=0; i < 2; ++i) {
       setup_free(p, p->A[i]);
