@@ -35,6 +35,7 @@ struct run {
 	size_t nstarts, room;
 	uint64_t total;       /* frames delivered before the current call */
 	uint64_t call_base;
+	long cleanup;         /* messages still to come that a seek left behind */
 };
 
 static int cell_note(int n)
@@ -170,13 +171,31 @@ static void drain(tabby_event_ring *ring, struct run *r, FILE *log, uint64_t cal
 		if (ev.asset & 0x80000000u)
 			continue;
 		if (log) {
-			fprintf(log, "midi %ld", tick_of(r, call_base + ev.detail));
+			if (r->cleanup > 0)
+				fprintf(log, "post");
+			else
+				fprintf(log, "midi %ld", tick_of(r, call_base + ev.detail));
 			for (b = 0; b < len; b++)
 				fprintf(log, " %02X", msg[b]);
 			fprintf(log, "\n");
 		}
+		if (r->cleanup > 0)
+			r->cleanup--;
 		len = 0;
 	}
+}
+
+/* The messages waiting for the next render call: a length byte before each */
+static long count_pending(const struct it_player *ip)
+{
+	long n = 0;
+	size_t i = 0;
+
+	while (i < ip->midi_pending_len) {
+		i += 1 + (size_t)ip->midi_pending[i];
+		n++;
+	}
+	return n;
 }
 
 int main(int argc, char **argv)
@@ -191,7 +210,7 @@ int main(int argc, char **argv)
 	struct it_player *ip;
 	const char *in = NULL, *dump = NULL, *midi = NULL;
 	long chunk = 512, jump_frame = -1;
-	int middle = 0, hash = 0, jump_mode = 0, jump_order = 0, jump_row = 0, fmt = TABBY_PLAYER_S16;
+	int at_end = 0, middle = 0, hash = 0, jump_mode = 0, jump_order = 0, jump_row = 0, fmt = TABBY_PLAYER_S16;
 	int interp = TABBY_INTERP_LINEAR, loops = 0, ignore_back = 1;
 	unsigned rate = 44100;
 	uint64_t frames = 0;
@@ -295,16 +314,23 @@ int main(int argc, char **argv)
 
 		if (jump_frame >= 0 && (uint64_t)jump_frame > frames && (uint64_t)jump_frame - frames < (uint64_t)want)
 			want = (long)((uint64_t)jump_frame - frames);
-		if (jump_frame >= 0 && (uint64_t)jump_frame == frames) {
-			if (r.dump)
-				fprintf(r.dump, "seek %s %d %d frame %llu\n",
-					jump_mode == TABBY_SEEK_KEEP ? "keep" : jump_mode == TABBY_SEEK_CUT ? "cut"
-					: jump_mode == TABBY_SEEK_RESET ? "reset" : "play",
-					jump_order, jump_row, (unsigned long long)frames);
+		if (jump_frame >= 0 && ((uint64_t)jump_frame == frames || at_end)) {
+			const char *name = jump_mode == TABBY_SEEK_KEEP ? "keep" : jump_mode == TABBY_SEEK_CUT ? "cut"
+				: jump_mode == TABBY_SEEK_RESET ? "reset" : "play";
+			int k;
+
+			for (k = 0; k < 2; k++) {
+				FILE *f = k ? log : r.dump;
+
+				if (f)
+					fprintf(f, "seek %s %d %d frame %llu\n", name, jump_order, jump_row,
+						(unsigned long long)frames);
+			}
 			tabby_player_seek(p, jump_order, jump_row, jump_mode);
-			/* what a seek posts for the MIDI device has no fork counterpart */
-			ip->midi_pending_len = 0;
+			r.cleanup = count_pending(ip);
 			jump_frame = -1;
+			at_end = 0;
+			want = chunk;
 		}
 		r.call_base = frames;
 		got = tabby_player_render(p, buf, (size_t)want, fmt);
@@ -313,8 +339,12 @@ int main(int argc, char **argv)
 		if (got)
 			sha256_update(&sh, buf, got * 2 * (fmt == TABBY_PLAYER_S16 ? 2 : 4));
 		frames += got;
-		if (got < (size_t)want)
-			break;
+		if (got < (size_t)want) {
+			/* a jump asked for past the end is made at the end */
+			if (jump_frame < 0)
+				break;
+			at_end = 1;
+		}
 	}
 	if (hash) {
 		char hex[65];
