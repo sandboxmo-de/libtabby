@@ -19,8 +19,8 @@ top=$(cd "$(dirname "$0")/../.." && pwd)
 
 mkdir -p "$work"
 "$gen" > "$work/ax-coefs.c"
-cmp "$work/ax-coefs.c" "$top/src/ax-coefs.c"
-echo "ok   src/ax-coefs.c matches its generator"
+cmp "$work/ax-coefs.c" "$top/src/ax/ax-coefs.c"
+echo "ok   src/ax/ax-coefs.c matches its generator"
 "$gen" -be > "$work/ax-table-gen.bin"
 sh "$top/tests/ax/check-table.sh" "$work/ax-table-gen.bin" generator
 "$probe" table > "$work/ax-table-lib.bin"

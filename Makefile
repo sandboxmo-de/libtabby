@@ -52,7 +52,7 @@ SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
 	src/player/it/it-state.c
-SRCS = src/version.c src/ax.c src/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
+SRCS = src/version.c src/ax/ax.c src/ax/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
 GEOM_OBJ = src/player/geom-dtab.o
 OBJS = $(SRCS:.c=.o) $(GEOM_OBJ)
