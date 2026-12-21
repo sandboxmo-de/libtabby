@@ -672,6 +672,49 @@ static void set_sample_flags(struct it_voice *v, const struct tabby_song_sample 
 		v->flags |= IT_F_ADLIB;
 }
 
+/* Points a voice at sample number s, record S, from its first frame. Its
+ * loop is the caller's to choose. */
+static void take_sample(struct it_voice *v, uint32_t s, const struct tabby_song_sample *S)
+{
+	set_sample_flags(v, S);
+	v->smp = s;
+	v->has_data = S->data != NULL;
+	v->plen = S->length;
+	v->pos = 0;
+}
+
+/* Makes start..end the voice's active loop; nothing past its end plays.
+ * Ping-pong is only ever turned on here: a caller that wants a forward loop
+ * for certain clears it first. */
+static void activate_loop(struct it_voice *v, uint32_t start, uint32_t end, int pingpong)
+{
+	v->flags |= pingpong ? IT_F_LOOP | IT_F_PINGPONG : IT_F_LOOP;
+	v->loop_start = start;
+	v->loop_end = end;
+	if (end < v->plen)
+		v->plen = end;
+}
+
+static void activate_sample_loop(struct it_voice *v, const struct tabby_song_sample *S)
+{
+	activate_loop(v, S->loop_start, S->loop_end, (S->flags & TABBY_SAMPLE_PINGPONG) != 0);
+}
+
+static void activate_sustain_loop(struct it_voice *v, const struct tabby_song_sample *S)
+{
+	activate_loop(v, S->sustain_start, S->sustain_end, (S->flags & TABBY_SAMPLE_SUS_PINGPONG) != 0);
+}
+
+/* An instrument's initial cutoff and resonance, each used when its top bit
+ * is set */
+static void initial_filter(struct it_voice *v, const struct tabby_song_instrument *I)
+{
+	if (I->cutoff & 0x80)
+		v->cutoff = I->cutoff & 0x7F;
+	if (I->resonance & 0x80)
+		v->reso = I->resonance & 0x7F;
+}
+
 static void instrument_pan(struct it_player *ip, struct it_voice *v, const struct tabby_song_instrument *I,
 	const struct tabby_song_sample *S)
 {
@@ -731,16 +774,10 @@ static void key_off(struct it_player *ip, struct it_voice *v)
 		const struct tabby_song_sample *S = it_voice_sample(ip, v);
 
 		if (S && (S->flags & TABBY_SAMPLE_LOOP)) {
-			v->flags |= IT_F_LOOP;
-			if (S->flags & TABBY_SAMPLE_PINGPONG)
-				v->flags |= IT_F_PINGPONG;
-			else
+			if (!(S->flags & TABBY_SAMPLE_PINGPONG))
 				v->flags &= ~(IT_F_PINGPONG | IT_F_BACKWARDS);
-			v->loop_start = S->loop_start;
-			v->loop_end = S->loop_end;
 			v->plen = S->length;
-			if (v->plen > S->loop_end)
-				v->plen = S->loop_end;
+			activate_sample_loop(v, S);
 			if ((v->pos >> 32) >= (int64_t)v->plen)
 				v->pos = v->pos - ((int64_t)v->plen << 32) + ((int64_t)v->loop_start << 32);
 		} else if (S) {
@@ -959,7 +996,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 	uint32_t s = 0;
 	const uint32_t smp1 = v->smp;
 	const int32_t ivol1 = v->ivol;
-	int changed, reset, had_keyoff, retained = 0;
+	int changed, reset, had_keyoff, sustain, retained = 0;
 
 	if (insmode(ip) ? i > ip->ninstruments : i > ip->nsamples)
 		return;
@@ -1050,10 +1087,7 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 			v->flags |= IT_F_PANENV;
 		if (I->flags & (TABBY_INS_ENV_ON << 8))
 			v->flags |= IT_F_PITCHENV;
-		if (I->cutoff & 0x80)
-			v->cutoff = I->cutoff & 0x7F;
-		if (I->resonance & 0x80)
-			v->reso = I->resonance & 0x7F;
+		initial_filter(v, I);
 	}
 	if (v->r_note == IT_NOTE_OFF && oldfx(ip) && s != smp1) {
 		if (v->smp) {
@@ -1069,53 +1103,50 @@ static void instrument_change(struct it_player *ip, int c, uint32_t i, int porta
 		return;
 	}
 	v->avib_depth = v->avib_pos = 0;
-	set_sample_flags(v, S);
-	v->smp = s;
+	take_sample(v, s, S);
 	if (!retained)
 		v->smp_old = 0;
-	v->has_data = S->data != NULL;
-	v->plen = S->length;
+	v->c5 = S->c5speed;
 	v->loop_start = S->loop_start;
 	v->loop_end = S->loop_end;
-	v->c5 = S->c5speed;
-	v->pos = 0;
-	if ((v->flags & IT_F_SUSTAIN) && (!porta || (I && !had_keyoff)
-	    || !compat(ip, TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO))) {
-		v->loop_start = S->sustain_start;
-		v->loop_end = S->sustain_end;
-		v->flags |= IT_F_LOOP;
-		if (S->flags & TABBY_SAMPLE_SUS_PINGPONG)
-			v->flags |= IT_F_PINGPONG;
-	}
-	if ((v->flags & IT_F_LOOP) && v->loop_end < v->plen)
-		v->plen = v->loop_end;
+	/* a slide after a key off doesn't go back into the sustain loop */
+	sustain = !porta || (I && !had_keyoff) || !compat(ip, TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO);
+	if (sustain && (v->flags & IT_F_SUSTAIN))
+		activate_sustain_loop(v, S);
+	else if (v->flags & IT_F_LOOP)
+		activate_sample_loop(v, S);
 }
 
+/* Starts a sample for a note (control 9.3 step 9) */
 static void start_sample(struct it_voice *v, uint32_t s, const struct tabby_song_sample *S)
 {
-	v->smp = s;
+	take_sample(v, s, S);
 	v->smp_old = 0;
-	v->has_data = S->data != NULL;
-	v->plen = S->length;
 	v->loop_start = 0;
 	v->loop_end = S->length;
-	set_sample_flags(v, S);
 	if (v->flags & IT_F_SUSTAIN) {
-		v->flags |= IT_F_LOOP;
 		v->flags &= ~IT_F_PINGPONG;
-		if (S->flags & TABBY_SAMPLE_SUS_PINGPONG)
-			v->flags |= IT_F_PINGPONG;
-		v->loop_start = S->sustain_start;
-		v->loop_end = S->sustain_end;
-		if (v->plen > S->sustain_end)
-			v->plen = S->sustain_end;
+		activate_sustain_loop(v, S);
 	} else if (v->flags & IT_F_LOOP) {
-		v->loop_start = S->loop_start;
-		v->loop_end = S->loop_end;
-		if (v->plen > S->loop_end)
-			v->plen = S->loop_end;
+		activate_sample_loop(v, S);
 	}
-	v->pos = 0;
+}
+
+/* What a note that isn't a slide starts over: envelopes, fades, the filter,
+ * the volume ramp and, unless it's a retrigger, the vibratos (control 9.3
+ * steps 13 and 15) */
+static void fresh_note(struct it_player *ip, struct it_voice *v, const struct tabby_song_instrument *I, int retrig)
+{
+	env_reset(ip, v, 0, 0);
+	v->flags &= ~(IT_F_NOTEFADE | IT_F_FILTER);
+	v->flags |= IT_F_FASTRAMP | IT_F_NEWNOTE;
+	v->cur[0] = v->cur[1] = 0;
+	if (!retrig)
+		v->avib_depth = v->avib_pos = v->vib_pos = 0;
+	if (I)
+		initial_filter(v, I);
+	else
+		v->vswing = v->pswing = 0;
 }
 
 static void note_change(struct it_player *ip, int c, int note, int porta, int retrig, int keep)
@@ -1194,29 +1225,10 @@ static void note_change(struct it_player *ip, int c, int note, int porta, int re
 	}
 	if (I)
 		v->nna = I->nna;
-	if (!porta) {
-		env_reset(ip, v, 0, porta);
-		v->flags &= ~IT_F_NOTEFADE;
-	}
 	if (!(porta && (!compat_gxx(ip) || !v->r_ins)))
 		v->flags &= ~IT_F_KEYOFF;
-	if (!porta) {
-		v->flags &= ~IT_F_FILTER;
-		v->flags |= IT_F_FASTRAMP | IT_F_NEWNOTE;
-		if (!retrig) {
-			v->avib_depth = v->avib_pos = 0;
-			v->vib_pos = 0;
-		}
-		v->cur[0] = v->cur[1] = 0;
-		if (I) {
-			if (I->resonance & 0x80)
-				v->reso = I->resonance & 0x7F;
-			if (I->cutoff & 0x80)
-				v->cutoff = I->cutoff & 0x7F;
-		} else {
-			v->vswing = v->pswing = 0;
-		}
-	}
+	if (!porta)
+		fresh_note(ip, v, I, retrig);
 }
 
 /* Control 8.3 */
