@@ -63,6 +63,12 @@ static int valid_sample(const struct it_player *ip, uint32_t n)
 	return n >= 1 && n <= ip->nsamples;
 }
 
+/* A bank outside 0..16383 (files write 0xFFFF) means none */
+static int has_bank(const struct tabby_song_instrument *I)
+{
+	return I && I->midi_bank >= 0 && I->midi_bank <= 16383;
+}
+
 /* An instrument with a valid MIDI channel, IT's MCh 1..17 (control 3.1.9) */
 static int midi_instrument(const struct tabby_song_instrument *I)
 {
@@ -234,7 +240,8 @@ static void eval_macro(struct it_player *ip, int c, const uint8_t *str, int para
 	unsigned midich;
 	uint8_t running = 0;
 
-	if (insmode(ip) && v->lastins >= 1 && (uint32_t)v->lastins <= ip->ninstruments)
+	/* A last instrument of 0 is in range, so u still names one */
+	if (insmode(ip) && (uint32_t)v->lastins <= ip->ninstruments)
 		I = it_instrument(ip, (uint32_t)(u ? u : v->lastins));
 	fake = !I || I->midi_channel_mask == 0;
 	if (fake)
@@ -269,9 +276,9 @@ static void eval_macro(struct it_player *ip, int c, const uint8_t *str, int para
 		else if (ch == 'y')
 			byte = (v->fpan < 127 ? v->fpan : 127) & 0xFF;
 		else if (ch == 'a')
-			byte = I && I->midi_bank >= 0 ? (I->midi_bank >> 7) & 0x7F : 0;
+			byte = has_bank(I) ? (I->midi_bank >> 7) & 0x7F : 0;
 		else if (ch == 'b')
-			byte = I && I->midi_bank >= 0 ? I->midi_bank & 0x7F : 0;
+			byte = has_bank(I) ? I->midi_bank & 0x7F : 0;
 		else if (ch == 'p')
 			byte = I && I->midi_program >= 0 ? I->midi_program & 0x7F : 0;
 		else if (ch == 'z')
@@ -440,8 +447,9 @@ static int program_channel(const struct tabby_song_instrument *I, int c)
 {
 	unsigned m = 0;
 
+	/* an instrument with no MIDI channel shares channel 0's memory */
 	if (I->midi_channel_mask == 0)
-		return 15;
+		return 0;
 	if (I->midi_channel_mask >= 0x10000)
 		return c % 16;
 	while (!((I->midi_channel_mask >> m) & 1))
@@ -518,8 +526,8 @@ static void midi_out(struct it_player *ip, int c, const struct tabby_itr_cell *c
 	{
 		const int m = program_channel(I, c);
 
-		if (I->midi_bank >= 0 && midi_instrument(I)) {
-			const int b = I->midi_bank & 16383;
+		if (has_bank(I) && midi_instrument(I)) {
+			const int b = I->midi_bank;
 			uint8_t msg[3];
 
 			if ((b >> 7) != ip->bank_msb[m]) {
