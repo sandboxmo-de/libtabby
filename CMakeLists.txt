@@ -52,7 +52,7 @@ option(TABBY_INSTALL "Add the install rules and the find_package(tabby) config" 
 set(TABBY_SOURCES src/version.c)
 
 if(TABBY_AX)
-	list(APPEND TABBY_SOURCES src/ax/ax.c src/ax/ax-coefs.c)
+	list(APPEND TABBY_SOURCES ports/wii/ax.c ports/wii/ax-coefs.c)
 endif()
 
 if(TABBY_SFX)

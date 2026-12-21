@@ -4,9 +4,9 @@
  * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
-/* Writes src/ax/ax-coefs.c, the AX renderer's built-in polyphase table (SPEC-ax 10.1).
+/* Writes ports/wii/ax-coefs.c, the AX renderer's built-in polyphase table (SPEC-ax 10.1).
  *
- *   gen-ax-coefs > src/ax/ax-coefs.c    the C source
+ *   gen-ax-coefs > ports/wii/ax-coefs.c    the C source
  *   gen-ax-coefs -be > table.bin        4096 bytes of big-endian words, for the hash check
  *
  * Four sets of 128 phases of 4 taps. Sets 0-2 are Kaiser-windowed sinc low-passes (beta 5, over
