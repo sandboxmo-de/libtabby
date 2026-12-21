@@ -51,7 +51,8 @@ The format comes from the first bytes of the data, never from a file name.
 | FLAC | `fLaC` at the start of the data | native FLAC of 4 to 32 bits and 1 to 8 channels, through dr_flac |
 
 `RIFX`, `RF64`, other WAV format tags, other AU encodings and other codecs
-in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`.
+in Ogg (Opus, Speex, FLAC in Ogg) come back as `TABBY_DECODE_ERR_UNSUPPORTED`,
+and so does a Vorbis stream that uses a feature stb_vorbis doesn't have.
 Anything else is `TABBY_DECODE_ERR_FORMAT`.
 
 An ID3v2 tag at the start is skipped before the format is detected: its

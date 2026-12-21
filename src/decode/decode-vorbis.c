@@ -483,7 +483,7 @@ static int tdv_open_stb(struct tdv_state *t, struct tabby_dec_src *src)
 		t->alloc.alloc_buffer = NULL;
 		if (error == VORBIS_outofmem)
 			return TABBY_DECODE_ERR_NOMEM;
-		if (error == VORBIS_too_many_channels)
+		if (error == VORBIS_too_many_channels || error == VORBIS_feature_not_supported)
 			return TABBY_DECODE_ERR_UNSUPPORTED;
 		return TABBY_DECODE_ERR_CORRUPT;
 	}
