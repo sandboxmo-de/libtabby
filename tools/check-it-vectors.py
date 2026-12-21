@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+"""Checks the IT-rules player against the tick-dump, render, jump and MIDI vectors
+(TESTPLAN-players 8).
+
+    check-it-vectors.py TOOL VECTORS_DIR MODULES_DIR [--only CASE,...] [--kinds start,middle,...]
+                        [-j N] [-v]
+
+TOOL is build/it-tick-dump. VECTORS_DIR holds VECTORS.tsv, JUMP-VECTORS.tsv and
+MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. Kinds: start, middle,
+render (512 and 16384 frames per call, plus the other sizes listed), jump, midi.
+Prints one line per check and a count per kind."""
+
+import argparse
+import concurrent.futures
+import gzip
+import hashlib
+import os
+import subprocess
+import sys
+import tempfile
+
+
+def read_tsv(path):
+    rows = []
+    head = None
+    with open(path) as f:
+        for line in f:
+            if line.startswith('#') or not line.strip():
+                continue
+            parts = line.rstrip('\n').split('\t')
+            if head is None:
+                head = parts
+                continue
+            rows.append(dict(zip(head, parts)))
+    return rows
+
+
+def module(mdir, case):
+    for ext in ('.it', '.xm', '.s3m', '.mod'):
+        p = os.path.join(mdir, case + ext)
+        if os.path.exists(p):
+            return p
+    return module(mdir, case)
+
+
+def run(cmd):
+    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=3600)
+
+
+def first_diff(got, want):
+    """The first tick that differs: the tick line and the differing fields."""
+    g = got.splitlines()
+    w = want.splitlines()
+    tick = None
+    for i in range(max(len(g), len(w))):
+        a = g[i] if i < len(g) else '<missing>'
+        b = w[i] if i < len(w) else '<missing>'
+        if b.startswith('tick '):
+            tick = b.split()[1]
+        if a == b:
+            continue
+        fa, fb = a.split(), b.split()
+        if len(fa) == len(fb) and fa[:2] == fb[:2]:
+            names = []
+            last = None
+            for x, y in zip(fa, fb):
+                if not x.lstrip('-').isdigit() and not all(c in '0123456789abcdef' for c in x) \
+                        and x == y:
+                    last = x
+                    continue
+                if x != y:
+                    names.append('%s:%s!=%s' % (last, x, y))
+            return 'tick %s line %d (%s): %s' % (tick, i + 1, ' '.join(fb[:2]), ' '.join(names[:8]))
+        return 'tick %s line %d: got [%s] want [%s]' % (tick, i + 1, a[:160], b[:160])
+    return None
+
+
+def dump_check(tool, vdir, mdir, case, kind, expected, ticks):
+    with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
+        out = os.path.join(work, 'd.txt')
+        cmd = [tool, '--dump', out, '--ticks', str(ticks)]
+        if kind == 'middle':
+            cmd.append('--middle')
+        r = run(cmd + [module(mdir, case)])
+        if r.returncode != 0:
+            return False, 'tool failed: ' + r.stderr.decode()[:200]
+        with open(out) as f:
+            got = f.read()
+    name = '%s.%s%s.txt.gz' % (case, kind, '.expected' if expected else '')
+    with gzip.open(os.path.join(vdir, 'dumps', name), 'rt') as f:
+        want = f.read()
+    if got == want:
+        return True, ''
+    return False, first_diff(got, want) or 'differs'
+
+
+def render_check(tool, mdir, case, chunk, want, extra=()):
+    r = run([tool, '--hash', '--chunk', str(chunk)] + list(extra) + [module(mdir, case)])
+    got = r.stdout.decode().strip()
+    return got == want, '' if got == want else 'got %s want %s' % (got, want)
+
+
+def jump_checks(tool, vdir, mdir, row, kinds):
+    res = []
+    jarg = ['--jump', '%s:%s:%s:%s' % (row['frame'], row['mode'], row['order'], row['row'])]
+    path = module(mdir, row['case_id'])
+    with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
+        out = os.path.join(work, 'd.txt')
+        log = os.path.join(work, 'm.txt')
+        cmd = [tool, '--dump', out, '--chunk', '512'] + jarg
+        if row['midi_sha256'] != '-':
+            cmd += ['--midi-log', log]
+        r = run(cmd + [path])
+        with open(out) as f:
+            got = f.read()
+        with gzip.open(os.path.join(vdir, 'jumps', row['jump_id'] + '.txt.gz'), 'rt') as f:
+            want = f.read()
+        res.append(('jump-dump', got == want, '' if got == want else first_diff(got, want)))
+        if row['midi_sha256'] != '-':
+            with open(log, 'rb') as f:
+                h = hashlib.sha256(f.read()).hexdigest()
+            res.append(('jump-midi', h == row['midi_sha256'], ''))
+    for n in (1, 7, 512):
+        ok, why = render_check(tool, mdir, row['case_id'], n, row['render%d' % n], jarg)
+        res.append(('jump-render%d' % n, ok, why))
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('tool')
+    ap.add_argument('vectors')
+    ap.add_argument('modules')
+    ap.add_argument('--only')
+    ap.add_argument('--kinds', default='start,middle,render,jump,midi')
+    ap.add_argument('-j', type=int, default=2)
+    ap.add_argument('-v', action='store_true')
+    a = ap.parse_args()
+    kinds = set(a.kinds.split(','))
+    only = set(a.only.split(',')) if a.only else None
+
+    jobs = []
+    for row in read_tsv(os.path.join(a.vectors, 'VECTORS.tsv')):
+        case = row['case_id']
+        if only and case not in only:
+            continue
+        expected = row['status'] != 'fork'
+        if 'start' in kinds:
+            jobs.append(('start', case, lambda c=case, e=expected, t=row['start_ticks']:
+                         dump_check(a.tool, a.vectors, a.modules, c, 'start', e and os.path.exists(
+                             os.path.join(a.vectors, 'dumps', c + '.start.expected.txt.gz')), 3000)))
+        if 'middle' in kinds and row['middle_sha256'] != '-':
+            jobs.append(('middle', case, lambda c=case, e=expected:
+                         dump_check(a.tool, a.vectors, a.modules, c, 'middle', e and os.path.exists(
+                             os.path.join(a.vectors, 'dumps', c + '.middle.expected.txt.gz')), 500)))
+        if 'render' in kinds:
+            for n, col in ((512, 'render512'), (16384, 'render16384')):
+                if row[col] != '-':
+                    jobs.append(('render%d' % n, case, lambda c=case, n=n, w=row[col]:
+                                 render_check(a.tool, a.modules, c, n, w)))
+            if row['render_other'] != '-':
+                for item in row['render_other'].split(','):
+                    n, w = item.split('=', 1)
+                    jobs.append(('render' + n, case, lambda c=case, n=n, w=w:
+                                 render_check(a.tool, a.modules, c, int(n), w)))
+    if 'jump' in kinds and os.path.exists(os.path.join(a.vectors, 'JUMP-VECTORS.tsv')):
+        for row in read_tsv(os.path.join(a.vectors, 'JUMP-VECTORS.tsv')):
+            if only and row['case_id'] not in only and row['jump_id'] not in only:
+                continue
+            jobs.append(('jump', row['jump_id'], lambda r=row: jump_checks(a.tool, a.vectors, a.modules, r,
+                                                                           kinds)))
+    if 'midi' in kinds and os.path.exists(os.path.join(a.vectors, 'MIDI-VECTORS.tsv')):
+        for row in read_tsv(os.path.join(a.vectors, 'MIDI-VECTORS.tsv')):
+            case = row['case_id']
+            if only and case not in only:
+                continue
+
+            def midi(c=case, w=row['midi_sha256']):
+                with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
+                    log = os.path.join(work, 'm.txt')
+                    run([a.tool, '--midi-log', log, '--chunk', '512', module(a.modules, c)])
+                    with open(log, 'rb') as f:
+                        h = hashlib.sha256(f.read()).hexdigest()
+                return h == w, ''
+            jobs.append(('midi', case, midi))
+
+    counts = {}
+    with concurrent.futures.ThreadPoolExecutor(a.j) as ex:
+        futs = [(k, c, ex.submit(f)) for k, c, f in jobs]
+        for kind, case, fut in futs:
+            r = fut.result()
+            items = r if isinstance(r, list) else [(kind, r[0], r[1])]
+            for k, ok, why in items:
+                c = counts.setdefault(k, [0, 0])
+                c[0 if ok else 1] += 1
+                if not ok or a.v:
+                    print('%s %s %s %s' % ('ok  ' if ok else 'FAIL', k, case, why or ''))
+                    sys.stdout.flush()
+    for k in sorted(counts):
+        print('%-14s pass %d fail %d' % (k, counts[k][0], counts[k][1]))
+
+
+if __name__ == '__main__':
+    main()
