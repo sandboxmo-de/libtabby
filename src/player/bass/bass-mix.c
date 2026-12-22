@@ -420,8 +420,12 @@ static inline TABBY_ALWAYS_INLINE int voice_bound(const struct bass_engine *en, 
 
 	if (v->step >= 0) {
 		if (v->lmode == 1) {
-			while (v->pos >= v->lend)
-				v->pos += v->lstart - v->lend;
+			if (v->pos >= v->lend) {
+				v->pos -= v->lend - v->lstart;
+				/* a step can be many times a short loop */
+				if (v->pos >= v->lend)
+					v->pos = v->lstart + (v->pos - v->lstart) % (v->lend - v->lstart);
+			}
 		} else if (v->lmode == 2) {
 			if (v->pos >= v->lend) {
 				v->pos = 2 * v->lend - v->pos - 1;
@@ -439,8 +443,11 @@ static inline TABBY_ALWAYS_INLINE int voice_bound(const struct bass_engine *en, 
 		}
 	} else if (v->lmode == 1) {
 		/* playing backwards (S9F) through a forward loop */
-		while ((int32_t)v->pos < (int32_t)v->lstart)
+		if ((int32_t)v->pos < (int32_t)v->lstart) {
 			v->pos += v->lend - v->lstart;
+			if ((int32_t)v->pos < (int32_t)v->lstart)
+				v->pos = v->lend - 1 - (v->lstart - 1 - v->pos) % (v->lend - v->lstart);
+		}
 	} else if ((int32_t)v->pos < 0) {
 		return 0;
 	}
