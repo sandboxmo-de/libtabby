@@ -238,6 +238,8 @@ $(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEAD
 
 SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
 SONG_VECTORS = it xm s3m mod mo3 669 mtm stm
+# Fuzzed in full by check-song-fuzz-long, and with fewer cuts and damaged copies by check
+SONG_FUZZ_LONG = 669 mtm stm
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
@@ -247,7 +249,13 @@ check-song-oom: $(TESTDIR)/song-test
 	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test oom tests/song/vectors/$$v || exit 1; done
 
 check-song-fuzz: $(TESTDIR)/song-test
-	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
+	for v in $(filter-out $(SONG_FUZZ_LONG),$(SONG_VECTORS)); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
+	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz-short tests/song/vectors/$$v || exit 1; done
+
+# Every cut length up to 4000 bytes and 300 damaged copies of each file. Takes a few minutes,
+# so it isn't part of check.
+check-song-fuzz-long: $(TESTDIR)/song-test
+	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
 
 # Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
 # fuzz case alone takes a minute or two this way.
@@ -474,7 +482,7 @@ clean:
 	rm -f $(OBJS) libtabby.a
 	rm -rf $(TESTDIR)
 
-.PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-generated \
+.PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-fuzz-long check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \

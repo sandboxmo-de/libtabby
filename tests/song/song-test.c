@@ -8,8 +8,8 @@
  *
  *   song-test CASE [VECTOR-DIR]
  *
- * Cases: reader, codepage, compat_table, sha256, tune, macro_parse, api, vectors, oom, fuzz.
- * vectors, oom and fuzz read the synthetic IT files and their .expect files from
+ * Cases: reader, codepage, compat_table, sha256, tune, macro_parse, api, vectors, oom, fuzz,
+ * fuzz-short (a tenth of the cuts and damaged copies or fewer). vectors, oom and the fuzz cases read the synthetic IT files and their .expect files from
  * tests/song/vectors/it (written by tools/gen-it-vectors.py); see that script for the
  * .expect format. */
 
@@ -1047,7 +1047,7 @@ static int case_oom(const char *dir)
  * the allocator refuses anything over 16 MB to keep each run short; those
  * imports end in NOMEM. */
 #define FUZZ_CEILING ((size_t)16 << 20)
-static int fuzz_one(const char *name, const unsigned char *data, size_t size, unsigned long *runs)
+static int fuzz_one(const char *name, const unsigned char *data, size_t size, int quick, unsigned long *runs)
 {
 	struct counting c;
 	struct tabby_song_allocator a;
@@ -1059,6 +1059,8 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	if (!copy)
 		return 1;
 	step = size > 4000 ? size / 1000 : 1;
+	if (quick)
+		step = size > 100 ? size / 100 : 1;
 	for (cut = 0; cut < size && !bad; cut += step) {
 		int r, k;
 
@@ -1082,7 +1084,7 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	}
 	/* a damaged byte in a big MO3 file can turn into tens of thousands of
 	 * patterns, so those get fewer damaged runs */
-	damaged = size > 100000 && memcmp(data, "MO3", 3) == 0 ? 30 : 300;
+	damaged = size > 100000 && memcmp(data, "MO3", 3) == 0 ? 30 : quick ? 24 : 300;
 	for (i = 0; i < damaged && !bad && size; i++) {
 		int m, r;
 		char *text;
@@ -1109,7 +1111,7 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	return bad;
 }
 
-static int case_fuzz(const char *dir)
+static int case_fuzz(const char *dir, int quick)
 {
 	struct vector *v;
 	int n = load_manifest(dir, &v), i, bad = 0, files = 0;
@@ -1128,7 +1130,7 @@ static int case_fuzz(const char *dir)
 			continue;
 		if (getenv("SONG_TEST_SHOW"))
 			printf("fuzz %s\n", v[i].name), fflush(stdout);
-		bad += fuzz_one(v[i].name, d, size, &runs);
+		bad += fuzz_one(v[i].name, d, size, quick, &runs);
 		files++;
 		free(d);
 	}
@@ -1169,7 +1171,9 @@ int main(int argc, char **argv)
 	else if (strcmp(c, "oom") == 0)
 		case_oom(dir);
 	else if (strcmp(c, "fuzz") == 0)
-		case_fuzz(dir);
+		case_fuzz(dir, 0);
+	else if (strcmp(c, "fuzz-short") == 0)
+		case_fuzz(dir, 1);
 	else {
 		printf("unknown case %s\n", c);
 		return 2;
