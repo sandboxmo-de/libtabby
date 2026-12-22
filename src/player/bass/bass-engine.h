@@ -121,6 +121,8 @@ struct bass_chan {
 	int trem_set;           /* a tremolo's volume holds until something sets the volume */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
+	int slide_dir;          /* where the period of the last target set was: 1 above the channel's, -1
+	                         * below, 0 at it or no target. 1 once a slide down has arrived. */
 	int gliss_pos;          /* where slides with glissando have come to since the note started,
 	                         * before rounding. A plain slide sets it when it arrives. */
 	/* XM: */
