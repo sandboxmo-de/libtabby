@@ -43,6 +43,7 @@ struct tabby_player {
 	struct tabby_player_options opt;
 	struct bass_player *bass;
 	struct it_player *it;
+	struct tabby_player_follower *followers;   /* preview pools */
 	uint64_t mute, solo;
 	struct visits visits;
 	struct visits edited;      /* an open edit's, or after its commit the one it replaced */
@@ -201,13 +202,14 @@ static int visit_mark(tabby_player *p, int order, int row)
 static int playthrough(tabby_player *p, int order, int row)
 {
 	struct bass_player *bp = p->bass;
-	const int loops = bass_player_loops(bp);
+	const int loops = bass_player_loops(bp), locked = bass_player_locked(bp);
 	struct tabby_seek_step st;
 	int call_left = SEEK_CALL;
 	long ticks;
 
 	if (bass_player_resolve(bp, &order, &row) < 0)
 		return TABBY_PLAYER_ERR_POSITION;
+	bass_player_lock_order(bp, 0);
 	memset(p->visits.bits, 0, p->visits.bits_bytes);
 	if (bass_player_start(bp, 0, 0) == 0) {
 		for (ticks = 0; ticks < SEEK_TICKS; ticks++) {
@@ -217,6 +219,7 @@ static int playthrough(tabby_player *p, int order, int row)
 			if (st.row_started) {
 				if (st.order == order && st.row == row) {
 					bass_player_set_loops(bp, loops);
+					bass_player_lock_order(bp, locked);
 					bass_player_seek_done(bp);
 					return TABBY_PLAYER_OK;
 				}
@@ -227,6 +230,7 @@ static int playthrough(tabby_player *p, int order, int row)
 		}
 	}
 	bass_player_set_loops(bp, loops);
+	bass_player_lock_order(bp, locked);
 	return bass_player_start(bp, order, row) < 0 ? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_SEEK_UNREACHED;
 }
 
@@ -426,6 +430,9 @@ void tabby_player_destroy(tabby_player *p)
 
 	if (!p)
 		return;
+	/* each takes itself off the list */
+	while (p->followers)
+		p->followers->gone(p->followers);
 	tabby_song_remove_user(p->seq, &p->user);
 	visits_free(p, &p->visits);
 	visits_free(p, &p->edited);
@@ -535,6 +542,112 @@ int tabby_player_seek(tabby_player *p, int order, int row, int mode)
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* Transport (SPEC-edit 5) */
+
+int tabby_player_stop(tabby_player *p)
+{
+	if (!p)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		it_player_stop(p->it);
+	else
+		bass_player_stop(p->bass);
+	return TABBY_PLAYER_OK;
+}
+
+int tabby_player_play_row(tabby_player *p, int pattern, int row)
+{
+	if (!p)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		return it_player_play_row(p->it, pattern, row);
+	return bass_player_play_row(p->bass, pattern, row) < 0 ? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_OK;
+}
+
+int tabby_player_loop_pattern(tabby_player *p, int pattern, int row, int mode, int loops)
+{
+	if (!p || loops < -1 || (mode != TABBY_SEEK_RESET && mode != TABBY_SEEK_KEEP && mode != TABBY_SEEK_CUT))
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		return it_player_loop_pattern(p->it, pattern, row, mode, loops);
+	return bass_player_loop_pattern(p->bass, pattern, row, mode, loops) < 0
+		? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_OK;
+}
+
+int tabby_player_set_next_order(tabby_player *p, int order)
+{
+	if (!p || order < -1)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		return it_player_next_order(p->it, order);
+	return bass_player_next_order(p->bass, order) < 0 ? TABBY_PLAYER_ERR_POSITION : TABBY_PLAYER_OK;
+}
+
+int tabby_player_lock_order(tabby_player *p, int on)
+{
+	if (!p)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		it_player_lock_order(p->it, on);
+	else
+		bass_player_lock_order(p->bass, on);
+	return TABBY_PLAYER_OK;
+}
+
+int tabby_player_set_live(tabby_player *p, int what, int value)
+{
+	static const struct { int lo, hi; } range[] = { { 1, 255 }, { 31, 255 }, { 0, 128 } };
+
+	if (!p || what < TABBY_LIVE_SPEED || what > TABBY_LIVE_GLOBAL_VOLUME || value < range[what].lo
+	    || value > range[what].hi)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		it_player_set_live(p->it, what, value);
+	else
+		bass_player_set_live(p->bass, what, value);
+	return TABBY_PLAYER_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Recorded notes (SPEC-edit 6.8) */
+
+int tabby_note_read(const struct tabby_note *in, struct tabby_note *n)
+{
+	const struct tabby_song_cell *c = &n->cell;
+
+	memset(n, 0, sizeof(*n));
+	if (!in)
+		return 0;
+	memcpy(n, in, in->size < sizeof(*n) ? in->size : sizeof(*n));
+	return (n->start == TABBY_NOTE_NEXT_FRAME || n->start == TABBY_NOTE_NEXT_TICK) && c->note <= TABBY_NOTE_LAST
+		&& tabby_song_cell_ok(c, TABBY_SONG_FORMAT_IT, TABBY_FORM_IT);
+}
+
+int tabby_player_note_on(tabby_player *p, const struct tabby_note *in, uint32_t *id)
+{
+	struct tabby_note n;
+	uint32_t got = 0;
+	int e = TABBY_PLAYER_ERR_ARGUMENT;
+
+	if (p && tabby_note_read(in, &n) && n.channel >= 0 && n.channel < 64 && !n.instruments && !n.bank)
+		e = p->it ? it_player_note_on(p->it, &n, &got) : bass_player_note_on(p->bass, &n, &got);
+	if (id)
+		*id = got;
+	return e;
+}
+
+int tabby_player_note_off(tabby_player *p, uint32_t id, int how)
+{
+	if (!p || how < TABBY_NOTE_RELEASE || how > TABBY_NOTE_FADE_OUT)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		it_player_note_off(p->it, id, how);
+	else
+		bass_player_note_off(p->bass, id, how);
+	return TABBY_PLAYER_OK;
+}
+
 static int set_channel(tabby_player *p, uint64_t *mask, int channel, int on)
 {
 	if (!p || channel < 0 || channel >= 64)
@@ -544,7 +657,7 @@ static int set_channel(tabby_player *p, uint64_t *mask, int channel, int on)
 	else
 		*mask &= ~((uint64_t)1 << channel);
 	if (p->it)
-		p->it->muted = p->mute | (p->solo ? ~p->solo : 0);
+		p->it->en.muted = p->mute | (p->solo ? ~p->solo : 0);
 	else
 		bass_player_mute(p->bass, p->mute, p->solo);
 	return TABBY_PLAYER_OK;
@@ -632,8 +745,8 @@ int tabby_player_load_state(tabby_player *p, const void *buf, size_t size)
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	e = it_player_load(p->it, &p->mute, &p->solo, buf, size);
 	if (e == TABBY_PLAYER_OK) {
-		p->opt.rate = p->it->rate;
-		p->it->muted = p->mute | (p->solo ? ~p->solo : 0);
+		p->opt.rate = p->it->en.rate;
+		p->it->en.muted = p->mute | (p->solo ? ~p->solo : 0);
 	}
 	return e;
 }
@@ -651,6 +764,41 @@ const uint8_t *tabby_player_orders(const tabby_player *p, int *count)
 size_t tabby_player_bytes(const tabby_player *p)
 {
 	return p ? p->mem.bytes : 0;
+}
+
+void tabby_player_view(const tabby_player *p, struct tabby_player_view *view)
+{
+	view->sequence = p->seq;
+	view->it = p->it;
+	view->bass = p->bass;
+	view->ruleset = p->ruleset;
+	view->channels = p->opt.channels;
+	view->rate = p->opt.rate;
+	view->insmode = p->it ? (p->it->en.song_flags & TABBY_SONG_INSTRUMENTS) != 0 : bass_player_insmode(p->bass);
+}
+
+uint32_t tabby_player_next_tick(const tabby_player *p)
+{
+	return p->it ? it_player_next_tick(p->it) : bass_player_next_tick(p->bass);
+}
+
+void tabby_player_follow(const tabby_player *cp, struct tabby_player_follower *f)
+{
+	tabby_player *p = (tabby_player *)cp;
+
+	f->next = p->followers;
+	p->followers = f;
+}
+
+void tabby_player_unfollow(const tabby_player *cp, struct tabby_player_follower *f)
+{
+	struct tabby_player_follower **at = &((tabby_player *)cp)->followers;
+
+	while (*at && *at != f)
+		at = &(*at)->next;
+	if (*at)
+		*at = f->next;
+	f->next = NULL;
 }
 
 struct it_player *tabby_player_it_of(tabby_player *p)

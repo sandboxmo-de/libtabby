@@ -104,6 +104,7 @@ struct tabby_song_bank {
 	unsigned edges;                       /* TABBY_EDGES_* */
 	struct tabby_edge_it *edge_it;        /* count records, or NULL */
 	struct tabby_edge_bass *edge_bass;
+	tabby_song_bank *next_dead;           /* on a preview pool's list of what it frees next */
 };
 
 struct tabby_song_instruments {
@@ -117,6 +118,7 @@ struct tabby_song_instruments {
 	uint8_t *mo3_records;
 	struct tabby_song_instrument **ins;   /* count pointers; NULL for absent */
 	tabby_song_bank *bank;
+	tabby_song_instruments *next_dead;    /* as in the bank */
 };
 
 struct tabby_song_pattern {
@@ -220,6 +222,11 @@ void tabby_song_remove_user(tabby_song_sequence *q, struct tabby_song_user *u);
 /* 1 when an edit is open on the sequence or anything it's bound to */
 int tabby_song_edit_open(const tabby_song_sequence *q);
 
+/* The pattern numbers a song's format allows: below this */
+uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q);
+/* Whether a cell holds only what its form, in a song of the format, can say */
+int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form);
+
 /* Patterns an edit can reach, for the changed sets: bit n is pattern n */
 #define TABBY_CHANGED_BYTES (65536 / 8)
 static inline int tabby_changed(const uint8_t *set, uint32_t p)
@@ -236,6 +243,14 @@ void tabby_song_default_macros(uint8_t *macros);
 
 /* Builds the edge records for the given TABBY_EDGES_* bit. 0 or NOMEM. */
 int tabby_song_edges_make(tabby_song_bank *b, unsigned which);
+/* The same values for one sample, into memory the caller has: a block of at
+ * most TABBY_EDGE_IT_BYTES, and a list of at most TABBY_EDGE_BASS_MAX. A
+ * sample without edges (tabby_song_sample_has_edges) gives none. */
+#define TABBY_EDGE_IT_BYTES (130 * 4)
+#define TABBY_EDGE_BASS_MAX 128
+size_t tabby_song_edge_it_size(const struct tabby_song_sample *s);
+void tabby_song_edge_it_fill(const struct tabby_song_sample *s, struct tabby_edge_it *e, void *block);
+uint32_t tabby_song_edge_bass_list(const struct tabby_song_sample *s, struct tabby_edge_override *ov);
 const struct tabby_edge_it *tabby_song_edge_it(const tabby_song_bank *b, uint32_t n);
 const struct tabby_edge_bass *tabby_song_edge_bass(const tabby_song_bank *b, uint32_t n);
 int tabby_song_sample_has_edges(const struct tabby_song_sample *s);
@@ -449,6 +464,8 @@ void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern
  * letter for take the XM types that mean the same. */
 void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out);
 int tabby_itr_cell_empty(const struct tabby_itr_cell *c);
+/* A cell in the IT form as the IT rules read it */
+void tabby_itr_it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out);
 /* The counts of SPEC-song 15 and 16 that read the cells and orders */
 void tabby_itr_counts(const struct tabby_itr_song *s, struct tabby_song_counts *out);
 /* One stored XM cell in IT-rules form (SPEC-load-xm 10.2); *dropped counts
@@ -627,6 +644,24 @@ int tabby_bass_update(const struct tabby_bass_song *old, const tabby_song_sequen
  * their cells through this. */
 void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t pattern,
 	uint32_t row, struct tabby_bass_cell out[64]);
+/* What decides how the BASS player reads a cell, a sample or an instrument */
+struct tabby_bass_kind {
+	unsigned flags;          /* TABBY_BF_* */
+	int source;              /* TABBY_SONG_FORMAT_* */
+	int made_from;           /* MO3: what the file was made from */
+};
+/* An IT-form cell as the player reads it in such a song */
+void tabby_bass_note_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
+	struct tabby_bass_cell *out);
+/* The records of a sample or an instrument from anywhere, for a note in such
+ * a song. One of the song's own format gives what the derivation gives; any
+ * other is converted from its C5 speed and IT-rules values. In a MOD song the
+ * note has to go up by relnote, which BASS doesn't read there. Instrument n of
+ * the set, with a bank of so many samples: 0 when it's absent. */
+void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, const struct tabby_song_sample *s,
+	struct tabby_bass_sample *o);
+int tabby_bass_instrument_record(const struct tabby_bass_kind *k, const tabby_song_instruments *set, uint32_t n,
+	uint32_t samples, struct tabby_bass_instrument *o);
 /* The BASS IT finetune of a C5 speed (SPEC-load-it 11.5) */
 int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset);
 /* The BASS mixing level of a mixing volume (SPEC-load-it 11.1) */

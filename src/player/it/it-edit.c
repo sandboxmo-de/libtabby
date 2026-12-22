@@ -211,6 +211,8 @@ void it_player_edit_commit(struct it_player *ip)
 		ip->next_order = ip->next_order == ip->cur_order ? to : moved(ip, ed, ip->next_order + 1) - 1;
 		ip->cur_order = to;
 		ip->reported_order = (int)moved(ip, ed, (uint32_t)ip->reported_order);
+		if (ip->queued >= 0)
+			ip->queued = (int)moved(ip, ed, (uint32_t)ip->queued);
 	}
 	/* the pattern that's playing may be the rewrite's copy, whose number is
 	 * the rewrite's to choose */

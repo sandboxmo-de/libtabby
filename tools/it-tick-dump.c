@@ -93,12 +93,12 @@ static void hook(void *user, const struct it_player *ip, int ended)
 		if (!r->starts)
 			exit(1);
 	}
-	r->starts[r->nstarts++] = r->call_base + ip->ev_frame;
+	r->starts[r->nstarts++] = r->call_base + ip->en.midi.frame;
 	if (f && r->ticks < r->limit) {
 		fprintf(f, "tick %ld order %u row %u tir %d speed %u tempo %u gvol %d pgvol %d remain %u extra %u "
 			"repeats %d len %u first %d\n", r->ticks, ip->cur_order, ip->cur_row,
-			(int32_t)(ip->speed - ip->remain), ip->speed, ip->tempo, ip->gvol, ip->pgvol, ip->remain,
-			ip->extra, ip->repeats, ended ? 0 : ip->tick_len, ip->first);
+			(int32_t)(ip->en.t.speed - ip->en.t.remain), ip->en.t.speed, ip->en.tempo, ip->en.gvol, ip->en.pgvol, ip->en.t.remain,
+			ip->en.t.extra, ip->repeats, ended ? 0 : ip->en.t.tick_len, ip->en.t.first);
 		for (i = 0; i < IT_CHANNELS; i++)
 			print_voice(f, ip, i);
 		for (i = 0; i < ip->nmix; i++)
@@ -107,7 +107,7 @@ static void hook(void *user, const struct it_player *ip, int ended)
 		fprintf(f, "mix %d", ip->nmix);
 		for (i = 0; i < ip->nmix; i++)
 			fprintf(f, " %d", ip->mixlist[i]);
-		fprintf(f, "\nrng %08x\n", ip->rng);
+		fprintf(f, "\nrng %08x\n", ip->en.rng);
 		if (ended)
 			fprintf(f, "end\n");
 	}
@@ -191,7 +191,7 @@ static long count_pending(const struct it_player *ip)
 	long n = 0;
 	size_t i = 0;
 
-	while (i < ip->midi_pending_len) {
+	while (i < ip->en.midi.pending_len) {
 		i += 1 + (size_t)ip->midi_pending[i];
 		n++;
 	}

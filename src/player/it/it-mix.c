@@ -279,7 +279,7 @@ static int bound_check(struct it_voice *v)
 	return 1;
 }
 
-static void stop_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, uint32_t from, uint32_t n, int muted)
+static void stop_voice(struct it_engine *en, struct it_voice *v, int32_t *buf, uint32_t from, uint32_t n, int muted)
 {
 	uint32_t i;
 	int ch;
@@ -297,8 +297,8 @@ static void stop_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, u
 		}
 	}
 	if (!muted) {
-		ip->dry[0] = wadd(ip->dry[0], v->tail[0]);
-		ip->dry[1] = wadd(ip->dry[1], v->tail[1]);
+		en->dry[0] = wadd(en->dry[0], v->tail[0]);
+		en->dry[1] = wadd(en->dry[1], v->tail[1]);
 	}
 	v->tail[0] = v->tail[1] = 0;
 }
@@ -346,10 +346,11 @@ static uint32_t plan_run(const struct it_voice *v, const struct tabby_edge_it *E
 
 /* buf NULL: the seek's advance, which moves the voice without mixing it
  * (SPEC-player-it-seek 4.6) */
-static void mix_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, uint32_t n, int muted, int mixing)
+static void mix_voice(struct it_engine *en, struct it_voice *v, int32_t *buf, uint32_t n, int muted, int mixing)
 {
-	const struct tabby_song_sample *S = it_voice_sample(ip, v);
-	const struct tabby_edge_it *E = tabby_song_edge_it(v->smp_old ? ip->old.bank : ip->bank, v->smp);
+	const struct tabby_song_sample *S = it_voice_sample(en, v);
+	const struct tabby_edge_it *E = en->pool ? &en->edges[v->smp_rec]
+		: tabby_song_edge_it(en->recs[v->smp_rec].bank, v->smp);
 	uint32_t done = 0;
 
 	while (done < n) {
@@ -363,7 +364,7 @@ static void mix_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, ui
 		if (!buf)
 			v->tail[0] = v->tail[1] = 0;
 		if (!mixing || !v->has_data || !S || !S->data || !E || !E->before || !bound_check(v)) {
-			stop_voice(ip, v, buf, done, n, muted);
+			stop_voice(en, v, buf, done, n, muted);
 			return;
 		}
 		rd.data = S->data;
@@ -373,7 +374,7 @@ static void mix_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, ui
 		rd.base = 0;
 		rd.bits16 = (S->flags & TABBY_SAMPLE_16BIT) != 0;
 		rd.chans = (S->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
-		rd.mode = (v->flags & IT_F_NOINTERP) ? TABBY_INTERP_NEAREST : ip->interp;
+		rd.mode = (v->flags & IT_F_NOINTERP) ? TABBY_INTERP_NEAREST : en->interp;
 		count = plan_run(v, E, &rd, count);
 
 		if (buf) {
@@ -402,73 +403,73 @@ static void mix_voice(struct it_player *ip, struct it_voice *v, int32_t *buf, ui
 	}
 }
 
-static int voice_muted(const struct it_player *ip, int idx)
+static int voice_muted(const struct it_engine *en, int idx)
 {
-	const int ch = idx < IT_CHANNELS ? idx : ip->v[idx].owner - 1;
+	const int ch = idx < en->bg ? idx : en->v[idx].owner - 1;
 
-	return ch >= 0 && ch < IT_CHANNELS && ((ip->muted >> ch) & 1);
+	return ch >= 0 && ch < IT_CHANNELS && ((en->muted >> ch) & 1);
 }
 
-void it_mix_piece(struct it_player *ip, int32_t *work, uint32_t n)
+void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t *work, uint32_t n)
 {
 	uint32_t i;
 	int k;
 
-	if (ip->dry[0] || ip->dry[1]) {
+	if (en->dry[0] || en->dry[1]) {
 		for (i = 0; i < n; i++) {
 			for (k = 0; k < 2; k++) {
-				const int32_t s = decay_step(ip->dry[k]);
+				const int32_t s = decay_step(en->dry[k]);
 
-				ip->dry[k] = wadd(ip->dry[k], -s);
+				en->dry[k] = wadd(en->dry[k], -s);
 				work[2 * i + k] = s;
 			}
 		}
 	} else {
 		memset(work, 0, (size_t)n * 2 * sizeof(*work));
 	}
-	for (k = 0; k < ip->nmix; k++) {
-		const int idx = ip->mixlist[k];
-		struct it_voice *v = &ip->v[idx];
+	for (k = 0; k < count; k++) {
+		const int idx = list[k];
+		struct it_voice *v = &en->v[idx];
 		const int mixing = v->has_data;
 
 		if (!mixing && !v->tail[0] && !v->tail[1])
 			continue;
-		if (voice_muted(ip, idx)) {
-			memset(ip->mutework, 0, (size_t)n * 2 * sizeof(int32_t));
-			mix_voice(ip, v, ip->mutework, n, 1, mixing);
+		if (voice_muted(en, idx)) {
+			memset(en->mutework, 0, (size_t)n * 2 * sizeof(int32_t));
+			mix_voice(en, v, en->mutework, n, 1, mixing);
 		} else {
-			mix_voice(ip, v, work, n, 0, mixing);
+			mix_voice(en, v, work, n, 0, mixing);
 		}
 	}
-	if (ip->channels == 1) {
+	if (en->channels == 1) {
 		for (i = 0; i < n; i++)
 			work[i] = (int32_t)(((int64_t)wadd(work[2 * i], work[2 * i + 1])) >> 1);
 	}
 }
 
-void it_advance_piece(struct it_player *ip, uint32_t n)
+void it_advance_piece(struct it_engine *en, const uint16_t *list, int count, uint32_t n)
 {
 	uint32_t i;
 	int k;
 
-	for (i = 0; i < n && (ip->dry[0] || ip->dry[1]); i++) {
+	for (i = 0; i < n && (en->dry[0] || en->dry[1]); i++) {
 		for (k = 0; k < 2; k++)
-			ip->dry[k] = wadd(ip->dry[k], -decay_step(ip->dry[k]));
+			en->dry[k] = wadd(en->dry[k], -decay_step(en->dry[k]));
 	}
-	for (k = 0; k < ip->nmix; k++) {
-		struct it_voice *v = &ip->v[ip->mixlist[k]];
+	for (k = 0; k < count; k++) {
+		struct it_voice *v = &en->v[list[k]];
 		const int mixing = v->has_data;
 
 		if (!mixing && !v->tail[0] && !v->tail[1])
 			continue;
-		mix_voice(ip, v, NULL, n, 0, mixing);
+		mix_voice(en, v, NULL, n, 0, mixing);
 	}
 }
 
-void it_convert(const struct it_player *ip, const int32_t *work, void *out, uint32_t n, int format)
+void it_convert(const struct it_engine *en, const int32_t *work, void *out, uint32_t n, int format)
 {
 	const int32_t top = (1 << 26) - 1, bottom = -(1 << 26);
-	const uint32_t count = n * (uint32_t)ip->channels;
+	const uint32_t count = n * (uint32_t)en->channels;
 	uint32_t i;
 
 	switch (format) {

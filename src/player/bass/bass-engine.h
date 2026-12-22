@@ -1,0 +1,351 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* The BASS player's engine: what makes a note sound, from the row's cell to
+ * the mix. It works on channels and background voices it's given, on the song
+ * values below and on records the notes resolve into. A player has one and
+ * gives it the song's channels and its own sequencer. bass-voice.c has the notes,
+ * effects and per-tick updates, bass-mix.c the mixer. */
+
+#ifndef TABBY_PLAYER_BASS_ENGINE_H_
+#define TABBY_PLAYER_BASS_ENGINE_H_
+
+#include "bass.h"
+
+#define RAMP_FRAMES(rate) ((rate) / 200)
+
+struct bass_smp {
+	const void *data;       /* the bank's points, interleaved when stereo */
+	int bits8;              /* 8-bit points, read times 256 */
+	/* The bank's BASS edge record, as the mixer reads it: frames win_from to
+	 * length come from win (16-bit, interleaved), and frame lp_frame, when
+	 * it lies below the window, from lp_val. A run that reads at or past
+	 * edge_from goes through the edge kernel. */
+	uint32_t win_from, lp_frame, edge_from;
+	int16_t *win;
+	size_t win_bytes;
+	int16_t lp_val[2];
+	int stereo;
+	uint32_t length;
+	uint32_t loop_start, loop_end;
+	int loop;               /* 0 none, 1 forward, 2 ping-pong */
+	uint32_t sus_start, sus_end;
+	int sus;
+};
+
+struct bass_voice {
+	int on;
+	const struct bass_smp *smp;
+	uint32_t pos, frac;     /* 17.15 */
+	int32_t step;           /* negative while a ping-pong loop runs backwards */
+	int lmode;              /* the loop in use: 0 none, 1 forward, 2 ping-pong */
+	uint32_t lstart, lend;
+	int32_t cur[2], inc[2]; /* side volumes, 2^15 times what the mixer multiplies by */
+	int ramp_left;
+	int surround;
+	int filter;
+	int highpass;
+	float fa0, fb1, fb2;
+	uint32_t fkey, frate;   /* what the coefficients were worked out for; fkey 0 for nothing */
+	float fy1[2], fy2[2];
+};
+
+struct env_state {
+	int pos;                /* ticks since the node */
+	int node;
+	int32_t value;          /* 16.16 */
+	int32_t slope;
+	int ended;
+};
+
+struct bass_chan {
+	struct bass_voice v;
+	int num;                /* the channel's number */
+	int master;             /* background voices: the channel they came from, else -1 */
+	int front;              /* where all voices share one array: it plays for channel num */
+	uint32_t id;            /* the note call that started it, 0 for the song's notes */
+
+	/* channel settings */
+	int chvol;
+	int chpan;              /* the channel's pan, 0..255, as pan effects leave it */
+	int surround;
+
+	/* the note */
+	int ins;                /* instrument (sample in sample mode) number */
+	int smpnum;
+	const struct bass_instrument *ip;
+	const struct bass_instrument *voice_ip; /* the instrument the sounding note started with */
+	const struct bass_sample_info *si;
+	int note;               /* the note as played, after the note map */
+	int last_note;          /* the note in the pattern */
+	int start_note;         /* the pattern note of the last note start; Gxx notes leave it */
+	int vol;                /* 0..64 */
+	int pan;                /* 0..255 */
+	int period;
+	int target;             /* tone portamento */
+	int keyon;
+	int fading;
+	int32_t fade;
+	int sgv;                /* sample global volume with instrument and random variation */
+	struct env_state env[3];
+	int env_off[3];         /* S77/S79/S7B */
+	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
+	int vib_store;          /* 1.x IT: the offset of the last vibrato tick that computed one */
+	int vc_vib;             /* XM volume column vibrato offset still applied */
+	int av_pos, av_acc, av_sweep; /* autovibrato */
+	int av_on;              /* IT: the channel runs its sample's autovibrato */
+	int av_ofs;             /* IT: the autovibrato's last period offset */
+	int cutoff, resonance;
+	int filter_mode;
+	int penv;               /* the last pitch envelope value turned into a factor */
+	double penv_factor;     /* and the factor, 0 before the first */
+
+	/* effect state */
+	int vib_pos, vib_speed, vib_depth, vib_wave;
+	int trem_pos, trem_speed, trem_depth, trem_wave;
+	int panbr_pos, panbr_speed, panbr_depth, panbr_wave;
+	int panbr_on;           /* the held panbrello offset applies until the next note */
+	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan */
+	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_w, mem_t, mem_p,
+		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
+		mem_xp, mem_y;
+	int no_note;            /* a note cut or off since the last note */
+	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
+	int retrig;
+	int tremor;
+	int tremor_mute;        /* XM: tremor's off phase, kept through tick 0 */
+	int glissando;
+	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
+	int loop_row, loop_count;
+	int e6x_order, e6x_row; /* MOD/XM: the last E6x that started a count */
+	int sfx;                /* SFx macro */
+
+	/* this row */
+	struct bass_cell cell;
+	int delay;              /* the tick a delayed cell acts on */
+	int delayed;            /* the cell has a note delay (SD0 and ED0 count) */
+	int cut_tick;           /* -1 none */
+	int keyoff_tick;        /* XM Kxx, -1 none */
+	int new_note;           /* the voice started this tick */
+	int short_ramp;         /* a 220-frame ramp event this tick */
+	int vv;                 /* voice volume this tick */
+	int vv_zero;            /* voice volume was 0 last tick */
+	int stop_next;          /* IT fade reached 0: the voice stops when the next tick starts */
+	int freq;
+};
+
+/* A cell played from outside the song (SPEC-edit 6): it runs on a channel in
+ * place of the row's cell, for a row of its own */
+enum { BASS_LIVE_NONE = 0, BASS_LIVE_WAITING, BASS_LIVE_RUNNING };
+struct bass_live {
+	int state;              /* BASS_LIVE_* */
+	struct bass_cell cell;
+	int tick;
+	uint32_t id;
+	int sample;             /* the sample it plays whatever the cell says, or 0 */
+	int direct;             /* the cell's instrument is a sample number, whatever the mode */
+	int sounded;            /* the note has started */
+	int end;                /* 1 + TABBY_NOTE_* when it was ended before it started, or 0 */
+};
+
+/* Where a pool's record came from */
+struct bass_source {
+	const void *set, *bank;
+	int ins, smp;
+};
+
+struct bass_engine {
+	uint32_t b;             /* BASS_B_* */
+	unsigned rate;
+
+	/* what notes resolve into; all 1-based */
+	const struct bass_instrument *instruments;
+	const struct bass_sample_info *samples;
+	const struct bass_smp *smp;
+	int ninstruments, nsamples, nsmp;
+
+	/* the song's values */
+	uint32_t flags;         /* BASS_FMT_* */
+	int separation;
+	const uint8_t *sfx_macro;       /* 16 */
+	const uint8_t (*zxx_macro)[2];  /* 128 */
+	int speed, tempo, gvol;
+	int reps;               /* repetitions of the row (SEx) */
+	int shift, multiplier;  /* the gain */
+	uint8_t pantab[256];
+	const uint32_t *lin_table, *pow_bits;   /* the pitch tables of this generation */
+	double arp[16];         /* arpeggio factors, 0 until one is used */
+
+	struct bass_chan *bg;   /* the background voices */
+	int nbg;
+	int bg_top;             /* one more than the last one in use */
+	const struct bass_live *live;   /* the note from outside whose cell runs, or NULL */
+	/* A pool of voices on several songs' samples (bass-preview.c). Every note
+	 * has a voice of its own, so an old note becomes a background voice where it
+	 * is. src has the source of each record, NULL for a player. */
+	const struct bass_source *src;
+	uint32_t rng;
+
+	/* mixer */
+	int32_t *acc;           /* (rate >> 6) * 4 + 4 values */
+	int32_t *drop;          /* the same size: muted voices mix here and it's never read */
+	int acc_values;
+	int acc_frames;         /* acc_values / chans */
+	int acc_used;           /* frames of acc that may not be 0 */
+	int chans;              /* 2, or 1 for BASS's mono mix (SPEC-player-bass 6.6) */
+	int piece;
+	/* mono: frames mixed into the accumulator and not delivered yet (see
+	 * render_mono in bass.c) */
+	int pending;
+	uint64_t muted;         /* channels left out of the output */
+};
+
+static inline int is_xm(const struct bass_engine *en) { return !(en->flags & BASS_FMT_NOTXM); }
+static inline int is_it(const struct bass_engine *en) { return (en->flags & BASS_FMT_IT) != 0; }
+static inline int is_s3m(const struct bass_engine *en) { return (en->flags & BASS_FMT_S3M) != 0; }
+static inline int is_mod(const struct bass_engine *en) { return (en->flags & BASS_FMT_MOD) != 0; }
+static inline int ins_mode(const struct bass_engine *en)
+{
+	return is_xm(en) || (en->flags & BASS_FMT_INSTRUMENTS);
+}
+
+/* point i of channel c of the data as imported, as a 16-bit value */
+static inline int32_t bass_smp_raw(const struct bass_smp *s, int c, uint32_t i)
+{
+	const size_t at = (size_t)i * (s->stereo + 1) + c;
+	return s->bits8 ? (int32_t)((const int8_t *)s->data)[at] * 256 : ((const int16_t *)s->data)[at];
+}
+
+/* bass-voice.c */
+
+/* The gain law: x, and the shift and multiplier the mix uses */
+void bass_gain_law(uint32_t b, uint32_t flags, int amp, int level, int nch, int *x, int *shift, int *multiplier);
+void bass_build_pantab(uint8_t pantab[256], int sep);
+/* A channel as it is at the start; pan can be BASS_PAN_SURROUND */
+void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num, int vol, int pan);
+/* Gives a channel a row's cell, with its note delay worked out */
+void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell);
+void bass_voice_stop(struct bass_engine *en, struct bass_chan *ch, int fade);
+/* The per-tick volume, pan and pitch of a voice that's on */
+void bass_voice_update(struct bass_engine *en, struct bass_chan *ch);
+
+/* One tick of a channel or a background voice, in the order they come:
+ * the start of the tick, the cell (channels), the pitch limits (channels) and
+ * the voice. bass_channel_tick() takes the tick within the row and whether
+ * it's the row's first play. */
+static inline void bass_tick_begin(struct bass_chan *ch)
+{
+	/* ramps stop where they are; voices that were silent start from 0 */
+	ch->v.ramp_left = 0;
+	ch->v.inc[0] = ch->v.inc[1] = 0;
+	if (ch->vv_zero) {
+		ch->v.cur[0] = ch->v.cur[1] = 0;
+	}
+	if (ch->stop_next) {
+		ch->stop_next = 0;
+		ch->v.on = 0;
+		ch->v.cur[0] = ch->v.cur[1] = 0;
+	}
+	ch->new_note = 0;
+	ch->short_ramp = 0;
+}
+
+void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks);
+
+static inline void bass_period_limits(struct bass_engine *en, struct bass_chan *ch)
+{
+	const uint32_t fl = en->flags;
+
+	if (!ch->v.on || ch->new_note || (fl & BASS_FMT_MODPLUG))
+		return;
+	if (!(fl & BASS_FMT_NOTXM)) {
+		ch->period = CLAMP(ch->period, (fl & BASS_FMT_LINEAR) ? 1537 : 1, 32767);
+	} else if (fl & BASS_FMT_LINEAR) {
+		if (fl & BASS_FMT_IT) {
+			if (ch->period > 15359)
+				bass_voice_stop(en, ch, 1);
+		} else {
+			if (ch->period < 1)
+				ch->period = 1;
+			if (ch->period > 9216)
+				bass_voice_stop(en, ch, 1);
+		}
+	}
+}
+
+static inline void bass_voice_tick(struct bass_engine *en, struct bass_chan *ch)
+{
+	if (!ch->v.on) {
+		ch->vv_zero = 0;
+		return;
+	}
+	bass_voice_update(en, ch);
+	ch->vv_zero = ch->v.on && ch->vv == 0;
+}
+
+/* A note from outside (SPEC-edit 6), for its channel's voice. sample says
+ * whether a cell has something to play. begin gives the channel the cell, with its row starting
+ * now; run runs the cell for a tick; step moves its row on a tick, and at the
+ * end stops it, which leaves the channel an empty cell. */
+int bass_live_sample(const struct bass_engine *en, const struct bass_live *lv);
+/* The new note action of ch, when its channel's next note has a voice of its
+ * own. A note that goes on is a background voice then; one that doesn't is off. */
+void bass_live_replace(struct bass_engine *en, struct bass_chan *ch);
+void bass_live_begin(struct bass_chan *ch, struct bass_live *lv);
+void bass_live_run(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+void bass_live_step(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+void bass_live_stop(struct bass_chan *ch, struct bass_live *lv);
+/* Ends a note that was let go before it started, a tick after the start so it's
+ * heard at all. step does this; a channel that loses the cell needs it too. */
+void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+/* Ends a voice's note as TABBY_NOTE_* says */
+void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
+
+/* bass-mix.c */
+
+/* A sample as the mixer reads it. setup fills everything but the window from
+ * the sample, the flags and the sample's edge values, and returns 0 for one
+ * that doesn't play. The caller then points win at win_bytes of memory, at most
+ * BASS_WINDOW_BYTES, and has the window filled: from the first edge value in
+ * the last 64 frames to the frame after the end. The one loop-end frame that can
+ * lie below it is in lp_frame. An 8-bit sample is still read as 8 bits: only the
+ * point read depends on the width, so the 8-bit kernel on the widened edge
+ * values sums what the 16-bit kernel did on the fork's widened copy. */
+#define BASS_WINDOW_BYTES (66 * 2 * 2)
+int bass_smp_setup(struct bass_smp *s, const struct tabby_song_sample *ss, uint32_t b, uint32_t flags,
+	const struct tabby_edge_override *ov, uint32_t count);
+void bass_smp_window(struct bass_smp *s, uint32_t b, const struct tabby_edge_override *ov, uint32_t count);
+/* point i of channel c as the mixer plays it, with the edge record */
+int32_t bass_smp_get(const struct bass_smp *s, int c, uint32_t i);
+void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, int n);
+
+/* Whether a voice is left out of the output: a channel's own voice, or a
+ * background voice of a muted channel (SPEC-player 7.2) */
+static inline int bass_chan_muted(const struct bass_engine *en, const struct bass_chan *ch)
+{
+	const int c = ch->master >= 0 ? ch->master : ch->num;
+	return c >= 0 && c < 64 && ((en->muted >> c) & 1);
+}
+
+/* A voice's next n frames into the accumulator. A muted channel's voices are
+ * mixed into the drop buffer, so they move on exactly as if they were heard. */
+static inline void bass_mix_chan(struct bass_engine *en, struct bass_chan *ch, int n)
+{
+	if (!ch->v.on)
+		return;
+	if (bass_chan_muted(en, ch)) {
+		bass_mix_voice(en, &ch->v, en->drop, n);
+	} else {
+		bass_mix_voice(en, &ch->v, en->acc, n);
+		en->acc_used = MAX(en->acc_used, n);
+	}
+}
+
+void bass_set_piece(struct bass_engine *en);
+void bass_acc_shift(struct bass_engine *en, int n);
+void bass_convert(struct bass_engine *en, void *out, size_t at, int n, int format);
+
+#endif

@@ -40,7 +40,8 @@ enum {
 	/* From a player (tabby/player.h), posted by its render call. detail is
 	 * the frame within that call where the change is heard, and bytes the
 	 * frame counted from the player's create or last seek. */
-	TABBY_EVENT_SONG_ROW = 4,    /* id: the order; asset: the row that starts there */
+	TABBY_EVENT_SONG_ROW = 4,    /* id: the order, 0xFFFFFFFF for a row no order
+	                                plays; asset: the row that starts there */
 	TABBY_EVENT_SONG_WRAP = 5,   /* the song wrapped at its end */
 	TABBY_EVENT_SONG_END = 6,    /* the song ended: no frames follow */
 	/* IT rules with the midi_events option: one piece of a MIDI message. id:

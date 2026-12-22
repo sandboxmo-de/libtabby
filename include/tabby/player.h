@@ -134,8 +134,100 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * TABBY_PLAYER_SEEK_UNREACHED. Every mode keeps the loop count. */
 int tabby_player_seek(tabby_player *p, int order, int row, int mode);
 
+/* Transport, for a tracker. Every call here is made under the lock render
+ * holds, and none allocates. Any seek goes back to playing the song.
+ *
+ * Stop cuts every voice as the cut seek does, puts the running speed, tempo,
+ * global volume and channel settings back to the song's initial ones, and
+ * leaves the player idle: render fills every call, ticks run and voices sound,
+ * and no rows are read. The position stays on the last row played. */
+int tabby_player_stop(tabby_player *p);
+
+/* Plays one row of a pattern for the row's own length, starting with the next
+ * frame, and then goes idle with its voices still sounding. It keeps the
+ * voices and channel state it finds. Speed, tempo and volume commands act;
+ * jumps, breaks, pattern loops and pattern delays don't. */
+int tabby_player_play_row(tabby_player *p, int pattern, int row);
+
+/* Plays one pattern over and over from a row, whether or not an order uses it.
+ * mode is TABBY_SEEK_RESET, _KEEP or _CUT. loops is how many more times it
+ * repeats, -1 for ever, apart from the player's own loops option. A Bxx starts
+ * the pattern again, a Cxx starts it again at its row. Each restart posts a
+ * wrap event, and after the last pass the player ends. Positions and row events
+ * have order -1. A pattern the song doesn't have plays as 64 empty rows. The
+ * position error is for a pattern number the song's format doesn't allow, or a
+ * row the pattern doesn't have. */
+int tabby_player_loop_pattern(tabby_player *p, int pattern, int row, int mode, int loops);
+
+/* Plays an order next, once, when the current pattern ends or breaks; -1 takes
+ * it back. A Bxx that comes first wins and drops it, and so does a seek or a
+ * stop. While a pattern loops, or with the order locked, a Bxx picks no order,
+ * so the one set here is used. It ends a pattern loop. */
+int tabby_player_set_next_order(tabby_player *p, int order);
+
+/* While it's on, every order change starts the current order again, a Bxx
+ * included, and the song doesn't wrap or end. A next order set by hand is used
+ * and then locked, a seek moves the lock to its target, and stop clears it. */
+int tabby_player_lock_order(tabby_player *p, int on);
+
+/* Changes a running value until a command in the song or a reset changes it:
+ * speed 1..255, tempo 31..255, or global volume 0..128 on IT's scale. */
+enum { TABBY_LIVE_SPEED = 0, TABBY_LIVE_TEMPO, TABBY_LIVE_GLOBAL_VOLUME };
+int tabby_player_set_live(tabby_player *p, int what, int value);
+
+/* ------------------------------------------------------------------------ */
+/* Playing single notes */
+
+#define TABBY_LANE_AUTO (-1)
+
+/* When a note starts: with the next frame, or in step with the song */
+enum { TABBY_NOTE_NEXT_FRAME = 0, TABBY_NOTE_NEXT_TICK };
+/* How a note ends: the rule set's note off, its note cut, or the instrument's
+ * fadeout (the cut when it has none) */
+enum { TABBY_NOTE_RELEASE = 0, TABBY_NOTE_STOP, TABBY_NOTE_FADE_OUT };
+
+/* A note is a pattern cell played now: the note map, new note action,
+ * duplicate check and default volume and pan come from the code that plays a row.
+ * Commands on the whole song (speed, tempo, global volume, jumps, breaks,
+ * pattern loops and delays) do nothing. Clear the struct, set size, and fill in
+ * what's needed:
+ *
+ *   an instrument, or a sample in a sample-mode song   cell.instrument
+ *   a sample in either mode                            sample
+ *   an instrument with a chosen sample                 both
+ *   a volume                                           TABBY_CMD_IT_VOLUME in slot 0
+ *   an effect                                          slot 1 */
+struct tabby_note {
+	size_t size;               /* sizeof(struct tabby_note) */
+	int channel;               /* recorded: the song channel 0..63; preview: a lane, or TABBY_LANE_AUTO */
+	int start;                 /* TABBY_NOTE_NEXT_FRAME or _NEXT_TICK */
+	struct tabby_song_cell cell;  /* in the IT form, whatever the song's format */
+	uint32_t sample;           /* 0: as the cell says; otherwise this sample */
+	/* previews only, NULL for a recorded note */
+	tabby_song_instruments *instruments;  /* NULL: the followed song's */
+	tabby_song_bank *bank;     /* NULL: the instrument set's, or the song's */
+};
+
+/* Records a note onto a song channel: it plays there as a cell would, with the
+ * channel's volume, pan, effect memory and mute, and the channel's old note gets
+ * its new note action. The cell's row lasts the song's speed; the next cell in the
+ * song on that channel that isn't empty takes the channel back. A note that waits
+ * for the next tick plays in place of that tick's own cell, and a newer one
+ * replaces it. After the song has ended, a note leaves the player idle.
+ *
+ * *id names the note until it stops, wherever a new note action moves it; it's
+ * 0 when there's nothing to play. TABBY_PLAYER_ERR_ARGUMENT for a channel, note,
+ * instrument, sample or command that isn't valid. Both calls are made under the
+ * lock render holds and never allocate. */
+int tabby_player_note_on(tabby_player *p, const struct tabby_note *n, uint32_t *id);
+/* Ends a note as TABBY_NOTE_* says; id 0 ends every recorded one. An id that
+ * doesn't sound any more is fine. A note released before it has started is
+ * released right after it does. */
+int tabby_player_note_off(tabby_player *p, uint32_t id, int how);
+
 struct tabby_player_position {
-	int order, row;            /* of the last frame delivered */
+	int order, row;            /* of the last frame delivered; order -1 while a pattern loops or a
+	                              row plays alone */
 	uint64_t frames;           /* delivered since create or the last seek */
 	int tick;                  /* the tick within the row (IT rules; 0 for BASS) */
 	uint64_t section_offset;   /* IT rules: frames from the start of the song section a
