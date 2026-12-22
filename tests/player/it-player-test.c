@@ -32,6 +32,7 @@
 
 #include "player/it/it.h"
 #include "tabby/asset.h"
+#include "tabby/edit.h"
 #include "tabby/player.h"
 #include "tabby/preview.h"
 #include "tabby/song.h"
@@ -2127,6 +2128,45 @@ static void past_count(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* The saved pan (SPEC-player-it-control 9.4): S91 lasts past the note that
+ * goes back to a pan the pitch-pan separation saved */
+
+static void restored_pan(int n, char **files)
+{
+	const struct past c = { 1, 0, 0, 1, 60, 1 };
+	static int32_t buf[2 * ROW];
+	struct tabby_song_cell *cells;
+	tabby_edit *e;
+	tabby_player *p = past_player(&c, buf, 1);
+	struct it_player *ip;
+	int row;
+
+	(void)n;
+	(void)files;
+	if (!p)
+		return;
+	ip = tabby_player_it_of(p);
+	CHECK(tabby_edit_begin(&e, (tabby_song_sequence *)(uintptr_t)ip->q) == TABBY_SONG_OK, "edit");
+	tabby_edit_instrument(e, 1)->pps = 16;
+	cells = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	cells[64 * 4].type[1] = TABBY_CMD_IT_LETTER('S');
+	cells[64 * 4].param[1] = 0x91;
+	cells[64 * 12] = cells[64 * 8];
+	cells[64 * 14] = cells[64 * 8];
+	cells[64 * 14].type[1] = TABBY_CMD_IT_LETTER('S');
+	cells[64 * 14].param[1] = 0x90;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "edit");
+	/* each time a frame into the row */
+	for (row = 1; row < 16; row++) {
+		tabby_player_render(p, buf, ROW, TABBY_PLAYER_S32);
+		CHECK(!(ip->v[0].flags & IT_F_SURROUND) == !(row >= 4 && row < 14), "surround in row %d", row);
+		if (row == 8 || row == 12)
+			CHECK(ip->v[0].span == 129, "row %d: saved pan %d", row, ip->v[0].span);
+	}
+	tabby_player_destroy(p);
+}
+
+/* ------------------------------------------------------------------------ */
 /* An idle player's ticks (SPEC-player-it-control 6.5): none starts a row */
 
 static int idle_ticks, idle_first;
@@ -2746,7 +2786,8 @@ int main(int argc, char **argv)
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
-		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count }, { "idle", idle },
+		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
+		{ "restored-pan", restored_pan }, { "idle", idle },
 		{ "tracker-key", tracker_key }, { "rebind-numbers", rebind_numbers },
 		{ "snapshot-units", snapshot_units }, { "key-midi", key_midi },
 	};

@@ -976,13 +976,12 @@ void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const 
 	}
 }
 
+/* Control 9.4. Surround that came on after the pan was saved stays. */
 static void restore_pan(struct it_voice *v)
 {
 	v->pan = (v->span & 0x7FFF) - 1;
 	if (v->span & 0x8000)
 		v->flags |= IT_F_SURROUND;
-	else
-		v->flags &= ~IT_F_SURROUND;
 	v->span = 0;
 }
 
