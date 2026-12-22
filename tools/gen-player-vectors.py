@@ -422,6 +422,22 @@ def xm_only():
                xm_instrument(pts, (0, 64), 0, 44, 60, (pans, 3, None), (ramp, None, (0, 2)), (2, 10, 15, 17) if vib[2] else vib, 900),
                xm_instrument(pts, (0, 64), 0, 30, 200)]
         out.append(('p-xm-ins-%s.xm' % name, xm_module([{**notes, **end}, early], ins)))
+    # a fadeout: a key off, then an EDx or E9x that plays the note again, with the fade far along and
+    # run out, without a volume envelope and with one; and key offs with a number
+    ins = [xm_instrument(flat, (0, 64), 0, 64, 0, None, None, (0, 0, 0, 0), 1500),
+           xm_instrument(flat, (0, 64), 0, 64, 255, ([(0, 64), (20, 40), (90, 40)], 1, None), None, (0, 0, 0, 0), 1500)]
+    again = [(0, 0, 0, 14, 0xD2), (0, 0, 0, 14, 0x92), (OFF, 9, 0, 0, 0), (49, 0, 0, 0, 0), (0, 0, 0, 14, 0x90), (OFF, 9, 0, 0, 0),
+             (OFF, 9, 0, 0, 0), (0, 0, 0, 14, 0xD0), (0, 9, 0, 0, 0)]
+    chans = [{0: (49, k, 0, 0, 0), 2: (OFF, k, 0, 0, 0), **{4 + 3 * i: (n, k if j else 0, v, e, p) for i, (n, j, v, e, p) in enumerate(again)}}
+             for k in (1, 2)]
+    out.append(('p-xm-ins-fade.xm', xm_module([chans[0], {**chans[1], **end}], ins)))
+    # tremor: a parameter that changes between two switches, the silence over empty rows and a note
+    # without a number, what ends it, a number that starts the count again, and a held tremolo
+    ins = [xm_instrument(flat, (0, 64), 0, 48, 128)]
+    trem = {0: (49, 1, 0, 0, 0), 1: (0, 0, 0, 29, 0x90), 2: (0, 0, 0, 29, 0x11), 3: (0, 0, 0, 29, 0), 4: (0, 0, 0, 29, 0x14), 5: (0, 0, 0, 0, 0),
+            6: (52, 0, 0, 0, 0), 7: (0, 0, 0x30, 0, 0), 8: (0, 0, 0, 29, 0x05), 9: (0, 0, 0, 10, 2), 10: (0, 0, 0, 29, 0x23), 11: (0, 1, 0, 29, 0x32),
+            12: (0, 0, 0, 7, 0x4C), 13: (0, 0, 0, 0, 0), 14: (0, 0, 0, 29, 0x23), 15: (0, 0, 0, 7, 0x4C), 16: (0, 0, 0, 29, 0x20)}
+    out.append(('p-xm-tremor.xm', xm_module([{**trem, **end}], ins)))
     # held notes beside a Gxx and Hxy on channel 2: left alone, with what makes a channel take the
     # new volume, and with what doesn't
     ins = [xm_instrument(flat, (0, 64), 0, 48, 0), xm_instrument(flat, (0, 64), 0, 48, 255, ([(0, 64), (900, 10)], None, None))]
@@ -456,7 +472,7 @@ def mtm_rules():
         if name != 'volume':
             out.append(('p-mod-%s.mod' % name, mod_song(song)))
             out.append(('p-xm-%s.xm' % name, xm_of_mtm(song, True)))
-        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando'):
+        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando', 'glissando-back'):
             out.append(('p-xma-%s.xm' % name, xm_of_mtm(song, False)))
     # 1: every finetune, at pitches in each octave
     add('tune', cells_at(*[(i, (1 + 4 * i, 7 + i, 0, 0)) for i in range(16)]), cells_at(*[(i, (63 - 4 * i, 22 - i, 0, 0)) for i in range(16)]))
@@ -517,6 +533,10 @@ def mtm_rules():
     add('glissando', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 14, 0x31)), (2, (36, 0, 3, 7)), *[(i, (0, 0, 3, 0)) for i in range(3, 6)], (6, (0, 0, 1, 3)), (7, (0, 0, 3, 0)),
                            (8, (0, 0, 0, 0x37)), (9, (0, 0, 5, 1)), (10, (0, 0, 14, 0x30)), (11, (20, 0, 3, 5)), (12, (0, 0, 14, 0x3F)), (13, (0, 0, 3, 0)),
                            (14, (0, 0, 4, 0x44)), (15, (0, 0, 3, 0)), (16, (25, 6, 0, 0)), (17, (30, 0, 3, 2)), (18, (0, 0, 3, 0))))
+    # 16: a plain slide between the note start and a slide with glissando, which goes back to where the
+    # note started; and a glissando that starts at the target
+    add('glissando-back', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 14, 0x30)), (2, (36, 0, 3, 5)), (3, (0, 0, 3, 0)), (4, (0, 0, 14, 0x31)), (5, (0, 0, 3, 3)),
+                                (6, (0, 0, 3, 0)), (8, (0, 0, 1, 4)), (9, (0, 0, 3, 0)), (11, (24, 2, 0, 0)), (12, (24, 0, 3, 2)), (13, (0, 0, 2, 4)), (14, (0, 0, 3, 1))))
     # 18: rows an EEx on the last channel repeats
     fx = [(3, 6), (4, 0x48), (5, 0x02), (6, 0x01), (7, 0x4A), (1, 2), (14, 0x92), (14, 0xD2), (14, 0xD0), (14, 0x90)]
     add('repeat', cells_at(*[(2 * i + k, ((24, 2, 12, 40), (31 if e == 3 else 0, 0, e, p))[k]) for i, (e, p) in enumerate(fx) for k in (0, 1)]),
