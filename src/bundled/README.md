@@ -54,7 +54,7 @@ include them. dr_flac comes from upstream directly (below).
 - sha256 of libopenmpt's copy, which the file was before our changes:
   c09188ae9cde711950ab24031074cbf5ded592a3561d4792436a7d5566b6f305
 - sha256 of the copy here:
-  f144392a9dbf8e35fb5a56944aa9416d41b8b663743368fe1237a43b829af620
+  a83b9b2a8b7ef1691f019426cbb3e2c1122d4c5a0dab0a5530315c25e329f370
 
 To check the files against upstream, fetch the upstream files at the commits
 above and diff them; the minimp3 and dr_flac files should be identical and

@@ -3,13 +3,14 @@
 minimp3 and dr_flac are byte for byte what their upstreams released. stb_vorbis
 carries libopenmpt's four changes (see README.md) and the ones below, each marked
 `// libtabby` in the file. The checked-in `stb_vorbis.c` has sha256
-`f144392a9dbf8e35fb5a56944aa9416d41b8b663743368fe1237a43b829af620`; before these
+`a83b9b2a8b7ef1691f019426cbb3e2c1122d4c5a0dab0a5530315c25e329f370`; before these
 patches it was libopenmpt 0.8.9's copy, sha256
 `c09188ae9cde711950ab24031074cbf5ded592a3561d4792436a7d5566b6f305`, which is
 stb_vorbis v1.22 (nothings/stb commit 5a0bb8b1c1b1ca3f4e2485f4114c1c8ea021b781)
 plus libopenmpt's changes.
 
-There are three kinds. One adds floor type 0, which stb_vorbis doesn't have. Some fix undefined behavior that UBSan reports on damaged
+There are four kinds. One adds floor type 0, which stb_vorbis doesn't have. One
+makes pi the same on every platform. Some fix undefined behavior that UBSan reports on damaged
 files, and don't change what valid files decode to. The others fix valid files
 that decoded to the wrong samples: residue type 0, vector books with the
 sequence flag, sparse books of lookup type 2, and blocks of 64 and 128. Files
@@ -101,6 +102,22 @@ that `vorbis_deinit()` can free the maps after a failed open.
 libvorbis computes the curve in single precision, so its output differs a
 little: by up to 3.4 steps of a 16-bit sample over 239 files, mostly under 1.
 With the products in single precision here too, the most was 1.75.
+
+## stb_vorbis: `M_PI` is a double
+
+stb_vorbis defines `M_PI` itself when `math.h` doesn't, which is the case with
+`-std=c99` on newlib, mingw and glibc. Its value was a `float` constant, so the
+inverse MDCT's factors and the window came out a little different there than on
+macOS, whose `math.h` has a double. Up to 0.3% of a file's 16-bit samples were
+off by one step. The constant is now a double with the same digits, and the
+tables are the same on macOS, mingw and glibc. Floor 0's cosines use it too.
+`tests/decode/vorbis-tables-test.c` checks the tables with this value on every
+platform.
+
+```
+-  #define M_PI  3.14159265358979323846264f  // from CRC
++  #define M_PI  3.14159265358979323846264  // from CRC; libtabby: a double, as in math.h
+```
 
 ## stb_vorbis: smaller undefined-behavior fixes
 
