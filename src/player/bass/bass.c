@@ -21,7 +21,7 @@
 
 #include <math.h>
 
-#include "geom/dtab/dtab.h"
+#include "geom/f64/f64.h"
 
 #define MAX_BG_VOICES 64
 #define RAMP_FRAMES(rate) ((rate) / 200)
@@ -68,6 +68,7 @@ struct bass_voice {
 	int filter;
 	int highpass;
 	float fa0, fb1, fb2;
+	uint32_t fkey, frate;   /* what the coefficients were worked out for; fkey 0 for nothing */
 	float fy1[2], fy2[2];
 };
 
@@ -115,6 +116,8 @@ struct bass_chan {
 	int av_ofs;             /* IT: the autovibrato's last period offset */
 	int cutoff, resonance;
 	int filter_mode;
+	int penv;               /* the last pitch envelope value turned into a factor */
+	double penv_factor;     /* and the factor, 0 before the first */
 
 	/* effect state */
 	int vib_pos, vib_speed, vib_depth, vib_wave;
@@ -193,6 +196,7 @@ struct bass_player {
 	int amp;
 	int shift, multiplier, gain_x;
 	uint8_t pantab[256];
+	double arp[16];         /* arpeggio factors, 0 until one is used */
 
 	/* song state */
 	int order, row, next_order, next_row;
@@ -397,87 +401,49 @@ static int prepare_samples(struct bass_player *bp, const tabby_song_bank *bank, 
 /* ------------------------------------------------------------------------ */
 /* the math library (SPEC-player-bass 10)
  *
- * ln, sin and the powers of two come from geom's dtab module: its table
- * where one is built, otherwise the C library, the rule of its _or_libm
- * functions. An input past what those take (a channel count over 64, an
- * envelope value past 16 bits) goes to the C library here, with the
- * argument formed the same way. The reference build called exp2 for every
- * pow(2, t). */
+ * ln, sin and the powers of two come from geom's f64 module, which gives
+ * the same bits on every platform. The arguments are formed in double the
+ * way BASS forms them. */
 
-static double m_ln(int n)
-{
-	int from;
-	const double v = geom_dtab_ln_or_libm(n, &from);
-	return from == GEOM_DTAB_FROM_NONE ? log((double)n) : v;
-}
-
-static double m_sin(int i)
-{
-	int from;
-	const double v = geom_dtab_sin_or_libm(i, &from);
-	return from == GEOM_DTAB_FROM_NONE ? sin(i * GEOM_DTAB_SIN_K) : v;
-}
+static double m_ln(int n) { return geom_f64_log((double)n); }
+static double m_sin(int i) { return geom_f64_sin(i * 0.024736950028266088); }
 
 /* 2^(-k / 12) */
-static double m_arp(int k)
-{
-	int from;
-	const double v = geom_dtab_arp_or_libm(k, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2(-k / 12.0) : v;
-}
+static double m_arp(int k) { return geom_f64_exp2(-k / 12.0); }
 
 /* 2^(-(pe - 1024) / 768) */
-static double m_penv(int pe)
-{
-	int from;
-	const double v = geom_dtab_penv_or_libm(pe, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)(pe - 1024) / 768.0) : v;
-}
+static double m_penv(int pe) { return geom_f64_exp2(-(double)(pe - 1024) / 768.0); }
 
 /* 2^(r * C1), C1 a float; 2.x resonance */
-static double m_res_c1(int r)
-{
-	int from;
-	const double v = geom_dtab_res_c1_or_libm(r, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2((double)r * (double)-0.031143074855208397f) : v;
-}
+static double m_res_c1(int r) { return geom_f64_exp2((double)r * (double)-0.031143074855208397f); }
 
 /* 2^(-r * C); 1.x resonance */
-static double m_res_c(int r)
-{
-	int from;
-	const double v = geom_dtab_res_c_or_libm(r, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)r * 0.031143076087580063) : v;
-}
+static double m_res_c(int r) { return geom_f64_exp2(-(double)r * 0.031143076087580063); }
 
 /* 2^(x * C2) and 2^(x * C3), C2 and C3 floats; 2.x cutoff */
-static double m_cut_c2(int x)
-{
-	int from;
-	const double v = geom_dtab_cut_c2_or_libm(x, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2((double)x * (double)-0.0416666679084301f) : v;
-}
-
-static double m_cut_c3(int x)
-{
-	int from;
-	const double v = geom_dtab_cut_c3_or_libm(x, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2((double)x * (double)-0.05000000074505806f) : v;
-}
+static double m_cut_c2(int x) { return geom_f64_exp2((double)x * (double)-0.0416666679084301f); }
+static double m_cut_c3(int x) { return geom_f64_exp2((double)x * (double)-0.05000000074505806f); }
 
 /* 2^(-x / 24) and 2^(-x / 120); 1.x cutoff */
-static double m_cut_24(int x)
+static double m_cut_24(int x) { return geom_f64_exp2(-(double)x / 24.0); }
+static double m_cut_120(int x) { return geom_f64_exp2(-(double)x / 120.0); }
+
+/* The two that a note asks for every tick, kept for the next one: a pitch
+ * envelope is often on a level stretch, and an arpeggio has 16 offsets */
+static double penv_factor(struct bass_chan *ch, int pe)
 {
-	int from;
-	const double v = geom_dtab_cut_24_or_libm(x, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)x / 24.0) : v;
+	if (pe != ch->penv || ch->penv_factor == 0) {
+		ch->penv = pe;
+		ch->penv_factor = m_penv(pe);
+	}
+	return ch->penv_factor;
 }
 
-static double m_cut_120(int x)
+static double arp_factor(struct bass_player *bp, int k)
 {
-	int from;
-	const double v = geom_dtab_cut_120_or_libm(x, &from);
-	return from == GEOM_DTAB_FROM_NONE ? exp2(-(double)x / 120.0) : v;
+	if (bp->arp[k] == 0)
+		bp->arp[k] = m_arp(k);
+	return bp->arp[k];
 }
 
 /* A double to int32_t, truncated, with values outside the range going to the
@@ -1225,6 +1191,7 @@ static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_
 	const float rk = (float)bp->rate * 0.0012169999536126852f;
 	float d, E;
 	double c, cd, g, B;
+	uint32_t key;
 
 	if (env_value >= 0) {
 		cutoff = cutoff * env_value / 2049;
@@ -1235,6 +1202,16 @@ static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_
 		v->filter = 0;
 		return;
 	}
+	v->highpass = ch->filter_mode == 1 && !(bp->b & BASS_B_FILTER_1X);
+	/* most ticks leave the filter where it was */
+	key = 1u | (uint32_t)ext << 1 | ((bp->b & BASS_B_FILTER_1X) ? 4u : 0u) | (uint32_t)v->highpass << 3
+		| (uint32_t)(ch->resonance & 0xFF) << 4 | (uint32_t)cutoff << 12;
+	if (key == v->fkey && bp->rate == v->frate) {
+		v->filter = 1;
+		return;
+	}
+	v->fkey = key;
+	v->frate = bp->rate;
 	/* the tables: the exponent is the value times a single-precision
 	 * factor, kept unrounded (exact in double), the power in double, one
 	 * rounding to single at the end */
@@ -1269,7 +1246,6 @@ static void filter_update(struct bass_player *bp, struct bass_chan *ch, int env_
 		g = 1.0 / ((cd + E) + d);
 		B = (((double)E + E) + (double)(float)cd) + d - 1.0;
 	}
-	v->highpass = ch->filter_mode == 1 && !(bp->b & BASS_B_FILTER_1X);
 	v->fa0 = (float)(v->highpass ? 1.0 - g : g);
 	v->fb1 = (float)(B * g);
 	v->fb2 = (float)((1.0 - g) - B * g);
@@ -1412,7 +1388,7 @@ static void update_voice(struct bass_player *bp, struct bass_chan *ch)
 		} else if (bp->bs->flags & BASS_FMT_LINEAR) {
 			period -= pe - 1024;
 		} else {
-			period = to_i32((double)period * m_penv(pe));
+			period = to_i32((double)period * penv_factor(ch, pe));
 		}
 	}
 
@@ -1861,7 +1837,7 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 			if (fl & BASS_FMT_LINEAR) {
 				ch->arp_ofs = -64 * k;
 			} else {
-				ch->arp_ofs = (int)((double)ch->period * m_arp(k)) - ch->period;
+				ch->arp_ofs = (int)((double)ch->period * arp_factor(bp, k)) - ch->period;
 			}
 			break;
 		}
