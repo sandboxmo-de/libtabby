@@ -72,6 +72,48 @@ static int loop_ok(const struct tabby_song_sample *s, uint32_t start, uint32_t e
 	return end > start && end <= s->length;
 }
 
+/* Whether a loop has a block of its own */
+static int has_loop(const struct tabby_song_sample *s)
+{
+	return (s->flags & TABBY_SAMPLE_LOOP) && loop_ok(s, s->loop_start, s->loop_end);
+}
+
+static int has_sustain(const struct tabby_song_sample *s)
+{
+	return (s->flags & TABBY_SAMPLE_SUSTAIN) && loop_ok(s, s->sustain_start, s->sustain_end);
+}
+
+size_t tabby_song_edge_it_size(const struct tabby_song_sample *s)
+{
+	return tabby_song_sample_has_edges(s) ? frame_bytes(s) * (2 + (has_loop(s) ? 64 : 0) + (has_sustain(s) ? 64 : 0)) : 0;
+}
+
+void tabby_song_edge_it_fill(const struct tabby_song_sample *s, struct tabby_edge_it *e, void *block)
+{
+	const size_t fb = frame_bytes(s);
+	uint8_t *p = (uint8_t *)block;
+
+	memset(e, 0, sizeof(*e));
+	e->bytes = tabby_song_edge_it_size(s);
+	if (!e->bytes)
+		return;
+	e->before = p;
+	copy_frame(s, 0, p);
+	p += fb;
+	e->after = p;
+	copy_frame(s, s->length - 1, p);
+	p += fb;
+	if (has_loop(s)) {
+		e->loop = p;
+		make_block(s, s->loop_start, s->loop_end, (s->flags & TABBY_SAMPLE_PINGPONG) != 0, p);
+		p += 64 * fb;
+	}
+	if (has_sustain(s)) {
+		e->sus = p;
+		make_block(s, s->sustain_start, s->sustain_end, (s->flags & TABBY_SAMPLE_SUS_PINGPONG) != 0, p);
+	}
+}
+
 static int make_it(tabby_song_bank *b)
 {
 	uint32_t i;
@@ -82,37 +124,14 @@ static int make_it(tabby_song_bank *b)
 		return -1;
 	for (i = 0; i < b->count; i++) {
 		const struct tabby_song_sample *s = &b->samples[i];
-		struct tabby_edge_it *e = &b->edge_it[i];
-		const size_t fb = frame_bytes(s);
-		int loop, sus;
-		uint8_t *p;
+		void *block;
 
 		if (!tabby_song_sample_has_edges(s))
 			continue;
-		loop = (s->flags & TABBY_SAMPLE_LOOP) && loop_ok(s, s->loop_start, s->loop_end);
-		sus = (s->flags & TABBY_SAMPLE_SUSTAIN) && loop_ok(s, s->sustain_start, s->sustain_end);
-		e->bytes = fb * (2 + (loop ? 64 : 0) + (sus ? 64 : 0));
-		p = (uint8_t *)tabby_song_mem_alloc(&b->mem, e->bytes);
-		if (!p) {
-			e->bytes = 0;
+		block = tabby_song_mem_alloc(&b->mem, tabby_song_edge_it_size(s));
+		if (!block)
 			return -1;
-		}
-		e->before = p;
-		copy_frame(s, 0, p);
-		p += fb;
-		e->after = p;
-		copy_frame(s, s->length - 1, p);
-		p += fb;
-		if (loop) {
-			e->loop = p;
-			make_block(s, s->loop_start, s->loop_end, (s->flags & TABBY_SAMPLE_PINGPONG) != 0, p);
-			p += 64 * fb;
-		}
-		if (sus) {
-			e->sus = p;
-			make_block(s, s->sustain_start, s->sustain_end,
-				(s->flags & TABBY_SAMPLE_SUS_PINGPONG) != 0, p);
-		}
+		tabby_song_edge_it_fill(s, &b->edge_it[i], block);
 	}
 	b->edges |= TABBY_EDGES_IT;
 	return 0;
@@ -130,7 +149,7 @@ static int32_t widened(const struct tabby_song_sample *s, uint32_t frame, int c)
 
 /* Fills ov (when not NULL) with the BASS overrides of one sample and returns
  * how many there are, in frame order then channel order */
-static uint32_t bass_overrides(const struct tabby_song_sample *s, struct tabby_edge_override *ov)
+uint32_t tabby_song_edge_bass_list(const struct tabby_song_sample *s, struct tabby_edge_override *ov)
 {
 	const int ch = channels_of(s);
 	const int lp = (s->flags & TABBY_SAMPLE_LOOP) && s->loop_end > s->loop_start;
@@ -236,12 +255,12 @@ static int make_bass(tabby_song_bank *b)
 
 		if (!tabby_song_sample_has_edges(s))
 			continue;
-		n = bass_overrides(s, NULL);
+		n = tabby_song_edge_bass_list(s, NULL);
 		e->ov = (struct tabby_edge_override *)tabby_song_mem_alloc(&b->mem, sizeof(*e->ov) * n);
 		if (!e->ov)
 			return -1;
 		e->count = n;
-		bass_overrides(s, e->ov);
+		tabby_song_edge_bass_list(s, e->ov);
 	}
 	b->edges |= TABBY_EDGES_BASS;
 	return 0;

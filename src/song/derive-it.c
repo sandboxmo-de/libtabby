@@ -414,7 +414,7 @@ static const struct { uint8_t itr; uint16_t stored; } it_form_volume[] = {
 	{ TABBY_ITR_FX_ENV_POS, TABBY_CMD_XM_EFFECT(21) },
 };
 
-static void it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
+void tabby_itr_it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
 {
 	int i;
 
@@ -1291,7 +1291,7 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 		struct tabby_itr_cell *out = &dp->cells[k];
 
 		if (sp->form == TABBY_FORM_IT) {
-			it_cell(in, out);
+			tabby_itr_it_cell(in, out);
 			continue;
 		}
 		switch (format) {
@@ -1312,7 +1312,7 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 			break;
 		}
 		default:
-			it_cell(in, out);
+			tabby_itr_it_cell(in, out);
 			break;
 		}
 	}

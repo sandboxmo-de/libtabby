@@ -19,7 +19,81 @@
 # pragma GCC optimize("fp-contract=off")
 #endif
 
-/* point i of channel c as the mixer plays it, with the edge record */
+/* An edge value that isn't used: without TAIL_FADE the record's fade values
+ * are left out (SPEC-player-bass 4.4) */
+static int left_out(const struct bass_smp *s, uint32_t b, const struct tabby_edge_override *v)
+{
+	return !(b & BASS_B_TAIL_FADE) && !s->loop && v->frame < s->length;
+}
+
+int bass_smp_setup(struct bass_smp *s, const struct tabby_song_sample *ss, uint32_t b, uint32_t flags,
+	const struct tabby_edge_override *ov, uint32_t count)
+{
+	uint32_t o, from, near;
+
+	memset(s, 0, sizeof(*s));
+	if (!ss->data || !ss->length || (ss->flags & TABBY_SAMPLE_ADLIB))
+		return 0;
+	/* 1.x gives an IT sample of exactly 2 frames length 0 */
+	if ((b & BASS_B_EFFECTS_1X) && (flags & BASS_FMT_IT) && ss->length == 2)
+		return 0;
+	s->length = ss->length;
+	s->stereo = (ss->flags & TABBY_SAMPLE_STEREO) != 0;
+	s->data = ss->data;
+	s->bits8 = !(ss->flags & TABBY_SAMPLE_16BIT);
+	if ((ss->flags & TABBY_SAMPLE_LOOP) && ss->loop_end > ss->loop_start) {
+		s->loop_start = ss->loop_start;
+		s->loop_end = MIN(ss->loop_end, ss->length);
+		if (s->loop_end > s->loop_start)
+			s->loop = (ss->flags & TABBY_SAMPLE_PINGPONG) ? 2 : 1;
+	}
+	if ((ss->flags & TABBY_SAMPLE_SUSTAIN) && ss->sustain_end > ss->sustain_start) {
+		s->sus_start = ss->sustain_start;
+		s->sus_end = MIN(ss->sustain_end, ss->length);
+		if (s->sus_end > s->sus_start)
+			s->sus = (ss->flags & TABBY_SAMPLE_SUS_PINGPONG) ? 2 : 1;
+	}
+
+	from = s->length;
+	near = s->length > 64 ? s->length - 64 : 0;
+	s->lp_frame = UINT32_MAX;
+	for (o = 0; o < count; o++) {
+		const struct tabby_edge_override *v = &ov[o];
+		if (left_out(s, b, v))
+			continue;
+		if (v->frame >= near) {
+			if (v->frame < from)
+				from = v->frame;
+		} else {
+			s->lp_frame = v->frame;
+			s->lp_val[v->channel & 1] = v->value;
+		}
+	}
+	s->win_from = from;
+	/* a voice turned backwards at the sample's very end reads one frame past
+	 * the one after the sample, which is silent */
+	s->win_bytes = (size_t)(s->length - from + 2) * (s->stereo + 1) * sizeof(int16_t);
+	s->edge_from = s->lp_frame < from ? s->lp_frame : from;
+	return 1;
+}
+
+void bass_smp_window(struct bass_smp *s, uint32_t b, const struct tabby_edge_override *ov, uint32_t count)
+{
+	const int nchan = s->stereo + 1;
+	const uint32_t from = s->win_from, len = s->length;
+	uint32_t f, o;
+	int c;
+
+	for (f = from; f <= len + 1; f++)
+		for (c = 0; c < nchan; c++)
+			s->win[(size_t)(f - from) * nchan + c] = (int16_t)(f < len ? bass_smp_raw(s, c, f) : 0);
+	for (o = 0; o < count; o++) {
+		const struct tabby_edge_override *v = &ov[o];
+		if (!left_out(s, b, v) && v->frame >= from)
+			s->win[(size_t)(v->frame - from) * nchan + (v->channel & 1)] = v->value;
+	}
+}
+
 int32_t bass_smp_get(const struct bass_smp *s, int c, uint32_t i)
 {
 	if (s->win && i >= s->win_from)

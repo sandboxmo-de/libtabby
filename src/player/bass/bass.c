@@ -118,58 +118,9 @@ static inline struct bass_chan *voice_at(struct bass_player *bp, int i)
 	return i < bp->chan_top ? &bp->ch[i] : &bp->bg[i - bp->chan_top];
 }
 
-/* The sample's edge values in the form the mixer reads (struct bass_smp):
- * the window from the first overridden frame in the last 64 to the frame
- * after the end, and the one loop-end frame that can lie below it. Without
- * TAIL_FADE the record's fade values are left out (SPEC-player-bass 4.4).
- * An 8-bit sample is still read as 8 bits: only the point read depends on
- * the width, so the 8-bit kernel on the widened edge values sums what the
- * 16-bit kernel did on the fork's widened copy. */
-static int edge_window(struct bass_player *bp, struct bass_smp *s, const struct tabby_edge_bass *edge,
-	int tail_fade)
-{
-	const int nchan = s->stereo + 1;
-	const uint32_t len = s->length, near = len > 64 ? len - 64 : 0;
-	uint32_t o, from = len, f;
-	int c;
-
-	s->lp_frame = UINT32_MAX;
-	for (o = 0; o < edge->count; o++) {
-		const struct tabby_edge_override *v = &edge->ov[o];
-		if (!tail_fade && !s->loop && v->frame < len)
-			continue;
-		if (v->frame >= near) {
-			if (v->frame < from)
-				from = v->frame;
-		} else {
-			s->lp_frame = v->frame;
-			s->lp_val[v->channel & 1] = v->value;
-		}
-	}
-	s->win_from = from;
-	/* a voice turned backwards at the sample's very end reads one frame past
-	 * the one after the sample, which is silent */
-	s->win_bytes = (size_t)(len - from + 2) * nchan * sizeof(int16_t);
-	s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
-	if (!s->win)
-		return -1;
-	for (f = from; f <= len + 1; f++)
-		for (c = 0; c < nchan; c++)
-			s->win[(size_t)(f - from) * nchan + c] = (int16_t)(f < len ? bass_smp_raw(s, c, f) : 0);
-	for (o = 0; o < edge->count; o++) {
-		const struct tabby_edge_override *v = &edge->ov[o];
-		if (!tail_fade && !s->loop && v->frame < len)
-			continue;
-		if (v->frame >= from)
-			s->win[(size_t)(v->frame - from) * nchan + (v->channel & 1)] = v->value;
-	}
-	s->edge_from = s->lp_frame < from ? s->lp_frame : from;
-	return 0;
-}
-
 /* Each sample is read where the bank holds it. The bank's BASS edge record
  * supplies the points the fork wrote into the data: the point at the loop
- * end, the one after the sample, and the faded tail (edge_window). */
+ * end, the one after the sample, and the faded tail (bass_smp_window). */
 static void free_samples(struct bass_player *bp, struct bass_smp *smp, int nsmp, size_t bytes)
 {
 	int i;
@@ -195,35 +146,16 @@ static int prepare_samples(struct bass_player *bp, const tabby_song_bank *bank, 
 		const struct tabby_song_sample *ss = tabby_song_bank_sample(bank, (uint32_t)i);
 		const struct tabby_edge_bass *edge = tabby_song_edge_bass(bank, (uint32_t)i);
 		struct bass_smp *s = &r->smp[i];
-		const int nchan = (ss->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
-		const int tail_fade = (bp->en.b & BASS_B_TAIL_FADE) != 0;
 
-		if (!ss->data || !ss->length || (ss->flags & TABBY_SAMPLE_ADLIB) || !edge)
+		if (!edge || !bass_smp_setup(s, ss, bp->en.b, bp->en.flags, edge->ov, edge->count))
 			continue;
-		/* 1.x gives an IT sample of exactly 2 frames length 0 */
-		if ((bp->en.b & BASS_B_EFFECTS_1X) && is_it(&bp->en) && ss->length == 2)
-			continue;
-		s->length = ss->length;
-		s->stereo = nchan == 2;
-		s->data = ss->data;
-		s->bits8 = !(ss->flags & TABBY_SAMPLE_16BIT);
-		if ((ss->flags & TABBY_SAMPLE_LOOP) && ss->loop_end > ss->loop_start) {
-			s->loop_start = ss->loop_start;
-			s->loop_end = MIN(ss->loop_end, ss->length);
-			if (s->loop_end > s->loop_start)
-				s->loop = (ss->flags & TABBY_SAMPLE_PINGPONG) ? 2 : 1;
-		}
-		if ((ss->flags & TABBY_SAMPLE_SUSTAIN) && ss->sustain_end > ss->sustain_start) {
-			s->sus_start = ss->sustain_start;
-			s->sus_end = MIN(ss->sustain_end, ss->length);
-			if (s->sus_end > s->sus_start)
-				s->sus = (ss->flags & TABBY_SAMPLE_SUS_PINGPONG) ? 2 : 1;
-		}
-		if (edge_window(bp, s, edge, tail_fade) < 0) {
+		s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
+		if (!s->win) {
 			free_samples(bp, r->smp, r->nsmp, r->smp_bytes);
 			r->smp = NULL;
 			return -1;
 		}
+		bass_smp_window(s, bp->en.b, edge->ov, edge->count);
 	}
 	return 0;
 }

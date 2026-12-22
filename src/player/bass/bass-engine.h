@@ -254,6 +254,19 @@ static inline void bass_voice_tick(struct bass_engine *en, struct bass_chan *ch)
 }
 
 /* bass-mix.c */
+
+/* A sample as the mixer reads it. setup fills everything but the window from
+ * the sample, the flags and the sample's edge values, and returns 0 for one
+ * that doesn't play. The caller then points win at win_bytes of memory, at most
+ * BASS_WINDOW_BYTES, and has the window filled: from the first edge value in
+ * the last 64 frames to the frame after the end. The one loop-end frame that can
+ * lie below it is in lp_frame. An 8-bit sample is still read as 8 bits: only the
+ * point read depends on the width, so the 8-bit kernel on the widened edge
+ * values sums what the 16-bit kernel did on the fork's widened copy. */
+#define BASS_WINDOW_BYTES (66 * 2 * 2)
+int bass_smp_setup(struct bass_smp *s, const struct tabby_song_sample *ss, uint32_t b, uint32_t flags,
+	const struct tabby_edge_override *ov, uint32_t count);
+void bass_smp_window(struct bass_smp *s, uint32_t b, const struct tabby_edge_override *ov, uint32_t count);
 /* point i of channel c as the mixer plays it, with the edge record */
 int32_t bass_smp_get(const struct bass_smp *s, int c, uint32_t i);
 void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, int n);

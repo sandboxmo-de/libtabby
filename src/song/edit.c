@@ -148,7 +148,7 @@ void tabby_edit_end(tabby_edit *e)
 /* ------------------------------------------------------------------------ */
 /* Staging */
 
-static uint32_t pattern_limit(const tabby_song_sequence *q)
+uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q)
 {
 	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_XM:
@@ -220,7 +220,7 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	if (!e || e->state != OPEN)
 		return NULL;
 	q = e->q;
-	if (pattern >= pattern_limit(q) || rows > 65535 || (form != TABBY_FORM_SOURCE && form != TABBY_FORM_IT)) {
+	if (pattern >= tabby_song_pattern_limit(q) || rows > 65535 || (form != TABBY_FORM_SOURCE && form != TABBY_FORM_IT)) {
 		fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
 	}
@@ -262,7 +262,7 @@ int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern)
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (e->state != OPEN)
 		return TABBY_SONG_ERR_BUSY;
-	if (pattern >= pattern_limit(e->q))
+	if (pattern >= tabby_song_pattern_limit(e->q))
 		return fail(e, TABBY_SONG_ERR_ARGUMENT);
 	s = find_staged(e, pattern);
 	if (!s && !(s = add_staged(e, pattern)))
@@ -348,8 +348,7 @@ static int in_range(unsigned v, unsigned lo, unsigned hi)
 	return v >= lo && v <= hi;
 }
 
-/* A cell holds only what its form can say */
-static int cell_ok(const struct tabby_song_cell *c, int format, int form)
+int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 {
 	const unsigned vol = c->type[0], fx = c->type[1];
 	const int it = form == TABBY_FORM_IT || format == TABBY_SONG_FORMAT_IT;
@@ -404,7 +403,7 @@ static int build_pattern(tabby_edit *e, struct staged *s)
 		for (c = 0; c < GRID; c++) {
 			const struct tabby_song_cell *cell = &s->grid[(size_t)r * GRID + c];
 
-			if (!cell_ok(cell, format, s->form)) {
+			if (!tabby_song_cell_ok(cell, format, s->form)) {
 				s->width = 0;
 				return TABBY_SONG_ERR_ARGUMENT;
 			}
