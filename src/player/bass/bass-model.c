@@ -115,7 +115,7 @@ static void copy_song(struct bass_song *bs, const struct tabby_bass_song *m)
 		bs->zxx_macro[i][0] = m->zxx_kind[i] < 0 ? 0xFF : (uint8_t)m->zxx_kind[i];
 		bs->zxx_macro[i][1] = (uint8_t)m->zxx_value[i];
 	}
-	bs->npatterns = (int)m->pattern_count;
+	bs->npatterns = m->past_rows ? 254 : (int)m->pattern_count;
 }
 
 /* The rows table: every order entry can name a pattern, so room for at least
@@ -127,6 +127,8 @@ static uint16_t *make_rows(const struct tabby_bass_song *m, struct tabby_song_me
 
 	for (i = 0; rows && i < m->pattern_count && i < m->rows_count; i++)
 		rows[i] = (uint16_t)m->rows[i];
+	for (; rows && m->past_rows && i < 254; i++)
+		rows[i] = (uint16_t)m->past_rows;
 	return rows;
 }
 

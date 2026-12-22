@@ -583,20 +583,22 @@ struct tabby_bass_song {
 	int zxx_kind[128];       /* -1 none */
 	int zxx_value[128];
 	uint32_t pattern_count;
-	uint32_t *rows;          /* rows_count entries, 0 where a pattern has no cells */
+	/* the rows an order at or past pattern_count plays, or 0 when it's
+	 * skipped: 1.x plays IT patterns the file doesn't have as 64 blank rows */
+	uint32_t past_rows;
+	uint32_t *rows;          /* rows_count entries, 0 where an order's pattern is skipped */
 	uint32_t rows_count;     /* at least pattern_count and 256 */
 	int it_orders;           /* the order list is in the IT form: 254 and 255 are markers */
-	/* IT and S3M: per pattern slot, the channels the used-channel scan
-	 * finds, and whether the pattern counts as empty */
+	/* IT and S3M: per pattern slot, the channels the used-channel scan finds */
 	struct tabby_bass_scan {
 		uint64_t used;
-		int empty;
 	} *scan;
 	uint32_t scan_count;
 	/* what tabby_bass_row() needs: the format and the channels it reads */
 	int source;              /* TABBY_SONG_FORMAT_* */
 	uint32_t width;
-	int rule1x, first_used;  /* S3M: BASS 1.x's channel rule, its first used channel */
+	int rule1x;              /* BASS 1.x's rules: S3M's channels, IT's patterns */
+	int first_used;          /* S3M: the first used channel */
 	uint32_t sample_count;
 	struct tabby_bass_sample *samples;
 	uint32_t instrument_count;

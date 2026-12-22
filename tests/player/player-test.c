@@ -25,6 +25,7 @@
  *   player-test tremor-note DIR     IT tremor across two notes
  *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
  *   player-test note-cut DIR        SC0 with and without a note
+ *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1807,6 +1808,60 @@ static int note_cut(const char *dir)
 	return bad != 0;
 }
 
+/* Blank patterns, from the retail logs of libtabby-specs'
+ * traces/bass-blank-patterns.txt: the orders played and the rows each
+ * plays. The IT file has blank patterns of 64, 32 and 100 rows, one with
+ * offset 0, one of 300 rows, and orders 6 and 150 past its pattern count;
+ * the S3M a stored blank one, one with offset 0, and orders 3 and 150. */
+struct visit { int order, rows; };
+static const struct { const char *file; struct visit visit[2][18]; } blank_visits[] = {
+	{ "p-blank.it", {
+		{ { 0, 2 }, { 1, 64 }, { 2, 2 }, { 3, 32 }, { 4, 2 }, { 5, 100 }, { 6, 2 }, { 7, 64 }, { 8, 2 }, { 9, 64 },
+		  { 10, 2 }, { 12, 2 }, { 14, 2 }, { 15, 64 }, { 0, 2 } },
+		{ { 0, 2 }, { 1, 64 }, { 2, 2 }, { 3, 32 }, { 4, 2 }, { 5, 100 }, { 6, 2 }, { 7, 64 }, { 8, 2 }, { 9, 300 },
+		  { 10, 2 }, { 11, 64 }, { 12, 2 }, { 13, 64 }, { 14, 2 }, { 15, 64 }, { 0, 2 } } } },
+	{ "p-blank.s3m", {
+		{ { 0, 2 }, { 1, 64 }, { 2, 2 }, { 3, 64 }, { 4, 2 }, { 6, 2 }, { 8, 2 }, { 9, 64 }, { 0, 2 } },
+		{ { 0, 2 }, { 1, 64 }, { 2, 2 }, { 3, 64 }, { 4, 2 }, { 6, 2 }, { 8, 2 }, { 9, 64 }, { 0, 2 } } } },
+};
+
+static int blank_patterns(const char *dir)
+{
+	static int16_t buf[2 * 882];
+	int k, i, v, r, bad = 0;
+
+	for (i = 0; i < 2; i++)
+		for (k = 0; k < 2; k++) {
+			char path[1024];
+			tabby_player *p;
+
+			snprintf(path, sizeof(path), "%s/%s", dir, blank_visits[i].file);
+			p = player_for(path, configs[k].ruleset, -1, 0, NULL, NULL);
+			if (!p)
+				return 1;
+			/* speed 1: a row is one tick of 882 frames */
+			for (v = 0; blank_visits[i].visit[k][v].rows && bad < 10; v++)
+				for (r = 0; r < blank_visits[i].visit[k][v].rows; r++) {
+					struct tabby_player_position pos;
+
+					tabby_player_render(p, buf, 441, TABBY_PLAYER_S16);
+					tabby_player_position(p, &pos);
+					tabby_player_render(p, buf, 441, TABBY_PLAYER_S16);
+					if (pos.order != blank_visits[i].visit[k][v].order || pos.row != r) {
+						fprintf(stderr, "FAIL blank patterns %s %s: at %d.%d, not %d.%d\n",
+							blank_visits[i].file, configs[k].name, (int)pos.order, (int)pos.row,
+							blank_visits[i].visit[k][v].order, r);
+						bad++;
+						break;
+					}
+				}
+			tabby_player_destroy(p);
+		}
+	if (!bad)
+		printf("ok   player blank patterns\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1829,6 +1884,8 @@ int main(int argc, char **argv)
 		return s3m_effects(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "note-cut"))
 		return note_cut(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "blank-patterns"))
+		return blank_patterns(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1853,6 +1910,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | blank-patterns DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

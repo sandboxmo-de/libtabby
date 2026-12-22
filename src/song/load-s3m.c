@@ -487,6 +487,7 @@ int tabby_import_s3m(struct tabby_import *imp)
 	}
 
 	/* patterns (4) */
+	q->settings.raw_pattern_count = (uint16_t)h.patnum;
 	for (i = 0; i < h.patnum; i++) {
 		if (patpara[i] == 0)
 			continue;

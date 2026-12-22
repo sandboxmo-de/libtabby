@@ -974,7 +974,17 @@ case('h51-used-channels', f, [('bass20', ['[derive bass]', 'nch 2', 'channels 3'
                                           '0 1 0 0 33:6', '0 2 61 1 15:30 34:1', '!0 0 *'])])
 f = build(orders=[0, 1, 254, 5, 255], pat=[pattern([[(0, {'note': 60})]] + [[]] * 63),
                                               pattern([[(0, {'note': 60})]] + [[]] * 63)])
-case('h53-bass-orders', f, [('bass20', ['[derive bass]', 'orders 2', 'patterns 2'])])
+case('h53-bass-orders', f, [('bass20', ['[derive bass]', 'orders 2', 'patterns 2']),
+                            ('bass18', ['[derive bass]', 'orders 4', 'patterns 2'])])
+# the file's pattern count decides (SPEC-player-bass 6.10): blank patterns after the last one
+# with cells, one with offset 0, and one over 256 rows, whose cells 2.x drops
+f = build(orders=[0, 1, 2, 3, 4], pat=[pattern([[(0, {'note': 60, 'ins': 1})]] + [[]] * 63), pattern([[]] * 32), None,
+                                       pattern([[(5, {'note': 60, 'ins': 1})]] + [[]] * 299)])
+case('h53-bass-blank', f, [
+    ('bass20', ['[derive bass]', 'nch 1', 'orders 4', 'patterns 4', 'pattern 0 rows 64', 'pattern 1 rows 32',
+                'pattern 2 rows 64', 'pattern 3 rows 64', '!pattern 4 *', '!0 5 *']),
+    ('bass18', ['[derive bass]', 'nch 2', 'orders 5', 'patterns 4', 'pattern 1 rows 32', 'pattern 2 rows 64',
+                'pattern 3 rows 300', '!pattern 4 *', '0 5 61 1'])])
 speeds = [0, 1, 8363, 44100, 1 << 31]
 smps = [({'c5': c, 'name': b'x'}, b'') for c in speeds]
 f = build(flags=0x09, smp=smps)

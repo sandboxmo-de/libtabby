@@ -342,6 +342,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME player-tremor-note COMMAND tabby-player-test tremor-note ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-s3m-effects COMMAND tabby-player-test s3m-effects ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-note-cut COMMAND tabby-player-test note-cut ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-blank-patterns COMMAND tabby-player-test blank-patterns ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-posloop COMMAND tabby-player-test posloop ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		target_link_libraries(tabby-player-test PRIVATE tabby)
 		add_test(NAME player-renders COMMAND tabby-player-test renders

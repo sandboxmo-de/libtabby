@@ -3923,7 +3923,7 @@ int bass_player_edit_rows(const struct bass_player *bp, int order)
 	const struct bass_song_update *u = &bp->edit->song;
 	const int pat = u->m.orders[order];
 
-	return pat < (int)u->m.pattern_count ? u->rows[pat] : 0;
+	return u->rows[pat];
 }
 
 static int moved(const struct bass_player *bp, int order)

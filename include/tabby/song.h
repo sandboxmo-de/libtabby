@@ -326,7 +326,7 @@ struct tabby_song_settings {
 	uint8_t highlight_minor;
 	uint8_t highlight_major;
 	uint16_t raw_song_length;         /* XM's header counts as stored */
-	uint16_t raw_pattern_count;
+	uint16_t raw_pattern_count;       /* also IT's, S3M's and MOD's */
 	uint16_t raw_instrument_count;
 	/* The created-with words as the format stores them. IT: Cwt/v, Cmwt,
 	 * Reserved. */

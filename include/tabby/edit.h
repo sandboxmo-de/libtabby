@@ -92,7 +92,10 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * XM and MOD songs store their song length and pattern count
  * (raw_song_length and raw_pattern_count in the settings). An edit of the
  * order list sets the first. The second grows to cover the patterns an edit
- * adds and never goes down, so removing a pattern leaves it as it is. */
+ * adds and never goes down, so removing a pattern leaves it as it is. IT and
+ * S3M songs store a pattern count too, which an edit leaves alone: under the
+ * BASS rules it's the larger of that and the highest pattern there is, and
+ * an order that names an absent pattern below it plays 64 blank rows. */
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form);
 /* Makes a pattern absent */
 int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern);
