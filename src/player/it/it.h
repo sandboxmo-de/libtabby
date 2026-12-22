@@ -142,6 +142,7 @@ struct it_step {
 	uint32_t from;             /* the step-from order, or UINT32_MAX */
 	uint64_t hash;
 	int stopped;               /* the sequencer stopped (an entry 240..253, or tempo 0) */
+	int wrapped;               /* a looped pattern started again */
 	uint32_t length;           /* the tick's length in frames */
 };
 
@@ -267,6 +268,17 @@ struct it_player {
 	int stopped;               /* the sequencer stopped */
 	int start_count;           /* ticks of the current row processed so far */
 
+	/* transport (SPEC-edit 5) */
+	int mode;                  /* TABBY_MODE_* */
+	int steered;               /* the walk to the next order asks steer() first */
+	int loop_pattern;          /* pattern mode: the host's number for the pattern */
+	int passes;                /* and how many more times it repeats, -1 for ever */
+	int entering;              /* the next order step is a seek's or play row's own */
+	int queued;                /* the next order, or -1 */
+	int jumped;                /* a Bxx on this row set the next order */
+	int locked;                /* the order lock */
+	uint32_t next_speed;       /* set from outside, for the next row; 0 none */
+
 	struct it_voice v[IT_VOICES];
 	uint16_t mixlist[IT_VOICES];
 	int nmix;
@@ -364,6 +376,17 @@ int it_player_seek_reset(struct it_player *ip, int order, int row);
 int it_player_seek_jump(struct it_player *ip, int order, int row, int cut);
 uint64_t it_duration(const struct it_player *ip);
 int it_player_rebind(struct it_player *ip);
+/* Transport (SPEC-edit 5): TABBY_PLAYER_OK or an error */
+void it_player_stop(struct it_player *ip);
+int it_player_play_row(struct it_player *ip, int pattern, int row);
+int it_player_loop_pattern(struct it_player *ip, int pattern, int row, int mode, int loops);
+int it_player_next_order(struct it_player *ip, int order);
+void it_player_lock_order(struct it_player *ip, int on);
+void it_player_set_live(struct it_player *ip, int what, int value);
+/* The host's pattern number as the player's cells have it */
+uint32_t it_own_pattern(const struct it_player *ip, int pattern);
+/* Whether anything steers the order walk */
+void it_update_steered(struct it_player *ip);
 
 /* 1 + the last order entry that isn't 255 */
 uint32_t it_order_count(const uint8_t orders[256]);

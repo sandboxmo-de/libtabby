@@ -72,6 +72,15 @@ struct bass_player {
 	int break_flag;
 	int break_row;          /* XM: the row the next order starts at after an E6x loop */
 	int end_after_row;      /* MOD/XM: an E6x ends the song after this row */
+	/* transport (SPEC-edit 5): with a mode other than the song's, a queued
+	 * order or the order lock, steered is set and the walk to the next row asks
+	 * steer() first */
+	int mode;               /* TABBY_MODE_* */
+	int steered;
+	int passes;             /* pattern mode: how many more times it repeats, -1 for ever */
+	int queued;             /* the next order, or -1 */
+	int locked;
+	int entering;           /* play row: the row hasn't started */
 	/* nothing has played since a reset to this position, so an edit can
 	 * still change where it starts */
 	int fresh, start_order, start_row;
@@ -209,11 +218,6 @@ static int find_order(const struct bass_player *bp, int o)
 	return -1;
 }
 
-static void cell_at(struct bass_player *bp, int c, struct bass_cell *out)
-{
-	bass_song_cell(bp->bs, &bp->last_row, bp->pattern, bp->row, c, out);
-}
-
 static void set_tempo_slide(struct bass_player *bp, int p)
 {
 	int t = bp->en.tempo & 255;
@@ -247,6 +251,8 @@ static void xm_loop_jump(struct bass_player *bp, struct bass_chan *ch)
 static void row_globals(struct bass_player *bp, int tick_)
 {
 	const int it = is_it(&bp->en), xm = is_xm(&bp->en);
+	/* a row played alone goes nowhere and doesn't repeat */
+	const int alone = bp->mode == TABBY_MODE_ROW;
 	int c, i;
 
 	for (c = 0; c < bp->bs->channels && c < 64; c++) {
@@ -306,9 +312,10 @@ static void row_globals(struct bass_player *bp, int tick_)
 				break;
 			case BC_JUMP:
 				/* 1.x ignores a Bxx on the last order unless the song loops */
-				if ((bp->en.b & BASS_B_BXX_LAST) && !bp->loops && bp->order >= bp->bs->norders - 1)
+				if ((bp->en.b & BASS_B_BXX_LAST) && !bp->loops && bp->order >= bp->bs->norders - 1
+				    && bp->mode == TABBY_MODE_SONG && !bp->locked)
 					break;
-				if (!tick && !bp->rep) {
+				if (!tick && !bp->rep && !alone) {
 					bp->next_order = p;
 					if (!bp->jump_pending)
 						bp->next_row = 0;
@@ -316,7 +323,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_BREAK:
-				if (!tick && !bp->rep) {
+				if (!tick && !bp->rep && !alone) {
 					if (!it)
 						p = (p >> 4) * 10 + (p & 15);
 					if (!(bp->jump_pending & 1))
@@ -330,10 +337,12 @@ static void row_globals(struct bass_player *bp, int tick_)
 					p = ch->mem_s;
 				if (tick || bp->rep)
 					break;
-				if ((p >> 4) == 0xE && !bp->en.reps)
-					bp->en.reps = p & 15;
-				else if ((p >> 4) == 6)
+				if ((p >> 4) == 6)
 					bp->extra_ticks += p & 15;
+				else if (alone)
+					break;
+				else if ((p >> 4) == 0xE && !bp->en.reps)
+					bp->en.reps = p & 15;
 				else if ((p >> 4) == 0xB) {
 					if (!(p & 15)) {
 						ch->loop_row = bp->row;
@@ -354,7 +363,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_XMEXTRA:
-				if (tick || bp->rep)
+				if (tick || bp->rep || alone)
 					break;
 				if ((p >> 4) == 0xE && !bp->en.reps)
 					bp->en.reps = p & 15;
@@ -396,7 +405,7 @@ static void record_row(struct bass_player *bp)
 		bp->nhist = 3;
 	}
 	bp->hist[bp->nhist].frame = bp->delivered;
-	bp->hist[bp->nhist].order = bp->order;
+	bp->hist[bp->nhist].order = bp->mode == TABBY_MODE_SONG ? bp->order : -1;
 	bp->hist[bp->nhist].row = bp->row;
 	bp->nhist++;
 	bp->row_started = 1;
@@ -408,6 +417,8 @@ static void record_row(struct bass_player *bp)
  * loops and the wrap at the end never count. */
 static int back_jump(const struct bass_player *bp, int o, int r)
 {
+	if (bp->jump_pending & 16)
+		return 0;       /* an order the host queued */
 	if (bp->ruleset == TABBY_SONG_RULES_BASS18)
 		return (bp->jump_pending & (1 | 2 | 8)) && o < bp->order;
 	return (bp->jump_pending & (1 | 2)) && (o < bp->order || (o == bp->order && r < bp->row));
@@ -421,11 +432,106 @@ static int stays_in_pattern(const struct bass_player *bp, int o)
 	return bp->in_pattern && o == bp->order && !(bp->jump_pending & ~4);
 }
 
+static void update_steered(struct bass_player *bp)
+{
+	bp->steered = bp->mode != TABBY_MODE_SONG || bp->queued >= 0 || bp->locked;
+}
+
+/* The rows a pattern plays. One the song doesn't have, or that BASS counts as
+ * empty and drops, only plays in pattern mode or as a row alone. */
+static int pattern_rows(const struct bass_player *bp, int p)
+{
+	int32_t rows;
+
+	if (p >= 0 && p < bp->bs->npatterns && bp->bs->rows[p])
+		return bp->bs->rows[p];
+	rows = p < 0 ? -1 : tabby_song_pattern_rows(bp->seq, (uint32_t)p);
+	return rows > 0 ? (int)rows : 64;
+}
+
+/* Whether the row that comes next is one the playing pattern leads to by
+ * itself: the row below, or a pattern loop's start */
+static int stays(const struct bass_player *bp)
+{
+	if (bp->jump_pending)
+		return !(bp->jump_pending & ~4);
+	return bp->row + 1 < pattern_rows(bp, bp->pattern);
+}
+
+/* The row a pattern that starts again starts at: a break's, or the row XM's
+ * E6x leaves for the next order */
+static int first_row(const struct bass_player *bp)
+{
+	const int r = (bp->jump_pending & 2) ? bp->next_row : bp->break_row;
+
+	return r < pattern_rows(bp, bp->pattern) ? r : 0;
+}
+
+/* What pattern mode, a queued order and the order lock make of the step to the
+ * next row (SPEC-player-bass 6.9): the row to play, or one of these */
+enum { STEER_ENDS = -1, STEER_ON = -2 };
+static int steer(struct bass_player *bp)
+{
+	/* a seek in the song picks its order itself */
+	if (bp->mode == TABBY_MODE_SONG && (stays(bp) || (bp->jump_pending & 8))) {
+		if (bp->locked)
+			bp->end_after_row = 0;
+		return STEER_ON;
+	}
+	if (bp->jump_pending & 8)
+		return first_row(bp);
+	if (stays(bp))
+		return bp->jump_pending ? bp->next_row : bp->row + 1;
+	if (bp->mode == TABBY_MODE_SONG && bp->queued >= 0 && (bp->jump_pending & 1) && !bp->locked)
+		bp->queued = -1;        /* the Bxx came first */
+	if (bp->queued >= 0) {
+		if (!(bp->jump_pending & 2))
+			bp->next_row = bp->break_row;
+		bp->break_row = 0;
+		bp->next_order = bp->queued;
+		bp->jump_pending = (bp->jump_pending & 2) | 16;
+		bp->queued = -1;
+		bp->end_after_row = 0;
+		bp->mode = TABBY_MODE_SONG;
+		update_steered(bp);
+		return STEER_ON;
+	}
+	if (bp->mode == TABBY_MODE_PATTERN) {
+		if (!bp->passes)
+			return STEER_ENDS;
+		if (bp->passes > 0)
+			bp->passes--;
+		bp->wrapped = 1;
+	} else if (bp->locked) {
+		if (order_playable(bp, bp->order))
+			bp->pattern = bp->bs->orders[bp->order];
+	} else {
+		return STEER_ON;
+	}
+	return first_row(bp);
+}
+
 /* moves to the next row; returns 0 at the end of the song */
 static int next_row(struct bass_player *bp)
 {
-	int o, r, at_break_row = 0, stays;
+	int o, r, at_break_row = 0, same;
 
+	if (bp->steered) {
+		r = steer(bp);
+		if (r == STEER_ENDS) {
+			bp->ended = 1;
+			return 0;
+		}
+		if (r != STEER_ON) {
+			if (!stays(bp))
+				bp->break_row = 0;
+			bp->row = r;
+			bp->jump_pending = 0;
+			bp->end_after_row = 0;
+			bp->in_pattern = 1;
+			return 1;
+		}
+	}
 	if (bp->end_after_row && !bp->loops) {
 		bp->ended = 1;
 		return 0;
@@ -442,7 +548,7 @@ static int next_row(struct bass_player *bp)
 			r = 0;
 		}
 	}
-	stays = stays_in_pattern(bp, o);
+	same = stays_in_pattern(bp, o);
 	if ((bp->en.b & BASS_B_STOPBACK) && back_jump(bp, o, r)) {
 		/* without loops left the row holding the jump was the last one;
 		 * otherwise the jump is taken, using up a loop */
@@ -484,7 +590,7 @@ static int next_row(struct bass_player *bp)
 		o = f;
 	}
 	bp->order = o;
-	if (!stays)
+	if (!same)
 		bp->pattern = bp->bs->orders[o];
 	bp->in_pattern = 1;
 	if (r >= bp->bs->rows[bp->pattern])
@@ -499,7 +605,20 @@ static int next_row_stops(struct bass_player *bp)
 {
 	int o = bp->order, r = bp->row + 1, p, c, i;
 
-	if (bp->jump_pending) {
+	if (bp->steered && stays(bp)) {
+		p = bp->pattern;
+		r = bp->jump_pending ? bp->next_row : r;
+		goto found;
+	}
+	if (bp->steered && bp->queued < 0) {
+		p = bp->mode == TABBY_MODE_SONG && order_playable(bp, o) ? bp->bs->orders[o] : bp->pattern;
+		r = first_row(bp);
+		goto found;
+	}
+	if (bp->steered) {
+		o = bp->queued;
+		r = (bp->jump_pending & 2) ? bp->next_row : bp->break_row;
+	} else if (bp->jump_pending) {
 		o = bp->next_order;
 		r = bp->next_row;
 	} else if (bp->pattern < 0 || r >= bp->bs->rows[bp->pattern]) {
@@ -516,6 +635,7 @@ static int next_row_stops(struct bass_player *bp)
 	}
 	if (r >= bp->bs->rows[p])
 		r = 0;
+found:
 	for (c = 0; c < bp->bs->channels; c++) {
 		struct bass_cell cell;
 		bass_song_cell(bp->bs, &bp->last_row, p, r, c, &cell);
@@ -544,6 +664,54 @@ static void take_song(struct bass_player *bp)
 	en->nsmp = bp->nsmp;
 }
 
+/* Reads the row's cells into the channels; no pattern leaves them empty */
+static void load_cells(struct bass_player *bp, int channels, int pattern)
+{
+	int c;
+
+	for (c = 0; c < channels; c++) {
+		struct bass_chan *ch = &bp->ch[c];
+
+		bass_song_cell(bp->bs, &bp->last_row, pattern, bp->row, c, &ch->cell);
+		ch->delay = bass_delay(ch, &ch->cell);
+		ch->delayed = ch->delay >= 0;
+		if (ch->delay < 0)
+			ch->delay = 0;
+		ch->keyoff_tick = -1;
+	}
+}
+
+static void start_pattern(struct bass_player *bp, int row);
+
+/* XM's F00 with a repeat left: the song, or the pattern that loops, starts
+ * again from a full reset, and this tick goes silent. Without one the looped
+ * pattern ends. */
+static void speed_zero(struct bass_player *bp)
+{
+	const int tempo = bp->en.tempo, loops = bp->loops, passes = bp->passes, order = bp->order,
+		queued = bp->queued;
+	const uint64_t delivered = bp->delivered, base = bp->seek_base;
+
+	if (bp->mode == TABBY_MODE_PATTERN) {
+		if (!passes) {
+			bp->ended = 1;
+			return;
+		}
+		start_pattern(bp, 0);
+		bp->passes = passes > 0 ? passes - 1 : passes;
+		bp->wrapped = 1;
+	} else if (queued >= 0 || bp->locked) {
+		bass_player_play(bp, queued >= 0 ? queued : order, 0);
+	} else {
+		bass_player_play(bp, 0, 0);
+		bp->loops = (loops > 0) ? loops - 1 : loops;
+		bp->wrapped = 1;
+	}
+	bp->delivered = delivered;
+	bp->seek_base = base;
+	bp->tick_left = tempo ? (int)(bp->en.rate * 125 / (tempo * 50)) : 0;
+}
+
 static void run_tick(struct bass_player *bp)
 {
 	int c;
@@ -556,20 +724,10 @@ static void run_tick(struct bass_player *bp)
 
 	/* the next tick, or the next row */
 	bp->tick++;
-	if (is_xm(&bp->en) && !(bp->bs->flags & BASS_FMT_VBLANK) && bp->loops
+	if (is_xm(&bp->en) && !(bp->bs->flags & BASS_FMT_VBLANK) && (bp->loops || bp->mode == TABBY_MODE_PATTERN)
+	    && bp->mode <= TABBY_MODE_PATTERN
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps && next_row_stops(bp)) {
-		/* speed 0 ends the song; with LOOP it starts again from a full
-		 * reset, and this tick goes silent */
-		const int tempo = bp->en.tempo;
-		const uint64_t delivered = bp->delivered;
-		const int loops = bp->loops;
-		const uint64_t base = bp->seek_base;
-		bass_player_play(bp, 0, 0);
-		bp->loops = (loops > 0) ? loops - 1 : loops;
-		bp->delivered = delivered;
-		bp->seek_base = base;
-		bp->wrapped = 1;
-		bp->tick_left = tempo ? (int)(bp->en.rate * 125 / (tempo * 50)) : 0;
+		speed_zero(bp);
 		return;
 	}
 	if (bp->tick >= bp->en.speed + bp->extra_ticks) {
@@ -580,18 +738,16 @@ static void run_tick(struct bass_player *bp)
 			bp->rep = 0;
 			bp->en.reps = 0;
 			bp->extra_ticks = 0;
-			if (!next_row(bp))
-				return;
-			record_row(bp);
-			for (c = 0; c < nchan; c++) {
-				struct bass_chan *ch = &bp->ch[c];
-				cell_at(bp, c, &ch->cell);
-				ch->delay = bass_delay(ch, &ch->cell);
-				ch->delayed = ch->delay >= 0;
-				if (ch->delay < 0)
-					ch->delay = 0;
-				ch->keyoff_tick = -1;
+			if (bp->mode <= TABBY_MODE_PATTERN) {
+				if (!next_row(bp))
+					return;
+			} else if (!bp->entering) {
+				bp->mode = TABBY_MODE_IDLE;
 			}
+			bp->entering = 0;
+			if (bp->mode != TABBY_MODE_IDLE)
+				record_row(bp);
+			load_cells(bp, nchan, bp->mode == TABBY_MODE_IDLE ? -1 : bp->pattern);
 		}
 	}
 
@@ -721,7 +877,7 @@ static void tick_with_events(struct bass_player *bp, size_t at)
 	if (bp->ended)
 		tabby_player_post(bp->events, TABBY_EVENT_SONG_END, 0, 0, (uint32_t)at, frame);
 	else if (bp->row_started && bp->row_events)
-		tabby_player_post(bp->events, TABBY_EVENT_SONG_ROW, bp->order, bp->row, (uint32_t)at, frame);
+		tabby_player_post(bp->events, TABBY_EVENT_SONG_ROW, bp->mode == TABBY_MODE_SONG ? bp->order : -1, bp->row, (uint32_t)at, frame);
 }
 
 /* Mono (SPEC-player-bass 6.6). BASS cuts a mono read to whole 4-byte units,
@@ -860,6 +1016,15 @@ int bass_player_resolve(const struct bass_player *bp, int *order, int *row)
 	return 0;
 }
 
+/* The next row comes from a mode, with nothing queued */
+static void set_mode(struct bass_player *bp, int mode)
+{
+	bp->mode = mode;
+	bp->queued = -1;
+	bp->entering = mode == TABBY_MODE_ROW;
+	update_steered(bp);
+}
+
 int bass_player_play(struct bass_player *bp, int order, int row)
 {
 	int f = order;
@@ -867,6 +1032,7 @@ int bass_player_play(struct bass_player *bp, int order, int row)
 	if (bass_player_resolve(bp, &f, &row) < 0)
 		return -1;
 	full_reset(bp);
+	set_mode(bp, TABBY_MODE_SONG);
 	bp->next_order = f;
 	bp->next_row = row;
 	bp->jump_pending = 8;
@@ -877,6 +1043,19 @@ int bass_player_play(struct bass_player *bp, int order, int row)
 	bp->nhist = 0;
 	mixer_reset(bp);
 	return 0;
+}
+
+/* The same for the pattern that loops */
+static void start_pattern(struct bass_player *bp, int row)
+{
+	full_reset(bp);
+	bp->next_row = row;
+	bp->jump_pending = 8 | 2;
+	bp->order = -1;
+	bp->delivered = 0;
+	bp->seek_base = 0;
+	bp->nhist = 0;
+	mixer_reset(bp);
 }
 
 int bass_player_start(struct bass_player *bp, int order, int row)
@@ -914,15 +1093,11 @@ static void history_at(struct bass_player *bp, int order, int row)
 	bp->hist[0].row = row;
 }
 
-int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
+/* What keep and cut do, apart from where to */
+static void leave_tick(struct bass_player *bp, int cut)
 {
 	int c;
 
-	if (!position_ok(bp, order, row))
-		return -1;
-	/* after the end, and with POSRESET to (0, 0), BASS does a full reset */
-	if (bp->ended || (cut && !order && !row))
-		return bass_player_start(bp, order, row);
 	if (cut) {
 		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
@@ -935,19 +1110,129 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 	 * loop break row dropped; every channel keeps its pattern-loop count
 	 * and start row (SPEC-player-bass 6.7) */
 	mixer_reset(bp);
-	bp->next_order = order;
-	bp->next_row = row;
-	bp->jump_pending = 8;
 	bp->break_row = 0;
 	bp->end_after_row = 0;
 	bp->tick = bp->en.speed;
 	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->seek_base = bp->delivered;
+}
+
+int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
+{
+	if (!position_ok(bp, order, row))
+		return -1;
+	/* after the end, and with POSRESET to (0, 0), BASS does a full reset */
+	if (bp->ended || (cut && !order && !row))
+		return bass_player_start(bp, order, row);
+	leave_tick(bp, cut);
+	set_mode(bp, TABBY_MODE_SONG);
+	bp->next_order = order;
+	bp->next_row = row;
+	bp->jump_pending = 8;
 	/* 2.x reports the target at once; 1.8 the row of the last frame
 	 * delivered, until the target's frames come */
 	if (bp->ruleset != TABBY_SONG_RULES_BASS18)
 		history_at(bp, order, row);
 	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Transport (SPEC-edit 5, SPEC-player-bass 6.9) */
+
+void bass_player_stop(struct bass_player *bp)
+{
+	full_reset(bp);
+	mixer_reset(bp);
+	take_gain(bp);
+	bp->fresh = 0;
+	bp->locked = 0;
+	set_mode(bp, TABBY_MODE_IDLE);
+}
+
+/* A player made on a song with nothing to play has no speed or channels yet */
+static void wake(struct bass_player *bp)
+{
+	if (bp->en.tempo)
+		return;
+	full_reset(bp);
+	mixer_reset(bp);
+	take_gain(bp);
+}
+
+static int pattern_ok(const struct bass_player *bp, int pattern, int row)
+{
+	return pattern >= 0 && (uint32_t)pattern < tabby_song_pattern_limit(bp->seq) && row >= 0
+		&& row < pattern_rows(bp, pattern);
+}
+
+int bass_player_play_row(struct bass_player *bp, int pattern, int row)
+{
+	if (!pattern_ok(bp, pattern, row))
+		return -1;
+	wake(bp);
+	/* a song that ended has the voices off already; the row's tick comes next */
+	bp->ended = 0;
+	bp->fresh = 0;
+	bp->pattern = pattern;
+	bp->row = row;
+	bp->order = -1;
+	bp->tick = bp->en.speed;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
+	bp->jump_pending = 0;
+	bp->end_after_row = 0;
+	bp->tick_left = 0;
+	set_mode(bp, TABBY_MODE_ROW);
+	return 0;
+}
+
+int bass_player_loop_pattern(struct bass_player *bp, int pattern, int row, int mode, int loops)
+{
+	if (!pattern_ok(bp, pattern, row))
+		return -1;
+	wake(bp);
+	set_mode(bp, TABBY_MODE_PATTERN);
+	bp->passes = loops;
+	bp->pattern = pattern;
+	if (mode == TABBY_SEEK_RESET || bp->ended) {
+		start_pattern(bp, row);
+		take_gain(bp);
+	} else {
+		leave_tick(bp, mode == TABBY_SEEK_CUT);
+		bp->next_row = row;
+		bp->jump_pending = 8 | 2;
+		bp->order = -1;
+		if (bp->ruleset != TABBY_SONG_RULES_BASS18)
+			history_at(bp, -1, row);
+	}
+	bp->fresh = 0;
+	return 0;
+}
+
+int bass_player_next_order(struct bass_player *bp, int order)
+{
+	int row = 0;
+
+	if (order >= 0 && bass_player_resolve(bp, &order, &row) < 0)
+		return -1;
+	bp->queued = order < 0 ? -1 : order;
+	update_steered(bp);
+	return 0;
+}
+
+void bass_player_lock_order(struct bass_player *bp, int on)
+{
+	bp->locked = on != 0;
+	update_steered(bp);
+}
+
+void bass_player_set_live(struct bass_player *bp, int what, int value)
+{
+	if (what == TABBY_LIVE_SPEED)
+		bp->en.speed = value;
+	else if (what == TABBY_LIVE_TEMPO)
+		bp->en.tempo = value;
+	else
+		bp->en.gvol = is_it(&bp->en) ? value : value / 2;
 }
 
 void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)
@@ -988,6 +1273,11 @@ void bass_player_seek_done(struct bass_player *bp)
 int bass_player_loops(const struct bass_player *bp)
 {
 	return bp->loops;
+}
+
+int bass_player_locked(const struct bass_player *bp)
+{
+	return bp->locked;
 }
 
 int bass_player_rows(const struct bass_player *bp, int order)
@@ -1215,6 +1505,7 @@ static int alike(const void *ctx, uint32_t old, uint32_t now)
 /* The state a player has when it's made on a song with nothing to play */
 static void nowhere(struct bass_player *bp)
 {
+	set_mode(bp, TABBY_MODE_SONG);
 	memset(bp->ch, 0, sizeof(bp->ch));
 	memset(bp->bg, 0, sizeof(bp->bg));
 	bp->order = bp->row = bp->next_order = bp->next_row = 0;
@@ -1274,6 +1565,7 @@ static void follow_music(struct bass_player *bp)
 	else if (bp->jump_pending)
 		bp->next_order += bp->order - from;     /* a break or a pattern loop counts from the order */
 	bp->start_order = moved(bp, bp->start_order);
+	bp->queued = moved(bp, bp->queued);
 	for (i = 0; i < 64; i++)
 		bp->ch[i].e6x_order = moved(bp, bp->ch[i].e6x_order);
 	for (i = 0; i < bp->nhist; i++)
@@ -1293,13 +1585,17 @@ void bass_player_edit_commit(struct bass_player *bp)
 	take_song(bp);
 	bp->last_row.valid = 0;
 	/* the pattern the song didn't have may be there now */
-	if (extra)
+	if (extra && bp->mode == TABBY_MODE_SONG)
 		bp->pattern = ed->orders ? bp->bs->npatterns - 1 : bp->bs->orders[bp->order];
 	/* a player that hasn't played anything yet starts on the new song */
 	if (bp->fresh) {
+		const int queued = bp->queued;
+
 		if (bass_player_play(bp, bp->start_order, bp->start_row) < 0)
 			nowhere(bp);
 		take_gain(bp);
+		bp->queued = queued;
+		update_steered(bp);
 	}
 }
 
@@ -1334,6 +1630,7 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 	bp->en.chans = 2;
 	bp->en.rng = 1;
 	bp->loops = 0;
+	bp->queued = -1;
 	e = bass_song_build(&bp->song, q, ruleset, mem);
 	if (e != 0) {
 		tabby_song_mem_free(mem, bp, sizeof(*bp));

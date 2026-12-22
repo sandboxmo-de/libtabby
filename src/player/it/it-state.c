@@ -56,7 +56,7 @@ static const struct field play_fields[] = {
 	P(fade_len, 2, 1, 0, 65535),
 	P(delivered, 8, 1, 0, INT64_MAX),
 	P(section_offset, 8, 1, 0, INT64_MAX),
-	P(reported_order, 2, 1, 0, 255),
+	P(reported_order, 2, 1, -1, 255),
 	P(reported_row, 2, 1, 0, 65535),
 	E(speed, t.speed, 1, 1, 0, 255),
 	E(tempo, tempo, 1, 1, 0, 255),
@@ -80,6 +80,14 @@ static const struct field play_fields[] = {
 	P(frames_left, 4, 1, 0, 1 << 24),
 	P(stopped, 1, 1, 0, 1),
 	P(start_count, 4, 1, 0, S31),
+	P(mode, 1, 1, 0, TABBY_MODE_ROW),
+	P(loop_pattern, 4, 1, 0, 65535),
+	P(passes, 4, 1, -1, S31),
+	P(entering, 1, 1, 0, 1),
+	P(queued, 2, 1, -1, 255),
+	P(jumped, 1, 1, 0, 1),
+	P(locked, 1, 1, 0, 1),
+	P(next_speed, 1, 1, 0, 255),
 	E(dry, dry, 4, 2, -S31 - 1, S31),
 	P(rec.loop_rows, 4, 1, 0, U32),
 	E(midi_started, midi.started, 1, 1, 0, 1),
@@ -489,9 +497,14 @@ static uint32_t state_flags(const struct it_player *ip)
 
 static uint32_t pattern_code(const struct it_player *ip, uint32_t pattern)
 {
-	const int32_t rows = ip->itr.pat[pattern].rows;
+	const int32_t rows = pattern < 240 ? ip->itr.pat[pattern].rows : -1;
 
 	return rows < 0 ? NO_PATTERN : (uint32_t)rows;
+}
+
+static uint32_t pattern_width(const struct it_player *ip, uint32_t pattern)
+{
+	return pattern < 240 ? ip->itr.pat[pattern].width : 0;
 }
 
 static uint32_t rows_of(const struct it_player *ip, uint32_t o)
@@ -508,7 +521,7 @@ static void write_payload(const struct it_player *ip, uint64_t mute, uint64_t so
 	/* the match block (seek 5.8) */
 	put(w, ip->cur_pattern, 1);
 	put(w, pattern_code(ip, ip->cur_pattern), 2);
-	put(w, ip->itr.pat[ip->cur_pattern].width, 2);
+	put(w, pattern_width(ip, ip->cur_pattern), 2);
 	put(w, r->orders, 2);
 	for (i = 0; i < r->orders; i++) {
 		put(w, ip->itr.orders[i], 1);
@@ -668,8 +681,7 @@ static int read_payload(struct it_player *ip, struct match *m, const uint8_t *pa
 	rows = (uint32_t)get(&s, 2);
 	width = (uint32_t)get(&s, 2);
 	n = (uint32_t)get(&s, 2);
-	if (s.bad || pattern >= 240 || rows != pattern_code(ip, pattern) || width != ip->itr.pat[pattern].width
-	    || n > 256)
+	if (s.bad || rows != pattern_code(ip, pattern) || width != pattern_width(ip, pattern) || n > 256)
 		return TABBY_PLAYER_ERR_STATE;
 	m->orders = n;
 	m->row_at[0] = 0;
@@ -845,5 +857,8 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 	ip->cur_order = map_order(&m, ip->cur_order);
 	ip->next_order = map_order(&m, ip->next_order);
 	ip->reported_order = (int)map_order(&m, (uint32_t)ip->reported_order);
+	if (ip->queued >= 0)
+		ip->queued = (int)map_order(&m, (uint32_t)ip->queued);
+	it_update_steered(ip);
 	return TABBY_PLAYER_OK;
 }

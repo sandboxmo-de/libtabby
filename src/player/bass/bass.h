@@ -329,8 +329,17 @@ void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st);
 void bass_player_advance(struct bass_player *bp, int *call_left, int call);
 void bass_player_seek_done(struct bass_player *bp);
 int bass_player_loops(const struct bass_player *bp);
+int bass_player_locked(const struct bass_player *bp);
 /* the rows of the pattern an order names, 0 for none */
 int bass_player_rows(const struct bass_player *bp, int order);
+
+/* Transport (SPEC-edit 5). 0, or -1 for a position outside the song. */
+void bass_player_stop(struct bass_player *bp);
+int bass_player_play_row(struct bass_player *bp, int pattern, int row);
+int bass_player_loop_pattern(struct bass_player *bp, int pattern, int row, int mode, int loops);
+int bass_player_next_order(struct bass_player *bp, int order);
+void bass_player_lock_order(struct bass_player *bp, int on);
+void bass_player_set_live(struct bass_player *bp, int what, int value);
 
 /* Channel bit masks; they take effect at the next render call */
 void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo);

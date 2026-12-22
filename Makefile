@@ -379,6 +379,22 @@ check-edit-tsan: $(TESTDIR)/edit-test-tsan
 		$(wildcard tests/player/vectors/*.xm) $(wildcard tests/song/vectors/mod/m02*.mod) \
 		$(wildcard tests/song/vectors/s3m/s1*.s3m)
 
+# Transport (tabby/player.h) with every player: the rows of each mode, a looped pattern against
+# orders of it, rows played one by one against the song, and saved states
+LIVE_CASES = transport loop rows states
+$(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tests/player/live-test.c libtabby.a -lm
+
+check-live: $(TESTDIR)/live-test
+	for c in $(LIVE_CASES); do $(TESTDIR)/live-test $$c $(PLAYER_FILES) || exit 1; done
+
+$(TESTDIR)/live-test-asan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/live-test.c $(SRCS) $(GEOM_SRCS) -lm
+
+check-live-asan: $(TESTDIR)/live-test-asan
+	for c in $(LIVE_CASES); do $(TESTDIR)/live-test-asan $$c $(PLAYER_FILES) || exit 1; done
+
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
 $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -421,7 +437,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-edit check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-edit check-live check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
@@ -431,5 +447,5 @@ clean:
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
-	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan \
+	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan \
 	check-reach

@@ -134,8 +134,50 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * TABBY_PLAYER_SEEK_UNREACHED. Every mode keeps the loop count. */
 int tabby_player_seek(tabby_player *p, int order, int row, int mode);
 
+/* Transport, for a tracker. Every call here is made under the lock render
+ * holds, and none allocates. Any seek goes back to playing the song.
+ *
+ * Stop cuts every voice as the cut seek does, puts the running speed, tempo,
+ * global volume and channel settings back to the song's initial ones, and
+ * leaves the player idle: render fills every call, ticks run and voices sound,
+ * and no rows are read. The position stays on the last row played. */
+int tabby_player_stop(tabby_player *p);
+
+/* Plays one row of a pattern for the row's own length, starting with the next
+ * frame, and then goes idle with its voices still sounding. It keeps the
+ * voices and channel state it finds. Speed, tempo and volume commands act;
+ * jumps, breaks, pattern loops and pattern delays don't. */
+int tabby_player_play_row(tabby_player *p, int pattern, int row);
+
+/* Plays one pattern over and over from a row, whether or not an order uses it.
+ * mode is TABBY_SEEK_RESET, _KEEP or _CUT. loops is how many more times it
+ * repeats, -1 for ever, apart from the player's own loops option. A Bxx starts
+ * the pattern again, a Cxx starts it again at its row. Each restart posts a
+ * wrap event, and after the last pass the player ends. Positions and row events
+ * have order -1. A pattern the song doesn't have plays as 64 empty rows. The
+ * position error is for a pattern number the song's format doesn't allow, or a
+ * row the pattern doesn't have. */
+int tabby_player_loop_pattern(tabby_player *p, int pattern, int row, int mode, int loops);
+
+/* Plays an order next, once, when the current pattern ends or breaks; -1 takes
+ * it back. A Bxx that comes first wins and drops it, and so does a seek or a
+ * stop. While a pattern loops, or with the order locked, a Bxx picks no order,
+ * so the one set here is used. It ends a pattern loop. */
+int tabby_player_set_next_order(tabby_player *p, int order);
+
+/* While it's on, every order change starts the current order again, a Bxx
+ * included, and the song doesn't wrap or end. A next order set by hand is used
+ * and then locked, a seek moves the lock to its target, and stop clears it. */
+int tabby_player_lock_order(tabby_player *p, int on);
+
+/* Changes a running value until a command in the song or a reset changes it:
+ * speed 1..255, tempo 31..255, or global volume 0..128 on IT's scale. */
+enum { TABBY_LIVE_SPEED = 0, TABBY_LIVE_TEMPO, TABBY_LIVE_GLOBAL_VOLUME };
+int tabby_player_set_live(tabby_player *p, int what, int value);
+
 struct tabby_player_position {
-	int order, row;            /* of the last frame delivered */
+	int order, row;            /* of the last frame delivered; order -1 while a pattern loops or a
+	                              row plays alone */
 	uint64_t frames;           /* delivered since create or the last seek */
 	int tick;                  /* the tick within the row (IT rules; 0 for BASS) */
 	uint64_t section_offset;   /* IT rules: frames from the start of the song section a

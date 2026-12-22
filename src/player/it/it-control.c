@@ -216,6 +216,12 @@ void it_restart(struct it_player *ip, uint32_t order, uint32_t row)
 	ip->en.rng = ip->seed ? ip->seed : 0x9E3779B9u;
 	ip->step_from = UINT32_MAX;
 	ip->stopped = 0;
+	ip->mode = TABBY_MODE_SONG;
+	ip->queued = -1;
+	ip->jumped = 0;
+	ip->entering = 1;
+	ip->next_speed = 0;
+	it_update_steered(ip);
 	ip->en.t.first = 0;
 	ip->loop_running = 0;
 	ip->start_count = 0;
@@ -1658,7 +1664,7 @@ static void s_effect(struct it_engine *en, struct it_voice *v, int c, int param)
 			v->m_offset = (v->m_offset & 0xFFFFu) | ((uint32_t)x << 16);
 		break;
 	case 0xB:
-		if (en->t.first && en->song)
+		if (en->t.first && en->song && en->song->mode != TABBY_MODE_ROW)
 			pattern_loop(en->song, v, x);
 		break;
 	case 0xC:
@@ -1671,7 +1677,7 @@ static void s_effect(struct it_engine *en, struct it_voice *v, int c, int param)
 		}
 		break;
 	case 0xE:
-		if (en->t.first && en->song && en->song->repeats == 0)
+		if (en->t.first && en->song && en->song->mode != TABBY_MODE_ROW && en->song->repeats == 0)
 			en->song->repeats = x + 1;
 		break;
 	case 0xF:
@@ -1698,10 +1704,14 @@ static void effect(struct it_engine *en, struct it_voice *v, int c)
 	case FX('B'):
 		if (!song)
 			break;
+		if (song->mode == TABBY_MODE_ROW)
+			break;
 		if (song->next_order >= (uint32_t)p)
 			song->jumped_back = 1;
-		if (!song->ignore_back || song->next_order < (uint32_t)p)
+		if (!song->ignore_back || song->next_order < (uint32_t)p) {
 			song->next_order = (uint32_t)p - 1;
+			song->jumped = 1;
+		}
 		song->next_row = NEXT_ORDER_MARKER;
 		break;
 	case FX('D'):
@@ -2095,7 +2105,7 @@ static void cell_pass(struct it_player *ip)
 	for (i = 0; i < count; i++) {
 		const struct it_voice *v = &ip->v[ip->en.flow_only ? ip->flow_list[i] : i];
 
-		if (v->r_ft == FX('C') && !ip->loop_running) {
+		if (v->r_ft == FX('C') && !ip->loop_running && ip->mode != TABBY_MODE_ROW) {
 			ip->break_row = (uint32_t)v->r_fp;
 			ip->next_row = NEXT_ORDER_MARKER;
 		}
@@ -2105,8 +2115,62 @@ static void cell_pass(struct it_player *ip)
 /* ------------------------------------------------------------------------ */
 /* The order walk (control 6.1) and the tick (5.1) */
 
+uint32_t it_own_pattern(const struct it_player *ip, int pattern)
+{
+	/* the restart rewrite's copy has a number the song doesn't use */
+	if (pattern < 0 || pattern >= 240 || (ip->itr.copy_of >= 0 && pattern == ip->itr.jump_pattern))
+		return 255;
+	return (uint32_t)pattern;
+}
+
+void it_update_steered(struct it_player *ip)
+{
+	ip->steered = ip->mode != TABBY_MODE_SONG || ip->queued >= 0 || ip->locked;
+}
+
+/* What pattern mode, a queued order and the order lock make of the step to
+ * the next order (control 6.5). next_row already has the row to start at.
+ * WALK_ON leaves the step to the order list. */
+enum { WALK_ENDS = -1, WALK_DONE = 0, WALK_ON = 1 };
+static int steer(struct it_player *ip, struct it_step *st, int entering)
+{
+	if (ip->mode == TABBY_MODE_SONG && ip->queued >= 0 && ip->jumped && !ip->locked)
+		ip->queued = -1;        /* the Bxx came first */
+	if (ip->queued >= 0 && !entering) {
+		ip->next_order = (uint32_t)ip->queued - 1;
+		ip->queued = -1;
+		ip->mode = TABBY_MODE_SONG;
+		it_update_steered(ip);
+		/* rows that have played may play again from here */
+		it_record_clear(&ip->rec);
+		return WALK_ON;
+	}
+	if (ip->mode == TABBY_MODE_PATTERN) {
+		if (!entering) {
+			if (ip->passes == 0)
+				return WALK_ENDS;
+			if (ip->passes > 0)
+				ip->passes--;
+			st->wrapped = 1;
+		}
+		ip->cur_pattern = it_own_pattern(ip, ip->loop_pattern);
+	} else if (ip->locked && !entering) {
+		const unsigned e = order_at(ip, ip->cur_order);
+
+		ip->next_order = ip->cur_order;
+		if (e < 240)
+			ip->cur_pattern = e;
+	} else {
+		return WALK_ON;
+	}
+	if (ip->next_row >= it_pattern_rows(ip, ip->cur_pattern))
+		ip->next_row = 0;
+	ip->cur_row = ip->next_row;
+	return WALK_DONE;
+}
+
 /* 0, or -1 when the song ends */
-static int walk(struct it_player *ip)
+static int walk(struct it_player *ip, struct it_step *st, int entering)
 {
 	unsigned e;
 
@@ -2117,6 +2181,12 @@ static int walk(struct it_player *ip)
 	}
 	ip->next_row = ip->break_row;
 	ip->break_row = 0;
+	if (ip->steered) {
+		const int to = steer(ip, st, entering);
+
+		if (to != WALK_ON)
+			return to;
+	}
 	ip->step_from = ip->next_order + 1;
 	do
 		ip->next_order++;
@@ -2157,10 +2227,15 @@ static uint64_t loop_hash(const struct it_player *ip)
 	return h;
 }
 
-static void latch(struct it_player *ip, int c, const struct tabby_itr_cell *cell)
+/* A channel's cell of the row that's starting; idle, the row is empty */
+static void row_cell(const struct it_player *ip, int c, struct tabby_itr_cell *cell)
 {
-	struct it_voice *v = &ip->v[c];
+	cell_at(ip, ip->mode == TABBY_MODE_IDLE ? 255 : ip->cur_pattern, ip->cur_row, c, cell);
+}
 
+/* Control 7 */
+static void latch(struct it_voice *v, const struct tabby_itr_cell *cell)
+{
 	v->r_note = cell_note(cell->note);
 	v->r_ins = cell->instrument;
 	v->r_vt = cell->vt;
@@ -2223,20 +2298,48 @@ static void latch_flow(struct it_player *ip)
 		next += loop;
 		if (!loop) {
 			if (slots && cells[c].instrument) {
-				latch(ip, c, &cells[c]);
+				latch(&ip->v[c], &cells[c]);
 				if (empty_slot(&ip->en, &ip->v[c]))
 					continue;
 			}
 			if (!flow_effect(&ip->v[c], &cells[c]))
 				continue;
 		}
-		latch(ip, c, &cells[c]);
+		latch(&ip->v[c], &cells[c]);
 		ip->flow_list[ip->flow_count++] = (uint8_t)c;
 	}
 	for (; next < loops; next++) {
-		latch(ip, looping[next], &none);
+		latch(&ip->v[looping[next]], &none);
 		ip->flow_list[ip->flow_count++] = looping[next];
 	}
+}
+
+/* The next row: walked to, played alone, or none while idle. 0, or -1 when
+ * the song ends. */
+static int new_row(struct it_player *ip, struct it_step *st)
+{
+	const int entering = ip->entering;
+
+	ip->repeats = 0;
+	ip->entering = 0;
+	if (ip->mode == TABBY_MODE_ROW) {
+		if (!entering)
+			ip->mode = TABBY_MODE_IDLE;
+	} else if (ip->mode != TABBY_MODE_IDLE && walk(ip, st, entering) < 0) {
+		return -1;
+	}
+	ip->jumped = 0;
+	if (ip->mode == TABBY_MODE_IDLE)
+		return 0;
+	st->row_started = 1;
+	st->order = ip->mode == TABBY_MODE_SONG ? (int)ip->cur_order : -1;
+	st->row = (int)ip->cur_row;
+	st->from = ip->step_from;
+	ip->step_from = UINT32_MAX;
+	st->hash = loop_hash(ip);
+	ip->reported_order = st->order;
+	ip->reported_row = st->row;
+	return ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP ? -1 : 0;
 }
 
 int it_tick(struct it_player *ip, struct it_step *st)
@@ -2249,24 +2352,15 @@ int it_tick(struct it_player *ip, struct it_step *st)
 	ip->en.t.row_pass = 0;
 	ip->en.t.remain--;
 	if (ip->en.t.remain == 0) {
+		if (ip->next_speed) {
+			ip->en.t.speed = ip->next_speed;
+			ip->next_speed = 0;
+		}
 		ip->en.t.remain = ip->en.t.speed + ip->en.t.extra;
 		ip->repeats--;
 		if (ip->repeats <= 0) {
-			ip->repeats = 0;
-			if (walk(ip) < 0) {
-				st->stopped = 1;
-				ip->en.t.tick_len = 0;
-				return 1;
-			}
-			st->row_started = 1;
-			st->order = (int)ip->cur_order;
-			st->row = (int)ip->cur_row;
-			st->from = ip->step_from;
-			ip->step_from = UINT32_MAX;
-			st->hash = loop_hash(ip);
-			ip->reported_order = st->order;
-			ip->reported_row = st->row;
-			if (ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP) {
+			if (new_row(ip, st) < 0) {
+				st->stopped = !st->row_started;
 				ip->en.t.tick_len = 0;
 				return 1;
 			}
@@ -2285,10 +2379,10 @@ int it_tick(struct it_player *ip, struct it_step *st)
 		for (c = 0; c < IT_CHANNELS && !ip->en.flow_only; c++) {
 			struct tabby_itr_cell cell;
 
-			cell_at(ip, ip->cur_pattern, ip->cur_row, c, &cell);
+			row_cell(ip, c, &cell);
 			if (insmode(&ip->en))
 				midi_out(&ip->en, &ip->v[c], c, &cell, (int32_t)ip->cur_row);
-			latch(ip, c, &cell);
+			latch(&ip->v[c], &cell);
 		}
 		cell_pass(ip);
 	} else {
@@ -2302,13 +2396,13 @@ int it_tick(struct it_player *ip, struct it_step *st)
 			ip->en.t.first = 1;
 		cell_pass(ip);
 	}
-	if (ip->en.tempo == 0) {
+	if (ip->en.tempo == 0 && ip->mode != TABBY_MODE_IDLE) {
 		ip->stopped = 1;
 		st->stopped = 1;
 		ip->en.t.tick_len = 0;
 		return 1;
 	}
-	ip->en.t.tick_len = it_tick_length(ip->en.rate, ip->en.tempo);
+	ip->en.t.tick_len = it_tick_length(ip->en.rate, ip->en.tempo ? ip->en.tempo : 125);
 	st->length = ip->en.t.tick_len;
 	if (!ip->en.flow_only)
 		it_voice_pass(ip);

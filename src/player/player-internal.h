@@ -28,6 +28,15 @@ struct tabby_seek_step {
 	int in_loop;            /* a pattern loop is counting on some channel */
 };
 
+/* What a player's rows come from (SPEC-edit 5.1). A song that has ended is
+ * marked apart from this. */
+enum {
+	TABBY_MODE_SONG = 0,    /* the order list */
+	TABBY_MODE_PATTERN,     /* one pattern, over and over */
+	TABBY_MODE_IDLE,        /* nothing; the voices go on */
+	TABBY_MODE_ROW,         /* one row, and then idle */
+};
+
 /* Pairs an old order list with a new one by their common start and end
  * (SPEC-player-it-seek 5.8). alike says whether an old order and a new one are
  * the same music; map gets the new number of each old order, or -1. */

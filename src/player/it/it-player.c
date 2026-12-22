@@ -460,8 +460,11 @@ static void post(struct it_player *ip, uint32_t type, int order, int row, uint32
 
 static int render_row(struct it_player *ip, struct it_step *st)
 {
-	const int v = rec_visit(ip, st->order, st->row, st->hash, 0);
+	/* the order lock keeps the record out of it, and so does having no order */
+	const int v = ip->locked ? 0 : rec_visit(ip, st->order, st->row, st->hash, 0);
 
+	if (st->wrapped)
+		post(ip, TABBY_EVENT_SONG_WRAP, st->order, st->row, ip->en.midi.frame);
 	if (v & VISIT_LOOP) {
 		if (ip->loops == 0)
 			return IT_ROW_STOP;
@@ -698,7 +701,7 @@ static void finish(struct it_player *ip, uint64_t D, int was_ended)
 	} else {
 		ip->frames_left = ip->en.t.tick_len;
 		ip->ended = 0;
-		if (st.row_started)
+		if (st.row_started && !ip->locked)
 			rec_visit(ip, st.order, st.row, st.hash, 1);
 	}
 	setup_declick(ip, was_ended);
@@ -706,9 +709,26 @@ static void finish(struct it_player *ip, uint64_t D, int was_ended)
 	ip->delivered = 0;
 }
 
+/* A seek works on the plain order list; the lock is back on once it has
+ * landed */
+static int unlock(struct it_player *ip)
+{
+	const int locked = ip->locked;
+
+	ip->locked = 0;
+	return locked;
+}
+
+static void relock(struct it_player *ip, int locked)
+{
+	ip->locked = locked;
+	it_update_steered(ip);
+}
+
 int it_player_seek_playthrough(struct it_player *ip, int order, int row)
 {
 	const int was_ended = ip->ended;
+	int locked;
 	uint32_t sec = 0, n = 0, i;
 	uint64_t T = 0, D = 0, W;
 	int skip, found;
@@ -717,10 +737,12 @@ int it_player_seek_playthrough(struct it_player *ip, int order, int row)
 	if (skip < 0)
 		return skip;
 	it_seek_midi_flush(ip);
+	locked = unlock(ip);
 	found = search(ip, order, row, skip, &sec, &n, &T, NULL);
 	if (!found) {
 		it_restart(ip, (uint32_t)order, (uint32_t)row);
 		finish(ip, 0, was_ended);
+		relock(ip, locked);
 		return TABBY_PLAYER_SEEK_UNREACHED;
 	}
 	it_restart(ip, sec, 0);
@@ -739,6 +761,7 @@ int it_player_seek_playthrough(struct it_player *ip, int order, int row)
 		D += L;
 	}
 	finish(ip, D, was_ended);
+	relock(ip, locked);
 	return TABBY_PLAYER_OK;
 }
 
@@ -746,63 +769,190 @@ int it_player_seek_reset(struct it_player *ip, int order, int row)
 {
 	const int was_ended = ip->ended;
 	const int skip = validate(ip, order, &row);
+	int locked;
 
 	if (skip < 0)
 		return skip;
 	it_seek_midi_flush(ip);
+	locked = unlock(ip);
 	it_record_clear(&ip->rec);
 	it_restart(ip, (uint32_t)order, (uint32_t)row);
 	finish(ip, 0, was_ended);
+	relock(ip, locked);
 	return TABBY_PLAYER_OK;
+}
+
+/* What cut does to the voices */
+static void cut_voices(struct it_player *ip)
+{
+	const int old = (ip->en.song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		v->freq = 0;
+		v->note = v->pnote = 1;
+		v->pins = 0;
+		v->ptarget = 0;
+		v->r_ft = 0;
+		v->pl_count = v->pl_row = 0;
+		v->tremor = 0;
+		v->vib_pos = old ? 0 : 16;
+		v->trem_pos = 0;
+	}
+}
+
+static void song_values(struct it_player *ip)
+{
+	ip->en.gvol = ip->q->settings.global_volume;
+	ip->en.t.speed = ip->q->settings.speed;
+	ip->en.tempo = ip->q->settings.tempo;
+	ip->next_speed = 0;
+}
+
+/* The next tick starts a new row in a mode, at row where the walk picks it */
+static void enter(struct it_player *ip, int mode, uint32_t next_order, int row)
+{
+	ip->frames_left = 0;
+	ip->en.t.remain = 1;
+	ip->repeats = 0;
+	ip->next_order = next_order;
+	ip->next_row = 0xFFFEu;
+	ip->break_row = (uint32_t)row;
+	ip->mode = mode;
+	ip->entering = 1;
+	ip->queued = -1;
+	ip->jumped = 0;
+	it_update_steered(ip);
+	it_record_clear(&ip->rec);
+	ip->ended = 0;
+	ip->stopped = 0;
 }
 
 /* keep and cut (seek 4.11) */
 int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 {
 	const int skip = validate(ip, order, &row);
-	int i;
 
 	if (skip < 0)
 		return skip;
 	if (cut) {
-		const int old = (ip->en.song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
-
 		it_seek_midi_flush(ip);
-		for (i = 0; i < IT_VOICES; i++) {
-			struct it_voice *v = &ip->v[i];
-
-			v->freq = 0;
-			v->note = v->pnote = 1;
-			v->pins = 0;
-			v->ptarget = 0;
-			v->r_ft = 0;
-			v->pl_count = v->pl_row = 0;
-			v->tremor = 0;
-			v->vib_pos = old ? 0 : 16;
-			v->trem_pos = 0;
-		}
+		cut_voices(ip);
 		if (order == 0) {
 			it_reset_voices(ip);
-			ip->en.gvol = ip->q->settings.global_volume;
-			ip->en.t.speed = ip->q->settings.speed;
-			ip->en.tempo = ip->q->settings.tempo;
+			song_values(ip);
 		}
 		ip->cur_row = 0;
 		ip->en.last_moved = -1;
 	}
-	ip->frames_left = 0;
-	ip->en.t.remain = 1;
-	ip->repeats = 0;
-	ip->next_order = (uint32_t)order - 1;
-	ip->next_row = 0xFFFEu;
-	ip->break_row = (uint32_t)row;
-	it_record_clear(&ip->rec);
-	ip->ended = 0;
-	ip->stopped = 0;
+	enter(ip, TABBY_MODE_SONG, (uint32_t)order - 1, row);
 	ip->delivered = 0;
 	ip->section_offset = 0;
 	ip->fade_left = 0;
 	return TABBY_PLAYER_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Transport (SPEC-edit 5, control 6.5) */
+
+void it_player_stop(struct it_player *ip)
+{
+	int i, k;
+
+	it_seek_midi_flush(ip);
+	/* what the voices leave behind decays, as it does after a cut */
+	for (i = 0; i < ip->nmix; i++) {
+		const struct it_voice *v = &ip->v[ip->mixlist[i]];
+		const int ch = ip->mixlist[i] < IT_CHANNELS ? ip->mixlist[i] : v->owner - 1;
+
+		if (ch >= 0 && ((ip->en.muted >> ch) & 1))
+			continue;
+		for (k = 0; k < 2; k++)
+			ip->en.dry[k] = (int32_t)((uint32_t)ip->en.dry[k] + (uint32_t)v->tail[k]);
+	}
+	ip->nmix = 0;
+	it_reset_voices(ip);
+	song_values(ip);
+	ip->en.pgvol = 0;
+	ip->en.last_moved = -1;
+	ip->en.t.extra = 0;
+	ip->locked = 0;
+	enter(ip, TABBY_MODE_IDLE, ip->cur_order, 0);
+}
+
+/* The rows a pattern the host names plays, or the position error */
+static int pattern_ok(const struct it_player *ip, int pattern, int row)
+{
+	return pattern >= 0 && (uint32_t)pattern < tabby_song_pattern_limit(ip->q) && row >= 0
+		&& (uint32_t)row < it_pattern_rows(ip, it_own_pattern(ip, pattern));
+}
+
+int it_player_play_row(struct it_player *ip, int pattern, int row)
+{
+	if (!pattern_ok(ip, pattern, row))
+		return TABBY_PLAYER_ERR_POSITION;
+	enter(ip, TABBY_MODE_ROW, ip->cur_order, 0);
+	ip->cur_pattern = it_own_pattern(ip, pattern);
+	ip->cur_row = (uint32_t)row;
+	return TABBY_PLAYER_OK;
+}
+
+int it_player_loop_pattern(struct it_player *ip, int pattern, int row, int mode, int loops)
+{
+	const int was_ended = ip->ended;
+
+	if (!pattern_ok(ip, pattern, row))
+		return TABBY_PLAYER_ERR_POSITION;
+	if (mode != TABBY_SEEK_KEEP)
+		it_seek_midi_flush(ip);
+	if (mode == TABBY_SEEK_RESET) {
+		it_restart(ip, 0, 0);
+	} else if (mode == TABBY_SEEK_CUT) {
+		cut_voices(ip);
+		ip->en.last_moved = -1;
+	}
+	enter(ip, TABBY_MODE_PATTERN, ip->cur_order, row);
+	ip->loop_pattern = pattern;
+	ip->passes = loops;
+	if (mode == TABBY_SEEK_RESET) {
+		finish(ip, 0, was_ended);
+	} else {
+		ip->delivered = 0;
+		ip->section_offset = 0;
+		ip->fade_left = 0;
+	}
+	return TABBY_PLAYER_OK;
+}
+
+int it_player_next_order(struct it_player *ip, int order)
+{
+	int row = 0;
+
+	if (order >= 0 && validate(ip, order, &row) < 0)
+		return TABBY_PLAYER_ERR_POSITION;
+	ip->queued = order < 0 ? -1 : order;
+	it_update_steered(ip);
+	return TABBY_PLAYER_OK;
+}
+
+void it_player_lock_order(struct it_player *ip, int on)
+{
+	if (ip->locked && !on)
+		it_record_clear(&ip->rec);
+	ip->locked = on != 0;
+	it_update_steered(ip);
+}
+
+void it_player_set_live(struct it_player *ip, int what, int value)
+{
+	if (what == TABBY_LIVE_SPEED)
+		ip->next_speed = (uint32_t)value;
+	else if (what == TABBY_LIVE_TEMPO)
+		ip->en.tempo = (uint32_t)value;
+	else
+		ip->en.gvol = value;
 }
 
 /* ------------------------------------------------------------------------ */
