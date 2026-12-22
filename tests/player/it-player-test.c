@@ -2599,6 +2599,146 @@ static void snapshot_units(int n, char **files)
 	}
 }
 
+/* The MIDI messages posted since the last look: how many, and how many of them are
+ * note-ons and note-offs */
+struct midi_count {
+	int all, on, off;
+};
+
+static struct midi_count midi_seen(tabby_event_ring *ring)
+{
+	struct midi_count c = { 0, 0, 0 };
+	struct tabby_event ev;
+
+	while (tabby_event_ring_pop(ring, &ev))
+		if (ev.type == TABBY_EVENT_SONG_MIDI) {
+			c.all++;
+			c.on += (ev.id & 0xF0) == 0x90 && (ev.id >> 16 & 0x7F);
+			c.off += (ev.id & 0xF0) == 0x80 || ((ev.id & 0xF0) == 0x90 && !(ev.id >> 16 & 0x7F));
+		}
+	return c;
+}
+
+/* What a cell on channel 0 sends when the count stands at t, by the table of
+ * SPEC-player-it-control 11.4. The press has the cell; a row's later ticks only act on
+ * SCx and SDx. *note says whether a note is tracked. */
+static struct midi_count midi_table(int effect, int param, int t, int press, int *note)
+{
+	const int hi = effect == 'S' ? param >> 4 : 0, x = param & 15;
+	struct midi_count c = { 0, 0, 0 };
+	int all, cut = 0;
+
+	if (hi == 0xC) {
+		cut = t == x;
+		all = t == 0 && x;
+	} else if (hi == 0xD) {
+		all = t == x;
+	} else {
+		all = t == 0 || (press && effect != 'S');
+	}
+	c.off = (all || cut) && *note;
+	c.on = all;
+	*note = all ? 1 : cut ? 0 : *note;
+	return c;
+}
+
+/* What a key sends, on a stopped song and in a playing one */
+static void key_midi(int count, char **files)
+{
+	static const struct { int effect, param; } fx[] = {
+		{ 0, 0 }, { 'D', 4 }, { 'S', 0xC2 }, { 'S', 0xC0 }, { 'S', 0xD2 }, { 'S', 0xD0 }, { 'S', 0x91 },
+	};
+	static int16_t buf[2 * 960];
+	const struct past c = { 1, 0, 1, 1, -1, 0 };
+	size_t f;
+	int at, k, playing;
+
+	(void)count;
+	(void)files;
+	for (f = 0; f < sizeof(fx) / sizeof(fx[0]); f++)
+		for (at = 0; at < 12; at++) {
+			struct tabby_player_options po;
+			struct tabby_song song;
+			struct tabby_note n;
+			struct midi_count m, want;
+			tabby_event_ring *ring = NULL;
+			tabby_player *p = NULL;
+			struct it_player *ip;
+			uint32_t id;
+			int note;
+
+			playing = at >= 6;
+			CHECK(rebind_song(&c, TABBY_SONG_RULES_IT, SAME, &song) == 0 && tabby_event_ring_create(&ring, 1024, NULL) == 0,
+				"key MIDI: song");
+			((struct tabby_song_instrument *)song.instruments->ins[0])->midi_channel_mask = 1;
+			defaults(&po);
+			po.rate = 48000;
+			po.events = ring;
+			po.midi_events = 1;
+			if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK) {
+				CHECK(0, "key MIDI: create");
+				return;
+			}
+			tabby_song_release(&song);
+			ip = tabby_player_it_of(p);
+			/* the module is too old to have macros */
+			strcpy((char *)ip->macros + 32 * IT_MACRO_START, "FF");
+			strcpy((char *)ip->macros + 32 * IT_MACRO_NOTE_ON, "9c n v");
+			strcpy((char *)ip->macros + 32 * IT_MACRO_NOTE_OFF, "9c n 0");
+			if (!playing)
+				tabby_player_stop(p);
+			for (k = 0; k < 12 + at % 6; k++)
+				tabby_player_render(p, buf, 960, TABBY_PLAYER_S16);
+			m = midi_seen(ring);
+			CHECK(playing ? m.on == 1 : !m.all, "%d messages before any key", m.all);
+			note = playing;
+
+			memset(&n, 0, sizeof(n));
+			n.size = sizeof(n);
+			n.flags = TABBY_NOTE_TRACKER_KEY;
+			n.cell.note = 61;
+			n.cell.instrument = 1;
+			if (fx[f].effect) {
+				n.cell.type[1] = (uint16_t)TABBY_CMD_IT_LETTER(fx[f].effect);
+				n.cell.param[1] = (uint8_t)fx[f].param;
+			}
+			want = midi_table(fx[f].effect, fx[f].param, (int)(ip->en.t.remain % ip->en.t.speed), 1, &note);
+			tabby_player_note_on(p, &n, &id);
+			for (k = 0; k < 20; k++) {
+				const uint32_t row = ip->cur_row;
+
+				tabby_player_render(p, buf, 960, TABBY_PLAYER_S16);
+				if (playing && k < 6 && ip->cur_row == row) {
+					const struct midi_count later = midi_table(fx[f].effect, fx[f].param,
+						(int)(ip->en.t.remain % ip->en.t.speed), 0, &note);
+
+					want.on += later.on;
+					want.off += later.off;
+				} else if (playing) {
+					/* the next row's cell is an empty one */
+					note |= 2;
+				}
+				m = midi_seen(ring);
+				CHECK(m.on == want.on && m.off == want.off, "%s, effect %X, tick %d: %d note-ons and %d note-offs %d ticks "
+					"after the key, not %d and %d", playing ? "playing" : "stopped", (unsigned)fx[f].param, at % 6, m.on, m.off, k,
+					want.on, want.off);
+				want.on = want.off = 0;
+				if (note & 2)
+					break;
+			}
+			/* a second key ends a note that's still there */
+			n.cell.type[1] = 0;
+			n.cell.param[1] = 0;
+			tabby_player_note_on(p, &n, &id);
+			tabby_player_render(p, buf, 960, TABBY_PLAYER_S16);
+			m = midi_seen(ring);
+			CHECK(m.on == 1 && m.off == (note & 1), "effect %X, tick %d: a second key: %d on, %d off", (unsigned)fx[f].param, at,
+				m.on, m.off);
+			tabby_player_destroy(p);
+			tabby_event_ring_destroy(ring);
+		}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
@@ -2608,7 +2748,7 @@ int main(int argc, char **argv)
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count }, { "idle", idle },
 		{ "tracker-key", tracker_key }, { "rebind-numbers", rebind_numbers },
-		{ "snapshot-units", snapshot_units },
+		{ "snapshot-units", snapshot_units }, { "key-midi", key_midi },
 	};
 	size_t i;
 

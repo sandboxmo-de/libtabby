@@ -57,6 +57,7 @@ struct run {
 	/* log lines of events, each before the message numbered at of the next call */
 	struct { long at; char text[96]; } lines[256];
 	int nlines, line;
+	long pending, next_tick;  /* messages that waited for the call, which count for the tick to come */
 };
 
 /* What happens between render calls */
@@ -247,7 +248,7 @@ static void drain(tabby_event_ring *ring, struct run *r, FILE *log, uint64_t cal
 			if (r->cleanup > 0)
 				fprintf(log, "post");
 			else
-				fprintf(log, "midi %ld", tick_of(r, call_base + ev.detail));
+				fprintf(log, "midi %ld", count <= r->pending ? r->next_tick : tick_of(r, call_base + ev.detail));
 			for (b = 0; b < len; b++)
 				fprintf(log, " %02X", msg[b]);
 			fprintf(log, "\n");
@@ -581,6 +582,8 @@ int main(int argc, char **argv)
 		if (end - frames < (uint64_t)want)
 			want = (long)(end - frames);
 		r.call_base = frames;
+		r.pending = count_pending(ip);
+		r.next_tick = (long)r.nstarts;
 		got = tabby_player_render(p, buf, (size_t)want, fmt);
 		if (ring)
 			drain(ring, &r, log, frames);

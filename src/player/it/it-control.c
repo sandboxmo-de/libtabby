@@ -2763,7 +2763,6 @@ static int idle_row(struct it_player *ip)
 			continue;
 		v->r_note = v->r_ins = v->r_vt = v->r_vp = v->r_ft = v->r_fp = 0;
 		v->rowcmd = IT_CMD_NONE;
-		ip->mt[c].have_cell = 0;
 	}
 	return 1;
 }
@@ -2819,7 +2818,8 @@ int it_tick(struct it_player *ip, struct it_step *st)
 		cell_pass(ip);
 	} else {
 		ip->start_count++;
-		if (insmode(&ip->en) && !ip->en.flow_only) {
+		/* idle, only notes from outside send MIDI, each when it plays */
+		if (insmode(&ip->en) && !ip->en.flow_only && ip->mode != TABBY_MODE_IDLE) {
 			start_macro(&ip->en, &ip->v[0]);
 			for (c = 0; c < IT_CHANNELS; c++)
 				if (!is_live(ip, c))
