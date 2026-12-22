@@ -346,13 +346,13 @@ void bass_live_stop(struct bass_chan *ch, struct bass_live *lv);
 /* Ends a note that was let go before it started, a tick after the start so it's
  * heard at all. step does this; a channel that loses the cell needs it too. */
 void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
-/* The fade a note starts with */
 /* Whether an XM envelope waits at its sustain point, which pos has moved on from */
 static inline int bass_xm_env_waits(const struct env_state *e, const struct bass_env *env)
 {
 	return e->next == e->node && e->node < env->nodes && e->pos >= env->x[e->node];
 }
 
+/* The fade a note starts with */
 static inline int bass_full_fade(const struct bass_engine *en)
 {
 	return is_it(en) || is_s3m(en) ? 32767 : 32500;
