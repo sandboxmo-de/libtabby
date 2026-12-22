@@ -96,6 +96,7 @@ struct tabby_song_bank {
 	struct tabby_song_mem mem;
 	int format, codepage;
 	int structure_only;                   /* imported without sample data on purpose */
+	struct tabby_edit *edit;              /* the edit open on it, or NULL */
 	uint32_t count;
 	uint32_t cap;                         /* records allocated; at least count */
 	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */
@@ -109,6 +110,7 @@ struct tabby_song_instruments {
 	uint32_t refs;
 	struct tabby_song_mem mem;
 	int format, codepage;
+	struct tabby_edit *edit;              /* the edit open on it, or NULL */
 	uint32_t count;
 	/* MO3: count 826-byte records, then each instrument's UTF-8 name and
 	 * file name (TABBY_SONG_TEXT_MAX bytes each), or NULL */
@@ -121,6 +123,8 @@ struct tabby_song_pattern {
 	int32_t rows;        /* -1 absent */
 	uint32_t width;      /* channels stored per row, 0..64 */
 	struct tabby_song_cell *cells;  /* rows * width, or NULL */
+	uint8_t form;        /* TABBY_FORM_* */
+	uint8_t edited;      /* made by an edit: always a grid, even in an MO3 song */
 };
 
 /* MO3's tracks form (SPEC-song 7.5, SPEC-load-mo3 5.1), in one block:
@@ -164,6 +168,7 @@ struct tabby_song_sequence {
 	struct tabby_song_channel channels[TABBY_SONG_CHANNELS];
 	uint8_t orders[256];
 	uint32_t order_length;
+	int orders_form;                         /* TABBY_FORM_* */
 	char *message;
 	size_t message_len, message_size;
 	uint8_t facts[TABBY_FACTS_MAX];
@@ -184,7 +189,43 @@ struct tabby_song_sequence {
 	uint32_t omitted_count, omitted_cap;
 	tabby_song_instruments *ins;
 	tabby_song_bank *bank;
+	struct tabby_edit *edit;                 /* the edit open on it, or NULL */
+	struct tabby_song_user *users;           /* the players on it */
 };
+
+/* What an edit replaces, for the players that have to follow it. old is the
+ * sequence as it still is, now what the commit makes of it. */
+struct tabby_song_change {
+	const tabby_song_sequence *old, *now;
+	const uint8_t *changed;   /* bit n: pattern n is new; for the patterns players can reach */
+	int patterns;             /* any pattern was staged */
+	int orders;               /* the order list was staged */
+	int position;             /* TABBY_KEEP_ORDER_NUMBER or TABBY_FOLLOW_MUSIC */
+};
+
+/* A player on a sequence. The control thread keeps the list; render never
+ * looks at it. */
+struct tabby_song_user {
+	struct tabby_song_user *next;
+	/* Derives everything the change touches, without the lock and without
+	 * touching playback. 0 or TABBY_SONG_ERR_NOMEM with nothing left. */
+	int (*prepare)(struct tabby_song_user *u, const struct tabby_song_change *change);
+	/* Swaps it in, under the lock; can't fail and doesn't allocate */
+	void (*commit)(struct tabby_song_user *u);
+	/* Frees what prepare made, or after a commit what it replaced */
+	void (*finish)(struct tabby_song_user *u);
+};
+void tabby_song_add_user(tabby_song_sequence *q, struct tabby_song_user *u);
+void tabby_song_remove_user(tabby_song_sequence *q, struct tabby_song_user *u);
+/* 1 when an edit is open on the sequence or anything it's bound to */
+int tabby_song_edit_open(const tabby_song_sequence *q);
+
+/* Patterns an edit can reach, for the changed sets: bit n is pattern n */
+#define TABBY_CHANGED_BYTES (65536 / 8)
+static inline int tabby_changed(const uint8_t *set, uint32_t p)
+{
+	return p < 65536 && ((set[p >> 3] >> (p & 7)) & 1);
+}
 
 /* Defaults of SPEC-song 8.1 and 10.1 */
 void tabby_song_sample_defaults(struct tabby_song_sample *s);
@@ -303,6 +344,11 @@ int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
 int tabby_import_mo3(struct tabby_import *imp);
 int tabby_probe_mo3(const void *data, size_t size);
+/* How far a MOD, XM or S3M pattern's notes sit above the MO3 track's */
+int tabby_mo3_note_shift(int made_from);
+/* A stored MO3 cell back as track commands, (number, value) pairs: at most
+ * 6. Returns how many. */
+unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint8_t cmds[12]);
 /* The cell accessor's view of an MO3 entry (SPEC-load-mo3 5.3) */
 void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
 	struct tabby_song_cell *out);
@@ -378,12 +424,30 @@ struct tabby_itr_song {
 	/* MO3 (SPEC-load-mo3 8): effects and volume commands with no form in the
 	 * sub-format, notes past B-9, patterns past 239 */
 	unsigned long mo3_effects, mo3_volfx, mo3_notes, mo3_patterns;
+	/* the restart rewrite (SPEC-song 14.3): the pattern it put the jump in,
+	 * or -1, and when that's a copy the pattern it copied, or -1; the order
+	 * that plays it */
+	int jump_pattern, copy_of, final_order;
 };
 
 /* Derives the IT-rules form, restart rewrite included. 0 or
  * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
 int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s);
 void tabby_itr_free(struct tabby_itr_song *s);
+/* The form of the changed sequence now, from the one derived before the
+ * change. Patterns the change doesn't touch are shared: made has bit n set
+ * where s owns pattern n's cells. 0 or TABBY_SONG_ERR_NOMEM. */
+int tabby_itr_update(const struct tabby_itr_song *old, const tabby_song_sequence *now, const uint8_t *changed,
+	struct tabby_song_mem *mem, struct tabby_itr_song *s, uint8_t made[30]);
+/* Frees the patterns of s that own has a bit for */
+void tabby_itr_free_patterns(struct tabby_itr_song *s, const uint8_t own[30]);
+/* One pattern alone, without the restart rewrite */
+int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct tabby_song_mem *mem,
+	struct tabby_itr_pattern *out);
+void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern *pat);
+/* An IT-rules cell as a stored one in the IT form. Commands IT has no
+ * letter for take the XM types that mean the same. */
+void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out);
 int tabby_itr_cell_empty(const struct tabby_itr_cell *c);
 /* The counts of SPEC-song 15 and 16 that read the cells and orders */
 void tabby_itr_counts(const struct tabby_itr_song *s, struct tabby_song_counts *out);
@@ -521,6 +585,14 @@ struct tabby_bass_song {
 	uint32_t pattern_count;
 	uint32_t *rows;          /* rows_count entries, 0 where a pattern has no cells */
 	uint32_t rows_count;     /* at least pattern_count and 256 */
+	int it_orders;           /* the order list is in the IT form: 254 and 255 are markers */
+	/* IT and S3M: per pattern slot, the channels the used-channel scan
+	 * finds, and whether the pattern counts as empty */
+	struct tabby_bass_scan {
+		uint64_t used;
+		int empty;
+	} *scan;
+	uint32_t scan_count;
 	/* what tabby_bass_row() needs: the format and the channels it reads */
 	int source;              /* TABBY_SONG_FORMAT_* */
 	uint32_t width;
@@ -532,28 +604,22 @@ struct tabby_bass_song {
 	struct tabby_bass_instrument *instruments;
 };
 
-/* Derives into out (which keeps a pointer to mem for the free). 0 or
- * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
-int tabby_bass_derive_it(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
-	struct tabby_bass_song *out);
-int tabby_bass_derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem,
-	struct tabby_bass_song *out);
-int tabby_bass_derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem,
-	struct tabby_bass_song *out);
-int tabby_bass_derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem,
-	struct tabby_bass_song *out);
-/* From the MO3 header and raw records (SPEC-load-mo3 10); patterns past
- * TABBY_BASS_PATTERNS are counted but hold no cells */
-int tabby_bass_derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem,
-	struct tabby_bass_song *out);
 /* 1 when the BASS player can start on the content (TESTPLAN 3.1,
  * "unavailable") */
 int tabby_bass_available(const tabby_song_sequence *q);
-/* By the sequence's source format. TABBY_SONG_ERR_UNSUPPORTED for a format
- * without a derivation yet. */
+/* Derives into out (which keeps a pointer to mem for the free), by the
+ * sequence's source format. 0, TABBY_SONG_ERR_NOMEM, or
+ * TABBY_SONG_ERR_UNSUPPORTED for a format without a derivation, with nothing
+ * left allocated on failure. MO3 patterns past TABBY_BASS_PATTERNS are counted
+ * but hold no cells. */
 int tabby_bass_derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
 	struct tabby_bass_song *out);
 void tabby_bass_free(struct tabby_bass_song *bs);
+/* The song part (orders, channels, rows) for the changed sequence now. The
+ * scans of patterns the change doesn't touch come from old. No sample or
+ * instrument records: out has none. 0 or TABBY_SONG_ERR_NOMEM. */
+int tabby_bass_update(const struct tabby_bass_song *old, const tabby_song_sequence *now, int ruleset,
+	const uint8_t *changed, struct tabby_song_mem *mem, struct tabby_bass_song *out);
 /* The cells of one row as BASS holds them, from the stored cells or MO3's
  * tracks (SPEC-player-bass 3): out[c] for every channel c below 64, empty
  * where nothing plays. The structural dump and the BASS player both read

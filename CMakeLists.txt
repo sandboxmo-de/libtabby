@@ -110,7 +110,7 @@ endif()
 if(TABBY_SONG)
 	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
 		src/song/samples.c src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c
-		src/song/derive-it.c)
+		src/song/derive-it.c src/song/edit.c)
 endif()
 
 # The BASS player's ln, sin and powers of two come from geom's dtab module (geom 0.5.0 or later,
@@ -129,7 +129,8 @@ set(GEOM_DIR "" CACHE PATH "geom's source folder (0.5.0 or later); empty means a
 if(TABBY_SONG AND TABBY_PLAYER)
 	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
 		src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c
-		src/player/it/it-player.c src/player/it/it-state.c)
+		src/player/it/it-player.c src/player/it/it-state.c
+		src/player/it/it-edit.c)
 	if(NOT TABBY_MATH STREQUAL "tables" AND NOT TABBY_MATH STREQUAL "libm")
 		message(FATAL_ERROR "tabby: TABBY_MATH is tables or libm, not ${TABBY_MATH}")
 	endif()
@@ -361,6 +362,14 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			add_test(NAME it-player-${c} COMMAND tabby-it-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()
+		add_executable(tabby-edit-test tests/player/edit-test.c)
+		set_target_properties(tabby-edit-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_include_directories(tabby-edit-test PRIVATE src)
+		target_link_libraries(tabby-edit-test PRIVATE tabby)
+		foreach(c api position same fresh it-form oom fuzz)
+			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
+				${TABBY_PLAYER_MORE_FILES})
+		endforeach()
 		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)
 		set_target_properties(tabby-play-args-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-play-args-test PRIVATE src tools)
@@ -481,7 +490,11 @@ if(TABBY_INSTALL)
 		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/stream.h)
 	endif()
 	if(TABBY_SONG)
-		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/song.h)
+		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/song.h include/tabby/edit.h)
+	endif()
+	if(TABBY_SONG AND TABBY_PLAYER)
+		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/asset.h include/tabby/player.h)
+		list(REMOVE_DUPLICATES TABBY_PUBLIC_HEADERS)
 	endif()
 	install(FILES ${TABBY_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/tabby)
 

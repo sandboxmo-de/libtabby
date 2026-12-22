@@ -12,6 +12,7 @@
 #include <stdint.h>
 
 #include "tabby/asset.h"
+#include "tabby/edit.h"
 
 /* Posts a player event (TABBY_EVENT_SONG_*) to the ring: order and row in
  * its id and asset, frame the frame within the render call, at the frame
@@ -26,6 +27,12 @@ struct tabby_seek_step {
 	int order, row;
 	int in_loop;            /* a pattern loop is counting on some channel */
 };
+
+/* Pairs an old order list with a new one by their common start and end
+ * (SPEC-player-it-seek 5.8). alike says whether an old order and a new one are
+ * the same music; map gets the new number of each old order, or -1. */
+void tabby_match_orders(uint32_t old_count, uint32_t new_count,
+	int (*alike)(const void *ctx, uint32_t old_order, uint32_t new_order), const void *ctx, int *map);
 
 /* The IT-rules player behind a common player, or NULL; for the test tools */
 struct it_player;

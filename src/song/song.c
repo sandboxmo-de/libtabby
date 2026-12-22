@@ -58,6 +58,7 @@ const char *tabby_song_error_string(int error)
 	case TABBY_SONG_ERR_FORMAT: return "the importer refused the file";
 	case TABBY_SONG_ERR_UNSUPPORTED: return "not a module format this build imports";
 	case TABBY_SONG_ERR_RULESET: return "rule set not in this build";
+	case TABBY_SONG_ERR_BUSY: return "an edit is open, or it's past the stage this call belongs to";
 	}
 	return "unknown error";
 }
@@ -382,23 +383,28 @@ size_t tabby_song_sequence_bytes(const tabby_song_sequence *q)
 }
 
 /* ------------------------------------------------------------------------ */
-/* Live edits: specified in tabby/song.h, not built yet */
+/* Players on a sequence (SPEC-edit 2.3) */
 
-int tabby_song_sequence_replace_pattern(tabby_song_sequence *q, uint32_t pattern,
-	tabby_song_pattern_block *block)
+void tabby_song_add_user(tabby_song_sequence *q, struct tabby_song_user *u)
 {
-	(void)q;
-	(void)pattern;
-	(void)block;
-	return TABBY_SONG_ERR_UNSUPPORTED;
+	u->next = q->users;
+	q->users = u;
 }
 
-int tabby_song_sequence_replace_orders(tabby_song_sequence *q, const uint8_t *orders, uint32_t count)
+void tabby_song_remove_user(tabby_song_sequence *q, struct tabby_song_user *u)
 {
-	(void)q;
-	(void)orders;
-	(void)count;
-	return TABBY_SONG_ERR_UNSUPPORTED;
+	struct tabby_song_user **at;
+
+	for (at = &q->users; *at; at = &(*at)->next)
+		if (*at == u) {
+			*at = u->next;
+			return;
+		}
+}
+
+int tabby_song_edit_open(const tabby_song_sequence *q)
+{
+	return q->edit || (q->ins && q->ins->edit) || (q->bank && q->bank->edit);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -427,10 +433,9 @@ int tabby_song_instruments_format(const tabby_song_instruments *s, int *codepage
 	return s->format;
 }
 
-void tabby_song_sequence_set_identity(tabby_song_sequence *q, uint64_t identity)
+uint64_t tabby_song_sequence_identity(const tabby_song_sequence *q)
 {
-	if (q)
-		q->settings.identity = identity;
+	return q ? q->settings.identity : 0;
 }
 
 const struct tabby_song_settings *tabby_song_sequence_settings(const tabby_song_sequence *q)
@@ -474,6 +479,16 @@ const uint8_t *tabby_song_sequence_orders(const tabby_song_sequence *q, uint32_t
 	return q ? q->orders : NULL;
 }
 
+int tabby_song_orders_form(const tabby_song_sequence *q)
+{
+	return q ? q->orders_form : TABBY_FORM_SOURCE;
+}
+
+int tabby_song_pattern_form(const tabby_song_sequence *q, uint32_t pattern)
+{
+	return q && pattern < q->pattern_slots ? q->patterns[pattern].form : TABBY_FORM_SOURCE;
+}
+
 uint32_t tabby_song_sequence_pattern_slots(const tabby_song_sequence *q)
 {
 	return q ? q->pattern_slots : 0;
@@ -497,7 +512,7 @@ void tabby_song_cell_get(const tabby_song_sequence *q, uint32_t pattern, uint32_
 	p = &q->patterns[pattern];
 	if (p->rows < 0 || row >= (uint32_t)p->rows)
 		return;
-	if (q->tracks.block) {
+	if (q->tracks.block && !p->edited) {
 		tabby_mo3_cell(q, pattern, row, channel, out);
 		return;
 	}
@@ -1154,4 +1169,48 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		return TABBY_SONG_OK;
 	}
 	return TABBY_SONG_ERR_UNSUPPORTED;
+}
+
+int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_song *out)
+{
+	const struct tabby_song_allocator *a = opt && opt->allocator ? opt->allocator : tabby_song_libc_allocator();
+	int ruleset = opt ? opt->ruleset : TABBY_SONG_RULES_DEFAULT;
+	struct tabby_song_settings *st;
+	struct tabby_import imp;
+	int i;
+
+	if (!out)
+		return TABBY_SONG_ERR_ARGUMENT;
+	memset(out, 0, sizeof(*out));
+	if (ruleset < TABBY_SONG_RULES_DEFAULT || ruleset > TABBY_SONG_RULES_BASS18 || !a->alloc || !a->free)
+		return TABBY_SONG_ERR_ARGUMENT;
+	if (ruleset == TABBY_SONG_RULES_DEFAULT)
+		ruleset = TABBY_SONG_RULES_IT;
+	if (!ruleset_built(ruleset))
+		return TABBY_SONG_ERR_RULESET;
+	memset(&imp, 0, sizeof(imp));
+	if (assets_create(&imp, a) != 0 || tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {
+		assets_destroy(&imp);
+		return TABBY_SONG_ERR_NOMEM;
+	}
+	imp.q->profile.format = TABBY_SONG_FORMAT_IT;
+	imp.q->profile.ruleset = ruleset;
+	imp.q->profile.it_note = ruleset == TABBY_SONG_RULES_IT ? TABBY_SONG_ITNOTE_FADE : TABBY_SONG_ITNOTE_BASS;
+	imp.q->profile.it_macro = TABBY_SONG_ITMACRO_IT;
+	imp.bank->format = imp.ins->format = TABBY_SONG_FORMAT_IT;
+	/* the header fields BASS reads, as an IT file with these settings has them */
+	st = &imp.q->settings;
+	st->flags = TABBY_SONG_LINEAR;
+	st->raw_speed = st->speed;
+	st->raw_tempo = st->tempo;
+	st->raw_global_volume = st->global_volume;
+	st->raw_mixing_volume = st->mixing_volume;
+	for (i = 0; i < TABBY_SONG_CHANNELS; i++)
+		imp.q->channels[i].raw_pan = 32;
+	tabby_song_instruments_bind(imp.ins, imp.bank);
+	tabby_song_sequence_bind(imp.q, imp.ins, imp.bank);
+	out->sequence = imp.q;
+	out->instruments = imp.ins;
+	out->bank = imp.bank;
+	return TABBY_SONG_OK;
 }

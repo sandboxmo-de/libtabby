@@ -228,9 +228,39 @@ static int sub_format(uint32_t flags)
 }
 
 /* The note shift of 8.1 */
-static int note_shift(int type)
+int tabby_mo3_note_shift(int type)
 {
 	return type == TABBY_SONG_FORMAT_IT ? 0 : type == TABBY_SONG_FORMAT_MTM ? 13 : 12;
+}
+
+unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint8_t cmds[12])
+{
+	const int first = TABBY_NOTE_FIRST + tabby_mo3_note_shift(made_from);
+	unsigned n = 0, i;
+	int v = -1;
+
+	if (c->note >= first && c->note <= TABBY_NOTE_LAST)
+		v = c->note - first;
+	else if (c->note == TABBY_NOTE_OFF)
+		v = 255;
+	else if (c->note == TABBY_NOTE_CUT)
+		v = 254;
+	else if (c->note == TABBY_NOTE_FADE)
+		v = 253;
+	if (v >= 0) {
+		cmds[2 * n] = 0x01;
+		cmds[2 * n++ + 1] = (uint8_t)v;
+	}
+	if (c->instrument) {
+		cmds[2 * n] = 0x02;
+		cmds[2 * n++ + 1] = (uint8_t)(c->instrument - 1);
+	}
+	for (i = 0; i < 4; i++)
+		if (c->type[i] > TABBY_CMD_MO3 + 2 && c->type[i] <= TABBY_CMD_MO3 + 255) {
+			cmds[2 * n] = (uint8_t)(c->type[i] - TABBY_CMD_MO3);
+			cmds[2 * n++ + 1] = c->param[i];
+		}
+	return n;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -243,7 +273,7 @@ int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
 	const uint8_t *d;
 	uint32_t tn, len, pos = 0, r = 0;
 
-	if (!t->block || p >= q->pattern_slots || ch >= t->width || q->patterns[p].rows < 0
+	if (!t->block || p >= q->pattern_slots || q->patterns[p].edited || ch >= t->width || q->patterns[p].rows < 0
 	    || row >= (uint32_t)q->patterns[p].rows)
 		return 0;
 	tn = t->map[(size_t)p * t->width + ch];
@@ -284,7 +314,7 @@ void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
 		const unsigned k = c[2 * i], v = c[2 * i + 1];
 
 		if (k == 0x01) {
-			const int shift = note_shift(q->profile.made_from);
+			const int shift = tabby_mo3_note_shift(q->profile.made_from);
 
 			if (v < 120)
 				out->note = (int)v + shift < 120 ? (uint16_t)(TABBY_NOTE_FIRST + v + (unsigned)shift)

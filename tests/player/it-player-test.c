@@ -1029,7 +1029,7 @@ static void edits(int n, char **files)
 
 		/* another song identity, and none */
 		OPEN();
-		tabby_song_sequence_set_identity(song.sequence, 12);
+		song.sequence->settings.identity = 12;
 		CHECK(LOAD() == TABBY_PLAYER_ERR_STATE, "%s: another identity", files[i]);
 		CLOSE();
 

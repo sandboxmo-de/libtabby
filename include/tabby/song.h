@@ -16,9 +16,9 @@
  * The sequence is bound to the instrument set and both are bound to the
  * bank. A binding holds a reference, so a bank or instrument set can be
  * shared: bind a second sequence to the same bank and drop the bank that
- * came with it. Each asset is immutable after import, apart from its
- * bindings and the edge records a bank gains when a player of another rule
- * set first uses it.
+ * came with it. Each asset is immutable after import, apart from edits
+ * (tabby/edit.h), its bindings and the edge records a bank gains when a
+ * player of another rule set first uses it.
  *
  * There's no global state. Every allocation goes through the allocator in
  * the options (malloc and free if there's none), each asset keeps a copy
@@ -46,6 +46,7 @@ enum {
 	TABBY_SONG_ERR_FORMAT = -3,      /* an importer claimed the file and refused it */
 	TABBY_SONG_ERR_UNSUPPORTED = -4, /* no importer in this build claimed the file */
 	TABBY_SONG_ERR_RULESET = -5,     /* the rule set asked for isn't in this build */
+	TABBY_SONG_ERR_BUSY = -9,        /* an edit is open, or it's past the stage the call belongs to */
 };
 
 /* "no error", "out of memory", ..., or "unknown error" for anything else */
@@ -167,6 +168,12 @@ struct tabby_song {
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out);
 
+/* Makes a song without a file: three empty assets bound together, format IT,
+ * no patterns, samples or instruments, an empty order list, linear slides,
+ * sample mode, song identity 0 and the defaults for the rest. From opt it
+ * reads the rule set and the allocator. tabby/edit.h fills it. */
+int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_song *out);
+
 /* Releases the three references in song and zeroes it. Safe on a zeroed
  * struct and on NULL. */
 void tabby_song_release(struct tabby_song *song);
@@ -204,24 +211,6 @@ size_t tabby_song_sequence_bytes(const tabby_song_sequence *q);
  * that changes an installed bank. On failure (TABBY_SONG_ERR_NOMEM) the bank
  * is as it was. */
 int tabby_song_bank_prepare(tabby_song_bank *b, int ruleset);
-
-/* ------------------------------------------------------------------------ */
-/* Live edits (SPEC-player 7.1)
- *
- * Assets don't change after import, apart from these swaps. A tracker builds
- * a new block of cells for one pattern outside the mix, through the model's
- * allocator, then swaps it in under the lock that the mix holds; each player
- * reads the new cells the next time it reads a row of that pattern, and
- * calls tabby_player_refresh() if its rule set keeps derived cells. The old
- * block is freed once no player holds it. A block may have a different row
- * count. The order list is swapped the same way.
- *
- * Not built yet: both calls return TABBY_SONG_ERR_UNSUPPORTED and change
- * nothing, and blocks can't be made yet. */
-typedef struct tabby_song_pattern_block tabby_song_pattern_block;
-int tabby_song_sequence_replace_pattern(tabby_song_sequence *q, uint32_t pattern,
-	tabby_song_pattern_block *block);
-int tabby_song_sequence_replace_orders(tabby_song_sequence *q, const uint8_t *orders, uint32_t count);
 
 /* ------------------------------------------------------------------------ */
 /* The profile */
@@ -353,9 +342,8 @@ struct tabby_song_settings {
 };
 
 const struct tabby_song_settings *tabby_song_sequence_settings(const tabby_song_sequence *q);
-/* Sets the song identity, for a host that copies a song to start a separate
- * one or builds one without a source file */
-void tabby_song_sequence_set_identity(tabby_song_sequence *q, uint64_t identity);
+/* The song identity in the settings; tabby_edit_identity() sets it */
+uint64_t tabby_song_sequence_identity(const tabby_song_sequence *q);
 
 /* The message, UTF-8 with LF line breaks, and its length in bytes (no NUL
  * counted, though there is one after it). Never NULL. */
@@ -465,6 +453,19 @@ struct tabby_song_cell {
 	uint16_t type[4];      /* TABBY_CMD_*; for IT slot 0 is the volume column, slot 1 the effect */
 	uint8_t param[4];
 };
+
+/* The form of a stored pattern or the order list. Imports make the source
+ * form: cells and orders mean what the song's format says. An edit can store
+ * the IT form in a song of any format: IT's notes, volume commands and effect
+ * letters, and 254 and 255 in the order list as the skip and end markers.
+ * Commands the IT rules have and IT has no letter for are the XM types that
+ * mean the same: TABBY_CMD_XM_VIBRATO_SPEED, _PAN_SLIDE_LEFT and
+ * _PAN_SLIDE_RIGHT in slot 0, and XM's effects 12 (set volume), 20 (key off)
+ * and 21 (envelope position) in slot 1. In an IT song the two forms are the
+ * same, and it reports the source form. */
+enum { TABBY_FORM_SOURCE = 0, TABBY_FORM_IT = 1 };
+int tabby_song_pattern_form(const tabby_song_sequence *q, uint32_t pattern);
+int tabby_song_orders_form(const tabby_song_sequence *q);
 
 /* Pattern slots the sequence has (240 for IT). */
 uint32_t tabby_song_sequence_pattern_slots(const tabby_song_sequence *q);

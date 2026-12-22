@@ -174,9 +174,6 @@ struct bass_song {
 	 * row conversion reads */
 	struct tabby_bass_song model;
 	const tabby_song_sequence *seq;
-	/* the last row converted */
-	int cached_pattern, cached_row;
-	struct tabby_bass_cell cached[64];
 	size_t rows_bytes, instruments_bytes, samples_bytes;
 };
 
@@ -188,8 +185,29 @@ int bass_song_build(struct bass_song *bs, const tabby_song_sequence *q, int rule
 	struct tabby_song_mem *mem);
 void bass_song_release(struct bass_song *bs, struct tabby_song_mem *mem);
 
+/* The last row converted. It belongs to playback, which is what lets an
+ * edit read the song while a player renders it. */
+struct bass_row {
+	int valid;
+	int pattern, row;
+	struct tabby_bass_cell cells[64];
+};
+
 /* the cell at a row and channel of a pattern, empty outside the pattern */
-void bass_song_cell(struct bass_song *bs, int pattern, int row, int channel, struct bass_cell *out);
+void bass_song_cell(const struct bass_song *bs, struct bass_row *last, int pattern, int row, int channel,
+	struct bass_cell *out);
+
+/* An edit's song part (SPEC-edit 2.3): built beside bs from the changed
+ * sequence, then swapped with it. m has no sample or instrument records. */
+struct bass_song_update {
+	struct tabby_bass_song m;
+	uint16_t *rows;
+	size_t rows_bytes;
+};
+int bass_song_update_build(struct bass_song_update *u, const struct bass_song *bs, const tabby_song_sequence *now,
+	int ruleset, const uint8_t *changed, struct tabby_song_mem *mem);
+void bass_song_update_swap(struct bass_song_update *u, struct bass_song *bs);
+void bass_song_update_free(struct bass_song_update *u, struct tabby_song_mem *mem);
 
 
 /* ------------------------------------------------------------------------ */
@@ -275,6 +293,9 @@ void bass_player_set_amplify(struct bass_player *bp, int amp);
  * from the start of the row. Returns 0, or -1 for a position outside the
  * song. */
 int bass_player_play(struct bass_player *bp, int order, int row);
+/* The reset seek: bass_player_play, with the gain worked out again from the
+ * song's channel count, which an edit may have changed (SPEC-edit 8.2) */
+int bass_player_start(struct bass_player *bp, int order, int row);
 /* Where bass_player_play would start for (order, row): 0 with them updated,
  * or -1 when it refuses the position */
 int bass_player_resolve(const struct bass_player *bp, int *order, int *row);
@@ -315,8 +336,16 @@ int bass_player_rows(const struct bass_player *bp, int order);
 void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo);
 /* Where events go (NULL for nowhere), and whether row events are posted */
 void bass_player_set_events(struct bass_player *bp, tabby_event_ring *ring, int rows);
-/* A pattern was swapped: forget the converted row */
-void bass_player_refresh(struct bass_player *bp);
+
+/* SPEC-edit 2.3 and 2.4: derives what an edit changes, swaps it in, and
+ * frees what's left over. 0 or TABBY_SONG_ERR_NOMEM. */
+struct tabby_song_change;
+int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_change *change);
+void bass_player_edit_commit(struct bass_player *bp);
+void bass_player_edit_finish(struct bass_player *bp);
+/* The order count and rows of the song the prepared edit makes */
+int bass_player_edit_orders(const struct bass_player *bp);
+int bass_player_edit_rows(const struct bass_player *bp, int order);
 
 /* Derives the instrument and sample records again from the sequence's
  * bindings, for the next note-on. Voices playing keep the records they

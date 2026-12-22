@@ -48,17 +48,17 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c
+	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
-	src/player/it/it-state.c
+	src/player/it/it-state.c src/player/it/it-edit.c
 SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
 GEOM_OBJ = src/player/geom-dtab.o
 OBJS = $(SRCS:.c=.o) $(GEOM_OBJ)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
-	include/tabby/song.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
+	include/tabby/song.h include/tabby/edit.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
 	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
 	src/player/bass/bass.h src/player/bass/bass-port.h src/player/player-internal.h \
 	src/player/it/it.h
@@ -82,7 +82,7 @@ src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
 src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
-src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o: TABBY_CFLAGS += -Isrc
+src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
 src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
@@ -346,6 +346,33 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(PLAYER_FILES) || exit 1; done
 
+# Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
+# an edited song against an import of it, the IT form, the out-of-memory sweep, random edits, and
+# edits beside two rendering threads (pthreads)
+EDIT_CASES = api position same fresh it-form oom fuzz threads
+$(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
+
+check-edit: $(TESTDIR)/edit-test
+	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) || exit 1; done
+
+$(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
+		tests/player/edit-test.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+
+check-edit-asan: $(TESTDIR)/edit-test-asan
+	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) || exit 1; done
+
+$(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
+		tests/player/edit-test.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+
+# Only a few files: making a player takes minutes on some of the others this way
+check-edit-tsan: $(TESTDIR)/edit-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/edit-test-tsan threads $(wildcard tests/player/vectors/*.it) \
+		$(wildcard tests/player/vectors/*.xm) $(wildcard tests/song/vectors/mod/m02*.mod) \
+		$(wildcard tests/song/vectors/s3m/s1*.s3m)
+
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
 $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -385,7 +412,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-edit check-reach
 
 clean:
 	rm -f $(OBJS) libtabby.a
@@ -395,5 +422,5 @@ clean:
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
-	check-it-player check-it-player-asan \
+	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan \
 	check-reach
