@@ -206,7 +206,7 @@ static int same_values(const struct tabby_song_instrument *a, const struct tabby
 
 /* The record a staged one becomes, with what an edit can change, checked where it was
  * changed. fresh is for one the set doesn't have. */
-static int tidy(const struct tabby_staged_instrument *st, int fresh, struct tabby_song_instrument *out)
+static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, struct tabby_song_instrument *out)
 {
 	const struct tabby_song_instrument *was = &st->was;
 	struct tabby_song_instrument s = st->rec;
@@ -251,9 +251,9 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, struct tabb
 		edited |= TABBY_EDITED_FIELDS;
 	/* one that BASS's walk of an XM file never got to has nothing stored, and it plays once
 	 * it's edited */
-	if (fresh || (edited && s.xm_reach != TABBY_SONG_XM_HEADER))
+	if (fresh || (xm && edited && s.xm_reach != TABBY_SONG_XM_HEADER))
 		edited = TABBY_EDITED_FIELDS | TABBY_EDITED_MAP | TABBY_EDITED_FADEOUT | 7 * TABBY_EDITED_ENVELOPE;
-	if (edited)
+	if (edited && xm)
 		s.xm_reach = TABBY_SONG_XM_HEADER;
 	if (strcmp(s.name, was->name) != 0)
 		s.name_blank = tabby_edit_blank(s.name);
@@ -387,7 +387,7 @@ int tabby_edit_set_build(tabby_edit *e)
 		renumbered = st && in ? memcmp(st->was.sample_map, in->sample_map, sizeof(rec.sample_map)) != 0
 			: renumber(e, rec.sample_map);
 		if (st) {
-			error = tidy(st, !in, &rec);
+			error = tidy(st, !in, s->format == TABBY_SONG_FORMAT_XM, &rec);
 			if (error != TABBY_SONG_OK)
 				return error;
 		}

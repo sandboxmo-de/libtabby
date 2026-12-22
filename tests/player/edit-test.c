@@ -1914,6 +1914,79 @@ static void one_envelope(const char *path, int ruleset)
 	tabby_song_release(&song);
 }
 
+/* Whether the file's first instrument has its volume envelope off */
+static int instrument_has_no_envelope(const struct tabby_song *s)
+{
+	const uint8_t *rec = tabby_song_instruments_mo3_record(s->instruments, 1);
+	const struct tabby_song_xm_envelopes *xm = s->instruments->ins[0]->xm_env;
+
+	return rec ? s->sequence->profile.made_from == TABBY_SONG_FORMAT_XM && !(rec[4 + 480] & 1) : xm && !(xm->env[0].type & 1);
+}
+
+/* A key off with no volume envelope cuts the note, at the same frame after an edit of
+ * something else in the instrument. The IT-rules form of an XM's instrument has an envelope
+ * there that cuts a tick later. Returns whether the file has such an instrument. */
+static int late_cut(const char *path, int ruleset, const char *r)
+{
+	struct tabby_song song[2];
+	tabby_player *p[2];
+	const uint8_t order = 0;
+	int j, m, ran = 0, sounded = 0;
+
+	if (import(path, ruleset, NULL, &song[0]) != TABBY_SONG_OK)
+		return 0;
+	if (import(path, ruleset, NULL, &song[1]) == TABBY_SONG_OK && song[0].bank->count && song[0].instruments->count
+	    && song[0].instruments->ins[0] && tabby_song_sequence_channel(song[0].sequence, 0)
+	    && instrument_has_no_envelope(&song[0])) {
+		for (j = 0; j < 2; j++) {
+			struct tabby_song_sample *s;
+			struct tabby_song_cell *c;
+			tabby_edit *e;
+			int8_t *d;
+			int f;
+
+			tabby_edit_begin(&e, song[j].sequence);
+			s = tabby_edit_sample(e, 1);
+			s->flags = TABBY_SAMPLE_LOOP;
+			s->loop_start = 0;
+			s->loop_end = 1000;
+			s->volume = 256;
+			d = (int8_t *)tabby_edit_sample_data(e, 1, 1000, 0);
+			for (f = 0; f < 1000; f++)
+				d[f] = (int8_t)(f % 100 + 1);
+			c = tabby_edit_pattern(e, 0, 32, TABBY_FORM_IT);
+			memset(c, 0, sizeof(*c) * 64 * 32);
+			c[0].note = 61;
+			c[0].instrument = 1;
+			c[4 * 64].note = TABBY_NOTE_OFF;
+			tabby_edit_orders(e, &order, 1, TABBY_FORM_IT, TABBY_KEEP_ORDER_NUMBER);
+			f = tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(f == TABBY_SONG_OK, "%s: the key-off song gave %d", path, f);
+			p[j] = player_on(&song[j], ruleset, 0, NULL);
+		}
+		if (p[0] && p[1])
+			EDIT_INSTRUMENT(song[1], 1, (in->vol_swing = 0, in->nna = (uint8_t)(in->nna ^ 1), in->env[1].nodes = 1,
+				in->env[1].values[0] = 32, in->env[1].ticks[0] = 0));
+		for (m = 0; m < 400 && p[0] && p[1]; m++) {
+			struct tabby_player_voice v;
+
+			if (look(p[0], &v, 1) == 1 && v.level > 0)
+				sounded = 1;
+			else if (sounded)
+				ran = 1;
+			if (!same_call(p[0], p[1], 256)) {
+				CHECK(0, "%s %s: a key off without an envelope is heard differently in call %d", path, r, m);
+				break;
+			}
+		}
+		tabby_player_destroy(p[0]);
+		tabby_player_destroy(p[1]);
+	}
+	tabby_song_release(&song[0]);
+	tabby_song_release(&song[1]);
+	return ran;
+}
+
 /* An instrument taken out of an MO3 leaves BASS no sample to play for it */
 static void mo3_removed(const char *path)
 {
@@ -2169,7 +2242,7 @@ static void instruments(int n, char **files)
 {
 	unsigned long songs = 0, nudged = 0, differ = 0;
 	const char *what = "";
-	int i, k, m, round;
+	int i, k, m, round, cut[2] = { 0, 0 };
 
 	for (k = 0; k < RULES; k++) {
 		instrument_voices(rules[k].ruleset, rules[k].name);
@@ -2179,6 +2252,11 @@ static void instruments(int n, char **files)
 	}
 	for (i = 0; i < n; i++)
 		mo3_removed(files[i]);
+	for (i = 0; i < n; i++)
+		for (k = 1; k < RULES; k++)
+			cut[strstr(files[i], ".mo3") != NULL] += late_cut(files[i], rules[k].ruleset, rules[k].name);
+	if (n && !bad)
+		printf("     key off with no envelope in %d XM and %d MO3 runs\n", cut[0], cut[1]);
 	for (i = 0; i < n && bad < 20; i++)
 		for (k = 0; k < RULES; k++) {
 			struct tabby_song a, b;

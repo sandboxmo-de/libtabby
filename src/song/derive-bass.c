@@ -898,6 +898,11 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 		o->note_map[k] = (uint8_t)k;
 		o->sample_map[k] = k < 96 && in->sample_map[k + 12] <= nsmp ? in->sample_map[k + 12] : 0;
 	}
+	/* and its envelopes have been fitted to them, so one that isn't edited is the record's:
+	 * with its volume envelope off, a note stops at the key off and not a tick later */
+	for (k = 0; k < 3 && r; k++)
+		if (!(in->edited & TABBY_EDITED_ENVELOPE << k))
+			bass_envelope(r + 4 + 480 + 106 * k, &o->env[k]);
 	o->vibtype = in->vib_type;
 	o->sweep = in->vib_sweep;
 	o->depth = in->vib_depth;
