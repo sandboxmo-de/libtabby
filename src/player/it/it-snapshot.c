@@ -72,13 +72,16 @@ int it_player_snapshot(const struct it_player *ip, struct tabby_player_snapshot 
 	int max)
 {
 	static const int modes[] = { TABBY_PLAYER_SONG, TABBY_PLAYER_PATTERN, TABBY_PLAYER_IDLE, TABBY_PLAYER_IDLE };
-	int i, n = 0;
+	uint32_t listed[IT_VOICES / 32] = { 0 };
+	int i, idx, n = 0;
 
-	for (i = 0; i < ip->nmix; i++) {
-		const int idx = ip->mixlist[i];
+	/* in voice order, which a voice limit doesn't leave the list in */
+	for (i = 0; i < ip->nmix; i++)
+		listed[ip->mixlist[i] >> 5] |= 1u << (ip->mixlist[i] & 31);
+	for (idx = 0; idx < IT_VOICES; idx++) {
 		const struct it_voice *v = &ip->v[idx];
 
-		if (!sounds(v))
+		if (!((listed[idx >> 5] >> (idx & 31)) & 1) || !sounds(v))
 			continue;
 		if (n < max)
 			it_voice_snapshot(&ip->en, v, idx < IT_CHANNELS ? idx : v->owner - 1, idx >= IT_CHANNELS, &voices[n]);

@@ -22,7 +22,8 @@
 #define NO_ORDER (-1)
 #define LIST_MAX (1u << 20)
 
-enum { FLAG_NO_DATA = 1 };
+/* bit 1 is kept for an OPL section */
+enum { FLAG_NO_DATA = 1, FLAG_TRACKER_MUTE = 4 };
 
 static const uint8_t magic[4] = { 'T', 'b', 'I', 'S' };
 
@@ -198,8 +199,8 @@ static const struct field voice_fields[] = {
 	V(rowcmd, 1, 1, 0, 2),
 	V(owner, 1, 1, 0, IT_CHANNELS),
 	V(reso, 1, 1, 0, 255),
-	V(flags, 4, 1, 0, (1 << 25) - 1),
-	V(old_flags, 4, 1, 0, (1 << 25) - 1),
+	V(flags, 4, 1, 0, (1 << 26) - 1),
+	V(old_flags, 4, 1, 0, (1 << 26) - 1),
 	V(vib_pos, 1, 1, 0, 255),
 	V(cvol, 1, 1, 0, 255),
 	V(pan, 2, 1, -32768, 32767),
@@ -492,7 +493,8 @@ static uint32_t get32(const uint8_t *p)
 
 static uint32_t state_flags(const struct it_player *ip)
 {
-	return ip->recs[0].bank && ip->recs[0].bank->structure_only ? FLAG_NO_DATA : 0;
+	return (ip->recs[0].bank && ip->recs[0].bank->structure_only ? FLAG_NO_DATA : 0)
+		| (ip->tracker_mute ? FLAG_TRACKER_MUTE : 0);
 }
 
 static uint32_t pattern_code(const struct it_player *ip, uint32_t pattern)
@@ -536,8 +538,8 @@ static void write_payload(const struct it_player *ip, uint64_t mute, uint64_t so
 		memcpy(&bits, &f, 4);
 		put(w, bits, 4);
 	}
-	put(w, mute, 8);
-	put(w, solo, 8);
+	put(w, ip->tracker_mute ? ip->mutes : mute, 8);
+	put(w, ip->tracker_mute ? ip->remembered : solo, 8);
 	put(w, (uint64_t)ip->nmix, 2);
 	for (k = 0; k < ip->nmix; k++)
 		put(w, ip->mixlist[k], 1);
@@ -736,10 +738,10 @@ static int read_payload(struct it_player *ip, struct match *m, const uint8_t *pa
 	}
 	u = get(&s, 8);
 	if (commit)
-		*mute = u;
+		*(ip->tracker_mute ? &ip->mutes : mute) = u;
 	u = get(&s, 8);
 	if (commit)
-		*solo = u;
+		*(ip->tracker_mute ? &ip->remembered : solo) = u;
 	count = (uint32_t)get(&s, 2);
 	if (count > IT_VOICES)
 		return TABBY_PLAYER_ERR_STATE;

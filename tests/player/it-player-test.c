@@ -34,6 +34,8 @@
 #include "tabby/asset.h"
 #include "tabby/player.h"
 #include "tabby/song.h"
+#include "player/player-internal.h"
+#include "player/it/it.h"
 #include "sha256.h"
 
 static int bad;
@@ -799,6 +801,9 @@ static void options(int n, char **files)
 	REFUSED(po.loops = -2);
 	REFUSED(po.interpolation = 5);
 	REFUSED(po.interpolation = -1);
+	REFUSED(po.voice_limit = 3);
+	REFUSED(po.voice_limit = 257);
+	REFUSED(po.voice_limit = -1);
 #undef REFUSED
 	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK, "create");
 	for (i = 0; i < 200 && p; i++) {
@@ -809,11 +814,15 @@ static void options(int n, char **files)
 		po.surround = (i >> 1) & 1;
 		po.ignore_backward_jumps = (i >> 2) & 1;
 		po.loops = -1;
+		po.voice_limit = i % 3 ? 4 + i : 0;
 		CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_OK, "set_options");
 		tabby_player_render(p, buf, 1 + (size_t)(i * 37) % 4096, TABBY_PLAYER_S16);
 	}
 	po.channels = 1;
 	CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_ERR_ARGUMENT, "channel change");
+	po = base;
+	po.tracker_mute = 1;
+	CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_ERR_ARGUMENT, "tracker_mute change");
 	tabby_player_destroy(p);
 	base.playthrough = 0;
 	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK
@@ -1264,11 +1273,14 @@ static void exercise(tabby_player *p, const struct tabby_player_options *base, s
 			break;
 		case 1:
 			tabby_player_mute(p, (int)(draw() % 64), (int)(draw() & 1));
+			if (base->tracker_mute && draw() % 4 == 0)
+				tabby_player_solo(p, (int)(draw() % 8), (int)(draw() & 1));
 			break;
 		case 2:
 			po.rate = 4000 + draw() % 188000;
 			po.interpolation = (int)(draw() % 5);
 			po.ramping = (int)(draw() & 1);
+			po.voice_limit = draw() & 1 ? 4 + (int)(draw() % 12) : 0;
 			tabby_player_set_options(p, &po);
 			break;
 		case 3: {
@@ -1317,6 +1329,7 @@ static int fuzz_run(const char *name, const uint8_t *data, size_t size, int vari
 	po.loops = (variant & 2) ? -1 : 0;
 	po.interpolation = variant % 5;
 	po.ignore_backward_jumps = (variant >> 4) & 1;
+	po.tracker_mute = variant % 3 == 0;
 	po.midi_events = 1;
 	po.events = ring;
 	po.allocator = &a;
@@ -1409,13 +1422,499 @@ static void fuzz_states(int n, char **files)
 		printf("     %lu damaged states loaded, %lu refused\n", loaded, refused);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Tracker mute (SPEC-player-it-control 9.7) */
+
+#define ALL (~(uint64_t)0)
+#define BIT(c) ((uint64_t)1 << (c))
+
+/* Whether every voice has the muted flag its channel's setting asks for */
+static int flags_follow(const struct it_player *ip)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++) {
+		const int c = i < IT_CHANNELS ? i : ip->v[i].owner - 1;
+
+		if (c >= 0 && ((ip->mutes >> c) & 1) != ((ip->v[i].flags & IT_F_MUTED) != 0))
+			return 0;
+	}
+	return 1;
+}
+
+static void solo_steps(tabby_player *p, const char *name)
+{
+	struct it_player *ip = tabby_player_it_of(p);
+	const int c = 5, other = 9;
+	uint64_t file;
+	int k;
+
+	for (k = 0; k < 64; k++)
+		CHECK(((ip->mutes >> k) & 1) == (ip->q->channels[k].flags & TABBY_CHANNEL_MUTED), "%s: channel %d at the start",
+			name, k);
+	CHECK(ip->remembered == ip->mutes, "%s: remembered at the start", name);
+	/* as if the file muted the channel */
+	tabby_player_mute(p, c, 1);
+	ip->remembered |= BIT(c);
+	file = ip->mutes;
+
+#define IS(want, what) CHECK(ip->mutes == (want) && flags_follow(ip), "%s: %s", name, what)
+	tabby_player_solo(p, c, 1);
+	IS(~BIT(c), "solo");
+	tabby_player_solo(p, c, 1);
+	tabby_player_solo(p, other, 0);
+	IS(~BIT(c), "solo again, and undo on a channel that isn't soloed");
+	tabby_player_solo(p, c, 0);
+	IS(file & ~BIT(c), "undo");
+	/* a mute by hand isn't remembered */
+	tabby_player_mute(p, 3, 1);
+	tabby_player_solo(p, c, 1);
+	tabby_player_solo(p, c, 0);
+	IS(file & ~BIT(c), "undo after a mute by hand");
+	tabby_player_solo(p, c, 1);
+	tabby_player_solo(p, other, 1);
+	IS(~BIT(other), "solo another");
+	tabby_player_solo(p, other, 0);
+	IS(file & ~BIT(c) & ~BIT(other), "and undo it");
+	for (k = 0; k < 64; k++)
+		tabby_player_mute(p, k, k != 2);
+	tabby_player_solo(p, 2, 0);
+	IS(file & ~BIT(c) & ~BIT(other) & ~BIT(2), "every other channel muted by hand is a solo");
+#undef IS
+}
+
+static void tracker_mute(int n, char **files)
+{
+	static const int modes[] = { TABBY_SEEK_RESET, TABBY_SEEK_KEEP, TABBY_SEEK_CUT, TABBY_SEEK_PLAYTHROUGH };
+	static int32_t a[2 * 4096], b[2 * 4096];
+	int i, k, c, silent = 0, within = 0;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		struct it_player *ip, *iq;
+		tabby_player *p, *q, *r;
+		uint8_t *s, *t;
+		size_t size = 0, other = 0, got;
+		uint64_t mutes;
+
+		defaults(&po);
+		po.loops = -1;
+		p = player_for(files[i], &po);
+		if (!p)
+			continue;
+		po.tracker_mute = 1;
+		q = player_for(files[i], &po);
+		if (!q) {
+			tabby_player_destroy(p);
+			continue;
+		}
+		ip = tabby_player_it_of(p);
+		iq = tabby_player_it_of(q);
+
+		/* the option by itself, and a mute that's undone inside a tick, change
+		 * nothing */
+		for (k = 0; k < 40; k++) {
+			got = tabby_player_render(p, a, 700, TABBY_PLAYER_S32);
+			CHECK(tabby_player_render(q, b, 700, TABBY_PLAYER_S32) == got && !memcmp(a, b, got * 8),
+				"%s: tracker_mute alone changes the render", files[i]);
+			if (iq->frames_left > 2) {
+				const size_t part = iq->frames_left / 2 < 100 ? iq->frames_left / 2 : 100;
+				const uint64_t was = iq->mutes, remembered = iq->remembered;
+
+				for (c = 0; c < 64; c++)
+					tabby_player_mute(q, c, !((was >> c) & 1));
+				tabby_player_render(p, a, part, TABBY_PLAYER_S32);
+				tabby_player_render(q, b, part, TABBY_PLAYER_S32);
+				CHECK(!memcmp(a, b, part * 8), "%s: a mute is heard before the next tick", files[i]);
+				for (c = 0; c < 64; c++)
+					tabby_player_mute(q, c, (int)((was >> c) & 1));
+				iq->remembered = remembered;
+				within++;
+			}
+			if (got < 700)
+				break;
+		}
+
+		/* everything muted: the tick plays out, then only the shared tail is left */
+		for (c = 0; c < 64; c++)
+			tabby_player_mute(q, c, 1);
+		CHECK(iq->mutes == ALL && flags_follow(iq), "%s: flags", files[i]);
+		while (iq->frames_left && !tabby_player_ended(q)) {
+			const size_t part = iq->frames_left < 512 ? iq->frames_left : 512;
+
+			tabby_player_render(p, a, part, TABBY_PLAYER_S32);
+			tabby_player_render(q, b, part, TABBY_PLAYER_S32);
+			CHECK(!memcmp(a, b, part * 8), "%s: the tick doesn't play out", files[i]);
+		}
+		for (k = 0; k < 30; k++) {
+			const int32_t dry0 = iq->en.dry[0], dry1 = iq->en.dry[1];
+			size_t f;
+			int loud = 0;
+
+			got = tabby_player_render(q, b, 512, TABBY_PLAYER_S32);
+			tabby_player_render(p, a, 512, TABBY_PLAYER_S32);
+			if (!dry0 && !dry1) {
+				for (f = 0; f < 2 * got; f++)
+					loud += b[f] != 0;
+				CHECK(!loud, "%s: %d samples heard while muted", files[i], loud);
+				silent++;
+			}
+			CHECK(ip->cur_order == iq->cur_order && ip->cur_row == iq->cur_row && ip->frames_left == iq->frames_left
+				&& ip->en.t.speed == iq->en.t.speed && ip->en.tempo == iq->en.tempo, "%s: the song moves differently",
+				files[i]);
+		}
+
+		/* every seek keeps the settings */
+		for (c = 0; c < 64; c++)
+			tabby_player_mute(q, c, (int)(draw() & 1));
+		mutes = iq->mutes;
+		for (k = 0; k < 6; k++) {
+			tabby_player_seek(q, 0, k < 4 ? 1 : 0, modes[k % 4]);
+			tabby_player_render(q, b, 1000, TABBY_PLAYER_S32);
+			CHECK(iq->mutes == mutes && flags_follow(iq), "%s: seek %d", files[i], modes[k % 4]);
+		}
+		tabby_player_stop(q);
+		CHECK(iq->mutes == mutes && flags_follow(iq), "%s: stop", files[i]);
+
+		/* a state keeps both settings, and fits only this kind of player */
+		tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+		tabby_player_mute(q, 1, 1);
+		tabby_player_solo(q, 0, 1);
+		tabby_player_render(q, b, 3000, TABBY_PLAYER_S32);
+		s = save(q, &size);
+		t = save(p, &other);
+		r = player_for(files[i], &po);
+		CHECK(s && t && tabby_player_load_state(p, s, size) == TABBY_PLAYER_ERR_STATE
+			&& tabby_player_load_state(q, t, other) == TABBY_PLAYER_ERR_STATE, "%s: the other kind of state",
+			files[i]);
+		CHECK(r && tabby_player_load_state(r, s, size) == TABBY_PLAYER_OK, "%s: load", files[i]);
+		for (k = 0; r && k < 20; k++) {
+			if (k == 5) {
+				tabby_player_solo(q, 0, 0);
+				tabby_player_solo(r, 0, 0);
+			}
+			got = tabby_player_render(q, a, 997, TABBY_PLAYER_S32);
+			CHECK(tabby_player_render(r, b, 997, TABBY_PLAYER_S32) == got && !memcmp(a, b, got * 8)
+				&& tabby_player_it_of(r)->mutes == iq->mutes, "%s: a loaded state plays on differently", files[i]);
+		}
+		free(s);
+		free(t);
+		tabby_player_destroy(r);
+
+		tabby_player_destroy(q);
+		q = player_for(files[i], &po);
+		solo_steps(q, files[i]);
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
+	CHECK(silent && within, "nothing tested");
+	if (!bad)
+		printf("     %d mutes within a tick, %d calls with everything muted\n", within, silent);
+}
+
+/* The NNA-mute mark, which only a note played by hand sets, and the free voices a
+ * muted channel holds on to */
+static void mute_mark(int n, char **files)
+{
+	int i, tested = 0;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		struct tabby_note note;
+		struct it_player *ip;
+		tabby_player *p;
+		int16_t buf[2 * 64];
+		uint32_t id = 0, s;
+		int a, on, host;
+
+		for (host = 0; host < 2; host++) {
+			defaults(&po);
+			po.tracker_mute = !host;
+			p = player_for(files[i], &po);
+			if (!p)
+				break;
+			ip = tabby_player_it_of(p);
+			for (s = 1; s <= ip->en.nsamples && !(it_sample(&ip->en, s) && it_sample(&ip->en, s)->length > 200
+			    && it_sample(&ip->en, s)->data); s++)
+				;
+			tabby_player_stop(p);
+			for (on = 1; s <= ip->en.nsamples && on >= 0; on--) {
+				memset(&note, 0, sizeof(note));
+				note.size = sizeof(note);
+				note.channel = 7;
+				note.sample = s;
+				note.cell.note = TABBY_NOTE_FIRST + 60;
+				tabby_player_mute(p, 7, on);
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_OK && id, "%s: note", files[i]);
+				tabby_player_render(p, buf, 64, TABBY_PLAYER_S16);
+				CHECK(!(ip->v[7].flags & IT_F_NNAMUTE) == !(on && !host), "%s: mark with mute %d", files[i], on);
+				tested++;
+			}
+			/* an ended background voice */
+			a = it_free_voice(&ip->en, &ip->v[7]);
+			CHECK(a >= IT_CHANNELS, "%s: no free voice", files[i]);
+			if (a >= 0 && !host) {
+				ip->v[a].owner = 7 + 1;
+				tabby_player_mute(p, 7, 1);
+				CHECK(it_free_voice(&ip->en, &ip->v[7]) != a, "%s: an ended muted voice is taken", files[i]);
+				ip->v[a].flags |= IT_F_NNAMUTE;
+				CHECK(it_free_voice(&ip->en, &ip->v[7]) == a, "%s: a marked one isn't", files[i]);
+				ip->v[a].flags &= ~IT_F_NNAMUTE;
+				tabby_player_mute(p, 7, 0);
+				CHECK(it_free_voice(&ip->en, &ip->v[7]) == a, "%s: still held after unmuting", files[i]);
+			}
+			tabby_player_destroy(p);
+		}
+	}
+	CHECK(tested, "nothing tested");
+}
+
+/* ------------------------------------------------------------------------ */
+/* The voice limit (SPEC-player-it-mixer 2.6, SPEC-player-it-voice 1.3) */
+
+/* The reordering as the spec words it, on volumes alone */
+static void one_pass(int32_t *vol, int *who, int n)
+{
+	int i, k;
+
+	for (i = 0; i < n; i++)
+		for (k = i; k + 1 < n && vol[k + 1] > vol[k]; k++) {
+			const int32_t v = vol[k];
+			const int w = who[k];
+
+			vol[k] = vol[k + 1];
+			vol[k + 1] = v;
+			who[k] = who[k + 1];
+			who[k + 1] = w;
+		}
+}
+
+static unsigned long reordered;
+
+static void check_order(void *user, const struct it_player *ip, int ended)
+{
+	int32_t vol[IT_VOICES];
+	int who[IT_VOICES], i, n = 0, plain = 1;
+
+	(void)user;
+	if (ended)
+		return;
+	for (i = 0; i < ip->nmix; i++) {
+		who[i] = ip->mixlist[i];
+		plain &= !i || who[i] > who[i - 1];
+	}
+	if (ip->nmix < ip->en.voice_limit) {
+		CHECK(plain, "a list of %d is reordered at a limit of %d", ip->nmix, ip->en.voice_limit);
+		return;
+	}
+	for (i = 0; i < IT_VOICES; i++) {
+		int k;
+
+		for (k = 0; k < ip->nmix && ip->mixlist[k] != i; k++)
+			;
+		if (k < ip->nmix) {
+			who[n] = i;
+			vol[n++] = ip->v[i].has_data ? ip->v[i].fvol : 0;
+		}
+	}
+	CHECK(n == ip->nmix, "a voice is listed twice");
+	one_pass(vol, who, n);
+	for (i = 0; i < n; i++)
+		CHECK(who[i] == ip->mixlist[i], "place %d of %d: voice %d, not %d", i, n, ip->mixlist[i], who[i]);
+	reordered += !plain;
+}
+
+static void order_examples(void)
+{
+	static const struct { int n; int32_t in[5], out[5]; int who[5]; } ex[] = {
+		{ 3, { 1, 2, 3 }, { 2, 3, 1 }, { 1, 2, 0 } },
+		{ 5, { 1, 2, 3, 4, 5 }, { 2, 4, 5, 3, 1 }, { 1, 3, 4, 2, 0 } },
+		{ 5, { 5, 1, 4, 2, 3 }, { 5, 4, 3, 2, 1 }, { 0, 2, 4, 3, 1 } },
+		{ 3, { 4, 4, 6 }, { 4, 6, 4 }, { 0, 2, 1 } },
+	};
+	size_t e;
+	int i;
+
+	for (e = 0; e < sizeof(ex) / sizeof(ex[0]); e++) {
+		int32_t vol[5];
+		int who[5] = { 0, 1, 2, 3, 4 };
+
+		memcpy(vol, ex[e].in, sizeof(vol));
+		one_pass(vol, who, ex[e].n);
+		for (i = 0; i < ex[e].n; i++)
+			CHECK(vol[i] == ex[e].out[i] && who[i] == ex[e].who[i], "example %d", (int)e);
+	}
+}
+
+/* A dozen long notes at different volumes on channels songs seldom use, so that any
+ * song goes past the limit */
+static void crowd(tabby_player *p, int start)
+{
+	struct it_player *ip = tabby_player_it_of(p);
+	uint32_t s, best = 0, length = 0, id;
+	int i;
+
+	for (s = 1; s <= ip->en.nsamples; s++) {
+		const struct tabby_song_sample *S = it_sample(&ip->en, s);
+		const uint32_t l = S && S->data ? (S->flags & TABBY_SAMPLE_LOOP ? UINT32_MAX : S->length) : 0;
+
+		if (l > length) {
+			best = s;
+			length = l;
+		}
+	}
+	for (i = 0; best && i < 12; i++) {
+		struct tabby_note note;
+
+		memset(&note, 0, sizeof(note));
+		note.size = sizeof(note);
+		note.channel = 40 + i;
+		note.start = start;
+		note.sample = best;
+		note.cell.note = (uint8_t)(TABBY_NOTE_FIRST + 40 + i);
+		note.cell.type[0] = TABBY_CMD_IT_VOLUME;
+		note.cell.param[0] = (uint8_t)(8 + i * 23 % 57);
+		CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_OK, "note");
+	}
+}
+
+static void voice_limit(int n, char **files)
+{
+	static int32_t a[2 * 512], b[2 * 512];
+	unsigned long skipped = 0, saved = 0;
+	int i, k, c, f, lim;
+
+	order_examples();
+	reordered = 0;
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		tabby_player *p, *q, *x[2];
+		struct it_player *ip, *iq, *ix[2];
+
+		/* 256 is no limit */
+		defaults(&po);
+		po.loops = -1;
+		p = player_for(files[i], &po);
+		if (!p)
+			continue;
+		po.voice_limit = 256;
+		q = player_for(files[i], &po);
+		for (k = 0; k < 60; k++) {
+			const size_t got = tabby_player_render(p, a, 512, TABBY_PLAYER_S32);
+
+			CHECK(tabby_player_render(q, b, 512, TABBY_PLAYER_S32) == got && !memcmp(a, b, got * 8),
+				"%s: a limit of 256 is heard", files[i]);
+		}
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+
+		for (lim = 4; lim <= 6; lim += 2) {
+			po.voice_limit = 0;
+			p = player_for(files[i], &po);
+			po.voice_limit = lim;
+			q = player_for(files[i], &po);
+			x[0] = player_for(files[i], &po);
+			x[1] = player_for(files[i], &po);
+			ip = tabby_player_it_of(p);
+			iq = tabby_player_it_of(q);
+			iq->hook = check_order;
+			/* the host's mutes split the voices between two players, which are
+			 * heard together as the one that has them all */
+			for (c = 0; c < 64; c++) {
+				tabby_player_mute(x[0], c, c & 1);
+				tabby_player_mute(x[1], c, !(c & 1));
+			}
+			for (k = 0; k < 2; k++)
+				ix[k] = tabby_player_it_of(x[k]);
+			for (k = 0; k < 300; k++) {
+				/* one piece of the mixer each */
+				const size_t want = ip->frames_left && ip->frames_left < 512 ? ip->frames_left : 441;
+				size_t got;
+				int off = 0, heard = 0;
+
+				if (k % 75 == 0) {
+					const int start = k % 2 ? TABBY_NOTE_NEXT_FRAME : TABBY_NOTE_NEXT_TICK;
+
+					crowd(p, start);
+					crowd(q, start);
+					crowd(x[0], start);
+					crowd(x[1], start);
+				}
+				got = tabby_player_render(p, a, want, TABBY_PLAYER_S32);
+				CHECK(tabby_player_render(q, b, want, TABBY_PLAYER_S32) == got, "%s: length", files[i]);
+				tabby_player_render(x[0], b, want, TABBY_PLAYER_S32);
+				tabby_player_render(x[1], b, want, TABBY_PLAYER_S32);
+				/* a skipped voice moves as it would have */
+				for (c = 0; c < IT_VOICES; c++) {
+					const struct it_voice *v = &ip->v[c], *w = &iq->v[c];
+
+					off += v->pos != w->pos || v->inc != w->inc || v->plen != w->plen || v->fvol != w->fvol
+						|| v->rampn != w->rampn || v->has_data != w->has_data;
+					heard += w->tail[0] || w->tail[1];
+				}
+				CHECK(!off && ip->en.rng == iq->en.rng, "%s: limit %d, call %d: %d voices elsewhere", files[i], lim, k,
+					off);
+				if (off)
+					break;
+				CHECK(heard <= lim, "%s: %d voices heard at a limit of %d", files[i], heard, lim);
+				skipped += ip->nmix > lim;
+				if (got == want && want <= 512 && ip->frames_left != ip->en.t.tick_len) {
+					int32_t worst = 0;
+
+					for (f = 0; f < (int)(2 * got); f++) {
+						const int32_t d = iq->work[f] - ix[0]->work[f] - ix[1]->work[f];
+
+						worst = abs(d) > worst ? abs(d) : worst;
+					}
+					CHECK(worst <= 16, "%s: limit %d, call %d: a host mute moves the others by %d", files[i], lim, k,
+						worst);
+				}
+				if (got < want)
+					break;
+			}
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_player_destroy(x[0]);
+			tabby_player_destroy(x[1]);
+		}
+
+		/* saved with the limit reached, the list goes along in its order */
+		po.voice_limit = 4;
+		p = player_for(files[i], &po);
+		q = player_for(files[i], &po);
+		crowd(p, TABBY_NOTE_NEXT_TICK);
+		for (k = 0; k < 80; k++) {
+			size_t size, got;
+			uint8_t *s;
+
+			tabby_player_render(p, a, 311, TABBY_PLAYER_S32);
+			/* a state leaves out the rest of a recorded note's row */
+			if (k % 8 == 7 && !tabby_player_it_of(p)->live_set) {
+				saved += tabby_player_it_of(p)->nmix > 4;
+				s = save(p, &size);
+				CHECK(s && tabby_player_load_state(q, s, size) == TABBY_PLAYER_OK, "%s: load", files[i]);
+				free(s);
+				got = tabby_player_render(p, a, 512, TABBY_PLAYER_S32);
+				CHECK(tabby_player_render(q, b, 512, TABBY_PLAYER_S32) == got && !memcmp(a, b, got * 8),
+					"%s: a state with the limit reached", files[i]);
+			}
+		}
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
+	CHECK(reordered && skipped && saved, "no song reached the limit");
+	if (!bad)
+		printf("     %lu lists reordered, %lu calls past the limit\n", reordered, skipped);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
-		{ "gaussian", gaussian }, { "durations", durations },
+		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
+		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit },
 	};
 	size_t i;
 

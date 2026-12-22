@@ -10,7 +10,8 @@ TOOL is build/it-tick-dump. VECTORS_DIR holds VECTORS.tsv, JUMP-VECTORS.tsv and
 MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. DUMP-IGNORE.tsv in
 the folder above that names dump fields to leave out. Kinds: start, middle, render (512 and
 16384 frames per call, plus the other sizes listed), jump, midi, gaussian (the renders again
-with Gaussian interpolation, from GAUSSIAN-VECTORS.tsv).
+with Gaussian interpolation, from GAUSSIAN-VECTORS.tsv), events (mutes, solo and voice limits
+between render calls, from EVENT-VECTORS.tsv).
 Prints one line per check and a count per kind."""
 
 import argparse
@@ -150,13 +151,33 @@ def jump_checks(tool, vdir, mdir, row, kinds):
     return res
 
 
+def event_checks(tool, vdir, mdir, row):
+    """Dumps at 512 frames per call, and renders at every size."""
+    res = []
+    extra = row['options'].split()
+    path = module(mdir, row['case_id'])
+    with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
+        out = os.path.join(work, 'd.txt')
+        run([tool, '--dump', out, '--chunk', '512'] + extra + [path])
+        with open(out) as f:
+            got = f.read()
+        with gzip.open(os.path.join(vdir, 'events', row['run_id'] + '.txt.gz'), 'rt') as f:
+            want = f.read()
+        res.append(('event-dump', got == want, '' if got == want else first_diff(got, want)))
+    for n in (1, 7, 512, 997, 16384):
+        if row['render%d' % n] != '-':
+            ok, why = render_check(tool, mdir, row['case_id'], n, row['render%d' % n], extra)
+            res.append(('event-render%d' % n, ok, why))
+    return res
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('tool')
     ap.add_argument('vectors')
     ap.add_argument('modules')
     ap.add_argument('--only')
-    ap.add_argument('--kinds', default='start,middle,render,jump,midi,gaussian')
+    ap.add_argument('--kinds', default='start,middle,render,jump,midi,gaussian,events')
     ap.add_argument('-j', type=int, default=2)
     ap.add_argument('-v', action='store_true')
     a = ap.parse_args()
@@ -194,6 +215,11 @@ def main():
                 continue
             jobs.append(('jump', row['jump_id'], lambda r=row: jump_checks(a.tool, a.vectors, a.modules, r,
                                                                            kinds)))
+    if 'events' in kinds and os.path.exists(os.path.join(a.vectors, 'EVENT-VECTORS.tsv')):
+        for row in read_tsv(os.path.join(a.vectors, 'EVENT-VECTORS.tsv')):
+            if only and row['case_id'] not in only and row['run_id'] not in only:
+                continue
+            jobs.append(('events', row['run_id'], lambda r=row: event_checks(a.tool, a.vectors, a.modules, r)))
     if 'midi' in kinds and os.path.exists(os.path.join(a.vectors, 'MIDI-VECTORS.tsv')):
         for row in read_tsv(os.path.join(a.vectors, 'MIDI-VECTORS.tsv')):
             case = row['case_id']

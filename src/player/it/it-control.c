@@ -202,7 +202,7 @@ void it_reset_voices(struct it_player *ip)
 
 			v->pan = ch->pan;
 			v->cvol = ch->volume;
-			if (ch->flags & TABBY_CHANNEL_MUTED)
+			if (ip->tracker_mute ? (ip->mutes >> i) & 1 : ch->flags & TABBY_CHANNEL_MUTED)
 				v->flags |= IT_F_MUTED;
 			if (ch->flags & TABBY_CHANNEL_SURROUND)
 				v->flags |= IT_F_SURROUND;
@@ -853,7 +853,7 @@ int it_free_voice(struct it_engine *en, const struct it_voice *ch)
 	int i, best = -1;
 
 	for (i = en->bg; i < en->voices; i++)
-		if (!en->v[i].plen && !(en->v[i].flags & IT_F_MUTED) && !en->v[i].front)
+		if (!en->v[i].plen && (en->v[i].flags & (IT_F_MUTED | IT_F_NNAMUTE)) != IT_F_MUTED && !en->v[i].front)
 			return i;
 	if (!ch->fade)
 		return -1;
@@ -2483,8 +2483,11 @@ void it_live_run(struct it_engine *en, struct it_voice *v, int c, struct it_live
 	en->t = t;
 	en->song = song;
 	en->live = NULL;
-	if (v->id == lv->id && v->plen)
+	if (v->id == lv->id && v->plen && !lv->sounded) {
 		lv->sounded = 1;
+		if (song && song->tracker_mute)
+			v->flags = (v->flags & ~IT_F_NNAMUTE) | (v->flags & IT_F_MUTED ? IT_F_NNAMUTE : 0);
+	}
 }
 
 /* Ends a note that was let go before it started, a tick after the start so it's

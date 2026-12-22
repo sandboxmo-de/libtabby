@@ -21,6 +21,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "tabby-internal.h"
 #include "tabby/asset.h"
 #include "tabby/player.h"
 #include "song/song-internal.h"
@@ -56,6 +57,7 @@ enum {
 	IT_F_ADLIB = 1u << 22,     /* A */
 	IT_F_RAMP = 1u << 23,      /* Z */
 	IT_F_NOINTERP = 1u << 24,  /* I */
+	IT_F_NNAMUTE = 1u << 25,   /* the NNA-mute mark (control 9.7); not in the dump */
 };
 #define IT_FLAG_LETTERS "wslpuqabmkfrFRVTPgENHnAZI"
 #define IT_SAMPLE_FLAGS (IT_F_16BIT | IT_F_STEREO | IT_F_LOOP | IT_F_PINGPONG | IT_F_SUSTAIN \
@@ -252,6 +254,7 @@ struct it_engine {
 	int channels;
 	int interp, ramping, surround;
 	int ramp_up, ramp_down;
+	int voice_limit;           /* voices heard in a piece (mixer 2.6), or 0 for all */
 
 	struct it_clock t;
 	int flow_only;             /* playing only for the order of the rows and their timing: no notes and
@@ -276,6 +279,8 @@ struct it_player {
 
 	/* options */
 	int ignore_back;
+	int tracker_mute;
+	uint64_t mutes, remembered;   /* with it: the mute settings, and what undoing a solo restores */
 	int jumped_back;           /* a Bxx went to its own order or one before it since this was cleared */
 	uint32_t seed;
 	int loops;
@@ -400,6 +405,11 @@ static inline void it_voice_updated(struct it_voice *v)
 	v->old_flags = v->flags;
 	v->flags &= ~IT_F_NEWNOTE;
 }
+/* The final volume the voice limit orders voices by (voice 1.3) */
+static inline int32_t it_voice_rank(const struct it_voice *v)
+{
+	return v->has_data ? v->fvol : 0;
+}
 /* All of a player's voices */
 void it_voice_pass(struct it_player *ip);
 void it_ramp_lengths(struct it_engine *en);
@@ -451,6 +461,9 @@ int it_player_snapshot(const struct it_player *ip, struct tabby_player_snapshot 
 	int max);
 /* Records the notes that sound now as played */
 void it_player_mark_sounding(struct it_player *ip);
+/* Tracker mute (control 9.7) */
+void it_player_mute(struct it_player *ip, int channel, int on);
+void it_player_solo(struct it_player *ip, int channel, int on);
 /* Frames until the next tick starts, or 0 when no song plays */
 uint32_t it_player_next_tick(const struct it_player *ip);
 /* Whether anything steers the order walk */
@@ -471,7 +484,8 @@ void it_player_edit_finish(struct it_player *ip);
 
 /* it-state.c */
 size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size);
-/* Sets the mute and solo masks and the rate too, all as saved */
+/* Sets the mute and solo masks and the rate too, all as saved. With tracker_mute the
+ * player's own settings are saved and loaded instead of the masks. */
 int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const void *buf, size_t size);
 /* Stops a voice whose instrument or sample is gone, or whose sample's data
  * is now shorter than what the voice plays */
@@ -480,8 +494,9 @@ void it_voice_recheck(const struct it_engine *en, struct it_voice *v);
 /* it-mix.c */
 #define IT_POS_ONE ((int64_t)1 << 32)  /* a frame, in a voice's position */
 /* The bound check (mixer 4.2): brings a voice that has run past an end back into
- * its loop before it is read; 0 when the voice stops there instead */
-static inline int it_voice_bound(struct it_voice *v)
+ * its loop before it is read; 0 when the voice stops there instead. The mixer asks
+ * before every run, and some songs' runs are a frame or two, so it's always inlined. */
+static inline TABBY_ALWAYS_INLINE int it_voice_bound(struct it_voice *v)
 {
 	const int loops = (v->flags & IT_F_LOOP) != 0;
 	const int64_t L = loops ? (int64_t)v->loop_start : 0, P = v->plen;

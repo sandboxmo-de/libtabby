@@ -271,8 +271,10 @@ uint64_t it_duration(const struct it_player *ip)
 
 static int read_options(struct it_player *ip, const struct tabby_player_options *o)
 {
-	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_GAUSSIAN)
+	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_GAUSSIAN
+	    || (o->voice_limit && (o->voice_limit < 4 || o->voice_limit > IT_VOICES)))
 		return -1;
+	ip->en.voice_limit = o->voice_limit;
 	ip->en.interp = o->interpolation;
 	ip->en.ramping = o->ramping != 0;
 	ip->en.surround = o->surround != 0;
@@ -327,7 +329,7 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 {
 	struct it_player *ip;
 	uint32_t o2, total = 0, e_max = 0, need;
-	int pass;
+	int pass, i;
 
 	*err = TABBY_PLAYER_ERR_NOMEM;
 	ip = tabby_song_mem_zalloc(mem, sizeof(*ip));
@@ -353,6 +355,11 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	ip->en.channels = o->channels;
 	ip->seed = o->seed;
 	ip->ignore_back = o->ignore_backward_jumps != 0;
+	ip->tracker_mute = o->tracker_mute != 0;
+	for (i = 0; i < IT_CHANNELS; i++)
+		if (q->channels[i].flags & TABBY_CHANNEL_MUTED)
+			ip->mutes |= (uint64_t)1 << i;
+	ip->remembered = ip->mutes;
 	if (read_options(ip, o) < 0) {
 		*err = TABBY_PLAYER_ERR_ARGUMENT;
 		tabby_song_mem_free(mem, ip, sizeof(*ip));
@@ -981,6 +988,41 @@ void it_player_set_live(struct it_player *ip, int what, int value)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Tracker mute (control 9.7) */
+
+void it_player_mute(struct it_player *ip, int channel, int on)
+{
+	const uint64_t bit = (uint64_t)1 << channel;
+	int i;
+
+	if (on) {
+		ip->mutes |= bit;
+	} else {
+		ip->mutes &= ~bit;
+		ip->remembered &= ~bit;
+	}
+	/* ended voices too: a muted one isn't free */
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		if (i == channel || (i >= IT_CHANNELS && v->owner == channel + 1))
+			v->flags = on ? v->flags | IT_F_MUTED : v->flags & ~IT_F_MUTED;
+	}
+}
+
+void it_player_solo(struct it_player *ip, int channel, int on)
+{
+	const uint64_t others = ~((uint64_t)1 << channel);
+	const uint64_t to = on ? others : ip->remembered;
+	int c;
+
+	if ((ip->mutes == others) == (on != 0))
+		return;
+	for (c = 0; c < IT_CHANNELS; c++)
+		it_player_mute(ip, c, (int)((to >> c) & 1));
+}
+
+/* ------------------------------------------------------------------------ */
 /* Recorded notes (SPEC-edit 6.8) */
 
 static int sounding(const struct it_player *ip)
@@ -996,15 +1038,28 @@ static int sounding(const struct it_player *ip)
 	return 0;
 }
 
-/* Puts a voice in the mix list, which stays in voice order */
+/* Puts a voice in the mix list: in voice order, or once a voice limit orders the
+ * list, before the first voice that's quieter */
 static void add_to_mix(struct it_player *ip, int idx)
 {
+	const int32_t rank = it_voice_rank(&ip->v[idx]);
 	int i, k;
 
-	for (i = 0; i < ip->nmix && ip->mixlist[i] < idx; i++)
+	for (i = 0; i < ip->nmix && ip->mixlist[i] != idx; i++)
 		;
-	if (i < ip->nmix && ip->mixlist[i] == idx)
-		return;
+	if (i < ip->nmix) {
+		for (ip->nmix--; i < ip->nmix; i++)
+			ip->mixlist[i] = ip->mixlist[i + 1];
+	} else if (ip->nmix == IT_VOICES) {
+		/* a damaged state can list a voice twice */
+		ip->nmix--;
+	}
+	if (ip->en.voice_limit && ip->nmix + 1 >= ip->en.voice_limit)
+		for (i = 0; i < ip->nmix && it_voice_rank(&ip->v[ip->mixlist[i]]) >= rank; i++)
+			;
+	else
+		for (i = 0; i < ip->nmix && ip->mixlist[i] < idx; i++)
+			;
 	for (k = ip->nmix++; k > i; k--)
 		ip->mixlist[k] = ip->mixlist[k - 1];
 	ip->mixlist[i] = (uint16_t)idx;
