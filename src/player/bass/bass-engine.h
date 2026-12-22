@@ -213,6 +213,19 @@ struct bass_engine {
 	uint64_t muted;         /* channels left out of the output */
 };
 
+/* A double to int32_t, truncated, with values outside the range going to the
+ * nearest end as the reference build's arm64 conversion does */
+static inline int32_t to_i32(double x)
+{
+	if (x >= 2147483647.0)
+		return INT32_MAX;
+	if (x <= -2147483648.0)
+		return INT32_MIN;
+	if (x != x)
+		return 0;
+	return (int32_t)x;
+}
+
 static inline int is_xm(const struct bass_engine *en) { return !(en->flags & BASS_FMT_NOTXM); }
 static inline int is_it(const struct bass_engine *en) { return (en->flags & BASS_FMT_IT) != 0; }
 static inline int is_s3m(const struct bass_engine *en) { return (en->flags & BASS_FMT_S3M) != 0; }

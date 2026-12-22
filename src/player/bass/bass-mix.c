@@ -292,7 +292,7 @@ static inline TABBY_ALWAYS_INLINE void mix_filter_1x(struct bass_voice *v, int32
 			h2[c] = h1[c];
 			h1[c] = (float)y[c];
 		}
-		acc_add(acc, k, mono, (int32_t)nearbyint(y[0] * gl), mono ? 0 : (int32_t)nearbyint(y[stereo] * gr));
+		acc_add(acc, k, mono, to_i32(nearbyint(y[0] * gl)), mono ? 0 : to_i32(nearbyint(y[stereo] * gr)));
 		if (ramp) {
 			gl += dl;
 			gr += dr;
@@ -352,8 +352,8 @@ static inline TABBY_ALWAYS_INLINE void filter_run(struct bass_voice *v, int32_t 
 			h2[c] = highpass ? (float)h1[c] : h1[c];
 			h1[c] = highpass ? y[c] - x : y[c];
 		}
-		l = (int32_t)nearbyint(y[0] * gl);
-		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : (int32_t)nearbyint(y[stereo] * gr);
+		l = to_i32(nearbyint(y[0] * gl));
+		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : to_i32(nearbyint(y[stereo] * gr));
 		acc_add(acc, k, mono, l, r);
 		if (ramp) {
 			gl = (float)((float)gl + dl);

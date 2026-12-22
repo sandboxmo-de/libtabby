@@ -82,19 +82,6 @@ static double arp_factor(struct bass_engine *en, int k)
 	return en->arp[k];
 }
 
-/* A double to int32_t, truncated, with values outside the range going to the
- * nearest end as the reference build's arm64 conversion does */
-static int32_t to_i32(double x)
-{
-	if (x >= 2147483647.0)
-		return INT32_MAX;
-	if (x <= -2147483648.0)
-		return INT32_MIN;
-	if (x != x)
-		return 0;
-	return (int32_t)x;
-}
-
 /* ------------------------------------------------------------------------ */
 /* gain and pan */
 
