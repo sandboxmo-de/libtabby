@@ -1773,8 +1773,10 @@ int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q)
 	bp->rec_old.bank = bp->rec_bank;
 	bp->rec_old.ins = bp->rec_ins;
 	bp->rec_old.instruments = bs->instruments;
+	bp->rec_old.ninstruments = bs->ninstruments;
 	bp->rec_old.instruments_bytes = bs->instruments_bytes;
 	bp->rec_old.samples = bs->samples;
+	bp->rec_old.nsamples = bs->nsamples;
 	bp->rec_old.samples_bytes = bs->samples_bytes;
 	bp->rec_old.smp = bp->smp;
 	bp->rec_old.nsmp = bp->nsmp;
