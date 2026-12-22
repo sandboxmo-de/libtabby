@@ -457,6 +457,7 @@ int it_player_seek_reset(struct it_player *ip, int order, int row);
 int it_player_seek_jump(struct it_player *ip, int order, int row, int cut);
 uint64_t it_duration(const struct it_player *ip);
 int it_player_rebind(struct it_player *ip);
+void it_player_assets(const struct it_player *ip, struct tabby_player_assets *a);
 /* Transport (SPEC-edit 5): TABBY_PLAYER_OK or an error */
 void it_player_stop(struct it_player *ip);
 int it_player_play_row(struct it_player *ip, int pattern, int row);

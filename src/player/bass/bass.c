@@ -1805,6 +1805,14 @@ int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q)
 	return 0;
 }
 
+void bass_player_assets(const struct bass_player *bp, struct tabby_player_assets *a)
+{
+	a->bank[0] = bp->rec_bank;
+	a->insset[0] = bp->rec_ins;
+	a->bank[1] = bp->rec_old.bank;
+	a->insset[1] = bp->rec_old.ins;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Edits (SPEC-edit 2.3, 2.4, 3.3) */
 

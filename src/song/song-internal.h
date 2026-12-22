@@ -94,9 +94,12 @@ struct tabby_edge_bass {
 #define TABBY_EDGES_IT   0x1u
 #define TABBY_EDGES_BASS 0x2u
 
+struct tabby_song_link;
+
 struct tabby_song_bank {
 	uint32_t refs;
 	struct tabby_song_mem mem;
+	struct tabby_song_link *users;        /* the players and pools with voices on it */
 	int format, codepage;
 	int structure_only;                   /* imported without sample data on purpose */
 	struct tabby_edit *edit;              /* the edit open on it, or NULL */
@@ -113,6 +116,7 @@ struct tabby_song_bank {
 struct tabby_song_instruments {
 	uint32_t refs;
 	struct tabby_song_mem mem;
+	struct tabby_song_link *users;        /* as in the bank */
 	int format, codepage;
 	struct tabby_edit *edit;              /* the edit open on it, or NULL */
 	uint32_t count;
@@ -198,7 +202,7 @@ struct tabby_song_sequence {
 	tabby_song_instruments *ins;
 	tabby_song_bank *bank;
 	struct tabby_edit *edit;                 /* the edit open on it, or NULL */
-	struct tabby_song_user *users;           /* the players on it */
+	struct tabby_song_link *users;           /* the players on it */
 };
 
 /* What an edit replaces, for the players that have to follow it. old is the
@@ -211,10 +215,8 @@ struct tabby_song_change {
 	int position;             /* TABBY_KEEP_ORDER_NUMBER or TABBY_FOLLOW_MUSIC */
 };
 
-/* A player on a sequence. The control thread keeps the list; render never
- * looks at it. */
+/* A player or a preview pool, for the edits of what it plays */
 struct tabby_song_user {
-	struct tabby_song_user *next;
 	/* Derives everything the change touches, without the lock and without
 	 * touching playback. 0 or TABBY_SONG_ERR_NOMEM with nothing left. */
 	int (*prepare)(struct tabby_song_user *u, const struct tabby_song_change *change);
@@ -222,9 +224,20 @@ struct tabby_song_user {
 	void (*commit)(struct tabby_song_user *u);
 	/* Frees what prepare made, or after a commit what it replaced */
 	void (*finish)(struct tabby_song_user *u);
+	/* while an edit goes over the users of its three assets, which can be there more
+	 * than once: the next one, and whether this one is on the list already */
+	struct tabby_song_user *chain;
+	int listed;
 };
-void tabby_song_add_user(tabby_song_sequence *q, struct tabby_song_user *u);
-void tabby_song_remove_user(tabby_song_sequence *q, struct tabby_song_user *u);
+/* An asset a user has voices on, or for a sequence plays. The control thread keeps the
+ * lists; render never looks at them. */
+struct tabby_song_link {
+	struct tabby_song_link *next;
+	struct tabby_song_link **list;    /* the list it's on, or NULL */
+	struct tabby_song_user *user;
+};
+void tabby_song_link_add(struct tabby_song_link **list, struct tabby_song_link *l, struct tabby_song_user *u);
+void tabby_song_link_remove(struct tabby_song_link *l);
 /* 1 when an edit is open on the sequence or anything it's bound to */
 int tabby_song_edit_open(const tabby_song_sequence *q);
 

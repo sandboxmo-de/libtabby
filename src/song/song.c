@@ -416,23 +416,26 @@ size_t tabby_song_sequence_bytes(const tabby_song_sequence *q)
 }
 
 /* ------------------------------------------------------------------------ */
-/* Players on a sequence (SPEC-edit 2.3) */
+/* Who uses an asset (SPEC-edit 2.3) */
 
-void tabby_song_add_user(tabby_song_sequence *q, struct tabby_song_user *u)
+void tabby_song_link_add(struct tabby_song_link **list, struct tabby_song_link *l, struct tabby_song_user *u)
 {
-	u->next = q->users;
-	q->users = u;
+	l->user = u;
+	l->list = list;
+	l->next = *list;
+	*list = l;
 }
 
-void tabby_song_remove_user(tabby_song_sequence *q, struct tabby_song_user *u)
+void tabby_song_link_remove(struct tabby_song_link *l)
 {
-	struct tabby_song_user **at;
+	struct tabby_song_link **at;
 
-	for (at = &q->users; *at; at = &(*at)->next)
-		if (*at == u) {
-			*at = u->next;
-			return;
-		}
+	if (!l->list)
+		return;
+	for (at = l->list; *at != l; at = &(*at)->next)
+		;
+	*at = l->next;
+	l->list = NULL;
 }
 
 int tabby_song_edit_open(const tabby_song_sequence *q)

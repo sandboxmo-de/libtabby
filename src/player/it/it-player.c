@@ -1229,3 +1229,13 @@ int it_player_rebind(struct it_player *ip)
 	tabby_song_bank_release(gone.bank);
 	return TABBY_PLAYER_OK;
 }
+
+void it_player_assets(const struct it_player *ip, struct tabby_player_assets *a)
+{
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		a->bank[i] = ip->recs[i].bank;
+		a->insset[i] = ip->recs[i].insset;
+	}
+}

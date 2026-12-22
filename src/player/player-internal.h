@@ -59,6 +59,13 @@ static inline void tabby_played_mark(struct tabby_played *p, int what, uint32_t 
 		p->bits[what][(n - 1) >> 3] |= (uint8_t)(1u << ((n - 1) & 7));
 }
 
+/* The banks and instrument sets a player's voices can be on: the ones it's bound to,
+ * and those before the last rebind, or NULL */
+struct tabby_player_assets {
+	tabby_song_bank *bank[2];
+	tabby_song_instruments *insset[2];
+};
+
 /* Fills in a voice's level from its position, step and final volume, over the
  * part of the sample it plays: start..end, which it comes back to when loops is
  * set. */

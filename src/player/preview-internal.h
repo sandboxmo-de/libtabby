@@ -39,6 +39,7 @@ struct preview_record {
 	tabby_song_instruments *insset;
 	tabby_song_bank *bank;
 	uint32_t ins, smp;
+	struct tabby_song_link on_bank, on_insset;
 };
 
 /* A note while note_on works on it */
@@ -94,6 +95,7 @@ struct tabby_preview {
 	int count;                 /* voices */
 	struct preview_slot *slots;
 	struct preview_record *recs;   /* count of them */
+	struct tabby_song_user user;   /* for edits */
 	uint32_t last_id;
 	uint64_t frames;           /* rendered since create */
 	const tabby_player *player;    /* the one it follows, or NULL */

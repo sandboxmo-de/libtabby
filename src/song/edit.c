@@ -61,6 +61,29 @@ static int fail(tabby_edit *e, int error)
 	return error;
 }
 
+/* The users of the edit's assets, each once. They're gathered anew each time, since a
+ * preview can start or let go of the bank while the edit is open. */
+static struct tabby_song_user *gather(const tabby_edit *e)
+{
+	struct tabby_song_link *lists[3], *l;
+	struct tabby_song_user *first = NULL, *u;
+	int i;
+
+	lists[0] = e->q->users;
+	lists[1] = e->ins->users;
+	lists[2] = e->bank->users;
+	for (i = 0; i < 3; i++)
+		for (l = lists[i]; l; l = l->next)
+			if (!l->user->listed) {
+				l->user->listed = 1;
+				l->user->chain = first;
+				first = l->user;
+			}
+	for (u = first; u; u = u->chain)
+		u->listed = 0;
+	return first;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Begin and end */
 
@@ -101,7 +124,7 @@ static void drop_build(tabby_edit *e)
 
 	if (!e->now)
 		return;
-	for (u = q->users; u; u = u->next)
+	for (u = gather(e); u; u = u->chain)
 		u->finish(u);
 	for (s = e->staged; s; s = s->next) {
 		if (e->state != COMMITTED) {
@@ -573,7 +596,7 @@ int tabby_edit_prepare(tabby_edit *e)
 		change.patterns = e->staged != NULL;
 		change.orders = e->orders_staged;
 		change.position = e->position;
-		for (u = e->q->users; u && error == TABBY_SONG_OK; u = u->next)
+		for (u = gather(e); u && error == TABBY_SONG_OK; u = u->chain)
 			error = u->prepare(u, &change);
 	}
 	if (error != TABBY_SONG_OK) {
@@ -610,7 +633,7 @@ int tabby_edit_commit(tabby_edit *e)
 	q->order_length = now->order_length;
 	q->orders_form = now->orders_form;
 	q->settings = now->settings;
-	for (u = q->users; u; u = u->next)
+	for (u = gather(e); u; u = u->chain)
 		u->commit(u);
 	e->state = COMMITTED;
 	return TABBY_SONG_OK;

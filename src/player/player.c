@@ -36,7 +36,8 @@ struct visits {
 };
 
 struct tabby_player {
-	struct tabby_song_user user;   /* on the sequence's list, for edits */
+	struct tabby_song_user user;   /* for edits */
+	struct tabby_song_link on_seq, on_bank[2], on_insset[2];
 	struct tabby_song_mem mem;
 	tabby_song_sequence *seq;
 	int ruleset;
@@ -351,6 +352,9 @@ static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_chang
 	/* a new identity alone changes nothing a player derives */
 	if (!change->patterns && !change->orders)
 		return TABBY_SONG_OK;
+	/* it's on the edit's bank or instrument set with another sequence */
+	if (change->old != p->seq)
+		return TABBY_SONG_OK;
 	if (p->it)
 		return it_player_edit_prepare(p->it, change);
 	if (bass_player_edit_prepare(p->bass, change) != 0)
@@ -395,13 +399,58 @@ static void drop(tabby_player *p)
 	tabby_song_mem_free(&mem, p, sizeof(*p));
 }
 
+static void link_assets(tabby_player *p)
+{
+	struct tabby_player_assets a;
+	int i;
+
+	memset(&a, 0, sizeof(a));
+	if (p->it)
+		it_player_assets(p->it, &a);
+	else
+		bass_player_assets(p->bass, &a);
+	for (i = 0; i < 2; i++) {
+		if (a.bank[i])
+			tabby_song_link_add(&a.bank[i]->users, &p->on_bank[i], &p->user);
+		if (a.insset[i])
+			tabby_song_link_add(&a.insset[i]->users, &p->on_insset[i], &p->user);
+	}
+}
+
+static void unlink_assets(tabby_player *p)
+{
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		tabby_song_link_remove(&p->on_bank[i]);
+		tabby_song_link_remove(&p->on_insset[i]);
+	}
+}
+
+/* Whether an edit is open on anything the player has */
+static int being_edited(const tabby_player *p)
+{
+	struct tabby_player_assets a;
+	int i, open = tabby_song_edit_open(p->seq);
+
+	memset(&a, 0, sizeof(a));
+	if (p->it)
+		it_player_assets(p->it, &a);
+	else
+		bass_player_assets(p->bass, &a);
+	for (i = 0; i < 2; i++)
+		open |= (a.bank[i] && a.bank[i]->edit) || (a.insset[i] && a.insset[i]->edit);
+	return open;
+}
+
 /* Puts a finished player on the sequence it plays */
 static void join(tabby_player *p, tabby_song_sequence *sequence)
 {
 	p->user.prepare = edit_prepare;
 	p->user.commit = edit_commit;
 	p->user.finish = edit_finish;
-	tabby_song_add_user(sequence, &p->user);
+	tabby_song_link_add(&sequence->users, &p->on_seq, &p->user);
+	link_assets(p);
 	tabby_song_sequence_retain(sequence);
 }
 
@@ -539,7 +588,8 @@ void tabby_player_destroy(tabby_player *p)
 	while (p->followers)
 		p->followers->gone(p->followers);
 	q = p->seq;
-	tabby_song_remove_user(q, &p->user);
+	tabby_song_link_remove(&p->on_seq);
+	unlink_assets(p);
 	drop(p);
 	tabby_song_sequence_release(q);
 }
@@ -551,7 +601,7 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 
 	if (!p || !opt)
 		return TABBY_PLAYER_ERR_ARGUMENT;
-	if (tabby_song_edit_open(p->seq))
+	if (being_edited(p))
 		return TABBY_PLAYER_ERR_BUSY;
 	read_options(opt, &o);
 	if (!options_ok(&o))
@@ -809,7 +859,7 @@ int tabby_player_rebind(tabby_player *p)
 
 	if (!p)
 		return TABBY_PLAYER_ERR_ARGUMENT;
-	if (tabby_song_edit_open(p->seq))
+	if (being_edited(p))
 		return TABBY_PLAYER_ERR_BUSY;
 	bank = tabby_song_sequence_bank(p->seq);
 	if (!bank || !tabby_song_sequence_instruments(p->seq))
@@ -818,7 +868,9 @@ int tabby_player_rebind(tabby_player *p)
 		return TABBY_PLAYER_ERR_CONTENT;
 	if (played_prepare(p, &played) < 0)
 		return TABBY_PLAYER_ERR_NOMEM;
+	unlink_assets(p);
 	err = rebind(p, bank);
+	link_assets(p);
 	if (err == TABBY_PLAYER_OK)
 		played_commit(p, &played);
 	else

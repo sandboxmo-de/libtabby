@@ -386,6 +386,7 @@ int bass_player_edit_rows(const struct bass_player *bp, int order);
  * have; the records from before the previous rebind are freed, and voices
  * still on them stop. A TABBY_PLAYER_* code. */
 int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q);
+void bass_player_assets(const struct bass_player *bp, struct tabby_player_assets *a);
 
 /* the row of the last frame delivered */
 void bass_player_position(const struct bass_player *bp, int *order, int *row);

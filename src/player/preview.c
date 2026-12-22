@@ -19,6 +19,8 @@
  * takes a while and this runs under the lock: the asset waits for collect. */
 static void let_go(tabby_preview *v, struct preview_record *r)
 {
+	tabby_song_link_remove(&r->on_bank);
+	tabby_song_link_remove(&r->on_insset);
 	if (r->insset && r->insset->refs == 1) {
 		r->insset->next_dead = v->dead_sets;
 		v->dead_sets = r->insset;
@@ -77,6 +79,9 @@ static int take_record(tabby_preview *v, const struct preview_note *n)
 	v->recs[unused].smp = n->smp;
 	tabby_song_instruments_retain(n->insset);
 	tabby_song_bank_retain(n->bank);
+	tabby_song_link_add(&n->bank->users, &v->recs[unused].on_bank, &v->user);
+	if (n->insset)
+		tabby_song_link_add(&n->insset->users, &v->recs[unused].on_insset, &v->user);
 	return unused;
 }
 
@@ -136,6 +141,19 @@ static int read_options(const struct tabby_preview_options *in, struct tabby_pre
 		&& o->voices <= 256 && o->interpolation >= TABBY_INTERP_NEAREST && o->interpolation <= TABBY_INTERP_GAUSSIAN;
 }
 
+/* A pool plays nothing the edits of a song change by themselves */
+static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_change *change)
+{
+	(void)u;
+	(void)change;
+	return TABBY_SONG_OK;
+}
+
+static void edit_nothing(struct tabby_song_user *u)
+{
+	(void)u;
+}
+
 static void stop_following(tabby_preview *v)
 {
 	if (!v->player)
@@ -190,6 +208,8 @@ int tabby_preview_create(tabby_preview **out, const struct tabby_preview_options
 	v->rules = rules;
 	v->count = (int)o.voices;
 	v->follower.gone = player_gone;
+	v->user.prepare = edit_prepare;
+	v->user.commit = v->user.finish = edit_nothing;
 	v->slots = (struct preview_slot *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->slots) * o.voices);
 	v->recs = (struct preview_record *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->recs) * o.voices);
 	if (v->slots && v->recs)
