@@ -2764,8 +2764,9 @@ static void xm_ticks(tabby_player *p, int ticks, struct tabby_player_voice *v)
 }
 
 /* An XM instrument edited, moved and removed under its note: in the attack, held at the sustain
- * point, after the key off, and in the note after it, which goes on with the same envelopes */
-static void xm_instruments(int ruleset, const char *r)
+ * point, after the key off, and in the note after it, which goes on with the same envelopes. With
+ * once the sample has no loop, so most of that falls in the silence after it. */
+static void xm_instruments(int ruleset, const char *r, int once)
 {
 	static const int at[] = { 1, 5, 11, 20, 21, 22, 40, XM_KEY_OFF - 1, XM_KEY_OFF, XM_KEY_OFF + 1, XM_KEY_OFF + 9,
 		XM_KEY_OFF + 45, 20 * 6 + 3, 30 * 6 + 4 };
@@ -2781,8 +2782,8 @@ static void xm_instruments(int ruleset, const char *r)
 		for (k = 0; k < 8; k++) {
 			const int removed = k == 6 || k == 7;
 
-			xm_song(&a, ruleset, 0, 1);
-			xm_song(&b, ruleset, 0, 1);
+			xm_song(&a, ruleset, once ? 2 : 0, 1);
+			xm_song(&b, ruleset, once ? 2 : 0, 1);
 			xm_from_fields(&a, r);
 			xm_from_fields(&b, r);
 			p = player_on(&a, ruleset, 0, NULL);
@@ -2829,7 +2830,7 @@ static void xm_instruments(int ruleset, const char *r)
 			}
 			for (m = 0; m < 260 && !removed; m++)
 				if (!same_call(p, q, 1024)) {
-					CHECK(0, "%s: XM edit %d at tick %d changes call %d", r, k, at[i], m);
+					CHECK(0, "%s: XM edit %d at tick %d%s changes call %d", r, k, at[i], once ? ", played once," : "", m);
 					break;
 				}
 			if (removed)
@@ -2839,6 +2840,41 @@ static void xm_instruments(int ruleset, const char *r)
 			tabby_song_release(&a);
 			tabby_song_release(&b);
 		}
+}
+
+/* An envelope edited in the silence after a sample that plays once, between two of its nodes: the
+ * next note, which has no number, is as if the song had been like that from the start */
+static void xm_silent_edit(int ruleset, const char *r)
+{
+	struct tabby_player_voice v;
+	struct tabby_song song[2];
+	tabby_player *p[2];
+	int j, m, same = 1;
+
+	for (j = 0; j < 2; j++) {
+		xm_song(&song[j], ruleset, 2, 1);
+		xm_from_fields(&song[j], r);
+	}
+#define MOVE_NODE(s) EDIT_INSTRUMENT(s, 1, (in->env[0].ticks[3] = 200, in->env[0].values[3] = 60, in->env[1].ticks[3] = 200, \
+	in->env[1].values[3] = 60))
+	MOVE_NODE(song[0]);
+	for (j = 0; j < 2; j++) {
+		p[j] = player_on(&song[j], ruleset, 0, NULL);
+		xm_ticks(p[j], XM_KEY_OFF + 20, &v);
+		CHECK(!look(p[j], &v, 1), "%s: the sample hasn't ended", r);
+	}
+	MOVE_NODE(song[1]);
+#undef MOVE_NODE
+	for (j = 0; j < 2; j++)
+		xm_ticks(p[j], 20 * 6 + 2 - (XM_KEY_OFF + 20), &v);
+	CHECK(v.final_volume > 0, "%s: no note after the silence", r);
+	for (m = 0; same && m < 100; m++)
+		same = same_call(p[0], p[1], 1024);
+	CHECK(same, "%s: an envelope edited in the silence differs in call %d", r, m);
+	for (j = 0; j < 2; j++) {
+		tabby_player_destroy(p[j]);
+		tabby_song_release(&song[j]);
+	}
 }
 
 /* What an edit of an XM instrument does to its envelopes and its autovibrato */
@@ -3355,7 +3391,9 @@ static void instruments(int n, char **files)
 		instrument_numbers(rules[k].ruleset, rules[k].name);
 		if (rules[k].ruleset == TABBY_SONG_RULES_IT)
 			continue;
-		xm_instruments(rules[k].ruleset, rules[k].name);
+		xm_instruments(rules[k].ruleset, rules[k].name, 0);
+		xm_instruments(rules[k].ruleset, rules[k].name, 1);
+		xm_silent_edit(rules[k].ruleset, rules[k].name);
 		xm_envelopes(rules[k].ruleset, rules[k].name);
 		xm_slides(rules[k].ruleset, rules[k].name);
 		xm_slides_first(rules[k].ruleset, rules[k].name);

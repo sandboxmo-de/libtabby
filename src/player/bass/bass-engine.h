@@ -284,6 +284,8 @@ void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell);
 void bass_voice_stop(struct bass_engine *en, struct bass_chan *ch, int fade);
 /* The per-tick volume, pan and pitch of a voice that's on */
 void bass_voice_update(struct bass_engine *en, struct bass_chan *ch);
+/* The same for an XM channel that's silent */
+void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch);
 
 /* One tick of a channel or a background voice, in the order they come:
  * the start of the tick, the cell (channels), the pitch limits (channels) and
@@ -333,6 +335,8 @@ static inline void bass_voice_tick(struct bass_engine *en, struct bass_chan *ch)
 {
 	if (!ch->v.on) {
 		ch->vv_zero = 0;
+		if (is_xm(en))
+			bass_voice_silent(en, ch);
 		return;
 	}
 	bass_voice_update(en, ch);

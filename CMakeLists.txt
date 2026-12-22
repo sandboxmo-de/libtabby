@@ -358,7 +358,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/okt/*.okt)
 		list(SORT TABBY_PLAYER_FILES)
 		list(SORT TABBY_PLAYER_MORE_FILES)
-		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES})
+		file(GLOB TABBY_SILENT_XM_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-e-*.xm)
+		list(SORT TABBY_SILENT_XM_FILES)
+		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES}
+			${TABBY_SILENT_XM_FILES})
 		foreach(c events mute rebind mono fuzz)
 			add_test(NAME player-${c} COMMAND tabby-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})

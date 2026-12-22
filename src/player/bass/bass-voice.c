@@ -1237,11 +1237,64 @@ static int heard_global_volume(const struct bass_engine *en, struct bass_chan *c
 	return ch->gvol;
 }
 
+/* A tick of an XM's autovibrato: its period offset, before the step */
+static int xm_autovibrato(struct bass_chan *ch)
+{
+	const struct bass_instrument *av = ch->av_ip;
+	const int u = ch->av_pos & 127, first = ch->av_pos < 128;
+	int w, d;
+
+	if (!av || !av->vib_depth || !av->vib_rate)
+		return 0;
+	switch (av->vib_type & 3) {
+	default: case 0: w = bass_sine_table[u]; break;
+	case 1: w = 256; break;
+	case 2: w = first ? -2 * u : -(256 - 2 * u); break;
+	case 3: w = first ? 2 * u : 256 - 2 * u; break;
+	}
+	d = av->vib_depth * w >> 8;
+	if (ch->av_sweep > 0) {
+		ch->av_sweep--;
+		d = (av->vib_sweep - ch->av_sweep) * d / av->vib_sweep;
+	}
+	ch->av_pos = (ch->av_pos + av->vib_rate) & 255;
+	return first ? -d : d;
+}
+
+/* The parts of an E9x's restart that count from the next tick on */
+static void restart_late(const struct bass_engine *en, struct bass_chan *ch)
+{
+	ch->restart_late = 0;
+	restart_autovibrato(ch);
+	if (has_vol_env(ch))
+		ch->fade = bass_full_fade(en);
+}
+
+/* A tick of an XM channel whose sample is over: the envelopes, the fade and the
+ * autovibrato go on for the next note without a number. After a note that found
+ * nothing to play only the autovibrato does. */
+void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
+{
+	const struct bass_instrument *ip = ch->ip;
+
+	heard_global_volume(en, ch);
+	if (ip && !ch->failed) {
+		if (ch->fading)
+			ch->fade = MAX(ch->fade - (int32_t)ip->fadeout, 0);
+		if (ip->env[0].flags & BASS_ENV_ON)
+			ch->env_level = xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon);
+		if (ip->env[1].flags & BASS_ENV_ON)
+			xm_env_tick(&ch->env[1], &ip->env[1], ch->keyon);
+	}
+	xm_autovibrato(ch);
+	if (ch->restart_late)
+		restart_late(en, ch);
+}
+
 void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 	const int xm = is_xm(en), it = is_it(en);
-	const struct bass_instrument *av = xm ? ch->av_ip : NULL;
 	uint32_t gvol = (uint32_t)en->gvol;
 	int vol, vv, pan, period, e, sep_surround = 0;
 
@@ -1329,24 +1382,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* autovibrato: XM's runs here, IT's in the channel's pass of the tick
 	 * (it_autovibrato), which background voices keep the last offset of */
-	if (av && av->vib_depth && av->vib_rate) {
-		const int u = ch->av_pos & 127, first = ch->av_pos < 128;
-		int w, d;
-		switch (av->vib_type & 3) {
-		default: case 0: w = bass_sine_table[u]; break;
-		case 1: w = 256; break;
-		case 2: w = first ? -2 * u : -(256 - 2 * u); break;
-		case 3: w = first ? 2 * u : 256 - 2 * u; break;
-		}
-		d = av->vib_depth * w >> 8;
-		if (ch->av_sweep > 0) {
-			ch->av_sweep--;
-			d = (av->vib_sweep - ch->av_sweep) * d / av->vib_sweep;
-		}
-		if (first)
-			d = -d;
-		period += d;
-		ch->av_pos = (ch->av_pos + av->vib_rate) & 255;
+	if (xm) {
+		period += xm_autovibrato(ch);
 	} else if (it && ch->av_ofs) {
 		const int d = ch->av_ofs;
 		if (en->flags & BASS_FMT_LINEAR) {
@@ -1357,13 +1394,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		}
 	}
 
-	/* these parts of an E9x's restart count from the next tick on */
-	if (ch->restart_late) {
-		ch->restart_late = 0;
-		restart_autovibrato(ch);
-		if (has_vol_env(ch))
-			ch->fade = bass_full_fade(en);
-	}
+	if (ch->restart_late)
+		restart_late(en, ch);
 
 	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1

@@ -338,7 +338,8 @@ PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MO
 	$(wildcard tests/song/vectors/669/*.669) $(wildcard tests/song/vectors/mtm/*.mtm) \
 	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/ult/*.ult) $(wildcard tests/song/vectors/okt/*.okt)
 PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
-	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m)
+	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
+	$(sort $(wildcard tests/player/vectors/p-xm-e-*.xm))
 
 # The BASS player against its own earlier renders of the synthetic modules, the out-of-memory
 # sweep of create, the option errors, tabby-play's command line, the seek modes, events,
