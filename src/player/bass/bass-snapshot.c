@@ -48,8 +48,16 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 		out->flags |= TABBY_VOICE_FILTER;
 	out->cutoff = CLAMP(ch->cutoff, 0, 127);
 	out->resonance = CLAMP(ch->resonance, 0, 127);
-	for (k = 0; k < 3; k++)
-		out->envelope[k] = ip && (ip->env[k].flags & BASS_ENV_ON) && !ch->env_off[k] ? MAX(ch->env[k].pos, 0) : -1;
+	for (k = 0; k < 3; k++) {
+		const struct env_state *e = &ch->env[k];
+
+		if (!ip || !(ip->env[k].flags & BASS_ENV_ON) || ch->env_off[k])
+			out->envelope[k] = -1;
+		else if (is_xm(en) && bass_xm_env_waits(e, &ip->env[k]))
+			out->envelope[k] = ip->env[k].x[e->node];
+		else
+			out->envelope[k] = MAX(e->pos, 0);
+	}
 }
 
 void bass_voice_level(const struct bass_chan *ch, const struct tabby_song_sample *s, struct tabby_player_voice *out)
