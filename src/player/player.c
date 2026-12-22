@@ -544,7 +544,7 @@ static int set_channel(tabby_player *p, uint64_t *mask, int channel, int on)
 	else
 		*mask &= ~((uint64_t)1 << channel);
 	if (p->it)
-		p->it->muted = p->mute | (p->solo ? ~p->solo : 0);
+		p->it->en.muted = p->mute | (p->solo ? ~p->solo : 0);
 	else
 		bass_player_mute(p->bass, p->mute, p->solo);
 	return TABBY_PLAYER_OK;
@@ -632,8 +632,8 @@ int tabby_player_load_state(tabby_player *p, const void *buf, size_t size)
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	e = it_player_load(p->it, &p->mute, &p->solo, buf, size);
 	if (e == TABBY_PLAYER_OK) {
-		p->opt.rate = p->it->rate;
-		p->it->muted = p->mute | (p->solo ? ~p->solo : 0);
+		p->opt.rate = p->it->en.rate;
+		p->it->en.muted = p->mute | (p->solo ? ~p->solo : 0);
 	}
 	return e;
 }

@@ -765,7 +765,7 @@ static void gaussian(int n, char **files)
 		v->cur[0] = v->cur[1] = 1;
 		ip->mixlist[0] = 0;
 		ip->nmix = 1;
-		it_mix_piece(ip, work, 1);
+		it_mix_piece(&ip->en, ip->mixlist, ip->nmix, work, 1);
 		CHECK(work[0] == worked[i].v && work[1] == worked[i].v, "gaussian: value %lu is %d, not %d", (unsigned long)i,
 			(int)work[0], (int)worked[i].v);
 		tabby_player_destroy(p);
@@ -923,7 +923,7 @@ static void state_point(const char *name, const struct tabby_player_options *po,
 		uint32_t i;
 
 		if (import(name, &song, 1) == TABBY_SONG_OK) {
-			const struct tabby_song_bank *full = tabby_player_it_of(b)->bank;
+			const struct tabby_song_bank *full = tabby_player_it_of(b)->recs[0].bank;
 
 			for (i = 0; i < full->count; i++)
 				data |= full->samples[i].data != NULL;
@@ -951,8 +951,8 @@ static void state_point(const char *name, const struct tabby_player_options *po,
 	free(s);
 	s = save(b, &size);
 	CHECK(s && tabby_player_load_state(f, s, size) == TABBY_PLAYER_OK, "load with a mute");
-	mb = tabby_player_it_of(b)->muted;
-	CHECK(mb == ~((uint64_t)1 << 9) && tabby_player_it_of(f)->muted == mb, "mute and solo");
+	mb = tabby_player_it_of(b)->en.muted;
+	CHECK(mb == ~((uint64_t)1 << 9) && tabby_player_it_of(f)->en.muted == mb, "mute and solo");
 	free(s);
 	tabby_player_destroy(b);
 	tabby_player_destroy(f);

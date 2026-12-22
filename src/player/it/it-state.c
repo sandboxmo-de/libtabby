@@ -41,10 +41,13 @@ struct field {
 #define S31 2147483647LL
 #define U32 4294967295LL
 #define S62 (1LL << 62)
-#define FIELD(type, member, width, count, lo, hi) \
-	{ #member, offsetof(type, member), sizeof(((type *)0)->member) / (count), width, count, lo, hi }
+#define NAMED(name, type, member, width, count, lo, hi) \
+	{ name, offsetof(type, member), sizeof(((type *)0)->member) / (count), width, count, lo, hi }
+#define FIELD(type, member, width, count, lo, hi) NAMED(#member, type, member, width, count, lo, hi)
 
 #define P(member, width, count, lo, hi) FIELD(struct it_player, member, width, count, lo, hi)
+/* a field of the player's engine, named for the layout identifier */
+#define E(name, member, width, count, lo, hi) NAMED(#name, struct it_player, en.member, width, count, lo, hi)
 static const struct field play_fields[] = {
 	P(loops, 4, 1, -1, S31),
 	P(ended, 1, 1, 0, 1),
@@ -55,12 +58,12 @@ static const struct field play_fields[] = {
 	P(section_offset, 8, 1, 0, INT64_MAX),
 	P(reported_order, 2, 1, 0, 255),
 	P(reported_row, 2, 1, 0, 65535),
-	P(speed, 1, 1, 0, 255),
-	P(tempo, 1, 1, 0, 255),
-	P(gvol, 2, 1, 0, 512),
-	P(pgvol, 2, 1, 0, 512),
-	P(remain, 4, 1, 0, U32),
-	P(extra, 4, 1, 0, 65535),
+	E(speed, t.speed, 1, 1, 0, 255),
+	E(tempo, tempo, 1, 1, 0, 255),
+	E(gvol, gvol, 2, 1, 0, 512),
+	E(pgvol, pgvol, 2, 1, 0, 512),
+	E(remain, t.remain, 4, 1, 0, U32),
+	E(extra, t.extra, 4, 1, 0, 65535),
 	P(repeats, 4, 1, -65535, 65535),
 	P(cur_order, 2, 1, 0, 256),
 	P(cur_row, 2, 1, 0, 65535),
@@ -68,22 +71,22 @@ static const struct field play_fields[] = {
 	P(next_row, 4, 1, 0, U32),
 	P(break_row, 4, 1, 0, U32),
 	P(wraps, 4, 1, 0, U32),
-	P(first, 1, 1, 0, 1),
-	P(row_pass, 1, 1, 0, 1),
+	E(first, t.first, 1, 1, 0, 1),
+	E(row_pass, t.row_pass, 1, 1, 0, 1),
 	P(loop_running, 1, 1, 0, 1),
-	P(last_moved, 2, 1, -1, IT_VOICES - 1),
-	P(rng, 4, 1, 0, U32),
-	P(tick_len, 4, 1, 0, 1 << 24),
+	E(last_moved, last_moved, 2, 1, -1, IT_VOICES - 1),
+	E(rng, rng, 4, 1, 0, U32),
+	E(tick_len, t.tick_len, 4, 1, 0, 1 << 24),
 	P(frames_left, 4, 1, 0, 1 << 24),
 	P(stopped, 1, 1, 0, 1),
 	P(start_count, 4, 1, 0, S31),
-	P(dry, 4, 2, -S31 - 1, S31),
+	E(dry, dry, 4, 2, -S31 - 1, S31),
 	P(rec.loop_rows, 4, 1, 0, U32),
-	P(midi_started, 1, 1, 0, 1),
-	P(last_cells_row, 4, 1, -1, 65535),
-	P(prog, 2, 16, 0, 255),
-	P(bank_msb, 1, 16, 0, 127),
-	P(bank_lsb, 1, 16, 0, 127),
+	E(midi_started, midi.started, 1, 1, 0, 1),
+	E(last_cells_row, midi.last_cells_row, 4, 1, -1, 65535),
+	E(prog, midi.prog, 2, 16, 0, 255),
+	E(bank_msb, midi.bank_msb, 1, 16, 0, 127),
+	E(bank_lsb, midi.bank_lsb, 1, 16, 0, 127),
 };
 
 #define T(member, width, count, lo, hi) FIELD(struct it_midi_track, member, width, count, lo, hi)
@@ -481,7 +484,7 @@ static uint32_t get32(const uint8_t *p)
 
 static uint32_t state_flags(const struct it_player *ip)
 {
-	return ip->bank && ip->bank->structure_only ? FLAG_NO_DATA : 0;
+	return ip->recs[0].bank && ip->recs[0].bank->structure_only ? FLAG_NO_DATA : 0;
 }
 
 static uint32_t pattern_code(const struct it_player *ip, uint32_t pattern)
@@ -564,7 +567,7 @@ size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, 
 	put32(out + 12, state_flags(ip));
 	put32(out + 16, (uint32_t)ip->q->settings.identity);
 	put32(out + 20, (uint32_t)(ip->q->settings.identity >> 32));
-	put32(out + 24, ip->rate);
+	put32(out + 24, ip->en.rate);
 	put32(out + 28, w.raw);
 	put32(out + 32, payload);
 	put32(out + 36, fnv(fnv(0x811C9DC5u, out, 36), out + HEADER, payload));
@@ -630,11 +633,11 @@ static void stop(struct it_voice *v)
 		v->cur[k] = v->tgt[k] = v->step[k] = v->tail[k] = 0;
 }
 
-void it_voice_recheck(const struct it_player *ip, struct it_voice *v)
+void it_voice_recheck(const struct it_engine *en, struct it_voice *v)
 {
-	const struct tabby_song_sample *S = it_voice_sample(ip, v);
+	const struct tabby_song_sample *S = it_voice_sample(en, v);
 
-	if (v->ins && !it_voice_instrument(ip, v)) {
+	if (v->ins && !it_voice_instrument(en, v)) {
 		stop(v);
 		return;
 	}
@@ -689,7 +692,7 @@ static int read_payload(struct it_player *ip, struct match *m, const uint8_t *pa
 				store_value(f, ip, j, v);
 			} else if (f->offset == offsetof(struct it_player, cur_row)) {
 				cur_row = (uint32_t)v;
-			} else if (f->offset == offsetof(struct it_player, tick_len)) {
+			} else if (f->offset == offsetof(struct it_player, en.t.tick_len)) {
 				tick_len = (uint32_t)v;
 			} else if (f->offset == offsetof(struct it_player, frames_left)) {
 				if ((uint32_t)v > tick_len)
@@ -741,6 +744,7 @@ static int read_payload(struct it_player *ip, struct match *m, const uint8_t *pa
 
 		memset(&t, 0, sizeof(t));
 		get_table(&s, track_fields, COUNT(track_fields), &t);
+		t.posted = ip->mt[j].posted;
 		if (commit)
 			ip->mt[j] = t;
 	}
@@ -753,7 +757,7 @@ static int read_payload(struct it_player *ip, struct match *m, const uint8_t *pa
 		if (v.has_data && (v.plen | v.loop_start | v.loop_end) >= 1u << 30)
 			return TABBY_PLAYER_ERR_STATE;
 		if (commit) {
-			it_voice_recheck(ip, &v);
+			it_voice_recheck(&ip->en, &v);
 			ip->v[j] = v;
 		}
 	}
@@ -831,9 +835,9 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 		return e;
 
 	it_seek_midi_flush(ip);
-	if (rate != ip->rate) {
-		ip->rate = rate;
-		it_ramp_lengths(ip);
+	if (rate != ip->en.rate) {
+		ip->en.rate = rate;
+		it_ramp_lengths(&ip->en);
 	}
 	read_payload(ip, &m, in + HEADER, payload, raw, 1, mute, solo);
 	if (ip->rec.count > ip->rec.room)

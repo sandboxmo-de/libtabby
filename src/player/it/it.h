@@ -9,7 +9,11 @@
  * it-control.c, the per-tick voice update in it-voice.c, the mixer in
  * it-mix.c, position, seeking and the row-visit record in it-player.c, and
  * saved states in it-state.c, and edits in it-edit.c. Section numbers in comments are the specs':
- * SPEC-player-it-control (control), -voice, -mixer and -seek. */
+ * SPEC-player-it-control (control), -voice, -mixer and -seek.
+ *
+ * Everything that makes a note sound works on struct it_engine: a set of
+ * voices, the song values they read and the tick they're in. A player has one,
+ * and gives it the song's 64 channels and its own sequencer. */
 
 #ifndef TABBY_PLAYER_IT_H_
 #define TABBY_PLAYER_IT_H_
@@ -80,8 +84,8 @@ struct it_voice {
 	uint32_t smp;              /* current sample number, 0 none */
 	uint32_t ins;              /* current instrument number, 0 none */
 	int has_data;              /* the voice has sample data to read */
-	/* the numbers above name records from before the last rebind */
-	int smp_old, ins_old;
+	/* which of the engine's records the numbers above are in */
+	int smp_rec, ins_rec;
 	int wrapped;               /* the mixer's wrapped mark */
 	int32_t freq, ptarget;
 	uint32_t c5;
@@ -148,6 +152,7 @@ struct it_midi_track {
 	int note, vel, ins;
 	int have_cell;
 	struct tabby_itr_cell cell;
+	int posted;                /* the note-on has been posted and no note-off since */
 };
 
 /* Room for the messages kept after a seek: 64 note-off macros of 33 bytes
@@ -159,82 +164,116 @@ typedef void (*it_tick_hook)(void *user, const struct it_player *ip, int ended);
 /* The row-start report (control 6.4): IT_ROW_GO or IT_ROW_STOP */
 typedef int (*it_row_fn)(struct it_player *ip, struct it_step *st);
 
-/* An instrument set and bank the player holds references on */
+/* An instrument set and bank, with a reference held on each */
 struct it_records {
 	tabby_song_instruments *insset;
 	tabby_song_bank *bank;
 };
 
-struct it_player {
-	struct tabby_song_mem *mem;
-	const tabby_song_sequence *q;
-	tabby_song_instruments *insset;
-	tabby_song_bank *bank;
-	struct it_records old;     /* what was bound before the last rebind */
-	struct tabby_itr_song itr;
-	int itr_made;
-	uint32_t ninstruments, nsamples;
+/* Where a tick is in its row */
+struct it_clock {
+	uint32_t speed;            /* the row's ticks, without the extra ones */
+	uint32_t remain, extra;
+	int first;                 /* the first tick of a new row */
+	int row_pass;              /* the first tick of a row or of its repeat */
+	uint32_t tick_len;
+};
+
+/* What the engine does with the MIDI messages it posts */
+enum { IT_POST_NONE = 0, IT_POST_RING };
+
+/* MIDI tracking (control 11.4, 11.5) */
+struct it_midi {
+	struct it_midi_track *mt;  /* one per channel */
+	int32_t last_cells_row;
+	int prog[16], bank_msb[16], bank_lsb[16];
+	int started;
+	uint16_t used;             /* the MIDI channels messages went to */
+	int events_on;
+	int posting;               /* IT_POST_* */
+	int keep;                  /* evaluating the note-offs a seek keeps */
+	uint32_t posted;           /* messages posted so far */
+	tabby_event_ring *ring;
+	uint32_t frame;            /* the frame in the call where the current tick starts */
+	uint64_t at;               /* frames delivered since create or the last seek, at that frame */
+	uint8_t *pending;          /* messages for the next render call */
+	size_t pending_len, pending_size;
+};
+
+struct it_engine {
+	/* channel voices first, then the background ones from bg on */
+	struct it_voice *v;
+	int voices, bg;
+	const struct it_records *recs;
+	int rec;                   /* the one new notes take their numbers from */
+	uint32_t ninstruments, nsamples;   /* in that one */
+
+	/* the song's values */
 	uint32_t song_flags, compat;
-	uint32_t order_count;
-	uint8_t macros[TABBY_SONG_MACROS * 32];
+	const struct tabby_song_settings *settings;  /* mixing volume and pan separation */
+	const uint8_t *macros;     /* TABBY_SONG_MACROS of 32 bytes */
+	uint32_t tempo;
+	int gvol, pgvol;
+	/* the player whose rows and orders B, C, SBx and SEx move, and whose
+	 * speed, tempo and global volume the cells set; NULL when a cell has no
+	 * song to act on */
+	struct it_player *song;
 
 	/* options */
 	unsigned rate;
 	int channels;
 	int interp, ramping, surround;
+	int ramp_up, ramp_down;
+
+	struct it_clock t;
+	int flow_only;             /* playing only for the order of the rows and their timing: no notes and
+	                              no volume column */
+	int last_moved;            /* the voice the last NNA filled, or -1 */
+	uint32_t rng;
+	int32_t dry[2];
+	uint64_t muted;            /* channels left out of the mix */
+	int32_t *mutework;         /* where they're mixed instead: 512 stereo frames */
+	struct it_midi midi;
+};
+
+struct it_player {
+	struct it_engine en;
+	struct tabby_song_mem *mem;
+	const tabby_song_sequence *q;
+	struct it_records recs[2]; /* the current bindings, and those before the last rebind */
+	struct tabby_itr_song itr;
+	int itr_made;
+	uint32_t order_count;
+	uint8_t macros[TABBY_SONG_MACROS * 32];
+
+	/* options */
 	int ignore_back;
 	int jumped_back;           /* a Bxx went to its own order or one before it since this was cleared */
 	uint32_t seed;
 	int loops;
-	int ramp_up, ramp_down;
 
 	/* song play state (control 1.2) */
-	uint32_t speed, tempo;
-	int gvol, pgvol;
-	uint32_t remain, extra;
 	int32_t repeats;
 	uint32_t cur_order, cur_row, cur_pattern;
 	uint32_t next_order, next_row, break_row;
 	uint32_t wraps;
-	int first;
-	int row_pass;
 	int loop_running;
-	int last_moved;            /* -1 none */
 	uint32_t step_from;        /* UINT32_MAX none */
-	int flow_only;             /* playing only for the order of the rows and their timing */
-	uint8_t flow_list[IT_CHANNELS]; /* then, the channels the current row's ticks look at, ascending */
+	/* playing only for the flow: the channels the current row's ticks look at,
+	 * ascending */
+	uint8_t flow_list[IT_CHANNELS];
 	int flow_count;
-	int midi_started;
-	uint32_t rng;
-	uint32_t tick_len, frames_left;
+	uint32_t frames_left;
 	int stopped;               /* the sequencer stopped */
 	int start_count;           /* ticks of the current row processed so far */
 
 	struct it_voice v[IT_VOICES];
 	uint16_t mixlist[IT_VOICES];
 	int nmix;
-	int32_t dry[2];
 
-	/* mute and solo, as a channel mask the mixer reads at each call */
-	uint64_t muted;
-
-	/* MIDI tracking (control 11.4, 11.5) */
 	struct it_midi_track mt[IT_CHANNELS];
-	int32_t last_cells_row;
-	int prog[16], bank_msb[16], bank_lsb[16];
-	uint64_t note_on_posted;
-	uint16_t midi_used;
 	uint8_t midi_pending[IT_MIDI_PENDING];
-	size_t midi_pending_len;
-	int midi_events;
-	int midi_keep;              /* evaluating the note-offs a seek keeps */
-	uint32_t midi_posted;      /* messages posted so far */
-	/* events */
-	tabby_event_ring *events;
 	int row_events;
-	uint32_t ev_frame;         /* the frame in the call where the current tick starts */
-	uint64_t ev_at;            /* frames delivered since create or the last seek, at that frame */
-	int posting;               /* events go out (render only) */
 
 	/* module API */
 	struct it_record rec;
@@ -273,33 +312,46 @@ void it_restart(struct it_player *ip, uint32_t order, uint32_t row);
  * when the song ended or the sequencer stopped at this tick. */
 int it_tick(struct it_player *ip, struct it_step *st);
 uint32_t it_tick_length(unsigned rate, uint32_t tempo);
-uint32_t it_draw(struct it_player *ip);
+uint32_t it_draw(struct it_engine *en);
 /* The rows a pattern plays: 64 when it's missing */
 uint32_t it_song_rows(const struct tabby_itr_song *s, uint32_t pattern);
 uint32_t it_pattern_rows(const struct it_player *ip, uint32_t pattern);
 void it_seek_midi_flush(struct it_player *ip);
+/* A voice as it is at the start, before its channel's settings (control 4) */
+void it_voice_init(const struct it_engine *en, struct it_voice *v);
 /* Zxx again inside the voice update (voice 3.3 step 3) */
-void it_zxx_again(struct it_player *ip, int c);
-void it_midi_post_pending(struct it_player *ip);
+void it_zxx_again(struct it_engine *en, struct it_voice *v, int c);
+void it_midi_post_pending(struct it_engine *en);
 
 /* it-voice.c */
+/* One voice's update (voice 1.2); c is its channel, or -1 for a background
+ * voice. A voice that isn't idle belongs in the mix list. */
+enum { IT_VOICE_IDLE = 0, IT_VOICE_TAIL, IT_VOICE_MIXING };
+int it_voice_update(struct it_engine *en, struct it_voice *v, int c);
+/* What follows it */
+static inline void it_voice_updated(struct it_voice *v)
+{
+	v->old_flags = v->flags;
+	v->flags &= ~IT_F_NEWNOTE;
+}
+/* All of a player's voices */
 void it_voice_pass(struct it_player *ip);
-void it_ramp_lengths(struct it_player *ip);
-void it_filter_setup(struct it_player *ip, struct it_voice *v, int mod, int reset);
+void it_ramp_lengths(struct it_engine *en);
+void it_filter_setup(struct it_engine *en, struct it_voice *v, int mod, int reset);
 int32_t it_note_freq(int note, uint32_t c5);
 /* A note's pitch and back in the player's units: Hz, or a period with
  * kPeriodsAreHertz clear */
-int32_t it_pitch_of_note(const struct it_player *ip, int note, uint32_t c5);
-int it_note_of_pitch(const struct it_player *ip, int32_t f, uint32_t c5);
+int32_t it_pitch_of_note(const struct it_engine *en, int note, uint32_t c5);
+int it_note_of_pitch(const struct it_engine *en, int32_t f, uint32_t c5);
 int it_freq_note(int32_t freq, uint32_t c5);
-int32_t it_slide(struct it_player *ip, struct it_voice *v, int32_t f, int k, int tone);
-int it_wave(struct it_player *ip, int type, int pos);
-const struct tabby_song_instrument *it_instrument(const struct it_player *ip, uint32_t n);
-const struct tabby_song_sample *it_sample(const struct it_player *ip, uint32_t n);
+int32_t it_slide(struct it_engine *en, struct it_voice *v, int32_t f, int k, int tone);
+int it_wave(struct it_engine *en, int type, int pos);
+const struct tabby_song_instrument *it_instrument(const struct it_engine *en, uint32_t n);
+const struct tabby_song_sample *it_sample(const struct it_engine *en, uint32_t n);
 /* What a voice's own numbers name: the records it resolved, which a rebind
  * leaves it until the next one */
-const struct tabby_song_instrument *it_voice_instrument(const struct it_player *ip, const struct it_voice *v);
-const struct tabby_song_sample *it_voice_sample(const struct it_player *ip, const struct it_voice *v);
+const struct tabby_song_instrument *it_voice_instrument(const struct it_engine *en, const struct it_voice *v);
+const struct tabby_song_sample *it_voice_sample(const struct it_engine *en, const struct it_voice *v);
 
 /* it-player.c */
 struct it_player *it_player_create(const tabby_song_sequence *q, const struct tabby_player_options *o,
@@ -328,12 +380,13 @@ size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, 
 int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const void *buf, size_t size);
 /* Stops a voice whose instrument or sample is gone, or whose sample's data
  * is now shorter than what the voice plays */
-void it_voice_recheck(const struct it_player *ip, struct it_voice *v);
+void it_voice_recheck(const struct it_engine *en, struct it_voice *v);
 
 /* it-mix.c */
-void it_mix_piece(struct it_player *ip, int32_t *work, uint32_t n);
-/* Moves the mix list's voices n frames without mixing (seek 4.6) */
-void it_advance_piece(struct it_player *ip, uint32_t n);
-void it_convert(const struct it_player *ip, const int32_t *work, void *out, uint32_t n, int format);
+/* Mixes n frames, at most 512, of the listed voices into work */
+void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t *work, uint32_t n);
+/* Moves the listed voices n frames without mixing (seek 4.6) */
+void it_advance_piece(struct it_engine *en, const uint16_t *list, int count, uint32_t n);
+void it_convert(const struct it_engine *en, const int32_t *work, void *out, uint32_t n, int format);
 
 #endif

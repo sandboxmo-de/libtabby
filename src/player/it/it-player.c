@@ -202,7 +202,7 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 	it_record_clear(&ip->rec);
 	ip->on_row = search_row;
 	ip->on_row_user = &s;
-	ip->flow_only = 1;
+	ip->en.flow_only = 1;
 	for (;;) {
 		struct it_step st;
 		uint32_t n = 0;
@@ -221,9 +221,9 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 			if (it_tick(ip, &st))
 				break;
 			n++;
-			t += ip->tick_len;
+			t += ip->en.t.tick_len;
 			if (ticks)
-				ticks[ip->tempo & 255]++;
+				ticks[ip->en.tempo & 255]++;
 			if (ip->cur_order != o || ip->cur_row != r) {
 				if (--budget == 0)
 					break;
@@ -243,7 +243,7 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 		if (start < 0)
 			break;
 	}
-	ip->flow_only = 0;
+	ip->en.flow_only = 0;
 	ip->on_row = NULL;
 	ip->on_row_user = NULL;
 	return found;
@@ -264,7 +264,7 @@ uint64_t it_duration(const struct it_player *ip)
 
 	for (t = 0; t < 256; t++)
 		if (ticks[t])
-			sum += ticks[t] * it_tick_length(ip->rate, (uint32_t)t);
+			sum += ticks[t] * it_tick_length(ip->en.rate, (uint32_t)t);
 	return sum;
 }
 
@@ -275,13 +275,13 @@ static int read_options(struct it_player *ip, const struct tabby_player_options 
 {
 	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_GAUSSIAN)
 		return -1;
-	ip->interp = o->interpolation;
-	ip->ramping = o->ramping != 0;
-	ip->surround = o->surround != 0;
+	ip->en.interp = o->interpolation;
+	ip->en.ramping = o->ramping != 0;
+	ip->en.surround = o->surround != 0;
 	ip->seek_declick = o->seek_declick != 0;
 	ip->seek_mix_ms = o->seek_mix_ms;
-	ip->midi_events = o->midi_events != 0;
-	ip->events = o->events;
+	ip->en.midi.events_on = o->midi_events != 0;
+	ip->en.midi.ring = o->events;
 	ip->row_events = o->row_events;
 	ip->loops = o->loops;
 	return 0;
@@ -290,17 +290,20 @@ static int read_options(struct it_player *ip, const struct tabby_player_options 
 /* Takes the sequence's current bindings, with a reference on each */
 static void bind_records(struct it_player *ip)
 {
-	ip->insset = tabby_song_sequence_instruments(ip->q);
-	ip->bank = tabby_song_sequence_bank(ip->q);
-	tabby_song_instruments_retain(ip->insset);
-	tabby_song_bank_retain(ip->bank);
-	ip->ninstruments = ip->insset ? tabby_song_instruments_count(ip->insset) : 0;
-	ip->nsamples = ip->bank ? tabby_song_bank_count(ip->bank) : 0;
+	struct it_records *r = &ip->recs[0];
+
+	r->insset = tabby_song_sequence_instruments(ip->q);
+	r->bank = tabby_song_sequence_bank(ip->q);
+	tabby_song_instruments_retain(r->insset);
+	tabby_song_bank_retain(r->bank);
+	ip->en.ninstruments = r->insset ? tabby_song_instruments_count(r->insset) : 0;
+	ip->en.nsamples = r->bank ? tabby_song_bank_count(r->bank) : 0;
 }
 
 void it_player_destroy(struct it_player *ip)
 {
 	struct tabby_song_mem *mem;
+	int i;
 
 	if (!ip)
 		return;
@@ -314,10 +317,10 @@ void it_player_destroy(struct it_player *ip)
 		tabby_song_mem_free(mem, ip->rec.list, sizeof(struct it_loop_entry) * ip->rec.phys);
 	if (ip->itr_made)
 		tabby_itr_free(&ip->itr);
-	tabby_song_instruments_release(ip->insset);
-	tabby_song_bank_release(ip->bank);
-	tabby_song_instruments_release(ip->old.insset);
-	tabby_song_bank_release(ip->old.bank);
+	for (i = 0; i < 2; i++) {
+		tabby_song_instruments_release(ip->recs[i].insset);
+		tabby_song_bank_release(ip->recs[i].bank);
+	}
 	tabby_song_mem_free(mem, ip, sizeof(*ip));
 }
 
@@ -334,11 +337,22 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 		return NULL;
 	ip->mem = mem;
 	ip->q = q;
-	ip->song_flags = q->settings.flags;
-	ip->compat = q->settings.compat;
+	ip->en.v = ip->v;
+	ip->en.voices = IT_VOICES;
+	ip->en.bg = IT_CHANNELS;
+	ip->en.recs = ip->recs;
+	ip->en.song = ip;
+	ip->en.settings = &q->settings;
+	ip->en.macros = ip->macros;
+	ip->en.mutework = ip->mutework;
+	ip->en.midi.mt = ip->mt;
+	ip->en.midi.pending = ip->midi_pending;
+	ip->en.midi.pending_size = sizeof(ip->midi_pending);
+	ip->en.song_flags = q->settings.flags;
+	ip->en.compat = q->settings.compat;
 	memcpy(ip->macros, tabby_song_sequence_macros(q), sizeof(ip->macros));
-	ip->rate = o->rate;
-	ip->channels = o->channels;
+	ip->en.rate = o->rate;
+	ip->en.channels = o->channels;
 	ip->seed = o->seed;
 	ip->ignore_back = o->ignore_backward_jumps != 0;
 	if (read_options(ip, o) < 0) {
@@ -347,8 +361,8 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 		return NULL;
 	}
 	bind_records(ip);
-	it_ramp_lengths(ip);
-	ip->last_cells_row = -1;
+	it_ramp_lengths(&ip->en);
+	ip->en.midi.last_cells_row = -1;
 	ip->reported_order = ip->reported_row = 0;
 	if (tabby_itr_derive(q, mem, &ip->itr) != 0)
 		goto fail;
@@ -427,11 +441,11 @@ int it_player_set_options(struct it_player *ip, const struct tabby_player_option
 	if (read_options(ip, o) < 0)
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	ip->ignore_back = o->ignore_backward_jumps != 0;
-	if (o->rate != ip->rate) {
-		ip->rate = o->rate;
-		ip->dry[0] = ip->dry[1] = 0;
+	if (o->rate != ip->en.rate) {
+		ip->en.rate = o->rate;
+		ip->en.dry[0] = ip->en.dry[1] = 0;
 	}
-	it_ramp_lengths(ip);
+	it_ramp_lengths(&ip->en);
 	return TABBY_PLAYER_OK;
 }
 
@@ -440,8 +454,8 @@ int it_player_set_options(struct it_player *ip, const struct tabby_player_option
 
 static void post(struct it_player *ip, uint32_t type, int order, int row, uint32_t frame)
 {
-	if (ip->events)
-		tabby_player_post(ip->events, type, order, row, frame, ip->delivered + frame);
+	if (ip->en.midi.ring)
+		tabby_player_post(ip->en.midi.ring, type, order, row, frame, ip->delivered + frame);
 }
 
 static int render_row(struct it_player *ip, struct it_step *st)
@@ -455,10 +469,10 @@ static int render_row(struct it_player *ip, struct it_step *st)
 			ip->loops--;
 		it_record_clear(&ip->rec);
 		rec_visit(ip, st->order, st->row, st->hash, 0);
-		post(ip, TABBY_EVENT_SONG_WRAP, st->order, st->row, ip->ev_frame);
+		post(ip, TABBY_EVENT_SONG_WRAP, st->order, st->row, ip->en.midi.frame);
 	}
 	if (ip->row_events)
-		post(ip, TABBY_EVENT_SONG_ROW, st->order, st->row, ip->ev_frame);
+		post(ip, TABBY_EVENT_SONG_ROW, st->order, st->row, ip->en.midi.frame);
 	return IT_ROW_GO;
 }
 
@@ -471,7 +485,7 @@ static float mono_of(const float *pair)
  * the last frame kept for the next seek */
 static void declick(struct it_player *ip, void *out, uint32_t n, int format)
 {
-	const int ch = ip->channels;
+	const int ch = ip->en.channels;
 	uint32_t f;
 	int c;
 
@@ -560,10 +574,10 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 
 	if (ip->ended || frames == 0)
 		return 0;
-	ip->posting = 1;
-	ip->ev_frame = 0;
-	ip->ev_at = 0;
-	it_midi_post_pending(ip);
+	ip->en.midi.posting = IT_POST_RING;
+	ip->en.midi.frame = 0;
+	ip->en.midi.at = 0;
+	it_midi_post_pending(&ip->en);
 	ip->on_row = render_row;
 	while (done < frames && !ended) {
 		const size_t sub = frames - done < SUBCALL ? frames - done : SUBCALL;
@@ -574,15 +588,15 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 			struct it_step st;
 
 			if (ip->frames_left == 0) {
-				ip->ev_frame = (uint32_t)(done + s);
-				ip->ev_at = ip->delivered + done + s;
+				ip->en.midi.frame = (uint32_t)(done + s);
+				ip->en.midi.at = ip->delivered + done + s;
 				if (it_tick(ip, &st)) {
 					ended = 1;
 					if (ip->hook)
 						ip->hook(ip->hook_user, ip, 1);
 					break;
 				}
-				ip->frames_left = ip->tick_len;
+				ip->frames_left = ip->en.t.tick_len;
 				if (ip->hook)
 					ip->hook(ip->hook_user, ip, 0);
 			}
@@ -591,10 +605,10 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 				n = PIECE;
 			if (n > sub - s)
 				n = (uint32_t)(sub - s);
-			it_mix_piece(ip, ip->work, n);
-			it_convert(ip, ip->work, (uint8_t *)out + (done + s) * bytes * (size_t)ip->channels, n, format);
-			ip->last_raw[0] = ip->work[(n - 1) * (uint32_t)ip->channels] >> 11;
-			ip->last_raw[1] = ip->work[(n - 1) * (uint32_t)ip->channels + (uint32_t)(ip->channels - 1)] >> 11;
+			it_mix_piece(&ip->en, ip->mixlist, ip->nmix, ip->work, n);
+			it_convert(&ip->en, ip->work, (uint8_t *)out + (done + s) * bytes * (size_t)ip->en.channels, n, format);
+			ip->last_raw[0] = ip->work[(n - 1) * (uint32_t)ip->en.channels] >> 11;
+			ip->last_raw[1] = ip->work[(n - 1) * (uint32_t)ip->en.channels + (uint32_t)(ip->en.channels - 1)] >> 11;
 			ip->frames_left -= n;
 			s += n;
 		}
@@ -610,7 +624,7 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 	ip->delivered += done;
 	if (done)
 		ip->rendered_since = 1;
-	ip->posting = 0;
+	ip->en.midi.posting = IT_POST_NONE;
 	return done;
 }
 
@@ -637,7 +651,7 @@ static int validate(const struct it_player *ip, int order, int *row)
 static void setup_declick(struct it_player *ip, int was_ended)
 {
 	if (ip->seek_declick && ip->rendered_since && !was_ended) {
-		uint32_t L = ip->rate * 5u / 1000u;
+		uint32_t L = ip->en.rate * 5u / 1000u;
 
 		if (L < 1)
 			L = 1;
@@ -658,7 +672,7 @@ static void advance_tick(struct it_player *ip, uint32_t len)
 	while (len > 0) {
 		const uint32_t n = len < PIECE ? len : PIECE;
 
-		it_advance_piece(ip, n);
+		it_advance_piece(&ip->en, ip->mixlist, ip->nmix, n);
 		len -= n;
 	}
 }
@@ -668,7 +682,7 @@ static void mix_tick(struct it_player *ip, uint32_t len)
 	while (len > 0) {
 		const uint32_t n = len < PIECE ? len : PIECE;
 
-		it_mix_piece(ip, ip->work, n);
+		it_mix_piece(&ip->en, ip->mixlist, ip->nmix, ip->work, n);
 		len -= n;
 	}
 }
@@ -682,7 +696,7 @@ static void finish(struct it_player *ip, uint64_t D, int was_ended)
 		ip->frames_left = 0;
 		ip->ended = 1;
 	} else {
-		ip->frames_left = ip->tick_len;
+		ip->frames_left = ip->en.t.tick_len;
 		ip->ended = 0;
 		if (st.row_started)
 			rec_visit(ip, st.order, st.row, st.hash, 1);
@@ -710,14 +724,14 @@ int it_player_seek_playthrough(struct it_player *ip, int order, int row)
 		return TABBY_PLAYER_SEEK_UNREACHED;
 	}
 	it_restart(ip, sec, 0);
-	W = (uint64_t)ip->seek_mix_ms * ip->rate / 1000u;
+	W = (uint64_t)ip->seek_mix_ms * ip->en.rate / 1000u;
 	for (i = 0; i < n; i++) {
 		struct it_step st;
 		uint32_t L;
 
 		if (it_tick(ip, &st))
 			break;
-		L = ip->tick_len;
+		L = ip->en.t.tick_len;
 		if (T - D <= W)
 			mix_tick(ip, L);
 		else
@@ -751,7 +765,7 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 	if (skip < 0)
 		return skip;
 	if (cut) {
-		const int old = (ip->song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
+		const int old = (ip->en.song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
 
 		it_seek_midi_flush(ip);
 		for (i = 0; i < IT_VOICES; i++) {
@@ -769,15 +783,15 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 		}
 		if (order == 0) {
 			it_reset_voices(ip);
-			ip->gvol = ip->q->settings.global_volume;
-			ip->speed = ip->q->settings.speed;
-			ip->tempo = ip->q->settings.tempo;
+			ip->en.gvol = ip->q->settings.global_volume;
+			ip->en.t.speed = ip->q->settings.speed;
+			ip->en.tempo = ip->q->settings.tempo;
 		}
 		ip->cur_row = 0;
-		ip->last_moved = -1;
+		ip->en.last_moved = -1;
 	}
 	ip->frames_left = 0;
-	ip->remain = 1;
+	ip->en.t.remain = 1;
 	ip->repeats = 0;
 	ip->next_order = (uint32_t)order - 1;
 	ip->next_row = 0xFFFEu;
@@ -796,19 +810,18 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 
 int it_player_rebind(struct it_player *ip)
 {
-	struct it_records gone = ip->old;
+	struct it_records gone = ip->recs[1];
 	int i;
 
-	ip->old.insset = ip->insset;
-	ip->old.bank = ip->bank;
+	ip->recs[1] = ip->recs[0];
 	bind_records(ip);
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
 		/* a voice still on the records that go now takes the new ones */
-		v->ins_old = v->ins && !v->ins_old;
-		v->smp_old = v->smp && !v->smp_old;
-		it_voice_recheck(ip, v);
+		v->ins_rec = v->ins && !v->ins_rec;
+		v->smp_rec = v->smp && !v->smp_rec;
+		it_voice_recheck(&ip->en, v);
 	}
 	tabby_song_instruments_release(gone.insset);
 	tabby_song_bank_release(gone.bank);

@@ -10,6 +10,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "tabby-internal.h"
 #include "player/it/it.h"
 #include "player/it/it_tables.h"
 
@@ -19,19 +20,19 @@
 
 #define INT32_TOP 2147483647
 
-static int compat(const struct it_player *ip, int flag)
+static int compat(const struct it_engine *en, int flag)
 {
-	return (ip->compat >> flag) & 1;
+	return (en->compat >> flag) & 1;
 }
 
-static int hertz(const struct it_player *ip)
+static int hertz(const struct it_engine *en)
 {
-	return compat(ip, TABBY_COMPAT_PERIODS_ARE_HERTZ);
+	return compat(en, TABBY_COMPAT_PERIODS_ARE_HERTZ);
 }
 
-static int linear(const struct it_player *ip)
+static int linear(const struct it_engine *en)
 {
-	return (ip->song_flags & TABBY_SONG_LINEAR) != 0;
+	return (en->song_flags & TABBY_SONG_LINEAR) != 0;
 }
 
 static int64_t cap31(int64_t x)
@@ -70,14 +71,14 @@ static const uint32_t period_table[12] = {
 	1712, 1616, 1524, 1440, 1356, 1280, 1208, 1140, 1076, 1016, 960, 907
 };
 
-static int32_t note_period(const struct it_player *ip, int note, uint32_t c5)
+static int32_t note_period(const struct it_engine *en, int note, uint32_t c5)
 {
 	int k;
 
 	if (note <= 0 || note > 240)
 		return 0;
 	k = note - 1;
-	if (linear(ip))
+	if (linear(en))
 		return (int32_t)((32u * period_table[k % 12]) >> (k / 12));
 	{
 		uint64_t c = c5 ? c5 : 8363;
@@ -90,21 +91,21 @@ static int32_t note_period(const struct it_player *ip, int note, uint32_t c5)
 }
 
 /* The pitch of a note in the player's units: Hz, or a period */
-static int32_t note_pitch(const struct it_player *ip, int note, uint32_t c5)
+static int32_t note_pitch(const struct it_engine *en, int note, uint32_t c5)
 {
-	return hertz(ip) ? it_note_freq(note, c5) : note_period(ip, note, c5);
+	return hertz(en) ? it_note_freq(note, c5) : note_period(en, note, c5);
 }
 
-static int pitch_note(const struct it_player *ip, int32_t f, uint32_t c5)
+static int pitch_note(const struct it_engine *en, int32_t f, uint32_t c5)
 {
 	int n;
 
-	if (hertz(ip))
+	if (hertz(en))
 		return it_freq_note(f, c5);
 	if (f == 0)
 		return 0;
 	for (n = 1; n <= 120; n++) {
-		const int32_t p = note_period(ip, n, c5);
+		const int32_t p = note_period(en, n, c5);
 
 		if (p && p <= f)
 			return n;
@@ -112,14 +113,14 @@ static int pitch_note(const struct it_player *ip, int32_t f, uint32_t c5)
 	return 121;
 }
 
-int32_t it_pitch_of_note(const struct it_player *ip, int note, uint32_t c5)
+int32_t it_pitch_of_note(const struct it_engine *en, int note, uint32_t c5)
 {
-	return note_pitch(ip, note, c5);
+	return note_pitch(en, note, c5);
 }
 
-int it_note_of_pitch(const struct it_player *ip, int32_t f, uint32_t c5)
+int it_note_of_pitch(const struct it_engine *en, int32_t f, uint32_t c5)
 {
-	return pitch_note(ip, f, c5);
+	return pitch_note(en, f, c5);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -145,14 +146,14 @@ static int64_t linear_steps(int64_t f, int k, int periods)
 	return f;
 }
 
-int32_t it_slide(struct it_player *ip, struct it_voice *v, int32_t f, int k, int tone)
+int32_t it_slide(struct it_engine *en, struct it_voice *v, int32_t f, int k, int tone)
 {
 	int64_t r;
 
 	if (f == 0 || k == 0)
 		return f;
-	if (!hertz(ip)) {
-		if (linear(ip)) {
+	if (!hertz(en)) {
+		if (linear(en)) {
 			r = linear_steps(f, k, 1);
 			if (r == f) {
 				if (k > 0 && f > 1)
@@ -165,7 +166,7 @@ int32_t it_slide(struct it_player *ip, struct it_voice *v, int32_t f, int k, int
 		}
 		return (int32_t)(r < 1 ? 1 : r);
 	}
-	if (linear(ip)) {
+	if (linear(en)) {
 		r = linear_steps(f, k, 0);
 		if (r == f) {
 			if (k > 0 && f < INT32_TOP)
@@ -197,7 +198,7 @@ int32_t it_slide(struct it_player *ip, struct it_voice *v, int32_t f, int k, int
 /* ------------------------------------------------------------------------ */
 /* Waveforms (voice 2, 8.2) */
 
-int it_wave(struct it_player *ip, int type, int pos)
+int it_wave(struct it_engine *en, int type, int pos)
 {
 	pos &= 255;
 	switch (type) {
@@ -206,7 +207,7 @@ int it_wave(struct it_player *ip, int type, int pos)
 	case 2:
 		return pos < 128 ? 64 : 0;
 	case 3: {
-		const double q = (double)it_draw(ip) / 2147483647.0;
+		const double q = (double)it_draw(en) / 2147483647.0;
 		return (int)(128.0 * q - 64.0);
 	}
 	default:
@@ -225,7 +226,7 @@ static float f32(uint32_t bits)
 	return f;
 }
 
-void it_filter_setup(struct it_player *ip, struct it_voice *v, int mod, int reset)
+void it_filter_setup(struct it_engine *en, struct it_voice *v, int mod, int reset)
 {
 	int c = (v->cutoff * (mod + 256)) / 256;
 	const int res = v->reso > 127 ? 127 : v->reso < 0 ? 0 : v->reso;
@@ -242,10 +243,10 @@ void it_filter_setup(struct it_player *ip, struct it_voice *v, int mod, int rese
 	}
 	v->flags |= IT_F_FILTER;
 	F = f32(it_freq_bits[c]);
-	half = (float)ip->rate / 2.0f;
+	half = (float)en->rate / 2.0f;
 	if (half < F)
 		F = half;
-	r = (float)((double)ip->rate / ((double)F * 6.283185307179586));
+	r = (float)((double)en->rate / ((double)F * 6.283185307179586));
 	d = fmaf(f32(it_reso_bits[res]), r, f32(it_reso_bits[res])) - 1.0f;
 	e = r * r;
 	den = (d + 1.0f) + e;
@@ -260,16 +261,16 @@ void it_filter_setup(struct it_player *ip, struct it_voice *v, int mod, int rese
 /* ------------------------------------------------------------------------ */
 /* Ramps (voice 6.1) */
 
-void it_ramp_lengths(struct it_player *ip)
+void it_ramp_lengths(struct it_engine *en)
 {
-	if (ip->ramping) {
-		const uint32_t up = (uint32_t)(((uint64_t)ip->rate * 363u) / 1000000u);
-		const uint32_t down = (uint32_t)(((uint64_t)ip->rate * 952u) / 1000000u);
+	if (en->ramping) {
+		const uint32_t up = (uint32_t)(((uint64_t)en->rate * 363u) / 1000000u);
+		const uint32_t down = (uint32_t)(((uint64_t)en->rate * 952u) / 1000000u);
 
-		ip->ramp_up = up < 8 ? 8 : (int)up;
-		ip->ramp_down = down < 8 ? 8 : (int)down;
+		en->ramp_up = up < 8 ? 8 : (int)up;
+		en->ramp_down = down < 8 ? 8 : (int)down;
 	} else {
-		ip->ramp_up = ip->ramp_down = 2;
+		en->ramp_up = en->ramp_down = 2;
 	}
 }
 
@@ -281,14 +282,14 @@ static int32_t node_tick(const struct tabby_song_envelope *E, int i)
 	return i >= 0 && i < E->nodes ? E->ticks[i] : 0;
 }
 
-static void step_envelope(struct it_player *ip, struct it_voice *v, const struct tabby_song_instrument *I, int k)
+static inline TABBY_ALWAYS_INLINE void step_envelope(struct it_engine *en, struct it_voice *v, const struct tabby_song_instrument *I, int k)
 {
 	const struct tabby_song_envelope *E = &I->env[k];
 	const uint32_t fl = I->flags >> (4 * k);
 	int32_t start, end;
 	int fade = 0;
 
-	(void)ip;
+	(void)en;
 	if ((fl & TABBY_INS_ENV_SUSTAIN) && !(v->old_flags & IT_F_KEYOFF)) {
 		start = node_tick(E, E->sustain_start);
 		end = node_tick(E, E->sustain_end) + 1;
@@ -353,7 +354,7 @@ static int clampi(int x, int lo, int hi)
 	return x < lo ? lo : x > hi ? hi : x;
 }
 
-static void volume_chain(struct it_player *ip, struct it_voice *v, const struct tabby_song_instrument *I)
+static inline TABBY_ALWAYS_INLINE void volume_chain(struct it_engine *en, struct it_voice *v, const struct tabby_song_instrument *I)
 {
 	int32_t vol = v->vol;
 
@@ -376,11 +377,11 @@ static void volume_chain(struct it_player *ip, struct it_voice *v, const struct 
 	vol = clampi(vol, 0, 256) * 64;
 	if (I) {
 		if (v->flags & IT_F_VOLENV)
-			step_envelope(ip, v, I, TABBY_ENV_VOLUME);
+			step_envelope(en, v, I, TABBY_ENV_VOLUME);
 		if (v->flags & IT_F_PANENV)
-			step_envelope(ip, v, I, TABBY_ENV_PAN);
+			step_envelope(en, v, I, TABBY_ENV_PAN);
 		if (v->flags & IT_F_PITCHENV)
-			step_envelope(ip, v, I, TABBY_ENV_PITCH);
+			step_envelope(en, v, I, TABBY_ENV_PITCH);
 		if (((v->flags & IT_F_VOLENV) || (I->flags & TABBY_INS_ENV_ON)) && I->env[0].nodes && v->env[0]) {
 			const int32_t e = clampi(envelope_value(&I->env[0], v->env[0], 0), 0, 256);
 			vol = (vol * e) >> 8;
@@ -404,14 +405,14 @@ static void volume_chain(struct it_player *ip, struct it_voice *v, const struct 
 				vol = 0;
 			}
 		}
-		if (!compat(ip, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION) && I->pps && v->note)
+		if (!compat(en, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION) && I->pps && v->note)
 			v->fpan = clampi(v->fpan + ((v->note - (int)I->ppc - 1) * I->pps) / 2, 0, 256);
 	} else if (v->flags & IT_F_NOTEFADE) {
 		v->fade = 0;
 		vol = 0;
 	}
 	if (vol) {
-		const int64_t a = (int64_t)vol * ip->gvol;
+		const int64_t a = (int64_t)vol * en->gvol;
 		const int64_t b = (int64_t)v->cvol * clampi(v->ivol + v->vswing, 0, 64);
 		v->fvol = (int32_t)((a * b) / ((int64_t)1 << 19));
 	}
@@ -426,18 +427,18 @@ static int64_t ratio_step(int64_t f, uint32_t t)
 	return (f * (int64_t)t) / 65536;
 }
 
-static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const struct tabby_song_instrument *I)
+static inline TABBY_ALWAYS_INLINE void pitch_chain(struct it_engine *en, int c, struct it_voice *v, const struct tabby_song_instrument *I)
 {
-	const int hz = hertz(ip);
+	const int hz = hertz(en);
 	int64_t f = v->freq;
 	int32_t e = 0;
 	int n, i;
 
 	if ((v->flags & IT_F_GLISSANDO) && (v->flags & IT_F_PORTA))
-		f = note_pitch(ip, pitch_note(ip, (int32_t)f, v->c5), v->c5);
+		f = note_pitch(en, pitch_note(en, (int32_t)f, v->c5), v->c5);
 	if (v->rowcmd == IT_CMD_ARPEGGIO) {
-		const uint32_t s = ip->speed + ip->extra;
-		const uint32_t t = s ? (s - ip->remain) % s : 0;
+		const uint32_t s = en->t.speed + en->t.extra;
+		const uint32_t t = s ? (s - en->t.remain) % s : 0;
 		const int a = t % 3 == 0 ? 0 : t % 3 == 1 ? v->m_j >> 4 : v->m_j & 15;
 
 		if (a) {
@@ -449,8 +450,8 @@ static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const
 			}
 		}
 	}
-	if (idx < IT_CHANNELS && ip->first && v->r_ft == TABBY_ITR_FX_Z)
-		it_zxx_again(ip, idx);
+	if (c >= 0 && en->t.first && v->r_ft == TABBY_ITR_FX_Z)
+		it_zxx_again(en, v, c);
 	if (I) {
 		const struct tabby_song_envelope *E = &I->env[TABBY_ENV_PITCH];
 
@@ -467,21 +468,21 @@ static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const
 	if (v->flags & IT_F_VIBRATO) {
 		const int twice = v->r_vt == TABBY_ITR_VOL_VIBRATO_DEPTH
 			&& (v->r_ft == TABBY_ITR_FX_A + 7 || v->r_ft == TABBY_ITR_FX_A + 10 || v->r_ft == TABBY_ITR_FX_A + 20);
-		const int old = (ip->song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
+		const int old = (en->song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
 
 		for (n = twice ? 2 : 1, i = 0; i < n; i++) {
 			const int p = v->vib_pos & 255;
-			int w = it_wave(ip, v->vib_type, p);
+			int w = it_wave(en, v->vib_type, p);
 
 			if (old)
 				w = -w;
-			f = it_slide(ip, v, (int32_t)f, (w * v->vib_depth) >> (old ? 5 : 6), 0);
-			if (!(ip->first && old))
+			f = it_slide(en, v, (int32_t)f, (w * v->vib_depth) >> (old ? 5 : 6), 0);
+			if (!(en->t.first && old))
 				v->vib_pos = (p + 4 * v->vib_speed) & 255;
 		}
 	}
 	if (v->smp) {
-		const struct tabby_song_sample *S = it_voice_sample(ip, v);
+		const struct tabby_song_sample *S = it_voice_sample(en, v);
 
 		if (S && S->vib_depth) {
 			const int p = v->avib_pos & 255;
@@ -498,7 +499,7 @@ static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const
 			} else {
 				a = 1;
 			}
-			w = it_wave(ip, S->vib_type, p);
+			w = it_wave(en, S->vib_type, p);
 			d = (w * a) >> 6;
 			L = d < 0 ? -d : d;
 			dn = hz ? d >= 0 : d < 0;
@@ -510,22 +511,22 @@ static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const
 		}
 	}
 	if (v->flags & IT_F_NEWNOTE)
-		it_filter_setup(ip, v, 256, 1);
+		it_filter_setup(en, v, 256, 1);
 	if (I && (I->flags & TABBY_INS_FILTER))
-		it_filter_setup(ip, v, e, !(v->flags & IT_F_FILTER));
+		it_filter_setup(en, v, e, !(v->flags & IT_F_FILTER));
 	if (hz) {
-		v->inc = (int64_t)(((int64_t)f * ((int64_t)1 << 32)) / (int64_t)ip->rate);
+		v->inc = (int64_t)(((int64_t)f * ((int64_t)1 << 32)) / (int64_t)en->rate);
 	} else {
 		const uint64_t P = (uint64_t)(f > 0xFFFFFF ? 0xFFFFFF : f);
 		uint64_t F = 0;
 
 		if (P) {
-			const uint64_t c = linear(ip) ? (v->c5 ? v->c5 : 8363) : 8363;
+			const uint64_t c = linear(en) ? (v->c5 ? v->c5 : 8363) : 8363;
 			F = (c * 1712u * 16u) / P;
 			if (F > INT32_TOP)
 				F = INT32_TOP;
 		}
-		v->inc = (int64_t)((F << 28) / ip->rate);
+		v->inc = (int64_t)((F << 28) / en->rate);
 	}
 	if (v->inc == 0)
 		v->inc = 1;
@@ -534,20 +535,20 @@ static void pitch_chain(struct it_player *ip, int idx, struct it_voice *v, const
 /* ------------------------------------------------------------------------ */
 /* Left and right (voice 5.3) and the mixer setup (6.2) */
 
-static void mixer_setup(struct it_player *ip, int idx, struct it_voice *v)
+static inline TABBY_ALWAYS_INLINE void mixer_setup(struct it_engine *en, int c, struct it_voice *v)
 {
-	const int32_t V = v->fvol, m4 = 4 * (int32_t)ip->q->settings.mixing_volume;
+	const int32_t V = v->fvol, m4 = 4 * (int32_t)en->settings->mixing_volume;
 	int32_t l, r;
 	int i;
 
-	if (ip->channels == 1 || (ip->song_flags & TABBY_SONG_MONO)) {
+	if (en->channels == 1 || (en->song_flags & TABBY_SONG_MONO)) {
 		l = r = (V * m4) >> 8;
-	} else if ((v->flags & IT_F_SURROUND) && ip->surround) {
+	} else if ((v->flags & IT_F_SURROUND) && en->surround) {
 		l = (V * m4) >> 8;
 		r = -l;
 	} else {
 		const int32_t W = (V * m4) >> 7;
-		int32_t q = ((v->fpan - 128) * (int32_t)ip->q->settings.pan_separation) / 128 + 128;
+		int32_t q = ((v->fpan - 128) * (int32_t)en->settings->pan_separation) / 128 + 128;
 
 		q = clampi(q, 0, 256);
 		r = (W * q) >> 8;
@@ -563,7 +564,7 @@ static void mixer_setup(struct it_player *ip, int idx, struct it_voice *v)
 	{
 		const int64_t a = v->inc;
 
-		switch (ip->interp) {
+		switch (en->interp) {
 		case TABBY_INTERP_NEAREST:
 			v->flags |= IT_F_NOINTERP;
 			break;
@@ -590,11 +591,11 @@ static void mixer_setup(struct it_player *ip, int idx, struct it_voice *v)
 		v->inc = -v->inc;
 	if (v->flags & IT_F_MUTED) {
 		v->cur[0] = v->cur[1] = 0;
-	} else if (ip->ramping && (v->flags & IT_F_RAMP) && (v->cur[0] != v->tgt[0] || v->cur[1] != v->tgt[1])) {
-		int32_t L = (v->tgt[0] > v->cur[0] || v->tgt[1] > v->cur[0]) ? ip->ramp_up : ip->ramp_down;
+	} else if (en->ramping && (v->flags & IT_F_RAMP) && (v->cur[0] != v->tgt[0] || v->cur[1] != v->tgt[1])) {
+		int32_t L = (v->tgt[0] > v->cur[0] || v->tgt[1] > v->cur[0]) ? en->ramp_up : en->ramp_down;
 
 		if ((v->cur[0] || v->cur[1]) && (v->tgt[0] || v->tgt[1]) && !(v->flags & IT_F_FASTRAMP)) {
-			int64_t t = ip->tick_len;
+			int64_t t = en->t.tick_len;
 
 			if (t < L)
 				t = L;
@@ -620,64 +621,77 @@ static void mixer_setup(struct it_player *ip, int idx, struct it_voice *v)
 	}
 	v->acc[0] = v->cur[0] * 4096;
 	v->acc[1] = v->cur[1] * 4096;
-	if (idx >= IT_CHANNELS && (v->vol == 0 || v->cvol == 0 || v->ivol == 0))
+	if (c < 0 && (v->vol == 0 || v->cvol == 0 || v->ivol == 0))
 		v->plen = 0;
 }
 
 /* ------------------------------------------------------------------------ */
 /* The voice pass (voice 1) */
 
+/* This and its parts are inlined into the song's pass, which runs them for
+ * every channel on every tick. A note from outside gets a copy of its own,
+ * it_voice_update(). */
+static inline TABBY_ALWAYS_INLINE int voice_update(struct it_engine *en, struct it_voice *v, int c)
+{
+	const struct tabby_song_instrument *I = NULL;
+	int mixing = 0;
+
+	if ((en->song_flags & TABBY_SONG_INSTRUMENTS) && v->ins)
+		I = it_voice_instrument(en, v);
+	v->inc = 0;
+	v->fvol = 0;
+	v->fpan = v->pan + v->pswing;
+	if (v->pbr_delta)
+		v->fpan += (v->pbr_delta * v->pbr_depth + 2) >> 3;
+	v->rampn = 0;
+	if (v->freq && v->plen) {
+		volume_chain(en, v, I);
+		pitch_chain(en, c, v, I);
+	}
+	if ((v->flags & IT_F_NOTEFADE) && !v->fade && !v->cur[0] && !v->cur[1]) {
+		v->plen = 0;
+		v->tail[0] = v->tail[1] = 0;
+	}
+	v->fpan = clampi(v->fpan, 0, 256);
+	v->flags &= ~IT_F_RAMP;
+	if (v->fvol || v->cur[0] || v->cur[1])
+		v->flags |= IT_F_RAMP;
+	if ((v->inc >> 32) + 1 >= (int64_t)(int32_t)(v->loop_end - v->loop_start))
+		v->flags &= ~IT_F_LOOP;
+	v->tgt[0] = v->tgt[1] = 0;
+	if (!v->plen || !v->inc)
+		v->has_data = 0;
+	if (v->has_data) {
+		mixer_setup(en, c, v);
+		mixing = 1;
+	} else {
+		v->cur[0] = v->cur[1] = 0;
+		v->plen = 0;
+	}
+	return mixing ? IT_VOICE_MIXING : v->tail[0] || v->tail[1] ? IT_VOICE_TAIL : IT_VOICE_IDLE;
+}
+
+int it_voice_update(struct it_engine *en, struct it_voice *v, int c)
+{
+	return voice_update(en, v, c);
+}
+
 void it_voice_pass(struct it_player *ip)
 {
-	const int insmode = (ip->song_flags & TABBY_SONG_INSTRUMENTS) != 0;
 	int idx;
 
 	ip->nmix = 0;
 	for (idx = 0; idx < IT_VOICES; idx++) {
 		struct it_voice *v = &ip->v[idx];
-		const struct tabby_song_instrument *I = NULL;
-		int mixing = 0;
+		int is;
 
 		if (idx >= IT_CHANNELS && !v->plen && !(v->flags & IT_F_ADLIB))
 			continue;
-		if (insmode && v->ins)
-			I = it_voice_instrument(ip, v);
-		v->inc = 0;
-		v->fvol = 0;
-		v->fpan = v->pan + v->pswing;
-		if (v->pbr_delta)
-			v->fpan += (v->pbr_delta * v->pbr_depth + 2) >> 3;
-		v->rampn = 0;
-		if (v->freq && v->plen) {
-			volume_chain(ip, v, I);
-			pitch_chain(ip, idx, v, I);
-		}
-		if ((v->flags & IT_F_NOTEFADE) && !v->fade && !v->cur[0] && !v->cur[1]) {
-			v->plen = 0;
-			v->tail[0] = v->tail[1] = 0;
-		}
-		v->fpan = clampi(v->fpan, 0, 256);
-		v->flags &= ~IT_F_RAMP;
-		if (v->fvol || v->cur[0] || v->cur[1])
-			v->flags |= IT_F_RAMP;
-		if ((v->inc >> 32) + 1 >= (int64_t)(int32_t)(v->loop_end - v->loop_start))
-			v->flags &= ~IT_F_LOOP;
-		v->tgt[0] = v->tgt[1] = 0;
-		if (!v->plen || !v->inc)
-			v->has_data = 0;
-		if (v->has_data) {
-			mixer_setup(ip, idx, v);
-			mixing = 1;
-		} else {
-			v->cur[0] = v->cur[1] = 0;
-			v->plen = 0;
-		}
-		if (mixing || v->tail[0] || v->tail[1]) {
+		is = voice_update(&ip->en, v, idx < IT_CHANNELS ? idx : -1);
+		if (is != IT_VOICE_IDLE)
 			ip->mixlist[ip->nmix++] = (uint16_t)idx;
-			if (mixing && ip->nmix == IT_VOICES)
-				break;
-		}
-		v->old_flags = v->flags;
-		v->flags &= ~IT_F_NEWNOTE;
+		if (is == IT_VOICE_MIXING && ip->nmix == IT_VOICES)
+			break;
+		it_voice_updated(v);
 	}
 }
