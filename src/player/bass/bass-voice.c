@@ -2222,11 +2222,11 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 }
 
 /* An XM, MOD or MTM channel whose note start finds nothing to play goes silent */
-static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr, int failed)
+static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr)
 {
 	bass_voice_stop(en, ch, 1);
 	ch->has_sample = 0;
-	ch->failed = failed;
+	ch->failed = 1;
 	ch->smpnum = 0;
 	if (with_instr && is_mtm(en))
 		ch->pan = ch->chpan = 128;
@@ -2329,8 +2329,6 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 
 	if (c->instr) {
 		ch->ins = c->instr;
-		if (ch->failed)
-			ch->failed = FAILED_NOTE;
 		if (!xm)
 			ch->ip = instrument_of(en, ch->ins);
 		/* The number asks for the short ramp, unless the row has a key off. It
@@ -2385,8 +2383,6 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			}
 			return;
 		}
-		if (ch->failed == FAILED_OFFSET)
-			return;
 		/* a sample that a note from outside the song named isn't the channel's
 		 * instrument, so there's none to play this with */
 		if (!ch->ins && ch->id)
@@ -2401,7 +2397,10 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data || (past && c->instr)) {
 			const struct bass_instrument *named = instrument_of(en, ch->ins);
 
-			no_sample(en, ch, c->instr != 0, past ? FAILED_OFFSET : FAILED_NOTE);
+			no_sample(en, ch, c->instr != 0);
+			/* the next note without a number starts at this volume */
+			if (past)
+				ch->vol = 0;
 			if (xm && !named) {
 				ch->av_ip = NULL;
 			} else if (xm) {
