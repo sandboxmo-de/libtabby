@@ -12,8 +12,10 @@ posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass
 channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
 2 to 5 four times (SB0 and SB3, or E60 and E63). p-delay-repeat.it has a delayed note
 under a pattern delay, p-filter-note.it a filtered note replaced by one with a Zxx,
-p-tremor-note.it tremor across two notes. The p-s3m-*.s3m have S3M's C, V, X and S effects
-on a DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
+p-tremor-note.it tremor across two notes. p-s3m-cut-SPEED.s3m has SC0 with and without a
+note, and an S00 after an SA1; p-cut-SPEED.it has the SC0s alone. p-blank.it and p-blank.s3m
+play every kind of blank pattern. The other p-s3m-*.s3m have S3M's C, V, X and S effects on a
+DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -92,7 +94,7 @@ def pack_rows(rows, nrows):
 
 
 def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125, orders=bytes([0, 255]), more=()):
-    """more: further patterns, each (rows, nrows)"""
+    """more: further patterns, each (rows, nrows), or None for one with file offset 0"""
     pats = [(rows, nrows)] + list(more)
     pos = 192 + len(orders) + 4 * (len(smp) + len(pats)) + 4
     body = b''
@@ -108,9 +110,10 @@ def build(smp, rows, nrows=32, flags=0x09, speed=3, tempo=125, orders=bytes([0, 
         o = shdr[k] - pos
         body = body[:o] + sample_header(ptr=sptr[k], **s[0]) + body[o + 80:]
     poff = []
-    for prows, pn in pats:
-        poff.append(pos + len(body))
-        body += pack_rows(prows, pn)
+    for p in pats:
+        poff.append(pos + len(body) if p else 0)
+        if p:
+            body += pack_rows(*p)
     h = b'IMPM' + b'player'.ljust(26, b'\0') + bytes([4, 16])
     h += u16(len(orders)) + u16(0) + u16(len(smp)) + u16(len(pats)) + u16(0x0214) + u16(0x0214)
     h += u16(flags) + u16(0)
@@ -187,15 +190,18 @@ def gslide_xm(points):
     return xm_song([xm_pattern(rows, 3)], [0], 3, points)
 
 
-def s3m_song(patterns, points, nchan):
-    """an S3M at speed 6 with one looped 16-bit sample at 44100 Hz; patterns are lists of
-    {row: [(channel, note or None, volume or None, effect letter or None, param)]}"""
+def s3m_song(patterns, points, nchan, speed=6, orders=None):
+    """an S3M with one looped 16-bit sample at 44100 Hz; patterns are lists of
+    {row: [(channel, note or None, volume or None, effect letter or None, param)]}, or None for
+    one with parapointer 0"""
     n, npat = len(points), len(patterns)
+    orders = bytes(orders if orders is not None else range(npat))
+    orders += b'\xff' * (len(orders) % 2)
     body = bytearray(b'player'.ljust(28, b'\0') + b'\x1a\x10\0\0')
-    body += u16(npat + npat % 2) + u16(1) + u16(npat) + u16(0) + u16(0x1320) + u16(2) + b'SCRM'
-    body += bytes([64, 6, 125, 0xB0, 0, 0]) + bytes(10)
+    body += u16(len(orders)) + u16(1) + u16(npat) + u16(0) + u16(0x1320) + u16(2) + b'SCRM'
+    body += bytes([64, speed, 125, 0xB0, 0, 0]) + bytes(10)
     body += bytes([0, 9][:nchan]).ljust(32, b'\xff')
-    body += bytes(range(npat)) + b'\xff' * (npat % 2)
+    body += orders
     table = len(body)
     body += bytes(2 + 2 * npat)
 
@@ -210,6 +216,9 @@ def s3m_song(patterns, points, nchan):
     h += u8(0) + u8(0) + u8(1 | 4) + u32(44100) + bytes(12) + bytes(28) + b'SCRS'
     paras = [place(h)]
     for rows in patterns:
+        if rows is None:
+            paras.append(0)
+            continue
         d = b''
         for r in range(64):
             for c, note, vol, fx, param in rows.get(r, ()):
@@ -241,7 +250,12 @@ def s3m_effects():
     special = {2 * k: [(0, 0x40 if v is not None else None, v, 'S' if p else None, p)] for k, (v, p) in enumerate(
         ((64, 0), (32, 0xD0), (64, 0xC0), (64, 0), (None, 0xA0), (None, 0xA1), (None, 0xA5), (None, 0xAC),
          (None, 0x80), (None, 0x8F), (32, 0), (70, 0), (64, 0xC1), (64, 0)))}
-    return [('p-s3m-break.s3m', s3m_song(brk, dc, 2)), ('p-s3m-volume.s3m', s3m_song([vol], dc, 2)),
+    # SC0 on a row of its own, a note with SC0, and what S00 repeats after S8F, X00 and SA1
+    cut = {0: [note], 2: [(0, None, None, 'S', 0xC0)], 4: [(0, 0x40, None, 'S', 0xC0)],
+           8: [(0, 0x40, None, 'S', 0x8F)], 9: [(0, None, None, 'X', 0)], 10: [(0, None, None, 'S', 0xA1)],
+           11: [(0, None, None, 'S', 0)]}
+    return [('p-s3m-cut-%d.s3m' % sp, s3m_song([cut], dc, 1, sp)) for sp in (1, 3)] + [
+            ('p-s3m-break.s3m', s3m_song(brk, dc, 2)), ('p-s3m-volume.s3m', s3m_song([vol], dc, 2)),
             ('p-s3m-pan.s3m', s3m_song([pan], dc, 1)), ('p-s3m-special.s3m', s3m_song([special], dc, 1))]
 
 
@@ -332,6 +346,25 @@ def main():
     with open(os.path.join(OUT, 'p-tremor-note.it'), 'wb') as f:
         f.write(build(smp, rows, nrows=8, speed=6))
     names.append('p-tremor-note.it')
+    # SC0 on a row of its own and with a note, laid out as in the p-s3m-cut files
+    cut = {'fx': 19, 'param': 0xC0}
+    rows = {0: [(0, {'note': 60, 'ins': 1})], 2: [(0, cut)], 4: [(0, dict(cut, note=60, ins=1))],
+            8: [(0, {'note': 60, 'ins': 1, 'fx': 24, 'param': 0})]}
+    for sp in (1, 3):
+        with open(os.path.join(OUT, 'p-cut-%d.it' % sp), 'wb') as f:
+            f.write(build(smp, rows, nrows=16, speed=sp))
+        names.append('p-cut-%d.it' % sp)
+    # patterns that play blank: pattern 0 plays two rows between them (see player-test
+    # blank-patterns)
+    rows = {0: [(0, {'note': 60, 'ins': 1})], 1: [(0, {'fx': 3, 'param': 0})]}
+    visits = [x for k in (1, 2, 3, 4, 5, 6, 150) for x in (0, k)]
+    with open(os.path.join(OUT, 'p-blank.it'), 'wb') as f:
+        f.write(build(smp, rows, nrows=64, speed=1, orders=bytes(visits + [0, 1, 255]),
+                      more=[({}, 64), ({}, 32), ({}, 100), None, ({}, 300)]))
+    note = {0: [(0, 0x40, None, None, 0)], 1: [(0, None, None, 'C', 0)]}
+    with open(os.path.join(OUT, 'p-blank.s3m'), 'wb') as f:
+        f.write(s3m_song([note, {}, None], dc, 1, 1, [0, 1, 0, 2, 0, 3, 0, 150, 0, 1]))
+    names += ['p-blank.it', 'p-blank.s3m']
     for name, data in s3m_effects():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)

@@ -1,0 +1,21 @@
+@ it
+[derive bass]
+orders 3
+patterns 3
+pattern 1 rows 64
+pattern 2 rows 64
+!pattern 3 *
+@ bass20
+[derive bass]
+orders 3
+patterns 3
+pattern 1 rows 64
+pattern 2 rows 64
+!pattern 3 *
+@ bass18
+[derive bass]
+orders 4
+patterns 3
+pattern 1 rows 64
+pattern 2 rows 64
+!pattern 3 *

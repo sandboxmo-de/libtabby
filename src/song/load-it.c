@@ -927,6 +927,7 @@ int tabby_import_it(struct tabby_import *imp)
 	/* patterns (8) */
 	if (tabby_import_pattern_slots(imp, 240) != 0)
 		return TABBY_IMPORT_NOMEM;
+	st->raw_pattern_count = (uint16_t)h.patnum;
 	for (i = 0; i < h.patnum; i++) {
 		if (patoff[i] == 0)
 			continue;

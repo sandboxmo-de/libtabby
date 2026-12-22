@@ -255,25 +255,60 @@ static int make_scan(const tabby_song_sequence *q, const struct from *from, stru
 			bs->scan[p] = from->old->scan[p];
 			continue;
 		}
-		bs->scan[p].empty = tabby_song_pattern_is_empty(q, p);
 		if (q->patterns[p].rows > 0 && q->patterns[p].cells)
 			fn(q, bs, p, &bs->scan[p]);
 	}
 	return 0;
 }
 
-/* The counting rule of SPEC-song 16 and the used channels, from the scan.
- * Returns the last used channel, or -1. */
+/* An IT pattern of more than 256 rows is a blank one of 64 in 2.x */
+static int too_long(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p)
+{
+	return bs->source == TABBY_SONG_FORMAT_IT && !bs->rule1x && q->patterns[p].rows > 256;
+}
+
+/* The pattern count, orders and rows of an IT or S3M song
+ * (SPEC-player-bass 6.10). The count is the file's own, or more when an edit
+ * added patterns past it. A pattern below it that isn't there plays as 64
+ * blank rows. Returns -1 when memory runs out. */
+static int count_patterns(const tabby_song_sequence *q, struct tabby_bass_song *bs)
+{
+	uint32_t p, count = q->settings.raw_pattern_count;
+	int i;
+
+	for (p = count; p < q->pattern_slots; p++)
+		if (q->patterns[p].rows >= 0)
+			count = p + 1;
+	bs->pattern_count = count ? count : 1;
+
+	/* the order list ends at its last entry that isn't a marker; 2.x leaves
+	 * out trailing ones past the count as well */
+	memcpy(bs->orders, q->orders, 256);
+	bs->order_count = 0;
+	for (i = 0; i < 256; i++)
+		if (bs->orders[i] < 254 && (bs->rule1x || bs->orders[i] < bs->pattern_count))
+			bs->order_count = i + 1;
+
+	if (alloc_rows(bs, bs->pattern_count) < 0)
+		return -1;
+	/* a song without patterns plays nothing; how 1.x takes one wasn't traced */
+	if (!count)
+		bs->past_rows = 0;
+	for (p = 0; p < count; p++) {
+		const int32_t rows = p < q->pattern_slots ? q->patterns[p].rows : -1;
+
+		bs->rows[p] = rows < 0 || too_long(bs, q, p) ? 64 : (uint32_t)rows;
+	}
+	return 0;
+}
+
+/* The used channels, from the scan. Returns the last one, or -1. */
 static int use_scan(struct tabby_bass_song *bs)
 {
 	uint64_t used = 0;
 	uint32_t p;
 	int c, last = -1;
 
-	bs->pattern_count = 1;
-	for (p = 1; p < 240 && p < bs->scan_count; p++)
-		if (!bs->scan[p].empty)
-			bs->pattern_count = p + 1;
 	for (p = 0; p < bs->pattern_count && p < bs->scan_count; p++)
 		used |= bs->scan[p].used;
 	for (c = 0; c < 64; c++)
@@ -311,7 +346,8 @@ static void scan_it(const tabby_song_sequence *q, const struct tabby_bass_song *
 	size_t r;
 	uint32_t c;
 
-	(void)bs;
+	if (too_long(bs, q, p))
+		return;
 	for (r = 0; r < (size_t)pat->rows; r++)
 		for (c = 0; c < pat->width; c++) {
 			const struct tabby_song_cell *cell = &pat->cells[r * pat->width + c];
@@ -327,11 +363,15 @@ static int derive_it(const tabby_song_sequence *q, int ruleset, struct tabby_son
 	const struct tabby_song_settings *st = &q->settings;
 	const tabby_song_bank *bank = q->bank;
 	const tabby_song_instruments *iset = q->ins;
-	uint32_t p, i, S, I;
-	int c, last;
+	uint32_t i, S, I;
+	int c;
 
 	memset(bs, 0, sizeof(*bs));
 	bs->mem = mem;
+	bs->source = TABBY_SONG_FORMAT_IT;
+	bs->width = 64;
+	bs->rule1x = ruleset == TABBY_SONG_RULES_BASS18;
+	bs->past_rows = bs->rule1x ? 64 : 0;
 
 	/* song (11.1) */
 	bs->flags = TABBY_BF_IT | TABBY_BF_NOT_XM;
@@ -364,31 +404,11 @@ static int derive_it(const tabby_song_sequence *q, int ruleset, struct tabby_son
 	macro_summary(q->macros, bs);
 
 	/* channels, orders and rows (11.4) */
-	if (make_scan(q, from, bs, scan_it) < 0) {
+	if (count_patterns(q, bs) < 0 || make_scan(q, from, bs, scan_it) < 0) {
 		tabby_bass_free(bs);
 		return TABBY_SONG_ERR_NOMEM;
 	}
 	use_scan(bs);
-
-	memcpy(bs->orders, q->orders, 256);
-	last = -1;
-	for (i = 0; i < 256; i++) {
-		uint32_t e = q->orders[i];
-
-		if (e < bs->pattern_count || (e < 200 && e < q->pattern_slots && q->patterns[e].rows >= 0))
-			last = (int)i;
-	}
-	bs->order_count = last + 1;
-
-	if (alloc_rows(bs, bs->pattern_count) < 0) {
-		tabby_bass_free(bs);
-		return TABBY_SONG_ERR_NOMEM;
-	}
-	for (p = 0; p < bs->pattern_count && p < q->pattern_slots; p++)
-		if (q->patterns[p].rows > 0)
-			bs->rows[p] = (uint32_t)q->patterns[p].rows;
-	bs->source = TABBY_SONG_FORMAT_IT;
-	bs->width = 64;
 	if (from)
 		return TABBY_SONG_OK;
 
@@ -551,7 +571,7 @@ static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint3
 	struct tabby_song_cell *out)
 {
 	tabby_song_cell_get(q, p, r, c, out);
-	if (q->patterns[p].form == TABBY_FORM_IT)
+	if (p >= q->pattern_slots || q->patterns[p].form == TABBY_FORM_IT)
 		return;
 	if (out->type[0] == TABBY_CMD_S3M_VOLUME) {
 		out->type[0] = TABBY_CMD_IT_VOLUME;
@@ -561,13 +581,6 @@ static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint3
 		out->type[1] = TABBY_CMD_IT_LETTER('C');
 	} else if (out->type[1] == TABBY_CMD_S3M_V) {
 		out->type[1] = TABBY_CMD_IT_LETTER('V');
-	} else if (out->type[1] == TABBY_CMD_IT_LETTER('S') && out->param[1] == 0xC0) {
-		/* in an S3M the note sounds for one tick, in an IT file for none */
-		out->param[1] = 0xC1;
-	} else if (out->type[1] == TABBY_CMD_IT_LETTER('S') && (out->param[1] >> 4) == 0xA) {
-		/* ST3's stereo control. BASS's own SAx, a high offset, is IT's alone. */
-		out->type[1] = TABBY_CMD_NONE;
-		out->param[1] = 0;
 	}
 }
 
@@ -606,8 +619,8 @@ static int derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 	const tabby_song_bank *bank = q->bank;
 	const int rule1x = q->profile.s3m_rule == TABBY_SONG_S3MRULE_1X;
 	const unsigned hflags = q->facts_len >= 2 ? (unsigned)(q->facts[0] | (q->facts[1] << 8)) : 0;
-	uint32_t p, i, S, P;
-	int c, last, first_used;
+	uint32_t i, S;
+	int c, first_used;
 
 	memset(bs, 0, sizeof(*bs));
 	bs->mem = mem;
@@ -648,40 +661,26 @@ static int derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 
 	/* used channels (8.3) */
 	bs->rule1x = rule1x;
-	if (make_scan(q, from, bs, scan_s3m) < 0) {
+	if (count_patterns(q, bs) < 0 || make_scan(q, from, bs, scan_s3m) < 0) {
 		tabby_bass_free(bs);
 		return TABBY_SONG_ERR_NOMEM;
 	}
 	use_scan(bs);
-	P = bs->pattern_count;
 	first_used = -1;
 	for (c = 63; c >= 0; c--)
 		if (bs->used[c])
 			first_used = c;
 
-	/* orders and rows (8.4) */
-	memcpy(bs->orders, q->orders, 256);
-	last = -1;
-	for (i = 0; i < 256; i++) {
-		const uint32_t e = q->orders[i];
-
-		if (e < P || (e < 200 && e < q->pattern_slots && q->patterns[e].rows >= 0))
-			last = (int)i;
-	}
-	bs->order_count = last + 1;
-	if (bs->order_count == 0) {
+	/* an order list that names none of the song's patterns plays pattern 0
+	 * (8.4) */
+	for (i = 0; i < 256 && bs->orders[i] >= bs->pattern_count; i++)
+		;
+	if (i == 256) {
 		bs->orders[0] = 0;
 		bs->order_count = 1;
 	}
 
 	/* cells (8.5): tabby_bass_row() */
-	if (alloc_rows(bs, P) < 0) {
-		tabby_bass_free(bs);
-		return TABBY_SONG_ERR_NOMEM;
-	}
-	for (p = 0; p < P && p < q->pattern_slots; p++)
-		if (q->patterns[p].rows >= 0)
-			bs->rows[p] = q->patterns[p].edited ? (uint32_t)q->patterns[p].rows : 64;
 	bs->source = TABBY_SONG_FORMAT_S3M;
 	bs->width = 32;
 	bs->first_used = first_used;
@@ -1459,6 +1458,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 	}
 	switch (bs->source) {
 	case TABBY_SONG_FORMAT_IT:
+		if (p < q->pattern_slots && too_long(bs, q, p))
+			break;
 		for (c = 0; c < 64; c++) {
 			if (!bs->used[c])
 				continue;

@@ -2134,9 +2134,14 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 				if (!tick && x == 0xF && ch->v.step > 0 && !(bp->b & BASS_B_EFFECTS_1X))
 					ch->v.step = -ch->v.step;
 				break;
+			/* only IT offsets read it; in an S3M SAx is just the S command
+			 * a later S00 repeats */
 			case 0xA: if (!tick) ch->mem_ohigh = x; break;
 			case 0xC:
-				if (tick == x || (x == 0 && !tick)) {
+				/* SCx cuts on every tick from x on. SC0's cut on tick 0
+				 * comes before the cell's own note starts, so that note
+				 * sounds for one tick (SPEC-player-bass 6.10). */
+				if (tick >= x && !(ch->new_note && !tick)) {
 					ch->vol = 0;
 					ch->short_ramp = 1;
 				}
@@ -3918,7 +3923,7 @@ int bass_player_edit_rows(const struct bass_player *bp, int order)
 	const struct bass_song_update *u = &bp->edit->song;
 	const int pat = u->m.orders[order];
 
-	return pat < (int)u->m.pattern_count ? u->rows[pat] : 0;
+	return u->rows[pat];
 }
 
 static int moved(const struct bass_player *bp, int order)

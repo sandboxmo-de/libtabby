@@ -315,10 +315,6 @@ def bass(c, dropped, dropfx, rule1x):
             cmds.append((LETTER[t[1]], p))
         elif t == 'sX':
             cmds.append((0x2B, 0x91) if p == 0xA4 and not rule1x else (0x0B, min(2 * p, 255)))
-        elif t == 'S' and p >> 4 == 0xA:
-            pass
-        elif t == 'S' and p == 0xC0:
-            cmds.append((0x2B, 0xC1))   # retail cuts on tick 1
         else:
             cmds.append((LETTER[t], p))
     return bn, ins, cmds
@@ -653,6 +649,13 @@ one_pattern_case('s17-used-special', [[(0, 0x40, 1, None, None, None), (1, None,
 f = s3m(orders=[5, 200, 255], patterns=[pattern([])])
 case('s17-orders-fallback', f, all3(['[orders]', 'length 3', '005 200 255 *', '[derive bass]', 'orders 1',
                                      '000 200 255 *']))
+
+# blank patterns after the last one with cells, stored and with parapointer 0, count under both
+# rules (SPEC-player-bass 6.10); 1.x also counts orders past the pattern count
+f = s3m(orders=[0, 1, 2, 3], patterns=[pattern([[(0, 0x40, 1, None, None, None)]]), pattern([]), None],
+        patnum=3)
+case('s17-blank', f, [(rs, ['[derive bass]', 'orders %d' % n, 'patterns 3', 'pattern 1 rows 64', 'pattern 2 rows 64',
+                            '!pattern 3 *']) for rs, n in (('it', 3), ('bass20', 3), ('bass18', 4))])
 
 for flags, cwtv, bits in ((0x10, 0x1320, 0x1a), (0x40, 0x1320, 0x0e), (0, 0x1300, 0x0e)):
     f = s3m(flags=flags, cwtv=cwtv, patterns=[pattern([])])
