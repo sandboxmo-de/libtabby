@@ -190,6 +190,11 @@ enum { TABBY_NOTE_NEXT_FRAME = 0, TABBY_NOTE_NEXT_TICK };
  * fadeout (the cut when it has none) */
 enum { TABBY_NOTE_RELEASE = 0, TABBY_NOTE_STOP, TABBY_NOTE_FADE_OUT };
 
+/* A note's flags. TRACKER_KEY makes a recorded note the one Schism plays for a key
+ * pressed on a channel, which isn't quite the cell it writes: see
+ * tabby_player_note_on(). The BASS rule sets and previews ignore it. */
+enum { TABBY_NOTE_TRACKER_KEY = 0x1 };
+
 /* A note is a pattern cell played now: the note map, new note action,
  * duplicate check and default volume and pan come from the code that plays a row.
  * Commands on the whole song (speed, tempo, global volume, jumps, breaks,
@@ -210,6 +215,7 @@ struct tabby_note {
 	/* previews only, NULL for a recorded note */
 	tabby_song_instruments *instruments;  /* NULL: the followed song's */
 	tabby_song_bank *bank;     /* NULL: the instrument set's, or the song's */
+	uint32_t flags;            /* TABBY_NOTE_TRACKER_KEY or 0 */
 };
 
 /* Records a note onto a song channel: it plays there as a cell would, with the
@@ -223,8 +229,20 @@ struct tabby_note {
  * 0 when there's nothing to play. Under the IT rules a sample number past the song's
  * count, up to 235, is an empty slot: it plays silence, with id 0, in place of the
  * channel's old note. TABBY_PLAYER_ERR_ARGUMENT for a channel, note, instrument,
- * sample or command that isn't valid. Both calls are made under the
- * lock render holds and never allocate. */
+ * sample or command that isn't valid.
+ *
+ * With TABBY_NOTE_TRACKER_KEY, under the IT rules, the note is written straight into
+ * the channel's voice and heard from the next tick, whatever start says. The channel
+ * goes to full volume, center or the sound's own pan, and the filter the instrument
+ * sets or none; an instrument with a chosen sample plays the one it maps; slot 0
+ * counts only as a set volume; and the effect acts as on a row's later ticks, until the
+ * song's next row. All of that stays on the channel for the song's next notes, and
+ * after a sample alone in an instrument-mode song, the song's cells there without an
+ * instrument number play no note. The note can also be a note off, cut or fade, or
+ * none. Releasing it acts on whatever the channel plays by then, unless another note
+ * has been recorded there.
+ *
+ * Both calls are made under the lock render holds and never allocate. */
 int tabby_player_note_on(tabby_player *p, const struct tabby_note *n, uint32_t *id);
 /* Ends a note as TABBY_NOTE_* says; id 0 ends every recorded one. An id that
  * doesn't sound any more is fine. A note released before it has started is

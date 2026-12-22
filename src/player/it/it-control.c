@@ -205,6 +205,7 @@ void it_reset_voices(struct it_player *ip)
 	int i;
 
 	ip->live_set = 0;
+	memset(ip->keys, 0, sizeof(ip->keys));
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
@@ -2462,6 +2463,103 @@ int it_live_sample(const struct it_engine *en, const struct it_live *lv)
 		return IT_LIVE_EMPTY;
 	S = it_sample(en, s);
 	return S->data && S->length;
+}
+
+int it_key_on(struct it_engine *en, struct it_voice *v, int c, const struct tabby_note *n, int32_t row, uint32_t id)
+{
+	const struct tabby_song_instrument *I = NULL;
+	const struct tabby_song_sample *S = NULL;
+	struct tabby_itr_cell cell;
+	uint32_t ins = 0, s = 0;
+	int note, e;
+
+	tabby_itr_it_cell(&n->cell, &cell);
+	note = cell_note(cell.note);
+	if (cell.vt != TABBY_ITR_VOL_VOLUME)
+		cell.vt = cell.vp = 0;
+	if (real_note(note) && insmode(en)) {
+		if (cell.instrument || !n->sample) {
+			ins = cell.instrument ? cell.instrument : (uint32_t)v->lastins;
+			I = it_instrument(en, ins);
+		} else {
+			v->lastins = IT_NO_LAST;
+		}
+		s = n->sample ? n->sample : I ? I->sample_map[note - 1] : 0;
+		if (I)
+			v->lastins = (int)ins;
+	} else if (real_note(note)) {
+		s = n->sample ? n->sample : cell.instrument ? cell.instrument : (uint32_t)v->lastins;
+		if (valid_sample(en, s))
+			v->lastins = (int)s;
+	}
+	v->r_ft = cell.ft;
+	v->r_fp = cell.fp;
+	if (I)
+		nna(en, v, c, (int)ins, note, 0);
+	if (valid_sample(en, s))
+		S = it_sample(en, s);
+	else if (real_note(note))
+		note = 0;
+	if (S) {
+		v->flags = v->flags & IT_F_MUTED ? IT_F_MUTED | IT_F_NNAMUTE : 0;
+		take_sample(v, s, S);
+		v->smp_rec = en->rec;
+		v->plen = 0;
+		v->wrapped = 0;
+		v->cutoff = 127;
+		v->reso = 0;
+		v->ins = I ? ins : 0;
+		v->ins_rec = en->rec;
+		v->owner = 0;
+		if (I) {
+			initial_filter(v, I);
+			for (e = 0; e < 3; e++) {
+				if (!(I->flags & (TABBY_INS_ENV_CARRY << (4 * e))))
+					v->env[e] = 0;
+				if (I->flags & (TABBY_INS_ENV_ON << (4 * e)))
+					v->flags |= e == 0 ? IT_F_VOLENV : e == 1 ? IT_F_PANENV : IT_F_PITCHENV;
+			}
+			/* the settings themselves, without a draw */
+			v->vswing = I->vol_swing;
+			v->pswing = I->pan_swing;
+			v->nna = I->nna;
+		}
+		v->vol = cell.vt ? 4 * cell.vp : (int32_t)S->volume;
+		v->ivol = I ? (S->global_volume * I->global_volume) >> 7 : S->global_volume;
+		v->cvol = 64;
+		v->span = (uint16_t)(v->pan + 1);
+		v->pan = I && (I->flags & TABBY_INS_SET_PAN) ? (int32_t)I->pan
+			: S->flags & TABBY_SAMPLE_PAN ? (int32_t)S->pan : 128;
+		v->c5 = S->c5speed;
+		v->pnote = note;
+		v->id = id;
+	}
+	if (v->inc < 0)
+		v->inc = -v->inc;
+	note_change(en, v, note, 0, 0, 0);
+	if (I) {
+		cell.instrument = (uint16_t)ins;
+		if (!note)
+			cell.note = 0;
+		if (!cell.vt)
+			cell.vp = 255;
+		cell.vt = TABBY_ITR_VOL_VOLUME;
+		start_macro(en, &en->v[0]);
+		midi_out(en, v, c, &cell, row);
+	}
+	if (S && v->plen)
+		return 1;
+	if (S)
+		v->id = 0;
+	return 0;
+}
+
+void it_key_off(struct it_engine *en, struct it_voice *v)
+{
+	v->r_ft = v->r_fp = 0;
+	if (v->inc < 0)
+		v->inc = -v->inc;
+	note_change(en, v, IT_NOTE_OFF, 0, 0, 0);
 }
 
 void it_live_replace(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv)

@@ -473,7 +473,7 @@ int tabby_preview_note_on(tabby_preview *v, const struct tabby_note *in, uint32_
 
 	if (id)
 		*id = 0;
-	if (!v || !tabby_note_read(in, &n) || n.channel < TABBY_LANE_AUTO || n.channel >= v->count)
+	if (!v || !tabby_note_read(in, &n, 0) || n.channel < TABBY_LANE_AUTO || n.channel >= v->count)
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	memset(&p, 0, sizeof(p));
 	p.n = &n;

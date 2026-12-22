@@ -11,7 +11,7 @@ MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. DUMP-IGNORE.
 the folder above that names dump fields to leave out. Kinds: start, middle, render (512 and
 16384 frames per call, plus the other sizes listed), jump, midi, gaussian (the renders again
 with Gaussian interpolation, from GAUSSIAN-VECTORS.tsv), events (mutes, solo and voice limits
-between render calls, from EVENT-VECTORS.tsv).
+and notes played by hand between render calls, from EVENT-VECTORS.tsv, with their MIDI logs).
 Prints one line per check and a count per kind."""
 
 import argparse
@@ -161,7 +161,8 @@ def event_checks(tool, vdir, mdir, row):
         run([tool, '--dump', out, '--chunk', '512'] + extra + [path])
         with open(out) as f:
             got = f.read()
-        with gzip.open(os.path.join(vdir, 'events', row['run_id'] + '.txt.gz'), 'rt') as f:
+        name = row['run_id'] + ('.txt.gz' if row['status'] == 'fork' else '.expected.txt.gz')
+        with gzip.open(os.path.join(vdir, 'events', name), 'rt') as f:
             want = f.read()
         res.append(('event-dump', got == want, '' if got == want else first_diff(got, want)))
     for n in (1, 7, 512, 997, 16384):
@@ -215,6 +216,22 @@ def main():
                 continue
             jobs.append(('jump', row['jump_id'], lambda r=row: jump_checks(a.tool, a.vectors, a.modules, r,
                                                                            kinds)))
+    if 'midi' in kinds and os.path.exists(os.path.join(a.vectors, 'EVENT-MIDI.tsv')):
+        runs = {r['run_id']: r for r in read_tsv(os.path.join(a.vectors, 'EVENT-VECTORS.tsv'))}
+        for row in read_tsv(os.path.join(a.vectors, 'EVENT-MIDI.tsv')):
+            ev = runs[row['run_id']]
+            if only and ev['case_id'] not in only and row['run_id'] not in only:
+                continue
+
+            def event_midi(ev=ev, w=row['midi_sha256']):
+                with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
+                    log = os.path.join(work, 'm.txt')
+                    run([a.tool, '--midi-log', log, '--chunk', '512'] + ev['options'].split()
+                        + [module(a.modules, ev['case_id'])])
+                    with open(log, 'rb') as f:
+                        h = hashlib.sha256(f.read()).hexdigest()
+                return h == w, ''
+            jobs.append(('event-midi', row['run_id'], event_midi))
     if 'events' in kinds and os.path.exists(os.path.join(a.vectors, 'EVENT-VECTORS.tsv')):
         for row in read_tsv(os.path.join(a.vectors, 'EVENT-VECTORS.tsv')):
             if only and row['case_id'] not in only and row['run_id'] not in only:

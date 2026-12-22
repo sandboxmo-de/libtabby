@@ -116,13 +116,17 @@ struct it_voice {
 	int macro;                 /* active macro, SFx */
 	/* row slots */
 	int r_note, r_ins, r_vt, r_vp, r_ft, r_fp;
-	int lastins;
+	int lastins;               /* IT_NO_LAST after a sample alone was played like a tracker key */
 	int rowcmd;
 	int32_t tail[2];
 	int owner;                 /* 1 + the channel a background voice came from, 0 none */
 	uint32_t id;               /* the note call that started it, 0 for the song's notes */
 	int front;                 /* where all voices share one array: 1 + the channel it plays for */
 };
+
+#define IT_NO_LAST (-1)
+/* The ids of notes played with TABBY_NOTE_TRACKER_KEY have this bit */
+#define IT_KEY_ID 0x80000000u
 
 /* What the module API wraps around the player (SPEC-player-it-seek 2, 3, 4) */
 struct it_loop_entry {
@@ -316,6 +320,9 @@ struct it_player {
 	uint64_t live_set;
 	struct it_live live[IT_CHANNELS];
 	uint32_t last_id;
+	/* per channel, the id of its last note played like a tracker key, until it's
+	 * released or another note is recorded there */
+	uint32_t keys[IT_CHANNELS];
 
 	struct it_voice v[IT_VOICES];
 	uint16_t mixlist[IT_VOICES];
@@ -385,6 +392,10 @@ void it_live_run(struct it_engine *en, struct it_voice *v, int c, struct it_live
 void it_live_step(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
 void it_live_stop(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
 int it_live_update(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv);
+/* A note written into channel c's voice v as Schism does for a key press (SPEC-edit
+ * 6.8), in row row. Whether it sounds; the voice gets id then. */
+int it_key_on(struct it_engine *en, struct it_voice *v, int c, const struct tabby_note *n, int32_t row, uint32_t id);
+void it_key_off(struct it_engine *en, struct it_voice *v);
 /* A background voice for ch to move to, or -1: a free one, or the quietest */
 int it_free_voice(struct it_engine *en, const struct it_voice *ch);
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a

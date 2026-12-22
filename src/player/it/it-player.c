@@ -797,6 +797,7 @@ static void cut_voices(struct it_player *ip)
 	int i;
 
 	ip->live_set = 0;
+	memset(ip->keys, 0, sizeof(ip->keys));
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
@@ -915,6 +916,7 @@ static void silence(struct it_player *ip)
 	}
 	ip->nmix = 0;
 	ip->live_set = 0;
+	memset(ip->keys, 0, sizeof(ip->keys));
 	ip->en.dry[0] = ip->en.dry[1] = 0;
 }
 
@@ -1067,6 +1069,38 @@ static void add_to_mix(struct it_player *ip, int idx)
 		ip->peak = ip->nmix;
 }
 
+/* An id for a note, with the bit that tells the two kinds apart */
+static uint32_t new_id(struct it_player *ip, uint32_t kind)
+{
+	ip->last_id = (ip->last_id + 1) & ~IT_KEY_ID;
+	if (!ip->last_id)
+		ip->last_id = 1;
+	return ip->last_id | kind;
+}
+
+static int key_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id)
+{
+	struct it_engine *en = &ip->en;
+	const int c = n->channel;
+	const uint32_t next = new_id(ip, IT_KEY_ID);
+
+	if (ip->ended || !ip->order_count) {
+		/* the voices the end left go on, and so does the count of ticks */
+		const uint32_t remain = ip->en.t.remain;
+
+		enter(ip, TABBY_MODE_IDLE, ip->cur_order, 0);
+		ip->entering = 0;
+		ip->en.t.remain = remain ? remain : 1;
+	}
+	ip->live_set &= ~((uint64_t)1 << c);
+	en->midi.posting = IT_POST_KEEP;
+	if (it_key_on(en, &ip->v[c], c, n, (int32_t)ip->cur_row, next))
+		*id = next;
+	en->midi.posting = IT_POST_NONE;
+	ip->keys[c] = *id;
+	return TABBY_PLAYER_OK;
+}
+
 int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id)
 {
 	struct it_engine *en = &ip->en;
@@ -1084,13 +1118,13 @@ int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t
 	plays = it_live_sample(en, &lv);
 	if (plays < 0)
 		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (n->flags & TABBY_NOTE_TRACKER_KEY)
+		return key_on(ip, n, id);
 	if (!plays && n->cell.note)
 		return TABBY_PLAYER_OK;
-	if (plays == 1) {
-		if (++ip->last_id == 0)
-			ip->last_id = 1;
-		lv.id = *id = ip->last_id;
-	}
+	if (plays == 1)
+		lv.id = *id = new_id(ip, 0);
+	ip->keys[n->channel] = 0;
 	if (ip->ended || !ip->order_count) {
 		silence(ip);
 		enter(ip, TABBY_MODE_IDLE, ip->cur_order, 0);
@@ -1135,6 +1169,14 @@ void it_player_note_off(struct it_player *ip, uint32_t id, int how)
 	int i;
 
 	ip->en.midi.posting = IT_POST_KEEP;
+	for (i = 0; i < IT_CHANNELS; i++) {
+		if (!ip->keys[i] || (id && ip->keys[i] != id))
+			continue;
+		/* whatever the channel plays by now */
+		if (how == TABBY_NOTE_RELEASE)
+			it_key_off(&ip->en, &ip->v[i]);
+		ip->keys[i] = 0;
+	}
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
@@ -1152,6 +1194,8 @@ void it_player_note_off(struct it_player *ip, uint32_t id, int how)
 				ip->live_set &= ~((uint64_t)1 << i);
 			}
 		}
+		if (how == TABBY_NOTE_RELEASE && (v->id & IT_KEY_ID))
+			continue;
 		if (v->plen && (id ? v->id == id : v->id != 0))
 			it_end_note(&ip->en, v, i < IT_CHANNELS ? i : -1, how);
 	}

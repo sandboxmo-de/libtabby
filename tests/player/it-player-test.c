@@ -2151,6 +2151,239 @@ static void idle(int n, char **files)
 	CHECK(idle_ticks > 0, "nothing tested");
 }
 
+/* ------------------------------------------------------------------------ */
+/* Notes played like a tracker key (TABBY_NOTE_TRACKER_KEY, SPEC-edit 6.8) */
+
+/* A player inside the module's held note, and the instrument to change */
+static struct it_player *key_player(tabby_player **p, const struct past *c, size_t frames)
+{
+	static int32_t buf[2 * 16 * ROW];
+
+	*p = past_player(c, buf, frames);
+	return tabby_player_it_of(*p);
+}
+
+static struct tabby_song_instrument *key_instrument(struct it_player *ip)
+{
+	return (struct tabby_song_instrument *)it_instrument(&ip->en, 1);
+}
+
+static uint32_t key(tabby_player *p, uint32_t sample, int instrument, int note, int volume)
+{
+	struct tabby_note n;
+	uint32_t id = 99;
+
+	memset(&n, 0, sizeof(n));
+	n.size = sizeof(n);
+	n.flags = TABBY_NOTE_TRACKER_KEY;
+	n.start = 77;                 /* not read */
+	n.sample = sample;
+	n.cell.instrument = (uint16_t)instrument;
+	n.cell.note = (uint16_t)note;
+	if (volume >= 0) {
+		n.cell.type[0] = TABBY_CMD_IT_VOLUME;
+		n.cell.param[0] = (uint8_t)volume;
+	}
+	CHECK(tabby_player_note_on(p, &n, &id) == TABBY_PLAYER_OK, "key");
+	return id;
+}
+
+static void key_channel(void)
+{
+	struct past c = { 1, 0, 1, 1, -1, 0 };
+	tabby_player *p;
+	struct it_player *ip = key_player(&p, &c, ROW + 100);
+	struct tabby_song_instrument *I = key_instrument(ip);
+	struct it_voice *v = &ip->v[0];
+	const uint32_t rng = ip->en.rng;
+	const int64_t before = v->pos;
+	static int32_t buf[2 * ROW];
+	size_t k;
+	int loud = 0, left;
+
+	/* what an earlier note and the song left on the channel */
+	I->cutoff = 0x80 | 127;
+	I->resonance = 0x80 | 77;
+	I->vol_swing = 9;
+	I->pan_swing = 7;
+	I->pan = 40;
+	v->reso = 77;
+	v->cvol = 20;
+	v->pan = 200;
+	v->flags |= IT_F_SURROUND | IT_F_GLISSANDO | IT_F_FILTER | IT_F_KEYOFF;
+
+	CHECK(key(p, 1, 0, 61, 32), "a sample alone sounds");
+	CHECK(v->reso == 0 && v->cutoff == 127 && v->cvol == 64 && v->pan == 128 && v->span == 201 && v->vol == 128 && v->ins == 0
+		&& v->smp == 1 && v->lastins == IT_NO_LAST && v->pos == 0 && before != 0 && !v->vswing && !v->pswing
+		&& !(v->flags & (IT_F_SURROUND | IT_F_GLISSANDO | IT_F_FILTER | IT_F_KEYOFF)),
+		"a sample alone: res %d cut %d chan %d pan %d saved %d vol %d last %d", v->reso, v->cutoff, v->cvol, v->pan, v->span,
+		v->vol, v->lastins);
+	CHECK(!background(ip), "a sample alone moves the old note");
+	/* nothing until the next tick */
+	left = (int)ip->frames_left;
+	tabby_player_render(p, buf, (size_t)left, TABBY_PLAYER_S32);
+	for (k = 0; k < 2 * (size_t)left; k++)
+		loud += buf[k] != 0;
+	CHECK(left > 100 && !loud, "%d samples before the next tick", loud);
+	tabby_player_render(p, buf, 900, TABBY_PLAYER_S32);
+	for (k = 0; k < 2 * 900; k++)
+		loud += buf[k] != 0;
+	CHECK(loud > 1000, "silent after the next tick");
+
+	/* an instrument: its filter, its swings as they are, and the old note's action */
+	CHECK(key(p, 0, 1, 61, -1), "an instrument sounds");
+	CHECK(v->reso == 77 && v->cutoff == 127 && v->vswing == 9 && v->pswing == 7 && v->ins == 1 && v->lastins == 1
+		&& v->vol == 256 && ip->en.rng == rng, "an instrument: res %d swings %d %d", v->reso, v->vswing, v->pswing);
+	CHECK(!background(ip) == (v->nna == 0), "an instrument: the old note");
+	/* neither number: the last instrument again */
+	CHECK(key(p, 0, 0, 65, -1) && v->ins == 1 && v->note == 66 - TABBY_NOTE_FIRST, "neither number: note %d", v->note);
+	/* an empty slot, and a map with nothing in it */
+	CHECK(!key(p, 200, 0, 61, -1) && v->smp == 200 && !v->plen, "an empty slot");
+	I->sample_map[60] = 0;
+	CHECK(!key(p, 1, 1, 61, -1) && !v->plen && v->smp == 1, "a chosen sample with an instrument that maps nothing");
+	tabby_player_destroy(p);
+}
+
+/* What the song's later cells do on the channel */
+static void key_after(void)
+{
+	struct past c = { 1, 0, 1, 1, 64, 0 };
+	tabby_player *p;
+	struct it_player *ip;
+	int number;
+
+	for (number = 0; number < 2; number++) {
+		static int32_t buf[2 * ROW];
+
+		c.number = number;
+		ip = key_player(&p, &c, 7 * ROW + 100);
+		key(p, 1, 0, 61, -1);
+		tabby_player_render(p, buf, ROW, TABBY_PLAYER_S32);
+		CHECK((ip->v[0].note == 65) == number && ip->cur_row == 8, "row 8 plays note %d after a sample alone, number %d",
+			ip->v[0].note, number);
+		tabby_player_destroy(p);
+	}
+}
+
+static void key_release(void)
+{
+	struct past c = { 1, 0, 1, 1, 64, 1 };
+	static int32_t buf[2 * ROW];
+	tabby_player *p;
+	struct it_player *ip = key_player(&p, &c, 7 * ROW + 100);
+	struct tabby_note n;
+	uint32_t id = key(p, 0, 1, 61, -1), other;
+
+	/* the song has started a note of its own since */
+	tabby_player_render(p, buf, ROW, TABBY_PLAYER_S32);
+	CHECK(ip->v[0].note == 65 && !(ip->v[0].flags & IT_F_KEYOFF), "the song's note");
+	tabby_player_note_off(p, id, TABBY_NOTE_RELEASE);
+	CHECK(ip->v[0].flags & IT_F_KEYOFF, "a release acts on the song's note");
+	ip->v[0].flags &= ~(uint32_t)IT_F_KEYOFF;
+	tabby_player_note_off(p, id, TABBY_NOTE_RELEASE);
+	tabby_player_note_off(p, 0, TABBY_NOTE_RELEASE);
+	CHECK(!(ip->v[0].flags & IT_F_KEYOFF), "a second release acts");
+
+	/* another recorded note takes the release's place; the first one's copy goes on */
+	id = key(p, 0, 1, 61, -1);
+	other = key(p, 0, 1, 63, -1);
+	tabby_player_note_off(p, id, TABBY_NOTE_RELEASE);
+	CHECK(!(ip->v[0].flags & IT_F_KEYOFF), "a release after another note");
+	tabby_player_note_off(p, 0, TABBY_NOTE_RELEASE);
+	CHECK(ip->v[0].flags & IT_F_KEYOFF, "a release of everything");
+	(void)other;
+
+	/* stop acts on the note itself */
+	id = key(p, 0, 1, 61, -1);
+	tabby_player_note_off(p, id, TABBY_NOTE_STOP);
+	CHECK(ip->v[0].fade == 0 && (ip->v[0].flags & IT_F_NOTEFADE), "stop");
+
+	/* control notes and none go in too, but only with the flag */
+	memset(&n, 0, sizeof(n));
+	n.size = sizeof(n);
+	n.cell.note = TABBY_NOTE_OFF;
+	CHECK(tabby_player_note_on(p, &n, &id) == TABBY_PLAYER_ERR_ARGUMENT, "a note off as a plain cell");
+	id = key(p, 0, 1, 61, -1);
+	CHECK(key(p, 0, 0, TABBY_NOTE_OFF, -1) == 0 && (ip->v[0].flags & IT_F_KEYOFF), "a note off");
+	CHECK(key(p, 0, 0, 0, -1) == 0, "no note");
+	n.flags = TABBY_NOTE_TRACKER_KEY;
+	n.cell.note = 61;
+	n.cell.instrument = 2;
+	CHECK(tabby_player_note_on(p, &n, &id) == TABBY_PLAYER_ERR_ARGUMENT, "an absent instrument");
+	tabby_player_destroy(p);
+}
+
+/* Saved between the key and its tick, and during the note */
+static void key_states(void)
+{
+	static int32_t a[2 * 4 * ROW], b[2 * 4 * ROW];
+	struct past c = { 1, 0, 1, 1, 64, 0 };
+	int when, alone;
+
+	for (when = 0; when < 2; when++)
+		for (alone = 0; alone < 2; alone++) {
+			tabby_player *p, *q;
+			struct it_player *ip = key_player(&p, &c, 6 * ROW + 100);
+			size_t size;
+			uint8_t *s;
+
+			key_instrument(ip)->vol_swing = 30;
+			key(p, alone, !alone, 63, 40);
+			if (when)
+				tabby_player_render(p, a, 1500, TABBY_PLAYER_S32);
+			s = save(p, &size);
+			ip = key_player(&q, &c, 10);
+			key_instrument(ip)->vol_swing = 30;
+			CHECK(s && tabby_player_load_state(q, s, size) == TABBY_PLAYER_OK && ip->v[0].lastins == (alone ? IT_NO_LAST : 1),
+				"key: load, last instrument %d", ip->v[0].lastins);
+			tabby_player_render(p, a, 4 * ROW, TABBY_PLAYER_S32);
+			tabby_player_render(q, b, 4 * ROW, TABBY_PLAYER_S32);
+			CHECK(!memcmp(a, b, sizeof(a)), "key: a state %s, sample alone %d", when ? "during the note" : "before its tick",
+				alone);
+			free(s);
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+		}
+}
+
+/* After the song's end the other channels' voices and the count of ticks go on */
+static void key_after_end(void)
+{
+	static int32_t buf[2 * 17 * ROW];
+	const struct past c = { 1, 0, 1, 1, -1, 0 };
+	tabby_player *p;
+	struct it_player *ip = key_player(&p, &c, 100);
+	struct tabby_note n;
+	uint32_t id;
+	int64_t pos;
+
+	/* a held note on another channel */
+	memset(&n, 0, sizeof(n));
+	n.size = sizeof(n);
+	n.channel = 1;
+	n.sample = 1;
+	n.cell.note = 61;
+	tabby_player_note_on(p, &n, &id);
+	tabby_player_render(p, buf, 17 * ROW, TABBY_PLAYER_S32);
+	CHECK(tabby_player_ended(p) && ip->v[1].has_data && ip->en.t.remain == 6, "the end: %u ticks left", ip->en.t.remain);
+	pos = ip->v[1].pos;
+	CHECK(key(p, 1, 0, 61, -1), "a key after the end");
+	CHECK(tabby_player_render(p, buf, 960, TABBY_PLAYER_S32) == 960 && ip->mode == TABBY_MODE_IDLE && ip->en.t.remain == 5
+		&& ip->v[1].has_data && ip->v[1].pos != pos && ip->v[0].has_data, "after it: %u ticks left", ip->en.t.remain);
+	tabby_player_destroy(p);
+}
+
+static void tracker_key(int n, char **files)
+{
+	(void)n;
+	(void)files;
+	key_channel();
+	key_after();
+	key_release();
+	key_states();
+	key_after_end();
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
@@ -2159,6 +2392,7 @@ int main(int argc, char **argv)
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count }, { "idle", idle },
+		{ "tracker-key", tracker_key },
 	};
 	size_t i;
 
