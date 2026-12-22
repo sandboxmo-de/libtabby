@@ -12,9 +12,10 @@ posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass
 channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
 2 to 5 four times (SB0 and SB3, or E60 and E63). p-delay-repeat.it has a delayed note
 under a pattern delay, p-filter-note.it a filtered note replaced by one with a Zxx,
-p-tremor-note.it tremor across two notes. p-s3m-cut-SPEED.s3m has SC0 with and without a note, and an
-S00 after an SA1. p-blank.it and p-blank.s3m play every kind of blank pattern. The other p-s3m-*.s3m have S3M's C, V, X and S effects
-on a DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
+p-tremor-note.it tremor across two notes. p-s3m-cut-SPEED.s3m has SC0 with and without a
+note, and an S00 after an SA1; p-cut-SPEED.it has the SC0s alone. p-blank.it and p-blank.s3m
+play every kind of blank pattern. The other p-s3m-*.s3m have S3M's C, V, X and S effects on a
+DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -345,6 +346,14 @@ def main():
     with open(os.path.join(OUT, 'p-tremor-note.it'), 'wb') as f:
         f.write(build(smp, rows, nrows=8, speed=6))
     names.append('p-tremor-note.it')
+    # SC0 on a row of its own and with a note, laid out as in the p-s3m-cut files
+    cut = {'fx': 19, 'param': 0xC0}
+    rows = {0: [(0, {'note': 60, 'ins': 1})], 2: [(0, cut)], 4: [(0, dict(cut, note=60, ins=1))],
+            8: [(0, {'note': 60, 'ins': 1, 'fx': 24, 'param': 0})]}
+    for sp in (1, 3):
+        with open(os.path.join(OUT, 'p-cut-%d.it' % sp), 'wb') as f:
+            f.write(build(smp, rows, nrows=16, speed=sp))
+        names.append('p-cut-%d.it' % sp)
     # patterns that play blank: pattern 0 plays two rows between them (see player-test
     # blank-patterns)
     rows = {0: [(0, {'note': 60, 'ins': 1})], 1: [(0, {'fx': 3, 'param': 0})]}

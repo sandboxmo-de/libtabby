@@ -1773,7 +1773,7 @@ static int s3m_effects(const char *dir)
  * does nothing, and not the S8F before it. */
 static int note_cut(const char *dir)
 {
-	static const char *const files[] = { "p-s3m-cut-1.s3m", "p-s3m-cut-3.s3m" };
+	static const char *const files[] = { "p-s3m-cut-1.s3m", "p-s3m-cut-3.s3m", "p-cut-1.it", "p-cut-3.it" };
 	static int16_t buf[2 * 12 * 3 * 882];
 	int k, i, t, bad = 0;
 

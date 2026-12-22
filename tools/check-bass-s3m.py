@@ -12,9 +12,7 @@ RENDERS/2.0.0.22/NAME_EXT.wav and RENDERS/1.8/NAME_EXT.wav. They were read 1323 
 at 44100 Hz, 16-bit stereo, with LOOP and without RAMP, and tabby-play runs the same way.
 
 One line per render, with the first frame that differs, then a total. The exit status is 0 when
-every render is the same, except brk.s3m and brk-it.it. Those two end on an empty pattern, which
-BASS plays and the player's pattern count leaves out, so the player wraps an order early. On
-their constant note that shows as up to 30 frames that round differently, all in the last order.
+every render is the same.
 """
 
 import os
@@ -52,7 +50,7 @@ def main():
     work = work or tempfile.mkdtemp(prefix='tabby-s3m-')
     os.makedirs(work, exist_ok=True)
     out = os.path.join(work, 'out.wav')
-    same = total = other = 0
+    same = total = 0
     for build, behaviour in BUILDS:
         for name in sorted(os.listdir(args[0])):
             ref = os.path.join(args[1], build, name.replace('.', '_') + '.wav')
@@ -71,12 +69,10 @@ def main():
                 continue
             n = min(len(got), len(want))
             bad = [i for i in range(0, n, 4) if got[i:i + 4] != want[i:i + 4]]
-            other += not (name.startswith('brk') and len(got) == len(want) and len(bad) <= 30
-                          and bad[0] // 4 >= 10 * 5292)
             print('%s %s DIFFERS: %d of %d frames, the first %s (%d frames rendered)'
                   % (build, name, len(bad), frames, bad[0] // 4 if bad else 'past the end', len(got) // 4))
     print('total: %d of %d the same' % (same, total))
-    sys.exit(0 if total and not other else 1)
+    sys.exit(0 if total and same == total else 1)
 
 
 main()
