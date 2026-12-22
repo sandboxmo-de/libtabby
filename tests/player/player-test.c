@@ -24,6 +24,7 @@
  *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
  *   player-test tremor-note DIR     IT tremor across two notes
  *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
+ *   player-test note-cut DIR        SC0 with and without a note
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1764,6 +1765,48 @@ static int s3m_effects(const char *dir)
 	return bad != 0;
 }
 
+/* SC0, from the retail renders of libtabby-specs'
+ * traces/bass-blank-patterns.txt (2.0.0.22 and 1.8 alike), at speeds 1 and
+ * 3: without a note it cuts at once, and a note with it sounds for one tick,
+ * or plays on at speed 1. In an S3M an S00 after SA1 repeats the SA1, which
+ * does nothing, and not the S8F before it. */
+static int note_cut(const char *dir)
+{
+	static const char *const files[] = { "p-s3m-cut-1.s3m", "p-s3m-cut-3.s3m" };
+	static int16_t buf[2 * 12 * 3 * 882];
+	int k, i, t, bad = 0;
+
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < (int)(sizeof(files) / sizeof(files[0])); i++) {
+			const int speed = i & 1 ? 3 : 1, ticks = 12 * speed;
+			tabby_player *p = s3m_player(dir, files[i], k);
+
+			if (!p)
+				return 1;
+			if (tabby_player_render(p, buf, (size_t)ticks * 882, TABBY_PLAYER_S16) != (size_t)ticks * 882)
+				bad++;
+			tabby_player_destroy(p);
+			for (t = 0; t < ticks; t++) {
+				const int row = t / speed, on = buf[2 * (t * 882 + 441)] != 0;
+				const int want = row < 2 || (row >= 4 && row < 8 && (speed == 1 || t == 4 * speed)) || row >= 8;
+
+				if (on != want) {
+					fprintf(stderr, "FAIL note cut %s %s: tick %d of row %d is %s\n", files[i],
+						configs[k].name, t % speed, row, on ? "on" : "off");
+					bad++;
+				}
+			}
+			/* the X00 of row 9 still holds after the S00 of row 11 */
+			if (buf[2 * ((ticks - 1) * 882 + 441) + 1]) {
+				fprintf(stderr, "FAIL note cut %s %s: S00 moved the pan\n", files[i], configs[k].name);
+				bad++;
+			}
+		}
+	if (!bad)
+		printf("ok   player note cut\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1784,6 +1827,8 @@ int main(int argc, char **argv)
 		return tremor_note(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "s3m-effects"))
 		return s3m_effects(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "note-cut"))
+		return note_cut(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1808,6 +1853,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

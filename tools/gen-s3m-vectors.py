@@ -315,10 +315,6 @@ def bass(c, dropped, dropfx, rule1x):
             cmds.append((LETTER[t[1]], p))
         elif t == 'sX':
             cmds.append((0x2B, 0x91) if p == 0xA4 and not rule1x else (0x0B, min(2 * p, 255)))
-        elif t == 'S' and p >> 4 == 0xA:
-            pass
-        elif t == 'S' and p == 0xC0:
-            cmds.append((0x2B, 0xC1))   # retail cuts on tick 1
         else:
             cmds.append((LETTER[t], p))
     return bn, ins, cmds

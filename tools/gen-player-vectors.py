@@ -12,7 +12,8 @@ posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass
 channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
 2 to 5 four times (SB0 and SB3, or E60 and E63). p-delay-repeat.it has a delayed note
 under a pattern delay, p-filter-note.it a filtered note replaced by one with a Zxx,
-p-tremor-note.it tremor across two notes. The p-s3m-*.s3m have S3M's C, V, X and S effects
+p-tremor-note.it tremor across two notes. p-s3m-cut-SPEED.s3m has SC0 with and without a note, and an
+S00 after an SA1. The other p-s3m-*.s3m have S3M's C, V, X and S effects
 on a DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
@@ -187,13 +188,13 @@ def gslide_xm(points):
     return xm_song([xm_pattern(rows, 3)], [0], 3, points)
 
 
-def s3m_song(patterns, points, nchan):
-    """an S3M at speed 6 with one looped 16-bit sample at 44100 Hz; patterns are lists of
+def s3m_song(patterns, points, nchan, speed=6):
+    """an S3M with one looped 16-bit sample at 44100 Hz; patterns are lists of
     {row: [(channel, note or None, volume or None, effect letter or None, param)]}"""
     n, npat = len(points), len(patterns)
     body = bytearray(b'player'.ljust(28, b'\0') + b'\x1a\x10\0\0')
     body += u16(npat + npat % 2) + u16(1) + u16(npat) + u16(0) + u16(0x1320) + u16(2) + b'SCRM'
-    body += bytes([64, 6, 125, 0xB0, 0, 0]) + bytes(10)
+    body += bytes([64, speed, 125, 0xB0, 0, 0]) + bytes(10)
     body += bytes([0, 9][:nchan]).ljust(32, b'\xff')
     body += bytes(range(npat)) + b'\xff' * (npat % 2)
     table = len(body)
@@ -241,7 +242,12 @@ def s3m_effects():
     special = {2 * k: [(0, 0x40 if v is not None else None, v, 'S' if p else None, p)] for k, (v, p) in enumerate(
         ((64, 0), (32, 0xD0), (64, 0xC0), (64, 0), (None, 0xA0), (None, 0xA1), (None, 0xA5), (None, 0xAC),
          (None, 0x80), (None, 0x8F), (32, 0), (70, 0), (64, 0xC1), (64, 0)))}
-    return [('p-s3m-break.s3m', s3m_song(brk, dc, 2)), ('p-s3m-volume.s3m', s3m_song([vol], dc, 2)),
+    # SC0 on a row of its own, a note with SC0, and what S00 repeats after S8F, X00 and SA1
+    cut = {0: [note], 2: [(0, None, None, 'S', 0xC0)], 4: [(0, 0x40, None, 'S', 0xC0)],
+           8: [(0, 0x40, None, 'S', 0x8F)], 9: [(0, None, None, 'X', 0)], 10: [(0, None, None, 'S', 0xA1)],
+           11: [(0, None, None, 'S', 0)]}
+    return [('p-s3m-cut-%d.s3m' % sp, s3m_song([cut], dc, 1, sp)) for sp in (1, 3)] + [
+            ('p-s3m-break.s3m', s3m_song(brk, dc, 2)), ('p-s3m-volume.s3m', s3m_song([vol], dc, 2)),
             ('p-s3m-pan.s3m', s3m_song([pan], dc, 1)), ('p-s3m-special.s3m', s3m_song([special], dc, 1))]
 
 

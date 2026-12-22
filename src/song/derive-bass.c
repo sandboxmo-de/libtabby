@@ -561,13 +561,6 @@ static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint3
 		out->type[1] = TABBY_CMD_IT_LETTER('C');
 	} else if (out->type[1] == TABBY_CMD_S3M_V) {
 		out->type[1] = TABBY_CMD_IT_LETTER('V');
-	} else if (out->type[1] == TABBY_CMD_IT_LETTER('S') && out->param[1] == 0xC0) {
-		/* in an S3M the note sounds for one tick, in an IT file for none */
-		out->param[1] = 0xC1;
-	} else if (out->type[1] == TABBY_CMD_IT_LETTER('S') && (out->param[1] >> 4) == 0xA) {
-		/* ST3's stereo control. BASS's own SAx, a high offset, is IT's alone. */
-		out->type[1] = TABBY_CMD_NONE;
-		out->param[1] = 0;
 	}
 }
 

@@ -2134,9 +2134,14 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 				if (!tick && x == 0xF && ch->v.step > 0 && !(bp->b & BASS_B_EFFECTS_1X))
 					ch->v.step = -ch->v.step;
 				break;
+			/* only IT offsets read it; in an S3M SAx is just the S command
+			 * a later S00 repeats */
 			case 0xA: if (!tick) ch->mem_ohigh = x; break;
 			case 0xC:
-				if (tick == x || (x == 0 && !tick)) {
+				/* An S3M's SCx cuts on every tick from x on. SC0's cut on
+				 * tick 0 comes before the cell's own note starts, so that
+				 * note sounds for one tick (SPEC-load-s3m 8.8). */
+				if (is_s3m(bp) ? tick >= x && !(ch->new_note && !tick) : tick == x) {
 					ch->vol = 0;
 					ch->short_ramp = 1;
 				}
