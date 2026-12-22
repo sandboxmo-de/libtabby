@@ -373,7 +373,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-edit-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-edit-test PRIVATE src)
 		target_link_libraries(tabby-edit-test PRIVATE tabby)
-		foreach(c api position same fresh it-form samples voices moves instruments tuning previews oom fuzz)
+		foreach(c api position same fresh it-form samples voices moves instruments settings tuning previews oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()

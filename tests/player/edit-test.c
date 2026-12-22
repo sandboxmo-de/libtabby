@@ -2984,6 +2984,14 @@ static int busy_edit(tabby_edit **e, tabby_song_sequence *q)
 		tabby_edit_sample_data(*e, 2, 5000, TABBY_DATA_16BIT);
 		tabby_edit_sample(*e, tabby_song_bank_count(tabby_song_sequence_bank(q)) + 3);
 	}
+	/* the settings and a longer message */
+	{
+		struct tabby_song_settings *s = tabby_edit_settings(*e);
+
+		if (s)
+			s->mixing_volume = s->mixing_volume == 48 ? 50 : 48;
+		tabby_edit_message(*e, "one\r\ntwo", 8);
+	}
 	/* an instrument, a new one and one less */
 	{
 		struct tabby_song_instrument *in = tabby_edit_instrument(*e, 1);
@@ -3169,6 +3177,539 @@ static void random_samples(tabby_edit *e, const tabby_song_bank *bank)
 	}
 }
 
+static void random_settings(tabby_edit *e)
+{
+	struct tabby_song_settings *s;
+	struct tabby_song_channel *c;
+	uint8_t *m;
+
+	if (draw() % 3)
+		return;
+	s = tabby_edit_settings(e);
+	c = tabby_edit_channel(e, (int)(draw() % 6));
+	m = tabby_edit_macros(e);
+	if (!s || !c || !m)
+		return;
+	if (draw() % 2)
+		s->flags ^= draw() & 0x5F;
+	if (draw() % 4 == 0)
+		s->compat ^= draw() & TABBY_COMPAT_ALL;
+	if (draw() % 3 == 0) {
+		s->speed = (uint8_t)(1 + draw() % 9);
+		s->tempo = (uint8_t)(31 + draw() % 225);
+		s->global_volume = (uint16_t)(draw() % 129);
+	}
+	if (draw() % 3 == 0) {
+		s->mixing_volume = (uint8_t)(draw() % 129);
+		s->pan_separation = (uint8_t)(draw() % 129);
+	}
+	if (draw() % 3 == 0)
+		s->restart = (uint16_t)(draw() % 4);
+	c->pan = (uint16_t)(draw() % 257);
+	c->volume = (uint8_t)(draw() % 65);
+	c->flags = (uint8_t)(draw() % 4);
+	if (draw() % 3 == 0) {
+		memcpy(m + 32 * (9 + draw() % 16), "F0F001z", 8);
+		memcpy(m + 32 * (25 + draw() % 128), "F0F0007F", 9);
+	}
+}
+
+/* What a settings edit does while the song plays (SPEC-edit 8.2) */
+#define EDIT_SONG(q, what) \
+	do { \
+		tabby_edit *e_; \
+		struct tabby_song_settings *st; \
+		struct tabby_song_channel *ch; \
+		tabby_edit_begin(&e_, q); \
+		st = tabby_edit_settings(e_); \
+		ch = tabby_edit_channel(e_, 0); \
+		what; \
+		(void)st; \
+		(void)ch; \
+		CHECK(tabby_edit_apply(e_, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: editing the settings", r); \
+	} while (0)
+
+static float loudest(tabby_player *p, size_t frames)
+{
+	static float x[2 * 4096];
+	float top = 0;
+	size_t i;
+
+	tabby_player_render(p, x, frames, TABBY_PLAYER_FLOAT);
+	for (i = 0; i < 2 * frames; i++)
+		top = x[i] > top ? x[i] : -x[i] > top ? -x[i] : top;
+	return top;
+}
+
+/* The first call after a reset seek has the smoothed click of the voices it cut, under the IT
+ * rules */
+static int past_cut(int ruleset, int call)
+{
+	return ruleset == TABBY_SONG_RULES_IT && call == 0;
+}
+
+static void settings_voices(int ruleset, const char *r)
+{
+	const size_t tick = 882;
+	struct tabby_player_voice v, w;
+	struct tabby_player_options po;
+	struct tabby_song song, other;
+	tabby_player *p, *q, *fresh;
+	tabby_edit *e;
+	struct tabby_song_cell *c;
+	float had, got;
+	int m, k;
+
+	instrument_song(&song, ruleset);
+	instrument_song(&other, ruleset);
+	p = player_on(&song, ruleset, 0, NULL);
+	q = player_on(&other, ruleset, 0, NULL);
+	voice_after(p, 3 * tick + 100, &v);
+	voice_after(q, 3 * tick + 100, &w);
+	/* the start values, the title and the message aren't heard */
+	EDIT_SONG(song.sequence, (st->speed = 3, st->tempo = 200, st->global_volume = 64, st->flags |= TABBY_SONG_MONO,
+		strcpy(st->title, "new"), tabby_edit_message(e_, "a\r\nb\rc", 6)));
+	for (m = 0; m < 20; m++)
+		CHECK(same_call(p, q, 1000), "%s: start values are heard before a reset, in call %d", r, m);
+	{
+		size_t n;
+		const char *t = tabby_song_sequence_message(song.sequence, &n);
+
+		CHECK(n == 5 && !strcmp(t, "a\nb\nc"), "%s: the message", r);
+		CHECK(!strcmp(tabby_song_sequence_settings(song.sequence)->title, "new"), "%s: the title", r);
+	}
+	/* and are after one */
+	EDIT_SONG(song.sequence, st->flags &= ~(uint32_t)TABBY_SONG_MONO);
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+	fresh = player_on(&song, ruleset, 0, NULL);
+	for (m = 0; m < 20; m++)
+		CHECK(same_call(p, fresh, 1000) || past_cut(ruleset, m), "%s: a reset doesn't take the start values, in call %d", r, m);
+	tabby_player_destroy(fresh);
+	/* the mixing volume, at the next tick, against a song that keeps it */
+	EDIT_SONG(other.sequence, (st->speed = 3, st->tempo = 200, st->global_volume = 64));
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+	tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+	voice_after(p, 3000, &v);
+	voice_after(q, 3000, &v);
+	EDIT_SONG(song.sequence, st->mixing_volume = 24);
+	voice_after(p, 2000, &v);
+	voice_after(q, 2000, &v);
+	got = loudest(p, 3000);
+	had = loudest(q, 3000);
+	CHECK(got < had * 0.6f && got > had * 0.3f, "%s: half the mixing volume goes from %g to %g", r, (double)had, (double)got);
+	/* a channel's volume, pan and muted flag */
+	EDIT_SONG(song.sequence, (ch->volume = 32, ch->pan = 32));
+	CHECK(voice_after(p, 1000, &w) == 1 && w.channel_volume == 32 && w.final_volume < v.final_volume * 6 / 10
+		&& w.pan < 40, "%s: the channel's volume and pan are %d and %d", r, w.channel_volume, w.pan);
+	EDIT_SONG(song.sequence, ch->flags |= TABBY_CHANNEL_SURROUND);
+	CHECK(voice_after(p, 1000, &w) == 1 && (w.flags & TABBY_VOICE_SURROUND), "%s: surround", r);
+	EDIT_SONG(song.sequence, ch->flags = TABBY_CHANNEL_MUTED);
+	CHECK(silent_after(p, 3000), "%s: a muted channel is heard", r);
+	EDIT_SONG(song.sequence, ch->flags = 0);
+	if (ruleset == TABBY_SONG_RULES_IT) {
+		CHECK(!silent_after(p, 3000), "%s: an unmuted channel isn't heard", r);
+	} else {
+		tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+		CHECK(!silent_after(p, 3000), "%s: an unmuted channel isn't heard", r);
+	}
+	/* the other mode ends the note, and the next one plays in it */
+	EDIT_SONG(song.sequence, st->flags &= ~(uint32_t)TABBY_SONG_INSTRUMENTS);
+	CHECK(silent_after(p, 3000), "%s: a note goes on in sample mode", r);
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_KEEP);
+	CHECK(voice_after(p, 3000, &w) == 1 && w.sample == 1 && !w.instrument, "%s: a note in sample mode", r);
+	EDIT_SONG(song.sequence, st->flags |= TABBY_SONG_INSTRUMENTS);
+	CHECK(silent_after(p, 3000), "%s: a note goes on in instrument mode", r);
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_KEEP);
+	CHECK(voice_after(p, 3000, &w) == 1 && w.sample == 1 && w.instrument == 1, "%s: a note in instrument mode", r);
+	/* the other slides */
+	EDIT_SONG(song.sequence, st->flags ^= TABBY_SONG_LINEAR);
+	CHECK(silent_after(p, 3000) == (ruleset != TABBY_SONG_RULES_IT), "%s: the note after the slides changed", r);
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+	fresh = player_on(&song, ruleset, 0, NULL);
+	for (m = 0; m < 20; m++)
+		CHECK(same_call(p, fresh, 1000) || past_cut(ruleset, m), "%s: the other slides differ from a new player's, in call %d", r, m);
+	tabby_player_destroy(fresh);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+
+	/* what waits for a row: a vibrato with old effects from the middle of row 2 */
+	for (k = 0; k < 2; k++) {
+		struct tabby_song *s = k ? &other : &song;
+
+		if (!k) {
+			tabby_song_release(&song);
+			tabby_song_release(&other);
+		}
+		instrument_song(s, ruleset);
+		tabby_edit_begin(&e, s->sequence);
+		c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		for (m = 0; m < 20; m++) {
+			c[64 * m].type[1] = TABBY_CMD_IT_LETTER('H');
+			c[64 * m].param[1] = 0x4F;
+		}
+		tabby_edit_apply(e, NULL, NULL, NULL);
+	}
+	p = player_on(&song, ruleset, 0, NULL);
+	q = player_on(&other, ruleset, 0, NULL);
+	for (m = 0; m < 16; m++)
+		CHECK(same_call(p, q, tick), "%s: the same songs", r);
+	EDIT_SONG(song.sequence, st->flags |= TABBY_SONG_OLD_EFFECTS);
+	for (m = 0; m < 2; m++)
+		CHECK(same_call(p, q, tick), "%s: old effects start inside a row", r);
+	for (m = k = 0; m < 6; m++)
+		k += same_call(p, q, tick);
+	CHECK(k < 6, "%s: old effects don't start with the row", r);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	tabby_song_release(&song);
+	tabby_song_release(&other);
+
+	/* with tracker_mute the flag is a mute call */
+	if (ruleset != TABBY_SONG_RULES_IT)
+		return;
+	instrument_song(&song, ruleset);
+	instrument_song(&other, ruleset);
+	tabby_player_options_default(&po);
+	po.ruleset = ruleset;
+	po.rate = 44100;
+	po.tracker_mute = 1;
+	CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK
+		&& tabby_player_create(&q, other.sequence, &po) == TABBY_PLAYER_OK, "tracker mute players");
+	for (m = 0; m < 8; m++) {
+		static const uint8_t to[8] = { 0, 1, 1, 0, 1, 1, 0, 0 };
+
+		EDIT_SONG(song.sequence, ch->flags = to[m]);
+		if (!m || to[m] != to[m - 1])
+			tabby_player_mute(q, 0, to[m]);
+		if (m == 5) {
+			tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+			tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+		}
+		CHECK(same_call(p, q, 3000), "the muted flag isn't a mute call, in step %d", m);
+	}
+	/* one the host has set stays through other edits */
+	tabby_player_mute(p, 0, 1);
+	EDIT_SONG(song.sequence, ch->volume = 20);
+	CHECK(silent_after(p, 3000), "an edit of the volume unmutes");
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	tabby_song_release(&song);
+	tabby_song_release(&other);
+}
+
+/* A preview's sounding note stops under BASS when the song's slides change, and one that
+ * waits plays as one asked for later */
+static void settings_previews(int ruleset, const char *r)
+{
+	static float x[2 * 1000], y[2 * 1000];
+	struct tabby_song song;
+	struct tabby_preview_options vo;
+	tabby_preview *v[2];
+	struct tabby_note note;
+	tabby_player *p;
+	int j, k;
+
+	instrument_song(&song, ruleset);
+	p = player_on(&song, ruleset, 0, NULL);
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	vo.rate = 44100;
+	memset(&note, 0, sizeof(note));
+	note.size = sizeof(note);
+	note.cell.note = 60;
+	note.sample = 1;
+	note.bank = song.bank;
+	for (j = 0; j < 2; j++) {
+		tabby_preview_create(&v[j], &vo);
+		tabby_preview_follow(v[j], p);
+	}
+	tabby_preview_note_on(v[0], &note, NULL);
+	tabby_preview_render(v[0], x, 1000, TABBY_PLAYER_FLOAT);
+	CHECK(x[900] != 0, "%s: a preview", r);
+	EDIT_SONG(song.sequence, st->flags ^= TABBY_SONG_LINEAR);
+	for (k = 0; k < 4; k++)
+		tabby_preview_render(v[0], x, 1000, TABBY_PLAYER_FLOAT);
+	CHECK((x[900] == 0) == (ruleset != TABBY_SONG_RULES_IT), "%s: a preview after the slides changed", r);
+	for (j = 0; j < 2; j++) {
+		tabby_preview_destroy(v[j]);
+		tabby_preview_create(&v[j], &vo);
+		tabby_preview_follow(v[j], p);
+	}
+	tabby_preview_note_on(v[0], &note, NULL);
+	EDIT_SONG(song.sequence, st->flags ^= TABBY_SONG_LINEAR);
+	tabby_preview_note_on(v[1], &note, NULL);
+	tabby_preview_render(v[0], x, 1000, TABBY_PLAYER_FLOAT);
+	tabby_preview_render(v[1], y, 1000, TABBY_PLAYER_FLOAT);
+	CHECK(!memcmp(x, y, sizeof(x)) && x[900] != 0, "%s: a preview that waits for the edit", r);
+	tabby_preview_destroy(v[0]);
+	tabby_preview_destroy(v[1]);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
+/* The header's fields, only for what changed */
+static void raw_header(const char *path)
+{
+	const char *r = path;
+	struct tabby_song song;
+	struct tabby_song_channel was;
+	const struct tabby_song_channel *c;
+	const struct tabby_song_settings *s;
+	const uint8_t *h;
+	size_t n;
+	int format, surround;
+
+	if (import(path, TABBY_SONG_RULES_IT, NULL, &song) != TABBY_SONG_OK)
+		return;
+	format = song.sequence->profile.format;
+	was = *tabby_song_sequence_channel(song.sequence, 0);
+	EDIT_SONG(song.sequence, (st->speed = (uint8_t)(st->speed == 7 ? 8 : 7), ch->pan = ch->pan == 200 ? 40 : 200));
+	s = tabby_song_sequence_settings(song.sequence);
+	c = tabby_song_sequence_channel(song.sequence, 0);
+	h = tabby_song_sequence_facts(song.sequence, &n);
+	surround = c->flags & TABBY_CHANNEL_SURROUND;
+	CHECK(s->raw_speed == s->speed && c->raw_volume == was.raw_volume && c->setting == was.setting, "%s: raw fields", path);
+	if (format == TABBY_SONG_FORMAT_IT)
+		CHECK(c->raw_pan == ((surround ? 100 : c->pan / 4) | (was.raw_pan & 128)), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_S3M)
+		CHECK(c->raw_pan == (c->pan == 200 ? 0x2C : 0x22), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_MTM)
+		CHECK(c->raw_pan == (c->pan == 200 ? 12 : 2), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_ULT)
+		CHECK(c->raw_pan == (h[0] < 3 ? was.raw_pan : c->pan == 200 ? 12 : 2), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_MO3 && n >= 422)
+		CHECK(h[13] == s->speed && h[86] == (surround ? 127 : c->pan), "%s: the MO3's header", path);
+	EDIT_SONG(song.sequence, ch->flags ^= TABBY_CHANNEL_MUTED);
+	if (format == TABBY_SONG_FORMAT_IT)
+		CHECK((c->raw_pan >> 7) == (c->flags & TABBY_CHANNEL_MUTED), "%s: the muted flag's bit", path);
+	tabby_song_release(&song);
+}
+
+/* Whether two songs play the same with new players */
+static int play_alike(const struct tabby_song *a, const struct tabby_song *b, int ruleset)
+{
+	tabby_player *p = player_on(a, ruleset, 0, NULL), *q = player_on(b, ruleset, 0, NULL);
+	int m, same = p && q;
+
+	for (m = 0; m < 40 && same; m++)
+		same = same_call(p, q, 2000);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	return same;
+}
+
+/* An S3M's muted channels aren't in use when they only have notes, and BASS's gain goes by
+ * the channels in use: a player that follows the flag finds that out as a new one does */
+static void s3m_channels_in_use(const char *path, int ruleset, const char *r)
+{
+	struct tabby_song song;
+	struct tabby_song_cell *cells;
+	const uint8_t order = 0;
+	tabby_player *p, *fresh;
+	tabby_edit *e;
+	int c, m;
+
+	if (import(path, ruleset, NULL, &song) != TABBY_SONG_OK)
+		return;
+	tabby_edit_begin(&e, song.sequence);
+	cells = tabby_edit_pattern(e, 0, 64, TABBY_FORM_SOURCE);
+	memset(cells, 0, 64 * 64 * sizeof(*cells));
+	for (c = 0; c < 6; c++) {
+		tabby_edit_channel(e, c)->flags = (uint8_t)(c ? TABBY_CHANNEL_MUTED : 0);
+		cells[c].note = 61;
+		cells[c].instrument = 1;
+	}
+	tabby_edit_orders(e, &order, 1, TABBY_FORM_SOURCE, TABBY_KEEP_ORDER_NUMBER);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: notes in six channels", path);
+	p = player_on(&song, ruleset, 0, NULL);
+	for (m = 0; m < 6 && p; m++) {
+		EDIT_SONG(song.sequence, tabby_edit_channel(e_, m)->flags = 0);
+		tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+		fresh = player_on(&song, ruleset, 0, NULL);
+		CHECK(same_call(p, fresh, 3000), "%s %s: %d channels in use, and a new player differs", path, r, m + 1);
+		tabby_player_destroy(fresh);
+	}
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
+/* The BASS rules play a channel by the song's muted flag in every format: with all of them
+ * muted nothing sounds, and unmuted again the song is what it was. The stored tuning of an
+ * MO3's samples is for the file's slides, so with the other kind it comes from the C-5
+ * speed, and is the file's again when they're turned back. */
+static void bass_settings(int n, char **files)
+{
+	unsigned long muted = 0, turned = 0;
+	int i, k, c, m;
+
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 1; k < RULES; k++) {
+			const char *r = files[i];
+			const int ruleset = rules[k].ruleset;
+			struct tabby_song a, b;
+			struct tabby_bass_song bs;
+			struct tabby_song_mem mem;
+			tabby_player *p, *q;
+			tabby_edit *e;
+			uint32_t s;
+
+			if (import(files[i], ruleset, NULL, &a) != TABBY_SONG_OK)
+				continue;
+			if (a.sequence->profile.format == TABBY_SONG_FORMAT_S3M)
+				s3m_channels_in_use(files[i], ruleset, rules[k].name);
+			import(files[i], ruleset, NULL, &b);
+			p = player_on(&a, ruleset, 0, NULL);
+			q = player_on(&b, ruleset, 0, NULL);
+			if (!p || !q) {
+				/* nothing to play */
+				tabby_player_destroy(p);
+				tabby_player_destroy(q);
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+				continue;
+			}
+			for (m = 0; m < 2; m++) {
+				tabby_edit_begin(&e, b.sequence);
+				for (c = 0; c < TABBY_SONG_CHANNELS; c++) {
+					const int was = tabby_song_sequence_channel(a.sequence, c)->flags;
+
+					tabby_edit_channel(e, c)->flags = (uint8_t)(m ? was : was | TABBY_CHANNEL_MUTED);
+				}
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: muting", r);
+				if (!m) {
+					float top = 0;
+
+					for (c = 0; c < 20; c++) {
+						const float l = loudest(q, 2000);
+
+						top = l > top ? l : top;
+					}
+					CHECK(top == 0, "%s %s: every channel is muted, and it plays at %g", r, rules[k].name, (double)top);
+				}
+			}
+			/* the player that was there for both edits, gain and all */
+			tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+			for (m = 0; m < 20; m++) {
+				static float x[2 * 2000], y[2 * 2000];
+				const size_t x_got = tabby_player_render(p, x, 2000, TABBY_PLAYER_FLOAT);
+				const size_t y_got = tabby_player_render(q, y, 2000, TABBY_PLAYER_FLOAT);
+
+				if (memcmp(x, y, (x_got < y_got ? x_got : y_got) * 8)) {
+					CHECK(0, "%s %s: a player that followed differs in call %d", r, rules[k].name, m);
+					break;
+				}
+				/* its silent pass counted */
+				if (x_got != y_got)
+					break;
+			}
+			CHECK(play_alike(&a, &b, ruleset), "%s %s: unmuting doesn't bring the song back", r, rules[k].name);
+			/* with one muted, the player that followed has a new one's gain, which goes by
+			 * the channels in use */
+			for (c = 0; c < 4; c++) {
+				tabby_player *one;
+
+				EDIT_SONG(b.sequence, (tabby_edit_channel(e_, c)->flags |= TABBY_CHANNEL_MUTED));
+				one = player_on(&b, ruleset, 0, NULL);
+				/* a song without a playable order has nowhere to seek to */
+				CHECK(!one || tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET) != TABBY_PLAYER_OK || same_call(one, q, 4000),
+					"%s %s: channel %d muted, and a new player differs", r, rules[k].name, c);
+				tabby_player_destroy(one);
+				EDIT_SONG(b.sequence, tabby_edit_channel(e_, c)->flags = a.sequence->channels[c].flags);
+			}
+			muted++;
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			mem.a = *tabby_song_libc_allocator();
+			mem.bytes = 0;
+			for (m = 0; m < 2 && a.sequence->profile.format == TABBY_SONG_FORMAT_MO3; m++) {
+				EDIT_SONG(b.sequence, st->flags ^= TABBY_SONG_LINEAR);
+				if (tabby_bass_derive(b.sequence, ruleset, &mem, &bs) != 0)
+					break;
+				for (s = 1; s <= bs.sample_count && s <= b.bank->count && !m; s++) {
+					const struct tabby_song_sample *ss = &b.bank->samples[s - 1];
+
+					if (!(bs.flags & TABBY_BF_NOT_XM) || (bs.flags & (TABBY_BF_MOD | TABBY_BF_LINEAR)) || !ss->c5speed)
+						continue;
+					CHECK(bs.samples[s - 1].tune == (int32_t)ss->c5speed, "%s: sample %u is tuned to %d, not %u", r,
+						(unsigned)s, (int)bs.samples[s - 1].tune, (unsigned)ss->c5speed);
+					turned++;
+				}
+				tabby_bass_free(&bs);
+			}
+			CHECK(play_alike(&a, &b, ruleset), "%s %s: turning the slides back doesn't bring the song back", r, rules[k].name);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+	if (n && !bad)
+		printf("     %lu songs muted and unmuted, %lu tunings in Hz\n", muted, turned);
+}
+
+/* Takes a song to random settings, on a player that hasn't played yet and on one that has:
+ * they play what a new one does, the second after a reset */
+static void settings(int n, char **files)
+{
+	unsigned long songs = 0;
+	tabby_edit *e;
+	int i, k, m, j;
+
+	for (k = 0; k < RULES; k++) {
+		settings_voices(rules[k].ruleset, rules[k].name);
+		settings_previews(rules[k].ruleset, rules[k].name);
+	}
+	for (i = 0; i < n; i++)
+		raw_header(files[i]);
+	bass_settings(n, files);
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			static float buf[2 * 4096];
+			struct tabby_song a;
+			tabby_player *late = open_song(files[i], rules[k].ruleset, 0, &a), *played, *fresh;
+
+			if (!late)
+				continue;
+			played = player_on(&a, rules[k].ruleset, 0, NULL);
+			tabby_player_render(played, buf, 4000, TABBY_PLAYER_FLOAT);
+			for (j = 0; j < 4; j++) {
+				struct tabby_song_settings *s;
+				int err;
+
+				tabby_edit_begin(&e, a.sequence);
+				random_settings(e);
+				s = tabby_edit_settings(e);
+				/* the players keep the mono flag they were made with */
+				s->flags = (s->flags & ~TABBY_SONG_MONO) | (a.sequence->settings.flags & TABBY_SONG_MONO);
+				err = tabby_edit_apply(e, NULL, NULL, NULL);
+				CHECK(err == TABBY_SONG_OK, "%s: random settings gave %d", files[i], err);
+				tabby_player_render(played, buf, 3000, TABBY_PLAYER_FLOAT);
+			}
+			songs++;
+			fresh = player_on(&a, rules[k].ruleset, 0, NULL);
+			tabby_player_seek(played, 0, 0, TABBY_SEEK_RESET);
+			for (m = 0; m < 60 && fresh; m++) {
+				static float y[2 * 1500], z[2 * 1500];
+				const size_t got = tabby_player_render(fresh, buf, 1500, TABBY_PLAYER_FLOAT);
+				const int one = tabby_player_render(late, y, 1500, TABBY_PLAYER_FLOAT) == got && !memcmp(buf, y, got * 8);
+				/* a seek doesn't give the passes back, so this one can end first */
+				const size_t z_got = tabby_player_render(played, z, 1500, TABBY_PLAYER_FLOAT);
+				const int two = !memcmp(buf, z, (z_got < got ? z_got : got) * 8) || past_cut(rules[k].ruleset, m);
+
+				if (!one || !two) {
+					CHECK(0, "%s %s: edited settings differ in call %d%s%s", files[i], rules[k].name, m,
+						one ? "" : ", before playing", two ? "" : ", after a reset");
+					break;
+				}
+				if (z_got != got)
+					break;
+			}
+			tabby_player_destroy(late);
+			tabby_player_destroy(played);
+			tabby_player_destroy(fresh);
+			tabby_song_release(&a);
+		}
+	if (n && !bad)
+		printf("     %lu songs took other settings\n", songs);
+}
+
 static int random_edit(tabby_edit **out, tabby_song_sequence *q)
 {
 	const int format = tabby_song_sequence_profile(q)->format;
@@ -3230,6 +3771,7 @@ static int random_edit(tabby_edit **out, tabby_song_sequence *q)
 	}
 	random_instruments(e, tabby_song_sequence_instruments(q));
 	random_samples(e, tabby_song_sequence_bank(q));
+	random_settings(e);
 	*out = e;
 	return 0;
 }
@@ -3380,7 +3922,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
 #endif
