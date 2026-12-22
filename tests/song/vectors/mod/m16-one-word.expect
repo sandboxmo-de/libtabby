@@ -1,0 +1,16 @@
+@ it
+[samples]
+smp 1 len 2 * data a12871fee210fb8619291eaea194581cbd2531e4b23759d225f6806923f63222
+smp 2 len 4 * data 0488cd1104793edb7467998202babda2bef3061a13d7a940b6cb50f70c5d5070
+@ bass20
+[profile]
+modwalk bass differs
+[samples]
+smp 1 len 0 *
+smp 2 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a
+@ bass18
+[profile]
+modwalk bass differs
+[samples]
+smp 1 len 0 *
+smp 2 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a

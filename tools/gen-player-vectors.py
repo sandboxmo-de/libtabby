@@ -19,11 +19,14 @@ DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py. The p-mtm-*.mtm 
 BASS plays MTM files by, one or two in each (SPEC-load-mtm 8.2). The p-mod-*.mod,
 p-xm-*.xm (linear slides) and p-xma-*.xm (Amiga slides) are the same songs in those formats, which
 share most of the rules, and the p-xm-ins-*.xm and p-xm-gvol.xm have the ones about XM instruments
-and XM's global volume (SPEC-player-bass 6.11).
+and XM's global volume (SPEC-player-bass 6.11). The p-mod-a-*.mod, p-mod-d-*.mod and p-*-g-*
+files have the samples BASS's loader reads its own way: very short ones, 2-byte loops, and data
+the end of the file cuts short (SPEC-load-mod 7.1).
 
     python3 tools/gen-player-vectors.py OUTDIR
 """
 
+import math
 import os
 import struct
 import sys
@@ -340,21 +343,26 @@ def mtm_in_mo3(channels):
     return mo3_file.container(m, version=3, samples=b''.join(bytes(p ^ 128 for p in s[0]) for s in smps))
 
 
-def mod_song(channels):
-    """The song of mtm_song(channels) as an M.K. MOD, on four channels"""
+def mod_file(channels, samples, body):
+    """An M.K. MOD of one pattern on four channels, from samples as (length, loop start, loop length, finetune,
+    volume), the first three in words, and the bytes of all their data"""
     data = bytearray(1024)
     for c, cells in enumerate(channels):
         for row, (pitch, ins, fx, param) in cells.items():
             period = round(1712 / 2 ** ((pitch - 1) / 12)) if pitch else 0
             at = 4 * (4 * row + c)
             data[at:at + 4] = bytes([(ins & 0xF0) | period >> 8, period & 0xFF, ((ins & 15) << 4) | fx, param])
-    h, body = b'player'.ljust(20, b'\0'), b''
-    for i in range(31):
-        pts, looped, fine, vol = mtm_samples()[i] if i < 22 else ([], 0, 0, 0)
-        h += b'\0' * 22 + struct.pack('>H', len(pts) // 2) + u8(fine) + u8(min(vol, 64))
-        h += struct.pack('>HH', 4, (len(pts) - 8) // 2) if looped else struct.pack('>HH', 0, 1)
-        body += bytes(p ^ 128 for p in pts)
+    h = b'player'.ljust(20, b'\0')
+    for length, start, loop, fine, vol in samples + [(0, 0, 1, 0, 0)] * (31 - len(samples)):
+        h += b'\0' * 22 + struct.pack('>H', length) + u8(fine) + u8(vol) + struct.pack('>HH', start, loop)
     return h + u8(1) + u8(127) + bytes(128) + b'M.K.' + bytes(data) + body
+
+
+def mod_song(channels):
+    """The song of mtm_song(channels) as a MOD"""
+    smps = [(len(pts) // 2, 4 if looped else 0, (len(pts) - 8) // 2 if looped else 1, fine, min(vol, 64))
+            for pts, looped, fine, vol in mtm_samples()]
+    return mod_file(channels, smps, b''.join(bytes(p ^ 128 for p in s[0]) for s in mtm_samples()))
 
 
 def xm_instrument(pts, loop=None, fine=0, vol=64, pan=128, volenv=None, panenv=None, vib=(0, 0, 0, 0), fade=0):
@@ -579,6 +587,36 @@ def mtm_rules():
     return out
 
 
+def mod_loader_rules():
+    """(name, file) for each of BASS's rules for a MOD's samples (SPEC-load-mod 7.1). Every pattern ends with a D00."""
+    def ramp(n, num=1, den=1):
+        return bytes((-60 + i * num // den % 120) & 255 for i in range(n))
+
+    sine = bytes(int(90 * math.sin(math.pi * (i % 32) / 16)) & 255 for i in range(4000))
+    out = []
+
+    def add(name, samples, body, plays, end):
+        """samples: (length, loop start, loop length) in words; plays: {row: (pitch, sample)}"""
+        out.append(('p-mod-%s.mod' % name, mod_file([{row: (n, s, 0, 0) for row, (n, s) in plays.items()}, {end: (0, 0, 13, 0)}], [s + (0, 64) for s in samples], body)))
+    # A: one-word samples, whose bytes belong to the next sample
+    c5 = 25
+    add('a-len-2-play', [(1, 0, 1), (1000, 0, 1)], b'\x40\x40' + ramp(2000), {0: (c5, 2), 4: (c5, 1), 8: (c5, 2)}, 14)
+    for n in (2, 4):
+        add('a-len-%d' % n, [(n // 2, 0, 1)] * 3 + [(2000, 0, 1)], ramp(n) * 3 + sine, {0: (c5, 4), 6: (c5, 4), 12: (c5, 1)}, 18)
+    # D: loops of 2 bytes, and longer ones the sample's end leaves 2 bytes of
+    for start, size, n in ((0, 2, 12), (2, 2, 12), (1000, 2, 12), (1998, 2, 12), (2000, 2, 12), (1998, 4, 6), (1998, 2000, 6)):
+        body = ramp(2000, 1, 16) if start in (0, 1000) else ramp(2000)
+        add('d-loop-%d-%d' % (start, size), [(1000, start // 2, size // 2)], body, {r: (c5, 1) for r in range(0, n, 6)}, n)
+    # G: a second sample of which 100 bytes are there, or none
+    first = ramp(6000, 3, 16)
+    plays = {0: (c5, 1), 8: (c5, 2), 16: (c5, 2)}
+    add('g-cut-0', [(3000, 0, 1), (2000, 0, 1)], first, plays, 22)
+    add('g-cut-100', [(3000, 0, 1), (2000, 0, 1)], first + sine[:100], plays, 22)
+    add('g-cut-two', [(3000, 0, 1), (2000, 0, 1), (1500, 0, 1)], first + sine[:100], {**plays, 16: (c5, 3)}, 22)
+    add('g-cut-loop', [(3000, 0, 1), (2000, 0, 2000)], first + sine[:100], {0: (c5, 1), 8: (c5, 2)}, 14)
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     names = []
@@ -675,7 +713,7 @@ def main():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)
-    for name, data in mtm_rules() + xm_only():
+    for name, data in mtm_rules() + xm_only() + mod_loader_rules():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)

@@ -26,6 +26,8 @@ struct mod {
 	uint8_t table[128];
 	uint32_t sample_bytes;         /* the 31 (or 15) header lengths in bytes */
 	int store_patterns;
+	int bass_samples;              /* the samples are read as BASS reads them (7.1) */
+	int samples_differ;            /* and that changed one */
 	uint64_t schism_print[256], bass_print[256];
 };
 
@@ -184,13 +186,20 @@ static int read_sample_headers(struct mod *m)
 			;
 		tabby_song_to_utf8(name, n, TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
 		s->name_blank = tabby_song_name_blank(name, 22);
-		s->length = len * 2;
+		s->length = m->bass_samples && len == 1 ? 0 : len * 2;
+		m->samples_differ |= s->length != len * 2;
 		s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 		s->raw_volume = vol;
 		s->loop_start = rs * 2;
 		r = (rl * 2) & 0xFFFF;
 		s->loop_end = s->loop_start + r;
 		s->flags = r > 2 ? TABBY_SAMPLE_LOOP : 0;
+		/* 1.8 plays a 2-byte loop that isn't at the start */
+		if (r == 2 && rs != 0 && s->loop_start < s->length && m->bass_samples
+		    && imp->ruleset == TABBY_SONG_RULES_BASS18) {
+			s->flags = TABBY_SAMPLE_LOOP;
+			m->samples_differ = 1;
+		}
 		s->tuning = TABBY_TUNING_MOD;
 		s->mod_finetune = fine;
 		s->mod_alt = (uint8_t)m->alt;
@@ -249,6 +258,8 @@ static int schism_patterns(struct mod *m)
 	return 0;
 }
 
+/* Under BASS's rules (7.1) a one-word sample has length 0 and its bytes
+ * aren't skipped, and data the end of the file cuts short is kept */
 static int read_sample_data(struct mod *m)
 {
 	struct tabby_import *imp = m->imp;
@@ -259,18 +270,27 @@ static int read_sample_data(struct mod *m)
 		struct tabby_song_sample *s = &imp->bank->samples[i];
 		struct tabby_sr_format f;
 		uint8_t peek[5];
+		uint32_t stored;
+		int adpcm;
 
 		if (s->length == 0)
 			continue;
-		if (imp->structure_only) {
+		if (imp->structure_only && !m->bass_samples) {
 			tabby_rd_seek_rel(rd, s->length);
+			continue;
+		}
+		adpcm = tabby_rd_peek(rd, peek, 5) == 5 && memcmp(peek, "ADPCM", 5) == 0;
+		stored = adpcm ? 5 + 16 + (s->length + 1) / 2 : s->length;
+		tabby_import_sample_cut_off(imp, s, stored);
+		if (imp->structure_only) {
+			tabby_import_sample_pass(imp, stored);
 			continue;
 		}
 		f.bits = 8;
 		f.layout = TABBY_SR_MONO;
 		f.big_endian = 0;
 		f.encoding = TABBY_SR_SIGNED;
-		if (tabby_rd_peek(rd, peek, 5) == 5 && memcmp(peek, "ADPCM", 5) == 0) {
+		if (adpcm) {
 			tabby_rd_seek_rel(rd, 5);
 			f.encoding = TABBY_SR_ADPCM;
 		}
@@ -475,6 +495,7 @@ static int import(struct tabby_import *imp, int untagged)
 	if (imp->ruleset != TABBY_SONG_RULES_IT)
 		bass_ok = tabby_mod_bass_walk_ok(rd->len, m->tag, q->mod_byte950);
 	m->store_patterns = !bass_ok;
+	m->bass_samples = imp->cut_samples = bass_ok;
 
 	/* a partial import can leave out each pattern and sample's data (10) */
 	if (tabby_import_reserve_omissions(imp, 256 + m->samples) != 0)
@@ -533,7 +554,8 @@ static int import(struct tabby_import *imp, int untagged)
 			schism_count = q->settings.raw_pattern_count;
 			if (bass_walk(m, 1) != 0)
 				return TABBY_IMPORT_NOMEM;
-			same = !bass_only && schism_channels == q->settings.channel_count
+			same = !bass_only && !m->samples_differ && !imp->samples_cut
+				&& schism_channels == q->settings.channel_count
 				&& schism_length == q->order_length
 				&& schism_count == q->settings.raw_pattern_count
 				&& memcmp(schism_orders, q->orders, 256) == 0

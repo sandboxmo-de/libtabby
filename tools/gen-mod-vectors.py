@@ -417,7 +417,8 @@ for i, rl in enumerate((0, 1, 2, 0x7FFF, 0x8000, 0xFFFF)):
                                                        'loop' if loop else '-'))
 lines += ['smp 13 len 8 loop 4 8 * flags loop *', 'smp 14 len 0 loop 2 10 * flags loop *',
           '[derive bass]', 'samples 31', 'smp 5 * 65 -1 64 *', 'smp 6 * 255 -1 64 *']
-case('m07-headers', f, both(lines))
+# BASS counts a one-word sample as empty (7.1)
+case('m07-headers', f, [('it', lines), ('bass20', ['smp 2 len 0 *' if n == 'smp 2 len 2 *' else n for n in lines])])
 
 for tag in (b'M.K.', b'M&K!', b'FEST'):
     alt = tag != b'M.K.'
@@ -459,16 +460,42 @@ case('m09-adpcm', f, both([
     'smp 2 len 6 * data %s' % sha(adpcm_points(TABLE, CODES[:3], 6)),
     'smp 3 len 4 * data %s' % sha(b'ADPC')]))
 f = mod(samples=[smp(b'short', 4)], patterns=[pattern(4)], data=adpcm_bytes(TABLE, CODES)[:-1])
-case('m09-adpcm-short', f, both(['[samples]', 'smp 1 len 8 * data %s' % sha(bytes(8))]))
+case('m09-adpcm-short', f, [('it', ['[samples]', 'smp 1 len 8 * data %s' % sha(bytes(8))]),
+                            ('bass20', ['[samples]', 'smp 1 len 8 * data %s' % sha(adpcm_points(TABLE, CODES[:3] + [0], 8))])])
+# cut inside the table, and right after the tag: under BASS's rules the missing bytes are zeros
+f = mod(samples=[smp(b'table', 4)], patterns=[pattern(4)], data=b'ADPCM' + bytes([5, 1, 2]))
+case('m09-adpcm-table', f, [('it', ['[samples]', 'smp 1 len 8 * data %s' % sha(bytes(8))]),
+                            ('bass20', ['[samples]', 'smp 1 len 8 * data %s' % sha(adpcm_points([5, 1, 2] + [0] * 13, [0] * 4, 8))])])
+f = mod(samples=[smp(b'tag', 4), smp(b'none', 4)], patterns=[pattern(4)], data=b'ADPCM')
+case('m09-adpcm-tag', f, [('it', ['[samples]', 'smp 1 len 8 * data %s' % sha(bytes(8)), 'smp 2 len 8 * data %s' % sha(bytes(8))]),
+                          ('bass20', ['[samples]', 'smp 1 len 8 * data %s' % sha(bytes(8)), 'smp 2 len 0 *'])])
 
-# 10: the second of three samples short; the third reads from the same place
+# 10: the second of three samples short; the third reads from the same place, or under BASS's rules has no
+# data left
 f = mod(samples=[smp(b'a', 2), smp(b'b', 100), smp(b'c', 2)], patterns=[pattern(4)],
         data=b'\x01\x02\x03\x04' + b'\x05\x06\x07\x08')
-case('m10-short-data', f, both(['[samples]', 'smp 1 len 4 * data %s' % sha(b'\x01\x02\x03\x04'),
-                                'smp 2 len 200 * data %s' % sha(bytes(200)),
-                                'smp 3 len 4 * data %s' % sha(b'\x05\x06\x07\x08')])
-     + [('it -s', ['[samples]', 'smp 1 len 4 * data -', 'smp 2 len 200 * data -',
-                   'smp 3 len 4 * data -'])])
+case('m10-short-data', f, [
+    ('it', ['[samples]', 'smp 1 len 4 * data %s' % sha(b'\x01\x02\x03\x04'), 'smp 2 len 200 * data %s' % sha(bytes(200)),
+            'smp 3 len 4 * data %s' % sha(b'\x05\x06\x07\x08')]),
+    ('bass20', ['[profile]', 'modwalk bass differs', '[samples]', 'smp 1 len 4 * data %s' % sha(b'\x01\x02\x03\x04'),
+                'smp 2 len 200 * data %s' % sha(b'\x05\x06\x07\x08' + bytes(196)), 'smp 3 len 0 *']),
+    ('it -s', ['[samples]', 'smp 1 len 4 * data -', 'smp 2 len 200 * data -', 'smp 3 len 4 * data -']),
+    ('bass20 -s', ['[profile]', 'modwalk bass differs', '[samples]', 'smp 1 len 4 * data -', 'smp 2 len 200 * data -',
+                   'smp 3 len 0 *'])])
+
+# BASS's rules for samples (7.1), one to a file: a one-word sample, whose bytes belong to the next one, and
+# 2-byte loops, which only 1.8 plays, and not at the start of the sample or past its end
+f = mod(samples=[smp(b'a', 1), smp(b'b', 2)], patterns=[pattern(4)], data=bytes(range(1, 7)))
+case('m16-one-word', f, [('it', ['[samples]', 'smp 1 len 2 * data %s' % sha(b'\1\2'), 'smp 2 len 4 * data %s' % sha(b'\3\4\5\6')])]
+     + [(rs, ['[profile]', 'modwalk bass differs', '[samples]', 'smp 1 len 0 *', 'smp 2 len 4 * data %s' % sha(b'\1\2\3\4')])
+        for rs in ('bass20', 'bass18')])
+for at, loops in ((0, False), (1, True), (3, True), (4, False), (5, False)):
+    f = mod(samples=[smp(b'loop', 4, rs=at, rl=1)], patterns=[pattern(4)], data=bytes(8))
+    points = '%d %d' % (2 * at, 2 * at + 2) if at < 4 else '0 0'
+    case('m16-loop-%d' % (2 * at), f, [
+        (rs, ['[profile]', 'modwalk ' + ('schism' if rs == 'it' else 'bass differs' if on else 'bass same'),
+              '[samples]', 'smp 1 len 8 loop %s * flags %s *' % (points, 'loop' if on else '-')])
+        for rs, on in (('it', False), ('bass20', False), ('bass18', loops))])
 
 # ---------------------------------------------------------------------------------------------
 # Cells (items 11..15)

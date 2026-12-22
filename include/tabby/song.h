@@ -69,7 +69,9 @@ enum tabby_song_format {
 
 /* Rule sets. The import rule set decides the few places where Impulse
  * Tracker's and BASS's readings of the same bytes differ, and is recorded in
- * the profile. */
+ * the profile. A song keeps that reading: a MOD imported under one rule set
+ * and played under another has the first one's patterns, orders and samples,
+ * so import it under the rules you'll play. */
 enum tabby_song_ruleset {
 	TABBY_SONG_RULES_DEFAULT = 0,  /* bass20 for MO3, it for everything else */
 	TABBY_SONG_RULES_IT,

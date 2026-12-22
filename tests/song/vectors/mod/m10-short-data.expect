@@ -4,12 +4,21 @@ smp 1 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a8
 smp 2 len 200 * data 6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a
 smp 3 len 4 * data 55e5509f8052998294266ee5b50cb592938191fb5d67f73cac2e60b0276b1bdd
 @ bass20
+[profile]
+modwalk bass differs
 [samples]
 smp 1 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a
-smp 2 len 200 * data 6d9c54dee5660c46886f32d80e57e9dd0ffa57ee0cd2a762b036d9c8e0c3a33a
-smp 3 len 4 * data 55e5509f8052998294266ee5b50cb592938191fb5d67f73cac2e60b0276b1bdd
+smp 2 len 200 * data 0f7edfdfe4affb51abf4d7b01f4e4ef620843dc1f763f2038341273bd4e49e3c
+smp 3 len 0 *
 @ it -s
 [samples]
 smp 1 len 4 * data -
 smp 2 len 200 * data -
 smp 3 len 4 * data -
+@ bass20 -s
+[profile]
+modwalk bass differs
+[samples]
+smp 1 len 4 * data -
+smp 2 len 200 * data -
+smp 3 len 0 *
