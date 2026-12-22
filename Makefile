@@ -36,7 +36,8 @@ SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
 	src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c
-PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c \
+PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
+	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
 	src/player/it/it-state.c src/player/it/it-edit.c
 SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
@@ -47,7 +48,7 @@ HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/edit.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
 	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
-	src/player/bass/bass.h src/player/bass/bass-port.h src/player/player-internal.h \
+	src/player/bass/bass.h src/player/bass/bass-engine.h src/player/bass/bass-port.h src/player/player-internal.h \
 	src/player/it/it.h
 
 all: libtabby.a
@@ -68,12 +69,13 @@ src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
-src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
+src/player/player.o src/player/bass/bass.o src/player/bass/bass-voice.o src/player/bass/bass-mix.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/it/it-mix.o: src/player/it/it-interp.h
-src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
-src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
+src/player/bass/bass-voice.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
+src/player/bass/bass-voice.o: src/player/bass/bass_tables.h build/geom-config
+src/player/bass/bass.o: src/player/bass/bass_tables.h
 
 # geom's f64 module, compiled into libtabby.a. build/geom-config holds the folder it came from, so
 # a new GEOM_DIR rebuilds what depends on it.

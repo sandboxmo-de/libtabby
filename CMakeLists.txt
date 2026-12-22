@@ -118,7 +118,8 @@ endif()
 # GEOM_F64_REVISION names the module's results, bit for bit, so another revision is refused.
 set(GEOM_DIR "" CACHE PATH "geom's source folder (1.0.0); empty means a geom folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
-	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
+	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c
+		src/player/bass/bass-mix.c src/player/bass/bass-model.c
 		src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c
 		src/player/it/it-player.c src/player/it/it-state.c
 		src/player/it/it-edit.c)
