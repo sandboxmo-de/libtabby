@@ -2078,19 +2078,24 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_ban
 	}
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 		struct bass_chan *ch = any_voice(bp, c);
-		int what = 0, stereo = 0, gvol = 0, on = 0, n;
+		int what = 0, stereo = 0, was = 64, now = 64, on = 0, n;
 
 		if (in_block(ch->v.smp, old.smp, old.smp_bytes)) {
 			on = 1;
 			n = (int)tabby_new_number(change, (uint32_t)(ch->v.smp - old.smp));
-			what = change->what[n - 1];
+			if (n) {
+				const int from = (int)(ch->v.smp - old.smp);
+
+				what = change->what[n - 1];
+				was = from <= old.nsamples ? old.samples[from].global_volume : 64;
+				now = n <= r->nsamples ? r->samples[n].global_volume : 64;
+			}
 			stereo = ch->v.smp->stereo;
 			ch->v.smp = &r->smp[n];
 		}
 		if (in_block(ch->si, old.samples, old.samples_bytes)) {
 			on = 1;
 			n = (int)tabby_new_number(change, (uint32_t)(ch->si - old.samples));
-			gvol = ch->si->global_volume;
 			ch->si = n && n <= r->nsamples ? &r->samples[n] : NULL;
 			/* an MTM's cells take the last note's sample from there */
 			if (!ch->si)
@@ -2103,7 +2108,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_ban
 		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes))
 			ch->voice_ip = r->instruments + (ch->voice_ip - old.instruments);
 		if (ch->v.on && what)
-			bass_voice_follow(&bp->en, ch, what, gvol, stereo);
+			bass_voice_follow(&bp->en, ch, what, was, now, stereo);
 	}
 	put_records(bp, i, r);
 	/* what was replaced, for the end of the edit */

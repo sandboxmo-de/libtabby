@@ -502,7 +502,7 @@ static void note_pass(struct bass_engine *en, struct bass_chan *ch, int vol, int
 	}
 }
 
-void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int gvol, int stereo)
+void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int was, int now, int stereo)
 {
 	struct bass_voice *v = &ch->v;
 	const int turning = v->lmode == 2;
@@ -522,12 +522,15 @@ void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, i
 		if (v->lmode && v->pos >= v->lend && v->pos - v->lend >= v->lend - v->lstart)
 			v->pos = v->lstart + (v->pos - v->lstart) % (v->lend - v->lstart);
 	}
-	if ((what & TABBY_EDIT_GLOBAL_VOLUME) && ch->si) {
-		const int now = ch->si->global_volume, by = it_ins_mode(en) && ch->ip ? ch->ip->global_volume : 128;
-		const int was = gvol * by >> 7;
+	if (what & TABBY_EDIT_GLOBAL_VOLUME) {
+		const int by = it_ins_mode(en) && ch->ip ? ch->ip->global_volume : 128;
 
-		/* a random volume keeps its share */
-		ch->sgv = was ? ch->sgv * (now * by >> 7) / was : now * by >> 7;
+		/* A random volume keeps its share. One that's more than the sample's own came
+		 * from another sample, whose instrument a tone slide went to. */
+		if (!was || ch->sgv == was * by >> 7)
+			ch->sgv = now * by >> 7;
+		else if (ch->sgv <= was)
+			ch->sgv = ch->sgv * now / was;
 	}
 }
 

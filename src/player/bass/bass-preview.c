@@ -551,7 +551,8 @@ static void follow(tabby_preview *v, const struct tabby_bank_change *c)
 		for (s = 0; s < v->count; s++)
 			if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r && po->ch[s].v.on) {
 				enter(v, s);
-				bass_voice_follow(&po->en, &po->ch[s], c->what[rec->smp - 1], gvol, stereo);
+				bass_voice_follow(&po->en, &po->ch[s], c->what[rec->smp - 1], gvol, po->samples[r + 1].global_volume,
+					stereo);
 			}
 	}
 }

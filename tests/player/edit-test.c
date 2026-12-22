@@ -1356,6 +1356,79 @@ static int silent_after(tabby_player *p, size_t frames)
 	return !loud;
 }
 
+static float peak(tabby_player *p)
+{
+	static float x[2 * 4096];
+	float top = 0;
+	int k;
+
+	tabby_player_render(p, x, 4096, TABBY_PLAYER_FLOAT);
+	for (k = 0; k < 2 * 4096; k++)
+		if (x[k] > top || -x[k] > top)
+			top = x[k] < 0 ? -x[k] : x[k];
+	return top;
+}
+
+/* After a tone slide to another sample the voice still plays the first one at its global
+ * volume, so an edit of that one is heard and one of the second isn't */
+static void slid_volume(int ruleset, const char *r)
+{
+	struct tabby_song song[2];
+	tabby_player *p[2];
+	tabby_edit *e;
+	float level = 0;
+	int j, m;
+
+	for (j = 0; j < 2; j++) {
+		struct tabby_song_cell *c;
+		int8_t *d;
+		int f;
+
+		ramp_song(&song[j], ruleset);
+		tabby_edit_begin(&e, song[j].sequence);
+		tabby_edit_sample(e, 2)->global_volume = 1;
+		d = (int8_t *)tabby_edit_sample_data(e, 2, 1000, 0);
+		for (f = 0; f < 1000; f++)
+			d[f] = (int8_t)(f % 50);
+		c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		c[4 * 64].note = 65;
+		c[4 * 64].instrument = 2;
+		c[4 * 64].type[1] = TABBY_CMD_IT_LETTER('G');
+		c[4 * 64].param[1] = 8;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "slide song");
+		/* otherwise the slide starts the second sample */
+		song[j].sequence->settings.flags |= TABBY_SONG_COMPAT_GXX;
+		p[j] = player_on(&song[j], ruleset, 0, NULL);
+	}
+	for (m = 0; m < 80; m++) {
+		/* the first one's in both songs, and the second one's too in one of them */
+		for (j = 0; j < 2 && (m == 40 || m == 60); j++) {
+			tabby_edit_begin(&e, song[j].sequence);
+			tabby_edit_sample(e, 1)->global_volume = m == 40 ? 32 : 60;
+			if (j)
+				tabby_edit_sample(e, 2)->global_volume = m == 40 ? 64 : 30;
+			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "global volume");
+		}
+		if (!same_call(p[0], p[1], 1024)) {
+			CHECK(0, "%s: the global volume of a sample slid to changes call %d", r, m);
+			break;
+		}
+		if (m == 39 || m == 59) {
+			level = peak(p[0]);
+			peak(p[1]);
+		} else if (m == 41) {
+			const float now = peak(p[0]);
+
+			peak(p[1]);
+			CHECK(now > level * 0.4f && now < level * 0.6f, "%s: half the global volume gives %f of %f", r, now, level);
+		}
+	}
+	for (j = 0; j < 2; j++) {
+		tabby_player_destroy(p[j]);
+		tabby_song_release(&song[j]);
+	}
+}
+
 /* What a sounding voice does (SPEC-edit 7.2) */
 static void voices(int n, char **files)
 {
@@ -1375,6 +1448,8 @@ static void voices(int n, char **files)
 		tabby_edit *e;
 		int m, ok;
 
+		if (k)
+			slid_volume(rules[k].ruleset, r);
 		/* loops */
 		ramp_song(&song, rules[k].ruleset);
 		p = player_on(&song, rules[k].ruleset, 0, NULL);
