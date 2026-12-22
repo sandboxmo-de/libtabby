@@ -365,8 +365,8 @@ def mod_song(channels):
     return mod_file(channels, smps, b''.join(bytes(p ^ 128 for p in s[0]) for s in mtm_samples()))
 
 
-def xm_instrument(pts, loop=None, fine=0, vol=64, pan=128, volenv=None, panenv=None, vib=(0, 0, 0, 0), fade=0, bits=8):
-    """One XM instrument with one sample. An envelope is (points, sustain or None, loop or None)."""
+def xm_instrument(pts, loop=None, fine=0, vol=64, pan=128, volenv=None, panenv=None, vib=(0, 0, 0, 0), fade=0, bits=8, right=()):
+    """One XM instrument with one sample, in stereo if it has points for the right channel. An envelope is (points, sustain or None, loop or None)."""
     def env(e):
         return b''.join(u16(x) + u16(y) for x, y in e[0]).ljust(48, b'\0') if e else bytes(48)
 
@@ -378,12 +378,14 @@ def xm_instrument(pts, loop=None, fine=0, vol=64, pan=128, volenv=None, panenv=N
     ih = u32(263) + b'\0' * 22 + u8(0) + u16(1) + u32(40) + bytes(96) + env(volenv) + env(panenv)
     ih += u8(len(volenv[0]) if volenv else 0) + u8(len(panenv[0]) if panenv else 0) + nums(volenv) + nums(panenv)
     ih += kind(volenv) + kind(panenv) + bytes(vib) + u16(fade)
-    sh = u32(len(pts) * bits // 8) + (u32(loop[0]) + u32(loop[1] - loop[0]) if loop else u32(0) + u32(0))
-    sh += u8(vol) + struct.pack('<b', fine) + u8((1 if loop else 0) | (bits & 16)) + u8(pan) + u8(0) + u8(0) + b'\0' * 22
-    prev, sd = 0, b''
-    for v in pts:
-        sd += u16(v - prev) if bits == 16 else u8(v - prev)
-        prev = v
+    sh = u32((len(pts) + len(right)) * bits // 8) + (u32(loop[0]) + u32(loop[1] - loop[0]) if loop else u32(0) + u32(0))
+    sh += u8(vol) + struct.pack('<b', fine) + u8((1 if loop else 0) | (bits & 16) | (32 if right else 0)) + u8(pan) + u8(0) + u8(0) + b'\0' * 22
+    sd = b''
+    for channel in (pts, right):
+        prev = 0
+        for v in channel:
+            sd += u16(v - prev) if bits == 16 else u8(v - prev)
+            prev = v
     return ih.ljust(263, b'\0') + sh + sd
 
 
@@ -613,6 +615,8 @@ def mod_loader_rules():
     add('g-cut-0', [(3000, 0, 1), (2000, 0, 1)], first, plays, 22)
     add('g-cut-100', [(3000, 0, 1), (2000, 0, 1)], first + sine[:100], plays, 22)
     add('g-cut-two', [(3000, 0, 1), (2000, 0, 1), (1500, 0, 1)], first + sine[:100], {**plays, 16: (c5, 3)}, 22)
+    # no data, and then its number alone and a note alone
+    add('g-cut-0-number', [(2000, 0, 2000), (2000, 0, 1)], sine, {0: (c5, 1), 2: (c5, 2), 4: (0, 1), 5: (30, 0)}, 11)
     add('g-cut-loop', [(3000, 0, 1), (2000, 0, 2000)], first + sine[:100], {0: (c5, 1), 8: (c5, 2)}, 14)
     return out
 
@@ -621,15 +625,24 @@ def cut_samples():
     """(name, file) for XMs and MTMs whose second sample the end of the file cuts short (SPEC-load-xm 9, SPEC-load-mtm 8.1)"""
     sine = [int(90 * math.sin(math.pi * (i % 32) / 16)) for i in range(3000)]
     out = []
-    for name, bits, loop, keep in (('cut-0', 8, None, 0), ('cut-101', 8, None, 101), ('16-cut-101', 16, None, 101), ('cut-loop', 8, (0, 2000), 301)):
-        pts = [p << (bits - 8) for p in sine[:2000]]
+    # keep: the bytes that are there. The stereo ones end 1001 points into the right channel.
+    saw = [i % 120 - 77 for i in range(2000)]
+    for name, bits, loop, right, keep in (
+            ('cut-0', 8, None, [], 0), ('cut-101', 8, None, [], 101), ('16-cut-101', 16, None, [], 101), ('cut-loop', 8, (0, 2000), [], 301),
+            ('stereo-cut-3001', 8, None, saw, 3001), ('16-stereo-cut-3001', 16, None, saw, 6002)):
+        pts, right = ([p << (bits - 8) for p in c] for c in (sine[:2000], right))
         song = xm_module([{0: (49, 1, 0, 0, 0), 8: (49, 2, 0, 0, 0)}, {14: (0, 0, 0, 13, 0)}, {}, {}],
-                         [xm_instrument(sine), xm_instrument(pts, loop, bits=bits)])
-        out.append(('p-xm-g-%s.xm' % name, song[:len(song) - 2000 * bits // 8 + keep]))
+                         [xm_instrument(sine), xm_instrument(pts, loop, bits=bits, right=right)])
+        out.append(('p-xm-g-%s.xm' % name, song[:len(song) - len(pts + right) * bits // 8 + keep]))
     shots = [([128 + p for p in sine[:n]], 0, 0, 64) for n in (3000, 2000)]
     song = mtm_song([{0: (24, 1, 0, 0), 8: (24, 2, 0, 0)}, {14: (0, 0, 13, 0)}, {}, {}], smps=shots, pans=(3, 3, 3, 3))
     for keep in (0, 101):
         out.append(('p-mtm-g-cut-%d.mtm' % keep, song[:len(song) - 2000 + keep]))
+    # in 16 bits: 4000 bytes of data, and the second sample's attribute byte
+    wide = b''.join(u16((128 + p) << 8 | 77) for p in sine[:2000])
+    song = bytearray(mtm_song([{0: (24, 1, 0, 0), 8: (24, 2, 0, 0)}, {14: (0, 0, 13, 0)}, {}, {}], smps=[shots[0], (wide, 0, 0, 64)], pans=(3, 3, 3, 3)))
+    song[66 + 2 * 37 - 1] = 1
+    out.append(('p-mtm-g-16-cut-201.mtm', bytes(song[:len(song) - 4000 + 201])))
     return out
 
 
