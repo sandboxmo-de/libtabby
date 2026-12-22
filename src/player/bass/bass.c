@@ -219,6 +219,9 @@ struct bass_player {
 
 	struct bass_chan ch[64];
 	struct bass_chan bg[MAX_BG_VOICES];
+	/* voices past these have nothing to do: the most channels a tick has
+	 * run, and one more than the last background voice in use */
+	int chan_top, bg_top;
 
 	/* mixer */
 	int tick_left;
@@ -226,6 +229,7 @@ struct bass_player {
 	int32_t *drop;          /* the same size: muted voices mix here and it's never read */
 	int acc_values;
 	int acc_frames;         /* acc_values / chans */
+	int acc_used;           /* frames of acc that may not be 0 */
 	int chans;              /* 2, or 1 for BASS's mono mix (SPEC-player-bass 6.6) */
 	/* mono: frames mixed into acc and not delivered yet, and what's left of
 	 * the current BASS read (see render_mono) */
@@ -263,6 +267,17 @@ static int bass_rand(struct bass_player *bp)
 /* samples */
 
 static int is_xm(const struct bass_player *bp) { return !(bp->bs->flags & BASS_FMT_NOTXM); }
+/* the voices that can sound, the pattern channels' first */
+static inline int voice_count(const struct bass_player *bp)
+{
+	return bp->chan_top + bp->bg_top;
+}
+
+static inline struct bass_chan *voice_at(struct bass_player *bp, int i)
+{
+	return i < bp->chan_top ? &bp->ch[i] : &bp->bg[i - bp->chan_top];
+}
+
 static int is_it(const struct bass_player *bp) { return (bp->bs->flags & BASS_FMT_IT) != 0; }
 static int is_s3m(const struct bass_player *bp) { return (bp->bs->flags & BASS_FMT_S3M) != 0; }
 static int is_mod(const struct bass_player *bp) { return (bp->bs->flags & BASS_FMT_MOD) != 0; }
@@ -790,6 +805,7 @@ static void fade_ahead(struct bass_player *bp, struct bass_chan *ch)
 	t.inc[1] = -(t.cur[1] / len);
 	t.ramp_left = len;
 	mix_voice(bp, &t, bp->acc, MIN(len, bp->acc_frames));
+	bp->acc_used = MAX(bp->acc_used, MIN(len, bp->acc_frames));
 }
 
 static void voice_stop(struct bass_player *bp, struct bass_chan *ch, int fade)
@@ -907,6 +923,7 @@ static void move_to_background(struct bass_player *bp, struct bass_chan *ch, int
 		if (b->v.on)
 			continue;
 		*b = *ch;
+		bp->bg_top = MAX(bp->bg_top, i + 1);
 		b->ip = ch->voice_ip;
 		/* the volume and pan the note had before this row's instrument
 		 * reset them; the last tick's tremolo or tremor stays in that
@@ -1007,7 +1024,7 @@ static int trigger_note(struct bass_player *bp, struct bass_chan *ch, int n, int
 	 * whatever the NNA did. */
 	if (it_ins_mode(bp) && !gxx_restart && ch->ins > 0 && ch->ins <= bp->bs->ninstruments) {
 		const struct bass_instrument *nip = &bp->bs->instruments[ch->ins];
-		for (i = 0; i < MAX_BG_VOICES; i++) {
+		for (i = 0; i < bp->bg_top; i++) {
 			struct bass_chan *b = &bp->bg[i];
 			int dup = 0;
 			if (!b->v.on || b->master != (int)(ch - bp->ch) || b->ip != nip)
@@ -1633,6 +1650,14 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 	const uint32_t fl = bp->bs->flags;
 	int i, has_vib = 0;
 
+	if (!c->ncmd) {
+		ch->arp_ofs = 0;
+		ch->trem_ofs = 0;
+		if (!tick && !(xm && ch->vc_vib))
+			ch->vib_ofs = 0;
+		return;
+	}
+
 	/* arpeggio, tremolo and tremor act on one tick at a time */
 	ch->arp_ofs = 0;
 	ch->trem_ofs = 0;
@@ -2074,7 +2099,7 @@ static void channel_effects(struct bass_player *bp, struct bass_chan *ch, const 
 				switch (x) {
 				case 0: case 1: case 2: {
 					int k;
-					for (k = 0; k < MAX_BG_VOICES; k++) {
+					for (k = 0; k < bp->bg_top; k++) {
 						struct bass_chan *b = &bp->bg[k];
 						if (!b->v.on || b->master != (int)(ch - bp->ch))
 							continue;
@@ -2729,9 +2754,10 @@ static void run_tick(struct bass_player *bp)
 	const int nchan = MIN(bp->bs->channels, 64);
 
 	bp->fresh = 0;
+	bp->chan_top = MAX(bp->chan_top, nchan);
 	/* ramps stop where they are; voices that were silent start from 0 */
-	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
-		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+	for (c = 0; c < voice_count(bp); c++) {
+		struct bass_chan *ch = voice_at(bp, c);
 		ch->v.ramp_left = 0;
 		ch->v.inc[0] = ch->v.inc[1] = 0;
 		if (ch->vv_zero) {
@@ -2829,7 +2855,7 @@ static void run_tick(struct bass_player *bp)
 	}
 
 	/* period limits */
-	for (c = 0; c < 64; c++) {
+	for (c = 0; c < bp->chan_top; c++) {
 		struct bass_chan *ch = &bp->ch[c];
 		const uint32_t fl = bp->bs->flags;
 		if (!ch->v.on || ch->new_note || (fl & BASS_FMT_MODPLUG))
@@ -2849,8 +2875,8 @@ static void run_tick(struct bass_player *bp)
 		}
 	}
 
-	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
-		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+	for (c = 0; c < voice_count(bp); c++) {
+		struct bass_chan *ch = voice_at(bp, c);
 		if (!ch->v.on) {
 			ch->vv_zero = 0;
 			continue;
@@ -2858,6 +2884,8 @@ static void run_tick(struct bass_player *bp)
 		update_voice(bp, ch);
 		ch->vv_zero = ch->v.on && ch->vv == 0;
 	}
+	while (bp->bg_top && !bp->bg[bp->bg_top - 1].v.on)
+		bp->bg_top--;
 	(void)i;
 
 	/* a tempo of 0 gives a quotient of 0, as the reference build's integer
@@ -3241,6 +3269,7 @@ static void mixer_reset(struct bass_player *bp)
 	int c;
 	if (bp->acc)
 		memset(bp->acc, 0, (size_t)bp->acc_values * sizeof(int32_t));
+	bp->acc_used = 0;
 	bp->tick_left = 0;
 	bp->pending = bp->span_left = 0;
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
@@ -3252,23 +3281,28 @@ static void mixer_reset(struct bass_player *bp)
 	compute_gain(bp);
 }
 
+/* drops the first n frames of the accumulator */
+static void acc_shift(struct bass_player *bp, int n)
+{
+	const int left = MAX(bp->acc_used - n, 0), ch = bp->chans;
+
+	if (left)
+		memmove(bp->acc, bp->acc + n * ch, (size_t)(left * ch) * sizeof(int32_t));
+	if (bp->acc_used)
+		memset(bp->acc + left * ch, 0, (size_t)((bp->acc_used - left) * ch) * sizeof(int32_t));
+	bp->acc_used = left;
+}
+
 /* Converts n frames of the accumulator into out, as one of the
  * TABBY_PLAYER_* formats. The 32-bit forms come from the accumulator the way
  * the 16-bit form does (SPEC-player-bass 6.1): the mix-add form adds the
  * value the 16-bit form saturates, the PCM form is the accumulator at full
  * scale, wrapping. */
-/* drops the first n frames of the accumulator */
-static void acc_shift(struct bass_player *bp, int n)
-{
-	const int v = n * bp->chans;
-	memmove(bp->acc, bp->acc + v, (size_t)(bp->acc_values - v) * sizeof(int32_t));
-	memset(bp->acc + (bp->acc_values - v), 0, (size_t)v * sizeof(int32_t));
-}
-
 static void convert(struct bass_player *bp, void *out, size_t at, int n, int format)
 {
 	const int32_t *acc = bp->acc;
-	const int ch = bp->chans, vals = ch * n;
+	/* past the frames something was mixed into, every value is 0 */
+	const int ch = bp->chans, all = ch * n, vals = ch * MIN(n, bp->acc_used);
 	int k;
 
 	if (format == TABBY_PLAYER_S32_ADD) {
@@ -3282,16 +3316,21 @@ static void convert(struct bass_player *bp, void *out, size_t at, int n, int for
 		int32_t *o = (int32_t *)out + at * ch;
 		for (k = 0; k < vals; k++)
 			o[k] = (bp->shift >= 0) ? (int32_t)((uint32_t)acc[k] << bp->shift) : (acc[k] >> -bp->shift);
+		memset(o + vals, 0, (size_t)(all - vals) * sizeof(*o));
 	} else if (format == TABBY_PLAYER_FLOAT) {
 		float *o = (float *)out + at * ch;
 		int32_t div = (int32_t)(1u << (31 - bp->shift));
-		float scale;
+		float scale, zero;
 		if (bp->shift == 0 && !(bp->b & BASS_B_FLOAT_SIGN))
 			scale = 1.0f / 2147483648.0f;
 		else
 			scale = 1.0f / (float)div;
 		for (k = 0; k < vals; k++)
 			o[k] = (float)acc[k] * scale;
+		/* a negative scale gives -0 */
+		zero = 0.0f * scale;
+		for (k = vals; k < all; k++)
+			o[k] = zero;
 	} else {
 		int16_t *o = (int16_t *)out + at * ch;
 		const int sh = 16 - bp->shift;
@@ -3299,6 +3338,7 @@ static void convert(struct bass_player *bp, void *out, size_t at, int n, int for
 			const int32_t v = (sh >= 0) ? (acc[k] >> sh) : (int32_t)((uint32_t)acc[k] << -sh);
 			o[k] = (int16_t)clamp16(v);
 		}
+		memset(o + vals, 0, (size_t)(all - vals) * sizeof(*o));
 	}
 	acc_shift(bp, n);
 }
@@ -3313,21 +3353,33 @@ int bass_player_set_rate(struct bass_player *bp, unsigned rate)
 	return 0;
 }
 
-/* Mixes n frames of the current tick (n at most what's left of it) in
- * pieces, into out from frame at, or nowhere when out is NULL. A muted
- * channel's voices are mixed into the drop buffer, so they move on exactly
- * as if they were heard. */
-static void mix_frames(struct bass_player *bp, void *out, size_t at, int n, int format)
+/* Mixes n frames of every voice into the accumulator. A muted channel's
+ * voices are mixed into the drop buffer, so they move on exactly as if they
+ * were heard. */
+static void mix_piece(struct bass_player *bp, int n)
 {
 	int c;
 
+	for (c = 0; c < voice_count(bp); c++) {
+		struct bass_chan *ch = voice_at(bp, c);
+		if (!ch->v.on)
+			continue;
+		if (chan_muted(bp, ch)) {
+			mix_voice(bp, &ch->v, bp->drop, n);
+		} else {
+			mix_voice(bp, &ch->v, bp->acc, n);
+			bp->acc_used = MAX(bp->acc_used, n);
+		}
+	}
+}
+
+/* Mixes n frames of the current tick (n at most what's left of it) in
+ * pieces, into out from frame at, or nowhere when out is NULL. */
+static void mix_frames(struct bass_player *bp, void *out, size_t at, int n, int format)
+{
 	while (n > 0) {
 		const int p = MIN(n, bp->piece);
-		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
-			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
-			if (ch->v.on)
-				mix_voice(bp, &ch->v, chan_muted(bp, ch) ? bp->drop : bp->acc, p);
-		}
+		mix_piece(bp, p);
 		if (out)
 			convert(bp, out, at, p, format);
 		else
@@ -3379,7 +3431,7 @@ static size_t render_mono(struct bass_player *bp, void *out, size_t frames, int 
 	size_t done = 0;
 
 	while (done < frames) {
-		int c, p, k;
+		int p, k;
 		if (bp->pending) {
 			k = (int)MIN((size_t)bp->pending, frames - done);
 			convert(bp, out, done, k, format);
@@ -3398,11 +3450,7 @@ static size_t render_mono(struct bass_player *bp, void *out, size_t frames, int 
 		if (bp->span_left <= 0)
 			bp->span_left = span;
 		p = MIN(MIN(bp->tick_left, bp->span_left), bp->piece);
-		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
-			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
-			if (ch->v.on)
-				mix_voice(bp, &ch->v, chan_muted(bp, ch) ? bp->drop : bp->acc, p);
-		}
+		mix_piece(bp, p);
 		bp->tick_left -= p;
 		bp->span_left -= p;
 		k = (int)MIN((size_t)p, frames - done);
