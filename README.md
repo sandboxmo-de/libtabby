@@ -38,8 +38,9 @@ Read them before opening anything outside this repository.
 
 ## Building
 
-The players need geom 1.0.0 (MIT, github.com/sandboxmo-de/geom) for the BASS player's ln, sin and
-powers of two, which come out the same on every platform. Put it in a `geom` folder next to
+The players need geom 1.0.0 or later (MIT, github.com/sandboxmo-de/geom; 2.1.0 is the newest one
+tested) for the BASS player's ln, sin and powers of two, which come out the same on every platform.
+Put it in a `geom` folder next to
 libtabby, or point `GEOM_DIR` at it (`make GEOM_DIR=...`, `cmake -DGEOM_DIR=...`). Two of its
 source files are compiled into the library.
 
