@@ -964,25 +964,31 @@ static int mod_bass_note(uint32_t period)
 	return (int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1;
 }
 
-/* A sample's record in a MOD song (8.4), from its finetune and volume bytes; s
- * is NULL for one the song doesn't have */
-static void mod_sample(const struct tabby_song_sample *s, int f, int vol, struct tabby_bass_sample *o)
+/* A sample's record in a MOD song (8.4) or an MTM (SPEC-load-mtm 8.1), from its
+ * finetune and volume bytes; s is NULL for one the song doesn't have */
+static void mod_sample(const struct tabby_song_sample *s, int mtm, int f, int vol, struct tabby_bass_sample *o)
 {
-	o->tune = ((f & 15) ^ 8) * 16;
+	o->tune = (((f & 15) ^ 8) + (mtm ? 8 : 0)) * 16;
 	o->relnote = 0;
 	o->vol = vol;
 	o->pan = -1;
 	o->gvol = 64;
-	o->silent = !s || s->length == 0 || s->data == NULL;
+	o->silent = !s || s->length == 0 || s->data == NULL
+		|| (mtm && s->length == 2);    /* BASS drops one of 2 points */
 }
 
-static int derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem, const struct from *from,
-	struct tabby_bass_song *bs)
+/* MOD, and MTM (SPEC-load-mtm 8), which BASS plays with the same commands
+ * but at the clock and pans of its own */
+static int derive_mod(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem,
+	const struct from *from, struct tabby_bass_song *bs)
 {
+	const int mtm = q->profile.format == TABBY_SONG_FORMAT_MTM;
 	const struct tabby_song_settings *st = &q->settings;
 	const tabby_song_bank *bank = q->bank;
-	const int extra = edited_channels(q);
-	const uint32_t length = st->raw_song_length;
+	/* an MTM's own patterns can have cells past its channel count, which don't
+	 * play, so an edit's don't either */
+	const int extra = mtm ? 0 : edited_channels(q);
+	const uint32_t length = mtm ? q->order_length : st->raw_song_length, count = mtm ? tabby_song_bank_count(bank) : 31;
 	const uint32_t width = extra > st->channel_count ? (uint32_t)extra : st->channel_count;
 	uint32_t p, i;
 	int c;
@@ -991,22 +997,26 @@ static int derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 	bs->mem = mem;
 
 	/* song (8.2) */
-	bs->flags = TABBY_BF_MOD | TABBY_BF_NOT_XM;
+	bs->flags = mtm ? TABBY_BF_NOT_XM : TABBY_BF_MOD | TABBY_BF_NOT_XM;
 	bs->speed = 6;
 	bs->tempo = 125;
 	bs->globalvol = 64;
 	bs->level = 0;
 	bs->separation = 128;
 	bs->nch = (int)width;
-	bs->channels = (int)width;
+	bs->channels = (int)(width < 64 ? width : 64);
 	bs->order_count = (int)length;
+	bs->end_marker = mtm && ruleset == TABBY_SONG_RULES_BASS18;
 	for (i = 0; i < length && i < 256; i++)
 		bs->orders[i] = q->orders[i];
 	bs->it_orders = q->orders_form == TABBY_FORM_IT;
 	bs->restart = st->restart < 127 && st->restart < length ? st->restart : 0;
 	for (c = 0; c < 64; c++) {
-		bs->chn_pan[c] = ((c & 3) == 0 || (c & 3) == 3) ? 64 : 192;
+		bs->chn_pan[c] = !mtm ? ((c & 3) == 0 || (c & 3) == 3) ? 64 : 192
+			: c < 32 ? q->channels[c].raw_pan * 17 : 128;
 		bs->chn_vol[c] = 64;
+		/* no note plays on a channel past an MTM's count */
+		bs->dropped[c] = mtm && c >= bs->channels;
 	}
 	{
 		uint8_t dflt[TABBY_SONG_MACROS * 32];
@@ -1017,6 +1027,9 @@ static int derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 
 	/* cells (8.3), for every present pattern: tabby_bass_row() */
 	bs->pattern_count = st->raw_pattern_count;
+	for (p = bs->pattern_count; mtm && p < q->pattern_slots; p++)
+		if (q->patterns[p].rows >= 0)
+			bs->pattern_count = p + 1;    /* one an edit added */
 	if (alloc_rows(bs, bs->pattern_count > q->pattern_slots ? bs->pattern_count : q->pattern_slots) < 0) {
 		tabby_bass_free(bs);
 		return TABBY_SONG_ERR_NOMEM;
@@ -1024,19 +1037,21 @@ static int derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 	for (p = 0; p < q->pattern_slots; p++)
 		if (q->patterns[p].rows > 0)
 			bs->rows[p] = (uint32_t)q->patterns[p].rows;
-	bs->source = TABBY_SONG_FORMAT_MOD;
+	bs->source = q->profile.format;
 	bs->width = width < 64 ? width : 64;
 	if (from)
 		return TABBY_SONG_OK;
 
-	/* samples (8.4): always 31 */
-	bs->samples = (struct tabby_bass_sample *)tabby_song_mem_zalloc(mem, sizeof(*bs->samples) * 31);
+	/* samples (8.4): always 31 in a MOD */
+	if (count == 0)
+		return TABBY_SONG_OK;
+	bs->samples = (struct tabby_bass_sample *)tabby_song_mem_zalloc(mem, sizeof(*bs->samples) * count);
 	if (!bs->samples) {
 		tabby_bass_free(bs);
 		return TABBY_SONG_ERR_NOMEM;
 	}
-	bs->sample_count = 31;
-	for (i = 0; i < 31; i++) {
+	bs->sample_count = count;
+	for (i = 0; i < count; i++) {
 		const struct tabby_song_sample *s = i < bank->count ? &bank->samples[i] : NULL;
 		int f = 0, vol = 0;
 
@@ -1047,12 +1062,12 @@ static int derive_mod(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 			f = s->mod_finetune;
 			vol = s->raw_volume;
 		}
-		mod_sample(s, f, vol, &bs->samples[i]);
+		mod_sample(s, mtm, f, vol, &bs->samples[i]);
 	}
 	return TABBY_SONG_OK;
 }
 
-int tabby_bass_available(const tabby_song_sequence *q)
+int tabby_bass_available(const tabby_song_sequence *q, int ruleset)
 {
 	const struct tabby_song_settings *st = &q->settings;
 
@@ -1071,6 +1086,9 @@ int tabby_bass_available(const tabby_song_sequence *q)
 			return 0;
 		return st->channel_count >= 1 && st->raw_pattern_count <= 256
 			&& st->raw_instrument_count <= 255;
+	case TABBY_SONG_FORMAT_MTM:
+		/* 2.0 refuses one with more orders than the list has room for */
+		return ruleset != TABBY_SONG_RULES_BASS20 || st->raw_song_length <= 128;
 	case TABBY_SONG_FORMAT_MO3:
 		return 1;
 	}
@@ -1087,7 +1105,7 @@ unsigned tabby_song_sequence_rulesets(const tabby_song_sequence *q)
 	if (!q)
 		return 0;
 	for (r = TABBY_SONG_RULES_IT; r <= TABBY_SONG_RULES_BASS18; r++)
-		if (tabby_song_ruleset_built(r) && (r == TABBY_SONG_RULES_IT || tabby_bass_available(q)))
+		if (tabby_song_ruleset_built(r) && (r == TABBY_SONG_RULES_IT || tabby_bass_available(q, r)))
 			mask |= 1u << r;
 	return mask;
 }
@@ -1261,7 +1279,8 @@ static int derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_m
 	case TABBY_SONG_FORMAT_S3M:
 		return derive_s3m(q, mem, from, out);
 	case TABBY_SONG_FORMAT_MOD:
-		return derive_mod(q, mem, from, out);
+	case TABBY_SONG_FORMAT_MTM:
+		return derive_mod(q, ruleset, mem, from, out);
 	case TABBY_SONG_FORMAT_MO3:
 		return derive_mo3(q, mem, from, out);
 	}
@@ -1292,6 +1311,7 @@ int tabby_bass_note_shift(const struct tabby_bass_kind *k)
 	switch (k->source) {
 	case TABBY_SONG_FORMAT_XM:
 	case TABBY_SONG_FORMAT_MOD: return 12;
+	case TABBY_SONG_FORMAT_MTM: return tabby_mo3_note_shift(k->source);
 	case TABBY_SONG_FORMAT_MO3: return tabby_mo3_note_shift(k->made_from);
 	}
 	return 0;
@@ -1522,7 +1542,11 @@ void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, cons
 		return;
 	}
 	if (s->origin == to && to == TABBY_SONG_FORMAT_MOD) {
-		mod_sample(s, s->mod_finetune, s->raw_volume, o);
+		mod_sample(s, 0, s->mod_finetune, s->raw_volume, o);
+		return;
+	}
+	if (s->origin == TABBY_SONG_FORMAT_MTM && k->source == TABBY_SONG_FORMAT_MTM) {
+		mod_sample(s, 1, s->mod_finetune, s->raw_volume, o);
 		return;
 	}
 	if (s->origin == to && to == TABBY_SONG_FORMAT_S3M) {
@@ -1540,6 +1564,8 @@ void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, cons
 		n -= o->relnote * 128;
 		o->tune = to == TABBY_SONG_FORMAT_XM ? (int32_t)((uint8_t)(n & 0xF8) ^ 0x80u)
 			: ((((n + 72) / 16 - 4) & 15) ^ 8) * 16;
+		if (k->source == TABBY_SONG_FORMAT_MTM)
+			o->tune += 128;
 	}
 	/* a global volume only plays under IT's formula */
 	if (to != TABBY_SONG_FORMAT_IT) {
@@ -1633,9 +1659,13 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 			bass_cell(q, p, r, c, &out[c]);
 		break;
 	case TABBY_SONG_FORMAT_MOD:
+	case TABBY_SONG_FORMAT_MTM:
 		for (c = 0; c < bs->width; c++) {
 			tabby_song_cell_get(q, p, r, c, &cell);
-			out[c].note = (uint8_t)mod_bass_note(cell.note);
+			if (bs->source == TABBY_SONG_FORMAT_MOD)
+				out[c].note = (uint8_t)mod_bass_note(cell.note);
+			else if (cell.note > tabby_mo3_note_shift(bs->source))
+				out[c].note = (uint8_t)(cell.note - tabby_mo3_note_shift(bs->source));
 			out[c].instrument = (uint8_t)cell.instrument;
 			if (cell.type[1] >= TABBY_CMD_MOD_FX && cell.type[1] <= TABBY_CMD_MOD_FX + 15)
 				xm_effect_cmd(&out[c], (int)(cell.type[1] - TABBY_CMD_MOD_FX), cell.param[1]);

@@ -168,9 +168,9 @@ struct tabby_song {
  * list itself, and the edge records. Anything else that doesn't fit is left
  * out and listed in out->omitted.
  *
-* Only the IT rules play 669, MTM and STM. Such a file imports under any rule set asked for,
- * is read as the IT rules read it, and has TABBY_SONG_RULES_IT in its
- * profile; tabby_song_sequence_rulesets() says so beforehand. */
+ * Only the IT rules play 669 and STM, and BASS 2.0 refuses an MTM whose last
+ * order is past 127. Such a file imports under any rule set asked for, is
+ * read as the IT rules read it, and has TABBY_SONG_RULES_IT in its profile; tabby_song_sequence_rulesets() says so beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out);
 
@@ -229,7 +229,7 @@ enum {
 	TABBY_SONG_ITMACRO_IT = 1,       /* the table read where Impulse Tracker reads it */
 	TABBY_SONG_ITMACRO_BASS = 2,     /* the 4896 bytes BASS finds */
 	TABBY_SONG_ITMACRO_DEFAULT = 3,  /* BASS finds none: IT's default table */
-	TABBY_SONG_WALK_SCHISM = 1,      /* XM and MOD: Schism's walk for everything */
+	TABBY_SONG_WALK_SCHISM = 1,      /* XM, MOD and MTM: Schism's walk for everything */
 	TABBY_SONG_WALK_BASS_SAME = 2,   /* BASS's walk, and it agreed with Schism's */
 	TABBY_SONG_WALK_BASS_DIFFERS = 3,
 	TABBY_SONG_WALK_BASS_FAILED = 4, /* BASS's walk failed: Schism's values stay */
@@ -264,12 +264,14 @@ struct tabby_song_profile {
 	int s3m_note;      /* TABBY_SONG_S3MNOTE_* */
 	int mo3_vorbis;    /* TABBY_SONG_MO3VORBIS_* */
 	int mo3_mp3;       /* TABBY_SONG_MO3MP3_* */
+	int mtm_walk;      /* TABBY_SONG_WALK_* */
 };
 
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
 /* The rule sets this build can play the song with: bit r is set for the
  * TABBY_SONG_RULES_* value r. The IT rules play everything. The BASS rule sets
- * play IT, XM, S3M, MOD and MO3, apart from files BASS's own checks refuse.
+ * play IT, XM, S3M, MOD, MTM and MO3, apart from files BASS's own checks
+ * refuse.
  * Creating a player with any other rule set fails; nothing picks another one
  * by itself, so a program that lets its user choose asks here first. */
 unsigned tabby_song_sequence_rulesets(const tabby_song_sequence *q);

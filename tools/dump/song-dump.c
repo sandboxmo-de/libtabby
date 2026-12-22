@@ -224,6 +224,8 @@ static void dump_profile(struct out *o, const tabby_song_sequence *q)
 		pf(o, "xmwalk %s\n", walk_name(pr->xm_walk));
 	if (pr->format == TABBY_SONG_FORMAT_MOD)
 		pf(o, "modwalk %s\n", walk_name(pr->mod_walk));
+	if (pr->format == TABBY_SONG_FORMAT_MTM)
+		pf(o, "mtmwalk %s\n", walk_name(pr->mtm_walk));
 	if (pr->format == TABBY_SONG_FORMAT_S3M) {
 		pf(o, "s3mrule %s\n", pr->s3m_rule == TABBY_SONG_S3MRULE_1X ? "1x" : "20");
 		pf(o, "s3mnote %s\n", pr->s3m_note == TABBY_SONG_S3MNOTE_IGNORED ? "ignored" : "fade");
@@ -746,12 +748,12 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 	int c;
 
 	put(o, "[derive bass]\n", 14);
-	if (!tabby_bass_available(q)) {
+	if (ruleset == TABBY_SONG_RULES_IT)
+		ruleset = TABBY_SONG_RULES_BASS20;
+	if (!tabby_bass_available(q, ruleset)) {
 		put(o, "unavailable\n", 12);
 		return 0;
 	}
-	if (ruleset == TABBY_SONG_RULES_IT)
-		ruleset = TABBY_SONG_RULES_BASS20;
 	mem.a = *a;
 	mem.bytes = 0;
 	switch (tabby_bass_derive(q, ruleset, &mem, &bs)) {
@@ -955,7 +957,6 @@ static void dump_info(struct out *o, const tabby_song_sequence *q, const struct 
 		return;
 	}
 	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_669
-	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MTM
 	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_STM)
 		pf(o, "bassread none\n");
 	else

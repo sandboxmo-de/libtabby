@@ -478,6 +478,22 @@ static void transport(int n, char **files)
 /* ------------------------------------------------------------------------ */
 /* A looped pattern against orders of it (SPEC-edit 11, check 5) */
 
+/* Whether a MOD or MTM pattern has an E6x */
+static int has_pattern_loop(const tabby_song_sequence *q, uint32_t pattern)
+{
+	const int32_t rows = tabby_song_pattern_rows(q, pattern);
+	int32_t i;
+
+	for (i = 0; i < 64 * rows; i++) {
+		struct tabby_song_cell c;
+
+		tabby_song_cell_get(q, pattern, (uint32_t)i / 64, (uint32_t)i % 64, &c);
+		if (c.type[1] == TABBY_CMD_MOD_FX + 14 && c.param[1] >> 4 == 6)
+			return 1;
+	}
+	return 0;
+}
+
 static void loop(int n, char **files)
 {
 	unsigned long compared = 0;
@@ -531,6 +547,10 @@ static void loop(int n, char **files)
 					 * row that hasn't played */
 					if (got < other && r == TABBY_SONG_RULES_IT && has_effect(&itr.pat[p], "C"))
 						other = got;
+					/* BASS ends a song on pattern loops that never finish,
+					 * where a looped pattern goes on */
+					if (other < got && tabby_player_ended(pb) && has_pattern_loop(a.sequence, p))
+						got = other;
 					if (got != other || memcmp(x, y, got * 4 * (size_t)po.channels)) {
 						CHECK(0, "%s, %s: pattern %u differs at %lu (%lu and %lu frames)", rules[k].name, files[i],
 							p, (unsigned long)done, (unsigned long)got, (unsigned long)other);

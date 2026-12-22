@@ -652,9 +652,9 @@ struct tabby_bass_song {
 	struct tabby_bass_instrument *instruments;
 };
 
-/* 1 when the BASS player can start on the content (TESTPLAN 3.1,
- * "unavailable") */
-int tabby_bass_available(const tabby_song_sequence *q);
+/* 1 when the BASS player can start on the content under a BASS rule set
+ * (TESTPLAN 3.1, "unavailable") */
+int tabby_bass_available(const tabby_song_sequence *q, int ruleset);
 /* Derives into out (which keeps a pointer to mem for the free), by the
  * sequence's source format. 0, TABBY_SONG_ERR_NOMEM, or
  * TABBY_SONG_ERR_UNSUPPORTED for a format without a derivation, with nothing

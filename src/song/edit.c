@@ -154,6 +154,7 @@ uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q)
 	case TABBY_SONG_FORMAT_XM:
 	case TABBY_SONG_FORMAT_MOD:
 		return 256;
+	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_MO3:
 		return q->pattern_slots > 240 ? q->pattern_slots : 240;
 	}

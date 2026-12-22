@@ -1067,7 +1067,7 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, 0, tabby_probe_s3m, tabby_import_s3m },
 	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, 0, tabby_probe_xm, tabby_import_xm },
 	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, 0, tabby_probe_it, tabby_import_it },
-	{ TABBY_FMT_MTM, TABBY_SONG_FORMAT_MTM, 0, 1, tabby_probe_mtm, tabby_import_mtm },
+	{ TABBY_FMT_MTM, TABBY_SONG_FORMAT_MTM, 0, 0, tabby_probe_mtm, tabby_import_mtm },
 	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, 0, tabby_probe_mo3, tabby_import_mo3 },
 	{ TABBY_FMT_STM, TABBY_SONG_FORMAT_STM, 0, 1, tabby_probe_stm, tabby_import_stm },
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, 0, tabby_probe_mod15, tabby_import_mod15 },
@@ -1165,6 +1165,9 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		r = im->fn(&imp);
 		if (imp.nomem)
 			r = TABBY_IMPORT_NOMEM;
+		/* an importer can find that BASS wouldn't load the file, and read it
+		 * as the IT rules do */
+		ruleset = imp.q->profile.ruleset = imp.ruleset;
 		if (r == TABBY_IMPORT_OK && !tabby_song_ruleset_built(ruleset)) {
 			assets_destroy(&imp);
 			return TABBY_SONG_ERR_RULESET;

@@ -10,8 +10,8 @@
 #
 # Each file is a small MTM file built from the format's documented layout with one change. The
 # expected lines are worked out here from SPEC-load-mtm and SPEC-song, independently of the C
-# code: read() below is a second reading of the spec, with the stored cells and their IT-rules
-# form. Each pattern's line in the dump has a hash
+# code: read() below is a second reading of the spec under each rule set, with the stored cells,
+# their IT-rules form and what the BASS player derives. Each pattern's line in the dump has a hash
 # over all its cells, so the expectations cover the ones not listed too.
 #
 # The .expect format is the one gen-it-vectors.py describes.
@@ -116,21 +116,27 @@ def it_effect(e, q):
     return none, ({0: 'J', 1: 'F', 2: 'E', 3: 'G', 4: 'H', 7: 'R', 9: 'O', 11: 'B'}[e], q)
 
 
+BASS_CMD = [0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F, 0x10, 0x11, 0x12]
+
+
 def text_line(b):
     return b.split(b'\0')[0].rstrip(b' \t\r\n') + b'\n'
 
 
-def read(f):
-    """the dump's sections for file f, or a result other than ok"""
+def read(f, rs):
+    """the dump's sections for file f under rule set rs, or a result other than ok"""
     if f[:3] != b'MTM':
         return 'unsupported'
     if len(f) < 34:
         return 'format-error'
     k, last_p, last_o, ncomment, s, _, beats, ch = struct.unpack('<HBBHBBBB', f[24:34])
-    p, length = last_p + 1, (last_o + 1) % 256
+    p, length = last_p + 1, last_o + 1
+    if rs == 'bass20' and length > 128:
+        rs = 'it'    # 2.0 refuses the file
+    bass = rs != 'it'
     d = f + bytes(66 + 37 * s + 128 + 192 * k + 64 * p + ncomment + 64)
     r_max = min(beats, 64)
-    out = {'load': ['result ok', 'format mtm', 'ruleset it']}
+    out = {'load': ['result ok', 'format mtm', 'ruleset ' + rs]}
     pans = [(f[34 + i] & 15) if 34 + i < len(f) else 15 for i in range(32)]
     out['channels'] = ['%d %d 64 %s %d 64 0' % (c, 4 * ((17 * pans[c] + 2) // 4), 'mute' if c >= ch else '-', pans[c])
                        for c in range(32)]
@@ -138,7 +144,7 @@ def read(f):
     out['song'] = ['flags oldfx,compatgxx', 'speed 6', 'tempo 125', 'globalvol 128', 'mixvol 48', 'raw 6 125 128 48',
                    'pansep 128', 'restart 0', 'created %02x' % f[3], 'facts -']
     at = 66 + 37 * s
-    orders = list(d[at:at + 128])[:length]
+    orders = (list(d[at:at + 128]) + [0] * 128)[:length] if bass else list(d[at:at + 128])[:length % 256]
     kept = len(orders)
     orders += [255] * (256 - kept)
     rows16 = [' '.join('%03d' % o for o in orders[r:r + 16]) for r in range(0, 256, 16)]
@@ -148,18 +154,21 @@ def read(f):
     # patterns
     tracks_at = at + 128
     words_at = tracks_at + 192 * k
-    patterns = []
+    patterns, differs = [], beats < 64 or p > 240 or length > 128
     out['patterns'] = []
-    rows = max(r_max, 32)
-    for n in range(min(p, 240)):
+    rows = 64 if bass else max(r_max, 32)
+    for n in range(p if bass else min(p, 240)):
         used = struct.unpack('<32H', d[words_at + 64 * n:words_at + 64 * n + 64])
         cells = {}
         for c, t in enumerate(used):
             if t > k:
-                return 'format-error'
+                if not bass:
+                    return 'format-error'
+                differs = True
+                continue
             if t == 0:
                 continue
-            for r in range(r_max):
+            for r in range(64 if bass else r_max):
                 b0, b1, b2 = d[tracks_at + 192 * (t - 1) + 3 * r:][:3]
                 v = (b0 >> 2, (b0 & 3) * 16 + (b1 >> 4), b1 & 15, b2)
                 if v != (0, 0, 0, 0):
@@ -168,12 +177,12 @@ def read(f):
         out['patterns'] += dump_cells(n, rows, {
             at_: (note_text(v[0] + 37 if v[0] else 0), v[1], slot('m%x' % v[2], v[3]) if v[2] or v[3] else '..')
             for at_, v in cells.items()}, '%d %d %s %03d .. %s .. ..')
-    for n, cells in enumerate(patterns):
+    for n, cells in enumerate(patterns[:240]):
         played = {}
         for at_, v in cells.items():
             vol, fx = it_effect(v[2], v[3])
             played[at_] = [note_text(v[0] + 37 if v[0] else 0), v[1], slot(*vol), fx]
-        if 1 <= r_max < 32:
+        if not bass and 1 <= r_max < 32:
             c = 0
             while played.get((r_max - 1, c), [0, 0, 0, ('-', 0)])[3] != ('-', 0):
                 c += 1
@@ -181,7 +190,6 @@ def read(f):
         out['derive it'] += dump_cells(n, rows, {
             at_: (v[0], v[1], v[2], slot(*v[3])) for at_, v in played.items()
             if v[0] != '...' or v[1] or v[2] != '..' or v[3] != ('-', 0)}, '%d %d %s %03d %s %s')
-    out['profile'] = ['source mtm', 'codepage cp437']
 
     # the comment
     at = words_at + 64 * p
@@ -197,14 +205,20 @@ def read(f):
     # samples
     at += ncomment
     out['samples'] = ['count %d' % s]
+    smp = []
     for i in range(s):
         h = d[66 + 37 * i:103 + 37 * i]
         size, start, end, fine, vol, attr = struct.unpack('<IIIbBB', h[22:])
         wide = attr & 1
         loop = (end - start) % 2**32 > 2
+        frames, start, end = (size // 2, start // 2, end // 2) if wide else (size, start, end)
+        cut = min(end, frames)
+        theirs = cut > start and not (start == 0 and cut < 3)
+        differs = differs or theirs != (loop and cut > start)
+        if bass:
+            loop, end = theirs, cut
         if not loop:
             start = end = 0
-        frames, start, end = (size // 2, start // 2, end // 2) if wide else (size, start, end)
         data = '-'
         if frames:
             pts = f[at:at + frames * (1 + wide)]
@@ -224,25 +238,62 @@ def read(f):
                               % (i + 1, frames, start, end, fine & 255, int(8363 * 2 ** (16 * fine / 1536)), vol * 4, vol,
                                  flags, data))
         out['text'].append('smp %d "%s" ""' % (i + 1, h[:22].split(b'\0')[0].decode('cp437')))
-    out['derive bass'] = ['unavailable']
-    out['info'] = ['bassread none']
+        silent = data == '-' or frames == 2
+        smp.append('smp %d %d 0 %d -1 64 0 0 0 0%s' % (i + 1, (((fine ^ 8) & 15) + 8) * 16, vol, ' silent' if silent else ''))
+
+    out['profile'] = ['source mtm', 'codepage cp437',
+                      'mtmwalk ' + ('schism' if not bass else 'bass differs' if differs else 'bass same')]
+    out['info'] = ['bassread mtm']
+
+    # what BASS derives (8)
+    b = ['flags 00000008', 'level 0', 'nch %d' % ch, 'channels %d' % min(ch, 64), 'speed 6', 'tempo 125', 'globalvol 64',
+         'restart 0', 'orders %d' % kept]
+    o = orders[:kept] + [0] * (256 - kept)
+    b += [' '.join('%03d' % x for x in o[r:r + 16]) for r in range(0, 256, 16)]
+    b += ['chn %d %d 64 *' % (c, pans[c] * 17) for c in range(32)]
+    b += ['patterns %d' % p]
+    for n, cells in enumerate(patterns):
+        b.append('pattern %d rows %d' % (n, rows))
+        for (r, c), v in sorted(cells.items()):
+            if c >= ch:
+                b.append('!%d %d *' % (r, c))
+                continue
+            fx = ' %d:%d' % (BASS_CMD[v[2]], v[3]) if v[2] or v[3] else ''
+            b.append('%d %d %d %d%s' % (r, c, v[0] + 24 if v[0] else 0, v[1], fx))
+    if len(patterns) > 1:
+        b = [x for x in b if x[:1] != '!']    # another pattern may have a cell there
+    out['derive bass'] = b + ['samples %d' % s] + smp + ['instruments 0']
+    if length > 128 and not bass:
+        out['derive bass'] = ['unavailable']
     return out
 
 
 cases = []
 
 
-def case(name, data, rulesets=('it',)):
+# What the rule sets have in common is listed once: the cells only for `it`, where a hash stands for
+# them under the BASS rule sets, and BASS's own cells only for bass20
+SECTIONS = {'it': ('load', 'profile', 'song', 'channels', 'orders', 'patterns', 'samples', 'derive it', 'info', 'text'),
+            'bass20': ('load', 'profile', 'orders', 'patterns', 'samples', 'derive it', 'derive bass'),
+            'bass18': ('load', 'profile', 'orders', 'patterns', 'samples', 'derive it', 'derive bass')}
+
+
+def brief(rs, section, lines):
+    if (rs == 'it' or section not in ('patterns', 'derive it', 'derive bass')) or (rs == 'bass20' and section == 'derive bass'):
+        return lines
+    return [x for x in lines if not x.lstrip('!').split(' ')[0].isdigit() or len(x) == 63]    # 63: a line of orders
+
+
+def case(name, data, rulesets=ALL):
     blocks = []
-    want = read(data)
     for rs in rulesets:
+        want = read(data, rs)
         lines = []
         if isinstance(want, str):
             lines = ['[load]', 'result ' + want]
         else:
-            for section in ('load', 'profile', 'song', 'channels', 'orders', 'patterns', 'samples', 'derive it',
-                            'derive bass', 'info', 'text'):
-                lines += ['[%s]' % section] + want[section]
+            for section in SECTIONS[rs]:
+                lines += ['[%s]' % section] + brief(rs, section, want[section])
         blocks.append((rs, lines))
     cases.append((name, data, blocks))
 
@@ -255,8 +306,7 @@ second = track({r: cell(r, r & 15, 0, 0x37 if r % 3 == 0 else 0) for r in range(
 two = [lead, second]
 smps = [sample(b'one', 40, 8, 40), sample(b'two', 9)]
 base = mtm(name=b'a title of 20 bytes!', tracks=two, patterns=[(1, 2)], samples=smps)
-# only the IT rules play an MTM, so the profile says `it` whatever was asked for
-case('t00-minimal', base, ALL)
+case('t00-minimal', base)
 case('t01-mark', b'MTN' + base[3:])
 for n in (3, 33, 34, 35, 65):
     case('t01-%d-bytes' % n, base[:n])

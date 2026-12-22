@@ -1077,7 +1077,7 @@ static void it_form_list(int n, char **files)
 		if (import(files[i], TABBY_SONG_RULES_BASS20, NULL, &a) != TABBY_SONG_OK)
 			continue;
 		if (tabby_song_sequence_profile(a.sequence)->format != TABBY_SONG_FORMAT_IT
-		    && tabby_bass_available(a.sequence) && import(files[i], TABBY_SONG_RULES_BASS20, NULL, &b) == TABBY_SONG_OK) {
+		    && tabby_bass_available(a.sequence, TABBY_SONG_RULES_BASS20) && import(files[i], TABBY_SONG_RULES_BASS20, NULL, &b) == TABBY_SONG_OK) {
 			convert(b.sequence, 0);
 			differing(&a, &b, TABBY_SONG_RULES_BASS20, note_kind);
 			tabby_song_release(&b);

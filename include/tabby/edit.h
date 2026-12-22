@@ -78,7 +78,8 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * prepare. It holds the cells the pattern has now, with new rows empty;
  * staging the same pattern again returns the same grid. rows is 1..65535,
  * or 0 for the count it has (64 for a new pattern). Pattern numbers go to
- * 239, or 255 in XM and MOD songs, or to the last one an MO3 file had.
+ * 239, or 255 in XM and MOD songs and in MTM songs imported under a BASS rule
+ * set, or to the last one an MO3 file had.
  *
  * With TABBY_FORM_IT a source-form pattern is converted as the IT rules read
  * it. The other direction, and staging a pattern twice with a different form

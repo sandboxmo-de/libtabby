@@ -6,7 +6,11 @@
 
 /* The MultiTracker importer (SPEC-load-mtm). A pattern is a list of tracks,
  * each of 64 rows for one channel, that other patterns can use too. The model
- * gets the patterns written out. */
+ * gets the patterns written out.
+ *
+ * The BASS rule sets read some of it another way (8.1): a pattern always has
+ * 64 rows, a track that isn't in the file is empty where the IT rules refuse
+ * the file, and 1.8 takes a last order past the list's end at its word. */
 
 #include <math.h>
 #include <string.h>
@@ -15,7 +19,7 @@
 
 #define TRACK_BYTES (64 * 3)
 #define TEXT_LIMIT  8000
-#define PATTERNS    240    /* the track lists of later ones are skipped */
+#define PATTERNS    240    /* the IT rules skip the track lists of later ones */
 
 int tabby_probe_mtm(const void *data, size_t size)
 {
@@ -36,27 +40,38 @@ static void skip(struct tabby_rd *rd, uint64_t n)
 	}
 }
 
-/* One sample header (3) */
-static void read_sample_header(struct tabby_import *imp, struct tabby_song_sample *s)
+/* One sample header (3). Returns 1 when BASS and the IT rules disagree on its
+ * loop. */
+static int read_sample_header(struct tabby_import *imp, struct tabby_song_sample *s)
 {
 	uint8_t name[22], b[3];
+	uint32_t start, end, cut;
+	int ours, theirs;
 
 	tabby_rd_read(&imp->rd, name, sizeof(name));
 	tabby_song_to_utf8(name, sizeof(name), TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
 	s->name_blank = tabby_song_name_blank(name, sizeof(name));
 	s->length = tabby_rd_u32le(&imp->rd);
-	s->loop_start = tabby_rd_u32le(&imp->rd);
-	s->loop_end = tabby_rd_u32le(&imp->rd);
+	start = tabby_rd_u32le(&imp->rd);
+	end = tabby_rd_u32le(&imp->rd);
 	tabby_rd_read(&imp->rd, b, sizeof(b));
-	if ((uint32_t)(s->loop_end - s->loop_start) > 2)
-		s->flags = TABBY_SAMPLE_LOOP;
-	else
-		s->loop_start = s->loop_end = 0;
+	ours = (uint32_t)(end - start) > 2;
 	if (b[2] & 1) {
 		s->flags |= TABBY_SAMPLE_16BIT;
 		s->length /= 2;
-		s->loop_start /= 2;
-		s->loop_end /= 2;
+		start /= 2;
+		end /= 2;
+	}
+	/* BASS cuts the loop to the sample first. Then any loop with a point in it
+	 * counts, except one of only the sample's first two. */
+	cut = end < s->length ? end : s->length;
+	theirs = cut > start && !(start == 0 && cut < 3);
+	if (imp->ruleset != TABBY_SONG_RULES_IT)
+		end = cut;
+	if (imp->ruleset != TABBY_SONG_RULES_IT ? theirs : ours) {
+		s->flags |= TABBY_SAMPLE_LOOP;
+		s->loop_start = start;
+		s->loop_end = end;
 	}
 	s->tuning = TABBY_TUNING_MOD;
 	s->mod_alt = TABBY_FINETUNE_MTM;
@@ -64,6 +79,7 @@ static void read_sample_header(struct tabby_import *imp, struct tabby_song_sampl
 	s->c5speed = (uint32_t)(8363.0 * pow(2.0, 16.0 * (double)(int8_t)b[0] / 1536.0));
 	s->volume = (uint16_t)(b[1] * 4);
 	s->raw_volume = b[1];
+	return theirs != (ours && cut > start);
 }
 
 /* One stored cell (5) */
@@ -129,11 +145,12 @@ static int read_comment(struct tabby_import *imp, uint32_t n)
 
 int tabby_import_mtm(struct tabby_import *imp)
 {
+	int bass, differs = 0;
 	struct tabby_rd *rd = &imp->rd;
 	tabby_song_sequence *q = imp->q;
 	struct tabby_song_settings *st = &q->settings;
 	uint8_t h[34];
-	uint32_t tracks, patterns, orders, comment, samples, beats, i, k;
+	uint32_t tracks, patterns, slots, orders, comment, samples, beats, i, k;
 	uint64_t tracks_at;
 
 	if (!tabby_probe_mtm(rd->d, (size_t)rd->len))
@@ -142,10 +159,15 @@ int tabby_import_mtm(struct tabby_import *imp)
 		return TABBY_IMPORT_FORMAT;
 	tracks = h[24] | (uint32_t)h[25] << 8;
 	patterns = h[26] + 1u;
-	orders = (h[27] + 1u) & 255;
+	orders = h[27] + 1u;
 	comment = h[28] | (uint32_t)h[29] << 8;
 	samples = h[30];
 	beats = h[32] < 64 ? h[32] : 64;
+	/* 2.0 doesn't load a file with a last order past the 128 there are */
+	if (imp->ruleset == TABBY_SONG_RULES_BASS20 && orders > 128)
+		imp->ruleset = TABBY_SONG_RULES_IT;
+	bass = imp->ruleset != TABBY_SONG_RULES_IT;
+	slots = bass ? 256 : PATTERNS;
 
 	q->profile.format = TABBY_SONG_FORMAT_MTM;
 	q->profile.codepage = TABBY_SONG_CP437;
@@ -174,15 +196,17 @@ int tabby_import_mtm(struct tabby_import *imp)
 	/* a partial import can leave out the comment, each pattern and each
 	 * sample's data (11) */
 	if (tabby_import_reserve_omissions(imp, 1 + patterns + samples) != 0
-	    || tabby_import_samples(imp, samples) != 0 || tabby_import_pattern_slots(imp, PATTERNS) != 0)
+	    || tabby_import_samples(imp, samples) != 0 || tabby_import_pattern_slots(imp, slots) != 0)
 		return TABBY_IMPORT_NOMEM;
 
 	for (i = 0; i < samples; i++)
-		read_sample_header(imp, &imp->bank->samples[i]);
+		differs |= read_sample_header(imp, &imp->bank->samples[i]);
 
-	/* orders (4): 128 bytes, of which the first ones count */
+	/* orders (4): 128 bytes, of which the first ones count. The IT rules count
+	 * modulo 256 and stop at 128. To 1.8 the ones past 128 are 0. */
+	memset(q->orders, 0, sizeof(q->orders));
 	tabby_rd_read(rd, q->orders, 128);
-	q->order_length = orders < 128 ? orders : 128;
+	q->order_length = bass ? orders : (orders & 255) < 128 ? orders & 255 : 128;
 	memset(q->orders + q->order_length, 255, sizeof(q->orders) - q->order_length);
 
 	/* tracks and patterns (5) */
@@ -193,15 +217,26 @@ int tabby_import_mtm(struct tabby_import *imp)
 
 		for (k = 0; k < 32; k++)
 			list[k] = tabby_rd_u16le(rd);
-		if (i >= PATTERNS)
+		if (i >= slots)
 			continue;
 		for (k = 0; k < 32; k++)
-			if (list[k] > tracks)
-				return TABBY_IMPORT_FORMAT;
-		make_pattern(imp, i, list, tracks_at, beats < 32 ? 32 : beats, beats);
+			if (list[k] > tracks) {
+				if (!bass)
+					return TABBY_IMPORT_FORMAT;
+				differs = 1;
+				list[k] = 0;
+			}
+		if (bass)
+			make_pattern(imp, i, list, tracks_at, 64, 64);
+		else
+			make_pattern(imp, i, list, tracks_at, beats < 32 ? 32 : beats, beats);
 		if (imp->nomem)
 			return TABBY_IMPORT_NOMEM;
 	}
+
+	differs |= beats < 64 || patterns > PATTERNS || orders > 128;
+	q->profile.mtm_walk = !bass ? TABBY_SONG_WALK_SCHISM
+		: differs ? TABBY_SONG_WALK_BASS_DIFFERS : TABBY_SONG_WALK_BASS_SAME;
 
 	if (read_comment(imp, comment) != 0)
 		return TABBY_IMPORT_NOMEM;

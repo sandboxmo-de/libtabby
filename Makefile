@@ -320,7 +320,8 @@ $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c
 
 # The modules the player's behavior tests run over: its own synthetic modules and the loader
 # vectors (the play-through check, the slowest, skips the MOD and MO3 ones)
-PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
+PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/player/vectors/*.mtm) \
+	$(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3) \
 	$(wildcard tests/song/vectors/669/*.669) $(wildcard tests/song/vectors/mtm/*.mtm) \
@@ -343,6 +344,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test blank-patterns tests/player/vectors
 	$(TESTDIR)/player-test posloop tests/player/vectors
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
+	$(TESTDIR)/player-test mtm-rules tests/player/mtm-renders.txt $(sort $(wildcard tests/player/vectors/*.mtm))
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
 	$(TESTDIR)/player-test formats tests/player/vectors
@@ -356,6 +358,9 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # The IT-rules player: its own earlier renders, the output forms, seeks, events, mute, rebinding,
 # options, saved states (exactness, refusals, edited songs), the out-of-memory sweep and
 # damaged songs and states
+# The p-mtm-*.mtm are for the BASS rules. They have instrument numbers alone, which after a rebind
+# start the sample again under the IT rules, so the rebind case can't use them.
+IT_PLAYER_FILES = $(filter-out tests/player/vectors/%.mtm,$(PLAYER_FILES))
 IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/it-player-test.c tools/dump/sha256.c \
@@ -363,7 +368,7 @@ $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(H
 
 check-it-player: $(TESTDIR)/it-player-test
 	$(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
-	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
+	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(IT_PLAYER_FILES) || exit 1; done
 
 $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
@@ -371,7 +376,7 @@ $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.
 
 check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
-	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(PLAYER_FILES) || exit 1; done
+	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(IT_PLAYER_FILES) || exit 1; done
 
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
 # an edited song against an import of it, the IT form, the out-of-memory sweep, random edits, and

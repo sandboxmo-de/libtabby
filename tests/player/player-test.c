@@ -768,8 +768,9 @@ static int events(int nfiles, char **files)
 			if (tabby_player_ended(p)) {
 				ended++;
 				/* a song with nothing to play just ends; some songs end
-				 * without reaching the end of the order list */
-				if (done ? (ends != 1 || wraps > 1 || rows < 1) : (ends != 1 || wraps || rows)) {
+				 * without reaching the end of the order list, and an
+				 * MTM that starts with an F00 loops without a row */
+				if (done ? (ends != 1 || wraps > 1 || rows + wraps < 1) : (ends != 1 || wraps || rows)) {
 					fprintf(stderr, "FAIL events %s %s: %d wraps, %d ends, %d rows\n", files[i],
 						configs[k].name, wraps, ends, rows);
 					bad++;
@@ -1827,10 +1828,67 @@ static const struct { const char *file; struct visit visit[2][18]; } blank_visit
 		{ { 0, 2 }, { 1, 64 }, { 2, 2 }, { 3, 64 }, { 4, 2 }, { 6, 2 }, { 8, 2 }, { 9, 64 }, { 0, 2 } } } },
 };
 
+/* An MTM's order list 0, 255, 1 (SPEC-load-mtm 8): 1.8 ends the song at the
+ * 255 and starts over, 2.0 skips it. One track of 64 rows whose first row
+ * sets speed 1, played by both patterns. */
+static int mtm_end_marker(void)
+{
+	static int16_t buf[2 * 882];
+	static const int want[2][3] = { { 0, 2, 0 }, { 0, 0, 0 } };
+	unsigned char f[66 + 128 + 192 + 2 * 64];
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	struct tabby_song song;
+	int k, v, r, bad = 0;
+
+	memset(f, 0, sizeof(f));
+	memcpy(f, "MTM", 3);
+	f[24] = 1;                       /* tracks */
+	f[26] = 1;                       /* the last pattern */
+	f[27] = 2;                       /* the last order */
+	f[32] = 64;
+	f[33] = 1;                       /* channels */
+	f[66 + 1] = 255;
+	f[66 + 2] = 1;
+	f[66 + 128 + 1] = 15;            /* F01 */
+	f[66 + 128 + 2] = 1;
+	f[66 + 128 + 192] = f[66 + 128 + 192 + 64] = 1;
+	for (k = 0; k < 2; k++) {
+		tabby_player *p;
+
+		tabby_song_options_default(&so);
+		so.ruleset = configs[k].ruleset;
+		tabby_player_options_default(&po);
+		po.ruleset = configs[k].ruleset;
+		po.rate = 44100;
+		po.loops = -1;
+		if (tabby_song_import(f, sizeof(f), &so, &song) != TABBY_SONG_OK)
+			return 1;
+		if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK)
+			return 1;
+		for (v = 0; v < 3; v++)
+			for (r = 0; r < 64; r++) {
+				struct tabby_player_position pos;
+
+				tabby_player_render(p, buf, 441, TABBY_PLAYER_S16);
+				tabby_player_position(p, &pos);
+				tabby_player_render(p, buf, 441, TABBY_PLAYER_S16);
+				if (bad < 10 && (pos.order != want[k][v] || pos.row != r)) {
+					fprintf(stderr, "FAIL MTM end marker %s: at %d.%d, not %d.%d\n", configs[k].name,
+						(int)pos.order, (int)pos.row, want[k][v], r);
+					bad++;
+				}
+			}
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+	return bad;
+}
+
 static int blank_patterns(const char *dir)
 {
 	static int16_t buf[2 * 882];
-	int k, i, v, r, bad = 0;
+	int k, i, v, r, bad = mtm_end_marker();
 
 	for (i = 0; i < 2; i++)
 		for (k = 0; k < 2; k++) {
@@ -1864,6 +1922,64 @@ static int blank_patterns(const char *dir)
 	return bad != 0;
 }
 
+/* The p-mtm-*.mtm modules, one line for each and rule set: the frames of its
+ * first 8 seconds at 44100 Hz without looping, and the hash of the 16-bit
+ * output in calls of 4096 frames. write prints the lines, otherwise they're
+ * compared with the list. */
+static int mtm_rules(const char *list, int n, char **files, int write)
+{
+	FILE *f = fopen(list, write ? "w" : "r");
+	int i, k, bad = 0;
+
+	if (!f)
+		return 1;
+	for (i = 0; i < n; i++)
+		for (k = 0; k < 2; k++) {
+			static int16_t buf[2 * 4096];
+			const char *slash = strrchr(files[i], '/'), *name = slash ? slash + 1 : files[i];
+			char hex[65] = "refused", line[256], want[256];
+			unsigned long done = 0;
+			struct tabby_song song;
+			struct tabby_player_options po;
+			tabby_player *p;
+
+			if (import(files[i], configs[k].ruleset, &song) != TABBY_SONG_OK) {
+				fclose(f);
+				return 1;
+			}
+			tabby_player_options_default(&po);
+			po.ruleset = configs[k].ruleset;
+			po.rate = 44100;
+			if (tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK) {
+				struct sha256 h;
+				size_t got = 4096;
+
+				sha256_init(&h);
+				while (done < 8 * 44100 && got == 4096) {
+					got = tabby_player_render(p, buf, 4096, TABBY_PLAYER_S16);
+					if (done + got > 8 * 44100)
+						got = 8 * 44100 - done;
+					sha256_update(&h, buf, got * 4);
+					done += (unsigned long)got;
+				}
+				sha256_hex(&h, hex);
+				tabby_player_destroy(p);
+			}
+			tabby_song_release(&song);
+			snprintf(line, sizeof(line), "%s %s %lu %s\n", name, configs[k].name, done, hex);
+			if (write) {
+				fputs(line, f);
+			} else if (!fgets(want, sizeof(want), f) || strcmp(line, want) != 0) {
+				fprintf(stderr, "FAIL MTM rules: %s", line);
+				bad++;
+			}
+		}
+	fclose(f);
+	if (!bad && !write)
+		printf("ok   player MTM rules: %d modules\n", n);
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1888,6 +2004,8 @@ int main(int argc, char **argv)
 		return note_cut(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "blank-patterns"))
 		return blank_patterns(argv[2]);
+	if (argc >= 3 && (!strcmp(argv[1], "mtm-rules") || !strcmp(argv[1], "write-mtm")))
+		return mtm_rules(argv[2], argc - 3, argv + 3, argv[1][0] == 'w');
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1910,7 +2028,7 @@ int main(int argc, char **argv)
 		return options(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
-	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
+	fprintf(stderr, "usage: player-test renders|write DIR LIST | mtm-rules|write-mtm LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
 		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | blank-patterns DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
