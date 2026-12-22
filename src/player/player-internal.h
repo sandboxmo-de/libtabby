@@ -13,6 +13,7 @@
 
 #include "tabby/asset.h"
 #include "tabby/edit.h"
+#include "tabby/player.h"
 
 /* Posts a player event (TABBY_EVENT_SONG_*) to the ring: order and row in
  * its id and asset, frame the frame within the render call, at the frame
@@ -39,8 +40,26 @@ enum {
 
 /* The fields of a note the caller's size covers, the rest 0. Returns 1 when
  * the start and the cell are valid. */
-struct tabby_note;
 int tabby_note_read(const struct tabby_note *in, struct tabby_note *n);
+
+/* The numbers of the samples and instruments whose notes have started */
+struct tabby_played {
+	uint8_t *bits[2];       /* by TABBY_PLAYED_* */
+	uint32_t count[2];
+	size_t bytes[2];        /* what bits has room for */
+};
+static inline void tabby_played_mark(struct tabby_played *p, int what, uint32_t n)
+{
+	if (n >= 1 && n <= p->count[what])
+		p->bits[what][(n - 1) >> 3] |= (uint8_t)(1u << ((n - 1) & 7));
+}
+
+/* Fills in a voice's level from its position, step and final volume, over the
+ * part of the sample it plays: start..end, which it comes back to when loops is
+ * set. */
+struct tabby_player_voice;
+void tabby_voice_level(struct tabby_player_voice *v, const struct tabby_song_sample *s, uint32_t start, uint32_t end,
+	int loops);
 
 /* Pairs an old order list with a new one by their common start and end
  * (SPEC-player-it-seek 5.8). alike says whether an old order and a new one are

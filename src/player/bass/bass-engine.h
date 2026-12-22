@@ -84,6 +84,7 @@ struct bass_chan {
 	int start_note;         /* the pattern note of the last note start; Gxx notes leave it */
 	int vol;                /* 0..64 */
 	int pan;                /* 0..255 */
+	int final_pan;          /* 0..255, as the last tick mixed it */
 	int period;
 	int target;             /* tone portamento */
 	int keyon;
@@ -182,6 +183,8 @@ struct bass_engine {
 	struct bass_chan *bg;   /* the background voices */
 	int nbg;
 	int bg_top;             /* one more than the last one in use */
+	int sounding;           /* the voices that sound in this tick */
+	struct tabby_played *played;    /* where notes are recorded as they start, or NULL */
 	const struct bass_live *live;   /* the note from outside whose cell runs, or NULL */
 	/* A pool of voices on several songs' samples (bass-preview.c). Every note
 	 * has a voice of its own, so an old note becomes a background voice where it
@@ -284,6 +287,7 @@ static inline void bass_voice_tick(struct bass_engine *en, struct bass_chan *ch)
 	}
 	bass_voice_update(en, ch);
 	ch->vv_zero = ch->v.on && ch->vv == 0;
+	en->sounding += ch->v.on;
 }
 
 /* A note from outside (SPEC-edit 6), for its channel's voice. sample says
@@ -304,6 +308,12 @@ void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_
 /* Ends a voice's note as TABBY_NOTE_* says */
 void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
 
+/* bass-snapshot.c: a voice's live state (SPEC-edit 9), apart from what its records
+ * are numbered from: the sample, instrument, bank, set and level */
+void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *ch, struct tabby_player_voice *out);
+/* The level, once sample and the step are there */
+void bass_voice_level(const struct bass_chan *ch, const struct tabby_song_sample *s, struct tabby_player_voice *out);
+
 /* bass-mix.c */
 
 /* A sample as the mixer reads it. setup fills everything but the window from
@@ -321,6 +331,9 @@ void bass_smp_window(struct bass_smp *s, uint32_t b, const struct tabby_edge_ove
 /* point i of channel c as the mixer plays it, with the edge record */
 int32_t bass_smp_get(const struct bass_smp *s, int c, uint32_t i);
 void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, int n);
+/* Brings a voice that has run past an end back into its loop, as the mixer does
+ * before it reads; 0 when the voice ends there instead */
+int bass_voice_bound(const struct bass_engine *en, struct bass_voice *v);
 
 /* Whether a voice is left out of the output: a channel's own voice, or a
  * background voice of a muted channel (SPEC-player 7.2) */

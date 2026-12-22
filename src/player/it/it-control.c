@@ -1045,6 +1045,15 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 /* ------------------------------------------------------------------------ */
 /* Instrument change (control 9.2) and note change (9.3) */
 
+/* Records what a voice has started to play */
+static void mark_played(const struct it_engine *en, const struct it_voice *v)
+{
+	if (en->played && v->has_data && v->plen) {
+		tabby_played_mark(en->played, TABBY_PLAYED_SAMPLES, v->smp);
+		tabby_played_mark(en->played, TABBY_PLAYED_INSTRUMENTS, v->ins);
+	}
+}
+
 static void swing_draws(struct it_engine *en, struct it_voice *v, const struct tabby_song_instrument *I)
 {
 	const double R = 2147483647.0;
@@ -1146,6 +1155,8 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	if (s == v->smp && (retained || v->smp_rec == en->rec) && v->has_data && v->plen) {
 		if (porta && changed && I && compat(en, TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO))
 			v->flags &= ~(IT_F_KEYOFF | IT_F_NOTEFADE);
+		if (changed)
+			mark_played(en, v);
 		return;
 	}
 	if (porta && !v->plen && compat(en, TABBY_COMPAT_IT_PORTA_NO_NOTE))
@@ -1186,6 +1197,9 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 		activate_sustain_loop(v, S);
 	else if (v->flags & IT_F_LOOP)
 		activate_sample_loop(v, S);
+	/* the new sample sounds even when no note starts it: after a slide, or for an
+	 * instrument number alone */
+	mark_played(en, v);
 }
 
 /* Starts a sample for a note (control 9.3 step 9) */
@@ -1276,8 +1290,10 @@ static void note_change(struct it_engine *en, struct it_voice *v, int note, int 
 			v->ptarget = 0;
 			v->freq = f;
 		}
-		if (!porta || !v->plen)
+		if (!porta || !v->plen) {
 			start_sample(en, v, s, S);
+			mark_played(en, v);
+		}
 		if ((v->pos >> 32) >= (int64_t)v->plen)
 			v->pos = (int64_t)v->loop_start << 32;
 	} else {
@@ -2595,6 +2611,7 @@ static int new_row(struct it_player *ip, struct it_step *st)
 	st->hash = loop_hash(ip);
 	ip->reported_order = st->order;
 	ip->reported_row = st->row;
+	ip->reported_pattern = ip->mode == TABBY_MODE_SONG ? (int)ip->cur_pattern : ip->loop_pattern;
 	return ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP ? -1 : 0;
 }
 

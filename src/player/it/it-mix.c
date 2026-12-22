@@ -13,7 +13,7 @@
 #include "player/it/it.h"
 #include "player/it/it_tables.h"
 
-#define ONE ((int64_t)1 << 32)
+#define ONE IT_POS_ONE
 
 /* Where a run reads its points: frames 0..length - 1 of data, with one frame
  * to repeat on each side. A loop block (mixer 3.3) is read the same way. */
@@ -222,63 +222,6 @@ static void mix_run(struct it_voice *v, const struct reader *rd, int32_t *out, u
 	}
 }
 
-/* The bound check (mixer 4.2); 0 when the voice stops */
-static int bound_check(struct it_voice *v)
-{
-	const int loops = (v->flags & IT_F_LOOP) != 0;
-	const int64_t L = loops ? (int64_t)v->loop_start : 0, P = v->plen;
-	const int64_t ls = v->loop_start;
-	int64_t w;
-
-	if (v->inc == 0 || P == 0)
-		return 0;
-	if (v->pos < L * ONE) {
-		if (v->inc < 0) {
-			v->pos = L * ONE + (L * ONE - v->pos);
-			if (v->pos < L * ONE || v->pos >= (int64_t)((uint32_t)(v->loop_start + v->plen) / 2) * ONE)
-				v->pos = L * ONE;
-			v->inc = -v->inc;
-			v->flags &= ~IT_F_BACKWARDS;
-			if (!loops || v->pos >= P * ONE) {
-				v->pos = P * ONE;
-				return 0;
-			}
-		} else if (v->pos < 0) {
-			v->pos = 0;
-		}
-	} else if (v->pos >= P * ONE) {
-		if (!loops)
-			return 0;
-		if (v->flags & IT_F_PINGPONG) {
-			const int64_t over = v->pos - P * ONE;
-
-			if (v->inc > 0) {
-				v->inc = -v->inc;
-				v->flags |= IT_F_BACKWARDS;
-			}
-			if (over < ((int64_t)v->loop_end - (int64_t)v->loop_start - 1) * ONE)
-				v->pos = (P - 1) * ONE - over;
-			else
-				v->pos = ls * ONE;
-		} else {
-			if (v->inc < 0)
-				v->inc = -v->inc;
-			v->pos += (L - P) * ONE;
-			if (v->pos < L * ONE)
-				v->pos = ls * ONE;
-			v->wrapped = 1;
-		}
-	}
-	w = v->pos >> 32;
-	if (w < L && (w < 0 || v->inc < 0))
-		return 0;
-	if (w < 0 || w >= P)
-		return 0;
-	if (v->pos < ls * ONE || v->pos >= (ls + 16) * ONE)
-		v->wrapped = 0;
-	return 1;
-}
-
 static void stop_voice(struct it_engine *en, struct it_voice *v, int32_t *buf, uint32_t from, uint32_t n, int muted)
 {
 	uint32_t i;
@@ -363,7 +306,7 @@ static void mix_voice(struct it_engine *en, struct it_voice *v, int32_t *buf, ui
 			count = (uint32_t)v->rampn;
 		if (!buf)
 			v->tail[0] = v->tail[1] = 0;
-		if (!mixing || !v->has_data || !S || !S->data || !E || !E->before || !bound_check(v)) {
+		if (!mixing || !v->has_data || !S || !S->data || !E || !E->before || !it_voice_bound(v)) {
 			stop_voice(en, v, buf, done, n, muted);
 			return;
 		}

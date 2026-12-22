@@ -122,7 +122,8 @@ if(TABBY_SONG AND TABBY_PLAYER)
 		src/player/bass/bass-mix.c src/player/bass/bass-model.c
 		src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c
 		src/player/it/it-player.c src/player/it/it-state.c
-		src/player/it/it-edit.c src/player/it/it-preview.c src/player/bass/bass-preview.c
+		src/player/it/it-edit.c src/player/it/it-preview.c src/player/it/it-snapshot.c
+		src/player/bass/bass-preview.c src/player/bass/bass-snapshot.c
 		src/player/preview.c)
 	set(TABBY_GEOM_DIR "${GEOM_DIR}")
 	if(NOT TABBY_GEOM_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../geom")
@@ -369,7 +370,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)
 		target_link_libraries(tabby-live-test PRIVATE tabby)
-		foreach(c transport loop rows states record notes note-fuzz preview beside pool oom pool-fuzz)
+		foreach(c transport loop rows states record notes note-fuzz preview beside pool snapshot played oom pool-fuzz)
 			add_test(NAME live-${c} COMMAND tabby-live-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()

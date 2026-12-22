@@ -746,6 +746,10 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 	}
 	start_voice(en, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
+	if (en->played && ch->v.on) {
+		tabby_played_mark(en->played, TABBY_PLAYED_SAMPLES, (uint32_t)smpnum);
+		tabby_played_mark(en->played, TABBY_PLAYED_INSTRUMENTS, ch->ip ? (uint32_t)ch->ins : 0);
+	}
 	/* 1.x starts an IT channel's tremor count again with each note; 2.x
 	 * keeps counting across notes */
 	if ((en->b & BASS_B_EFFECTS_1X) && is_it(en))
@@ -1018,6 +1022,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 			sep_surround = 1;
 	}
 	pan = CLAMP(pan, 0, 255);
+	ch->final_pan = pan;
 
 	/* frequency */
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;

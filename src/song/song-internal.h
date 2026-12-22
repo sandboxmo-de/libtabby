@@ -650,6 +650,8 @@ struct tabby_bass_kind {
 	int source;              /* TABBY_SONG_FORMAT_* */
 	int made_from;           /* MO3: what the file was made from */
 };
+/* How far the IT rules' notes are above BASS's in it */
+int tabby_bass_note_shift(const struct tabby_bass_kind *k);
 /* An IT-form cell as the player reads it in such a song */
 void tabby_bass_note_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
 	struct tabby_bass_cell *out);

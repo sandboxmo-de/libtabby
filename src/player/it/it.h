@@ -236,6 +236,7 @@ struct it_engine {
 	 * speed, tempo and global volume the cells set; NULL when a cell has no
 	 * song to act on */
 	struct it_player *song;
+	struct tabby_played *played;   /* where notes are recorded as they start, or NULL */
 	const struct it_live *live;    /* the note from outside whose cell runs, or NULL */
 	/* A pool of voices on several songs' samples (it-preview.c). Every note has
 	 * a voice of its own, so an old note becomes a background voice where it is.
@@ -297,7 +298,7 @@ struct it_player {
 	/* transport (SPEC-edit 5) */
 	int mode;                  /* TABBY_MODE_* */
 	int steered;               /* the walk to the next order asks steer() first */
-	int loop_pattern;          /* pattern mode: the host's number for the pattern */
+	int loop_pattern;          /* the host's number for the pattern that loops or plays one row */
 	int passes;                /* and how many more times it repeats, -1 for ever */
 	int entering;              /* the next order step is a seek's or play row's own */
 	int queued;                /* the next order, or -1 */
@@ -323,7 +324,8 @@ struct it_player {
 	struct it_record rec;
 	int ended;
 	int in_render;             /* the row-start hook checks the record */
-	int reported_order, reported_row;
+	int reported_order, reported_row, reported_pattern;
+	int peak;                  /* the most voices in the mix list since a seek or stop */
 	uint64_t delivered;
 	uint64_t section_offset;
 	int rendered_since;
@@ -441,6 +443,14 @@ uint32_t it_own_pattern(const struct it_player *ip, int pattern);
  * has nothing to play. */
 int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id);
 void it_player_note_off(struct it_player *ip, uint32_t id, int how);
+/* it-snapshot.c: live state (SPEC-edit 9). channel is the voice's own, or for a
+ * background voice the one it came from. */
+void it_voice_snapshot(const struct it_engine *en, const struct it_voice *v, int channel, int background,
+	struct tabby_player_voice *out);
+int it_player_snapshot(const struct it_player *ip, struct tabby_player_snapshot *s, struct tabby_player_voice *voices,
+	int max);
+/* Records the notes that sound now as played */
+void it_player_mark_sounding(struct it_player *ip);
 /* Frames until the next tick starts, or 0 when no song plays */
 uint32_t it_player_next_tick(const struct it_player *ip);
 /* Whether anything steers the order walk */
@@ -468,6 +478,64 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 void it_voice_recheck(const struct it_engine *en, struct it_voice *v);
 
 /* it-mix.c */
+#define IT_POS_ONE ((int64_t)1 << 32)  /* a frame, in a voice's position */
+/* The bound check (mixer 4.2): brings a voice that has run past an end back into
+ * its loop before it is read; 0 when the voice stops there instead */
+static inline int it_voice_bound(struct it_voice *v)
+{
+	const int loops = (v->flags & IT_F_LOOP) != 0;
+	const int64_t L = loops ? (int64_t)v->loop_start : 0, P = v->plen;
+	const int64_t ls = v->loop_start;
+	int64_t w;
+
+	if (v->inc == 0 || P == 0)
+		return 0;
+	if (v->pos < L * IT_POS_ONE) {
+		if (v->inc < 0) {
+			v->pos = L * IT_POS_ONE + (L * IT_POS_ONE - v->pos);
+			if (v->pos < L * IT_POS_ONE || v->pos >= (int64_t)((uint32_t)(v->loop_start + v->plen) / 2) * IT_POS_ONE)
+				v->pos = L * IT_POS_ONE;
+			v->inc = -v->inc;
+			v->flags &= ~IT_F_BACKWARDS;
+			if (!loops || v->pos >= P * IT_POS_ONE) {
+				v->pos = P * IT_POS_ONE;
+				return 0;
+			}
+		} else if (v->pos < 0) {
+			v->pos = 0;
+		}
+	} else if (v->pos >= P * IT_POS_ONE) {
+		if (!loops)
+			return 0;
+		if (v->flags & IT_F_PINGPONG) {
+			const int64_t over = v->pos - P * IT_POS_ONE;
+
+			if (v->inc > 0) {
+				v->inc = -v->inc;
+				v->flags |= IT_F_BACKWARDS;
+			}
+			if (over < ((int64_t)v->loop_end - (int64_t)v->loop_start - 1) * IT_POS_ONE)
+				v->pos = (P - 1) * IT_POS_ONE - over;
+			else
+				v->pos = ls * IT_POS_ONE;
+		} else {
+			if (v->inc < 0)
+				v->inc = -v->inc;
+			v->pos += (L - P) * IT_POS_ONE;
+			if (v->pos < L * IT_POS_ONE)
+				v->pos = ls * IT_POS_ONE;
+			v->wrapped = 1;
+		}
+	}
+	w = v->pos >> 32;
+	if (w < L && (w < 0 || v->inc < 0))
+		return 0;
+	if (w < 0 || w >= P)
+		return 0;
+	if (v->pos < ls * IT_POS_ONE || v->pos >= (ls + 16) * IT_POS_ONE)
+		v->wrapped = 0;
+	return 1;
+}
 /* Mixes n frames, at most 512, of the listed voices into work */
 void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t *work, uint32_t n);
 /* Moves the listed voices n frames without mixing (seek 4.6) */

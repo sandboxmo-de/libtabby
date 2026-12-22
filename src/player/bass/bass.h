@@ -360,6 +360,12 @@ uint32_t bass_player_next_tick(const struct bass_player *bp);
 /* The pitch tables the behavior flags ask for */
 void bass_pitch_tables(struct bass_engine *en);
 
+/* Live state (SPEC-edit 9) */
+int bass_player_snapshot(const struct bass_player *bp, struct tabby_player_snapshot *s, struct tabby_player_voice *voices,
+	int max);
+void bass_player_set_played(struct bass_player *bp, struct tabby_played *played);
+void bass_player_mark_sounding(struct bass_player *bp);
+
 /* Channel bit masks; they take effect at the next render call */
 void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo);
 /* Where events go (NULL for nowhere), and whether row events are posted */

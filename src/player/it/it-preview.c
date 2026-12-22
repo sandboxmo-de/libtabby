@@ -420,6 +420,15 @@ static size_t render(tabby_preview *v, void *out, size_t frames, int format)
 	return done;
 }
 
+static void snapshot(const tabby_preview *v, int s, struct tabby_player_voice *out)
+{
+	const struct it_pool *po = pool_of(v);
+	const struct it_voice *w = &po->v[s];
+	const int lane = v->slots[s].lane;
+
+	it_voice_snapshot(&po->en, w, lane >= 0 ? lane : w->owner - 1, lane < 0, out);
+}
+
 const struct preview_rules tabby_preview_it = {
-	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render,
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render, snapshot,
 };

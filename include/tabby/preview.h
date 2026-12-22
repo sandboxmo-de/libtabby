@@ -117,6 +117,10 @@ int tabby_preview_note_off(tabby_preview *v, uint32_t id, int how);
  * TABBY_PLAYER_S32_ADD. */
 size_t tabby_preview_render(tabby_preview *v, void *out, size_t frames, int format);
 
+/* lock. The notes that sound, as tabby_player_snapshot() gives a player's voices:
+ * the lane is the channel. Notes that haven't started aren't in it. */
+int tabby_preview_snapshot(const tabby_preview *v, struct tabby_player_voice *voices, int max_voices);
+
 /* Frees banks and instrument sets whose last reference a finished note held.
  * Without the lock; a host calls it now and then, say once per screen refresh.
  * The notes' references are given back by the calls that take the lock. */

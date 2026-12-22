@@ -509,6 +509,19 @@ static size_t render(tabby_preview *v, void *out, size_t frames, int format)
 	return frames;
 }
 
+static void snapshot(const tabby_preview *v, int s, struct tabby_player_voice *out)
+{
+	const struct bass_pool *po = pool_of(v);
+	const struct preview_record *r = &v->recs[v->slots[s].rec];
+
+	bass_voice_snapshot(&po->en, &po->ch[s], out);
+	out->sample = r->smp;
+	out->bank = r->bank;
+	out->instrument = r->ins;
+	out->instruments = r->insset;
+	bass_voice_level(&po->ch[s], tabby_song_bank_sample(r->bank, r->smp), out);
+}
+
 const struct preview_rules tabby_preview_bass = {
-	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render,
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render, snapshot,
 };

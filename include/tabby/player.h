@@ -235,6 +235,79 @@ struct tabby_player_position {
 };
 void tabby_player_position(const tabby_player *p, struct tabby_player_position *pos);
 
+/* ------------------------------------------------------------------------ */
+/* Live state (what a tracker shows). The three calls below are made under the
+ * lock render holds and never allocate. */
+
+/* Where a player's rows come from. A row played alone counts as idle. */
+enum {
+	TABBY_PLAYER_SONG = 0,     /* the order list */
+	TABBY_PLAYER_PATTERN,      /* one pattern, over and over */
+	TABBY_PLAYER_IDLE,         /* nothing; voices can still sound */
+	TABBY_PLAYER_ENDED,        /* the song is over, and render returns 0 */
+};
+
+struct tabby_player_snapshot {
+	size_t size;               /* sizeof(struct tabby_player_snapshot), set by the caller */
+	int mode;                  /* TABBY_PLAYER_SONG, ... */
+	/* the row of the last frame delivered; order -1 when no order plays it, and
+	 * tick the tick within the row */
+	int order, pattern, row, tick;
+	int speed, tempo;          /* the running values */
+	int global_volume;         /* 0..128 */
+	uint64_t frames, section_offset;  /* as in struct tabby_player_position */
+	int voices;                /* sounding now */
+	int peak_voices;           /* the most at a tick since the last seek or stop */
+	int next_order;            /* set by hand and not used yet, or -1 */
+	int order_locked;
+};
+
+/* Voice flags */
+#define TABBY_VOICE_SURROUND 0x01u
+#define TABBY_VOICE_MUTED    0x02u  /* by the host or by the song */
+#define TABBY_VOICE_RELEASED 0x04u
+#define TABBY_VOICE_FADING   0x08u
+#define TABBY_VOICE_FILTER   0x10u  /* the resonant filter is on */
+
+/* A voice, in the same units under every rule set */
+struct tabby_player_voice {
+	int channel;               /* the pattern channel, or a preview's lane */
+	int background;            /* 1 once a new note action has moved it off the channel */
+	uint32_t sample, instrument;  /* 0 none */
+	/* what the numbers are in, NULL for none; good until the next call that can
+	 * let go of them */
+	const tabby_song_bank *bank;
+	const tabby_song_instruments *instruments;
+	int note;                  /* 1..120, as the cell has it */
+	uint32_t id;               /* from a note call, or 0 */
+	uint32_t position;         /* sample frame */
+	int32_t step;              /* 16.16 sample frames per output frame, negative going backward */
+	int volume;                /* the note's, 0..64 */
+	int final_volume;          /* with the envelope, the fade and every other volume but the
+	                              song's mixing volume: 0..65535 */
+	int pan, final_pan;        /* 0..256, 128 center; final with the envelope and the rest */
+	uint32_t flags;            /* TABBY_VOICE_* */
+	int cutoff, resonance;     /* 0..127 */
+	int envelope[3];           /* ticks into the volume, pan and pitch envelopes, or -1 */
+	int level;                 /* 0..65535: the loudest point of about the next 256 frames, at
+	                              the final volume; 0 for a muted voice */
+};
+
+/* Copies the state as the last render call left it. Returns how many voices
+ * sound, and fills in up to max_voices of them, channels first; voices may be
+ * NULL with max_voices 0. TABBY_PLAYER_ERR_ARGUMENT otherwise. A channel's level
+ * is the largest of its voices'. */
+int tabby_player_snapshot(const tabby_player *p, struct tabby_player_snapshot *s,
+	struct tabby_player_voice *voices, int max_voices);
+
+/* The samples or instruments whose notes have started since the bits were
+ * cleared: bit n - 1 (of byte (n - 1) / 8, from the lowest) for number n.
+ * Recorded notes count. A play-through seek counts the notes that sound where
+ * it lands. Bytes past the last number are 0. clear forgets them all; bits may
+ * be NULL with bytes 0 to do only that. */
+enum { TABBY_PLAYED_SAMPLES = 0, TABBY_PLAYED_INSTRUMENTS };
+int tabby_player_played(tabby_player *p, int what, uint8_t *bits, size_t bytes, int clear);
+
 /* 1 once the song has ended and its last frame has been delivered */
 int tabby_player_ended(const tabby_player *p);
 

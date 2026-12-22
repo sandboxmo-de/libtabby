@@ -39,7 +39,8 @@ SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
-	src/player/it/it-state.c src/player/it/it-edit.c src/player/it/it-preview.c src/player/bass/bass-preview.c \
+	src/player/it/it-state.c src/player/it/it-edit.c src/player/it/it-preview.c src/player/it/it-snapshot.c \
+	src/player/bass/bass-preview.c src/player/bass/bass-snapshot.c \
 	src/player/preview.c
 SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
@@ -70,7 +71,7 @@ src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
-src/player/player.o src/player/preview.o src/player/it/it-preview.o src/player/bass/bass-preview.o src/player/bass/bass.o src/player/bass/bass-voice.o src/player/bass/bass-mix.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
+src/player/player.o src/player/preview.o src/player/it/it-preview.o src/player/it/it-snapshot.o src/player/bass/bass-preview.o src/player/bass/bass-snapshot.o src/player/bass/bass.o src/player/bass/bass-voice.o src/player/bass/bass-mix.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/it/it-mix.o: src/player/it/it-interp.h
@@ -384,7 +385,7 @@ check-edit-tsan: $(TESTDIR)/edit-test-tsan
 # player: the rows of each mode, a looped pattern against orders of it, rows played one by one
 # against the song, saved states, notes and previews against a song that holds only that cell, a
 # song with previews beside it against the song alone, random calls, and renders on another thread
-LIVE_CASES = transport loop rows states record notes note-fuzz preview beside pool oom pool-fuzz
+LIVE_CASES = transport loop rows states record notes note-fuzz preview beside pool snapshot played oom pool-fuzz
 $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/live-test.c libtabby.a -lm
 

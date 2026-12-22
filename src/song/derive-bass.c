@@ -1272,7 +1272,7 @@ int tabby_bass_update(const struct tabby_bass_song *old, const tabby_song_sequen
 
 /* How far the IT rules' notes are above BASS's in the song's own format, so
  * a note in the IT form keeps its pitch */
-static int note_shift(const struct tabby_bass_kind *k)
+int tabby_bass_note_shift(const struct tabby_bass_kind *k)
 {
 	switch (k->source) {
 	case TABBY_SONG_FORMAT_XM:
@@ -1401,7 +1401,7 @@ static int xm_letter_cmd(struct tabby_bass_cell *out, int letter, int p)
 static void it_form_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in, int dropped,
 	struct tabby_bass_cell *out)
 {
-	const int it = (k->flags & TABBY_BF_IT) != 0, xm = xm_commands(k), shift = note_shift(k);
+	const int it = (k->flags & TABBY_BF_IT) != 0, xm = xm_commands(k), shift = tabby_bass_note_shift(k);
 	struct tabby_song_cell c = *in;
 	const unsigned vol = c.type[0], fx = c.type[1];
 	int p = c.param[1];
