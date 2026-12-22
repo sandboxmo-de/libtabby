@@ -1084,10 +1084,12 @@ static void edits(int n, char **files)
 		CHECK(LOAD() == TABBY_PLAYER_ERR_STATE, "%s: another identity", files[i]);
 		CLOSE();
 
-		/* the playing pattern lost a row */
+		/* the playing pattern lost a row; a 669 pattern of 32 or fewer plays 32
+		 * rows either way */
 		OPEN();
 		if (playing < song.sequence->pattern_slots && song.sequence->patterns
-		    && song.sequence->patterns[playing].rows > 1) {
+		    && song.sequence->patterns[playing].rows
+			> (song.sequence->profile.format == TABBY_SONG_FORMAT_669 ? 32 : 1)) {
 			song.sequence->patterns[playing].rows--;
 			CHECK(LOAD() == TABBY_PLAYER_ERR_STATE, "%s: the playing pattern's rows", files[i]);
 			used[0]++;

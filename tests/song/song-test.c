@@ -394,6 +394,9 @@ static int case_api(void)
 
 	CHECK(tabby_song_import(f, n, &opt, &song) == TABBY_SONG_OK);
 	CHECK(tabby_song_sequence_profile(song.sequence)->ruleset == TABBY_SONG_RULES_IT);
+	CHECK(tabby_song_sequence_rulesets(song.sequence) == (1u << TABBY_SONG_RULES_IT
+		| 1u << TABBY_SONG_RULES_BASS20 | 1u << TABBY_SONG_RULES_BASS18));
+	CHECK(tabby_song_sequence_rulesets(NULL) == 0);
 	CHECK(tabby_song_bank_count(song.bank) == 1);
 	s = tabby_song_bank_sample(song.bank, 1);
 	CHECK(s && s->length == 4 && s->c5speed == 8364 && ((const int8_t *)s->data)[3] == 4);
@@ -475,6 +478,27 @@ static int case_api(void)
 		c.fail_at = 0;
 		c.fail_only_one = 0;
 		opt.out_of_memory = TABBY_SONG_OOM_FAIL;
+	}
+	{
+		/* the shortest 669 file, one pattern cut off whole: BASS doesn't load
+		 * the format, so whatever is asked for, the IT rules read and play it */
+		uint8_t g[113];
+		struct tabby_song m;
+
+		memset(g, 0, sizeof(g));
+		memcpy(g, "JN", 2);
+		g[111] = 1;
+		opt.ruleset = TABBY_SONG_RULES_BASS18;
+		CHECK(tabby_song_import(g, sizeof(g), &opt, &m) == TABBY_SONG_OK);
+		CHECK(tabby_song_sequence_profile(m.sequence)->format == TABBY_SONG_FORMAT_669
+			&& tabby_song_sequence_profile(m.sequence)->ruleset == TABBY_SONG_RULES_IT);
+		CHECK(tabby_song_sequence_rulesets(m.sequence) == 1u << TABBY_SONG_RULES_IT);
+		CHECK(tabby_song_edge_it(m.bank, 1) == NULL && tabby_song_pattern_rows(m.sequence, 0) == 1);
+		tabby_song_release(&m);
+		opt.formats = TABBY_FMT_ALL & ~TABBY_FMT_669;
+		CHECK(tabby_song_import(g, sizeof(g), &opt, &m) == TABBY_SONG_ERR_UNSUPPORTED);
+		opt.formats = 0;
+		opt.ruleset = TABBY_SONG_RULES_DEFAULT;
 	}
 	CHECK(strcmp(tabby_song_command_name(TABBY_CMD_IT_LETTER('Q')), "Q") == 0);
 	CHECK(strcmp(tabby_song_command_name(TABBY_CMD_IT_VIBRATO_DEPTH), "h") == 0);

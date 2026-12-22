@@ -61,6 +61,7 @@ enum tabby_song_format {
 	TABBY_SONG_FORMAT_MOD,
 	TABBY_SONG_FORMAT_MO3,
 	TABBY_SONG_FORMAT_MTM,   /* only as the format an MO3 file was made from */
+	TABBY_SONG_FORMAT_669,
 };
 
 /* Rule sets. The import rule set decides the few places where Impulse
@@ -153,8 +154,8 @@ struct tabby_song {
 	uint32_t omitted_count;
 };
 
-/* Imports a module. Detection tries the importers in a fixed order (MOD
- * with a tag, S3M, XM, IT, MO3, then MOD without a tag if untagged_mod is
+/* Imports a module. Detection tries the importers in a fixed order (669,
+ * MOD with a tag, S3M, XM, IT, MO3, then MOD without a tag if untagged_mod is
  * set), and the first that claims the file decides the result. On success
  * out holds the three assets, bound together, and the bank already has the
  * edge records for the import's rule set. On any error out is zeroed and
@@ -164,7 +165,11 @@ struct tabby_song {
  * without gives TABBY_SONG_ERR_NOMEM: the asset objects, the song record and
  * order list, the sample, instrument and pattern record tables, the omission
  * list itself, and the edge records. Anything else that doesn't fit is left
- * out and listed in out->omitted. */
+ * out and listed in out->omitted.
+ *
+ * BASS doesn't load 669. Such a file imports under any rule set asked for,
+ * is read as the IT rules read it, and has TABBY_SONG_RULES_IT in its
+ * profile; tabby_song_sequence_rulesets() says so beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out);
 
@@ -261,6 +266,12 @@ struct tabby_song_profile {
 };
 
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
+/* The rule sets this build can play the song with: bit r is set for the
+ * TABBY_SONG_RULES_* value r. The IT rules play everything. The BASS rule sets
+ * play what BASS loads, so not 669, nor a file BASS's own checks refuse.
+ * Creating a player with any other rule set fails; nothing picks another one
+ * by itself, so a program that lets its user choose asks here first. */
+unsigned tabby_song_sequence_rulesets(const tabby_song_sequence *q);
 /* A bank and an instrument set record their source format and code page too */
 int tabby_song_bank_format(const tabby_song_bank *b, int *codepage);
 int tabby_song_instruments_format(const tabby_song_instruments *s, int *codepage);
@@ -317,7 +328,7 @@ struct tabby_song_settings {
 	uint16_t global_volume;           /* 0..510 */
 	uint8_t mixing_volume;
 	uint8_t pan_separation;
-	uint16_t restart;                 /* XM and MOD restart position, as stored */
+	uint16_t restart;                 /* XM, MOD and 669 restart position, as stored */
 	uint8_t channel_count;            /* XM's and MOD's stored count; 0 for other formats */
 	uint16_t raw_speed;               /* the header fields before any clamp */
 	uint16_t raw_tempo;
@@ -436,6 +447,10 @@ enum {
 	TABBY_CMD_XM_FX = 0x200,
 	/* ProTracker effects 0..F */
 	TABBY_CMD_MOD_FX = 0x300,
+	/* 669 commands by the high nibble of their byte, 0..15, the low nibble as
+	 * parameter: a to h, then the unused ones. Most carry on over the rows
+	 * below until a note, another command or a parameter of 0. */
+	TABBY_CMD_669_FX = 0x310,
 	/* MO3 track commands by number, 0..255, which already name the effect
 	 * and the format it came from */
 	TABBY_CMD_MO3 = 0x400,

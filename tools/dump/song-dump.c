@@ -122,6 +122,7 @@ static const char *format_name(int f)
 	case TABBY_SONG_FORMAT_MOD: return "mod";
 	case TABBY_SONG_FORMAT_MO3: return "mo3";
 	case TABBY_SONG_FORMAT_MTM: return "mtm";
+	case TABBY_SONG_FORMAT_669: return "669";
 	}
 	return "-";
 }
@@ -950,7 +951,10 @@ static void dump_info(struct out *o, const tabby_song_sequence *q, const struct 
 		pf(o, "bassread other\n");
 		return;
 	}
-	pf(o, "bassread %s\n", format_name(tabby_song_sequence_profile(q)->format));
+	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_669)
+		pf(o, "bassread none\n");    /* BASS doesn't load it */
+	else
+		pf(o, "bassread %s\n", format_name(tabby_song_sequence_profile(q)->format));
 }
 
 /* MO3's stored records (TESTPLAN 3.17) */

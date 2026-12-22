@@ -1077,6 +1077,21 @@ int tabby_bass_available(const tabby_song_sequence *q)
 	return 0;
 }
 
+/* Here and not in song.c, so a program that only imports doesn't link the BASS
+ * derivation */
+unsigned tabby_song_sequence_rulesets(const tabby_song_sequence *q)
+{
+	unsigned mask = 0;
+	int r;
+
+	if (!q)
+		return 0;
+	for (r = TABBY_SONG_RULES_IT; r <= TABBY_SONG_RULES_BASS18; r++)
+		if (tabby_song_ruleset_built(r) && (r == TABBY_SONG_RULES_IT || tabby_bass_available(q)))
+			mask |= 1u << r;
+	return mask;
+}
+
 /* A sample's record in an XM song (11.4) */
 static void xm_sample(const struct tabby_song_sample *s, struct tabby_bass_sample *o)
 {

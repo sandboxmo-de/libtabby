@@ -84,6 +84,11 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * it. The other direction, and staging a pattern twice with a different form
  * or row count, are the argument error.
  *
+ * A source-form pattern of a 669 song has at most 64 rows and 8 channels;
+ * more is the argument error. Its speed isn't in a cell: a pattern the file
+ * had keeps the one it had, and a new one starts at the song's initial
+ * speed. In the IT form the speed is an A.
+ *
  * Players read the new cells the next time they read a row. A row that's
  * playing keeps what it read; a pattern delay's repeat reads the new cells
  * under the IT rules and keeps the row under BASS. When the playing pattern
@@ -110,7 +115,7 @@ enum {
 /* Replaces the order list with 0..256 entries, copied by the call */
 int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int form, int position);
 
-/* XM, MOD and some MO3 songs have a restart order, which the IT rules play
+/* XM, MOD, 669 and some MO3 songs have a restart order, which the IT rules play
  * as a jump they add to the last pattern. This stages that jump into the song
  * itself, with a copy of the pattern and its order when the pattern is used
  * more than once, and sets the restart order to 0. Nothing is staged when the

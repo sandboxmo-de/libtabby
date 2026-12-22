@@ -116,6 +116,8 @@ const char *tabby_song_command_name(unsigned type)
 		"xe0\0xe1\0xe2\0xe3\0xe4\0xe5\0xe6\0xe7\0xe8\0xe9\0xea\0xeb\0xec\0xed\0xee\0xef\0"
 		"xf0\0xf1\0xf2\0xf3\0xf4\0xf5\0xf6\0xf7\0xf8\0xf9\0xfa\0xfb\0xfc\0xfd\0xfe\0xff\0";
 	static const char modfx[] = "m0\0m1\0m2\0m3\0m4\0m5\0m6\0m7\0m8\0m9\0ma\0mb\0mc\0md\0me\0mf";
+	static const char fx669[] = "60\0" "61\0" "62\0" "63\0" "64\0" "65\0" "66\0" "67\0"
+		"68\0" "69\0" "6a\0" "6b\0" "6c\0" "6d\0" "6e\0" "6f";
 	static const char *const s3m[4] = { "sv", "sC", "sV", "sX" };
 	static const char *const letters[26] = {
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
@@ -134,6 +136,8 @@ const char *tabby_song_command_name(unsigned type)
 		return xmfx + 4 * (type - TABBY_CMD_XM_FX);
 	if (type >= TABBY_CMD_MOD_FX && type <= TABBY_CMD_MOD_FX + 15)
 		return modfx + 3 * (type - TABBY_CMD_MOD_FX);
+	if (type >= TABBY_CMD_669_FX && type <= TABBY_CMD_669_FX + 15)
+		return fx669 + 3 * (type - TABBY_CMD_669_FX);
 	if (type >= TABBY_CMD_S3M_VOLUME && type <= TABBY_CMD_S3M_X)
 		return s3m[type - TABBY_CMD_S3M_VOLUME];
 	return NULL;
@@ -767,7 +771,7 @@ static unsigned ruleset_edges(int ruleset)
 	return ruleset == TABBY_SONG_RULES_IT ? TABBY_EDGES_IT : TABBY_EDGES_BASS;
 }
 
-static int ruleset_built(int ruleset)
+int tabby_song_ruleset_built(int ruleset)
 {
 	switch (ruleset) {
 	case TABBY_SONG_RULES_IT: return TABBY_HAS_RULESET(TABBY_RS_IT);
@@ -783,7 +787,7 @@ int tabby_song_bank_prepare(tabby_song_bank *b, int ruleset)
 
 	if (!b || ruleset < TABBY_SONG_RULES_IT || ruleset > TABBY_SONG_RULES_BASS18)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (!ruleset_built(ruleset))
+	if (!tabby_song_ruleset_built(ruleset))
 		return TABBY_SONG_ERR_RULESET;
 	which = ruleset_edges(ruleset);
 	if (b->edges & which)
@@ -946,6 +950,16 @@ int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n,
 	return 0;
 }
 
+void tabby_import_alternate_pans(tabby_song_sequence *q, int count)
+{
+	int i;
+
+	for (i = 0; i < TABBY_SONG_CHANNELS; i++) {
+		q->channels[i].pan = i >= count ? 128 : i & 1 ? 256 : 0;
+		q->channels[i].flags = i >= count ? TABBY_CHANNEL_MUTED : 0;
+	}
+}
+
 void tabby_import_repeat_raw(tabby_song_sequence *q)
 {
 	struct tabby_song_settings *st = &q->settings;
@@ -1037,6 +1051,7 @@ struct importer {
 	unsigned long fmt;
 	int format;
 	int untagged;    /* the 15-sample MOD importer, tried only on request */
+	int it_only;     /* a format BASS doesn't load: read as the IT rules do, whatever was asked */
 	probe_fn probe;
 	importer_fn fn;
 };
@@ -1044,12 +1059,13 @@ struct importer {
 /* Detection order (SPEC-song 5.2). Importers this build doesn't have yet are
  * left out, which is what an excluded format does anyway. */
 static const struct importer importers[] = {
-	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 0, tabby_probe_mod, tabby_import_mod },
-	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, tabby_probe_s3m, tabby_import_s3m },
-	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, tabby_probe_xm, tabby_import_xm },
-	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, tabby_probe_it, tabby_import_it },
-	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, tabby_probe_mo3, tabby_import_mo3 },
-	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, tabby_probe_mod15, tabby_import_mod15 },
+	{ TABBY_FMT_669, TABBY_SONG_FORMAT_669, 0, 1, tabby_probe_669, tabby_import_669 },
+	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 0, 0, tabby_probe_mod, tabby_import_mod },
+	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, 0, tabby_probe_s3m, tabby_import_s3m },
+	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, 0, tabby_probe_xm, tabby_import_xm },
+	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, 0, tabby_probe_it, tabby_import_it },
+	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, 0, tabby_probe_mo3, tabby_import_mo3 },
+	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, 0, tabby_probe_mod15, tabby_import_mod15 },
 };
 
 /* The song identity (SPEC-song 7.1): four 32-bit lanes over the file's
@@ -1104,7 +1120,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (o.out_of_memory != TABBY_SONG_OOM_FAIL && o.out_of_memory != TABBY_SONG_OOM_PARTIAL)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (o.ruleset != TABBY_SONG_RULES_DEFAULT && !ruleset_built(o.ruleset))
+	if (o.ruleset != TABBY_SONG_RULES_DEFAULT && !tabby_song_ruleset_built(o.ruleset))
 		return TABBY_SONG_ERR_RULESET;
 	a = o.allocator ? o.allocator : tabby_song_libc_allocator();
 	if (!a->alloc || !a->free)
@@ -1123,6 +1139,8 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		if (ruleset == TABBY_SONG_RULES_DEFAULT)
 			ruleset = im->format == TABBY_SONG_FORMAT_MO3 ? TABBY_SONG_RULES_BASS20
 				: TABBY_SONG_RULES_IT;
+		if (im->it_only)
+			ruleset = TABBY_SONG_RULES_IT;
 
 		memset(&imp, 0, sizeof(imp));
 		tabby_rd_init(&imp.rd, data, size);
@@ -1142,7 +1160,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		r = im->fn(&imp);
 		if (imp.nomem)
 			r = TABBY_IMPORT_NOMEM;
-		if (r == TABBY_IMPORT_OK && !ruleset_built(ruleset)) {
+		if (r == TABBY_IMPORT_OK && !tabby_song_ruleset_built(ruleset)) {
 			assets_destroy(&imp);
 			return TABBY_SONG_ERR_RULESET;
 		}
@@ -1196,7 +1214,7 @@ int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_s
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (ruleset == TABBY_SONG_RULES_DEFAULT)
 		ruleset = TABBY_SONG_RULES_IT;
-	if (!ruleset_built(ruleset))
+	if (!tabby_song_ruleset_built(ruleset))
 		return TABBY_SONG_ERR_RULESET;
 	memset(&imp, 0, sizeof(imp));
 	if (assets_create(&imp, a) != 0 || tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {

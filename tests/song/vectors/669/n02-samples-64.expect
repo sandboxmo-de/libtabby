@@ -1,0 +1,207 @@
+@ it
+[load]
+result ok
+format 669
+ruleset it
+[profile]
+source 669
+codepage cp437
+[song]
+flags linear,oldfx
+speed 4
+tempo 78
+globalvol 128
+mixvol 48
+raw 4 78 128 48
+pansep 64
+restart 0
+created -
+facts 06000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003f00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+[channels]
+0 0 64 - 0 64 0
+1 256 64 - 0 64 0
+2 0 64 - 0 64 0
+3 256 64 - 0 64 0
+4 0 64 - 0 64 0
+5 256 64 - 0 64 0
+6 0 64 - 0 64 0
+7 256 64 - 0 64 0
+8 128 64 mute 0 64 0
+63 128 64 mute 0 64 0
+[orders]
+length 128
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[samples]
+count 64
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 2 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 3 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 4 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 5 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 6 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 7 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 8 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 9 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 10 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 11 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 12 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 13 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 14 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 15 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 16 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 17 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 18 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 19 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 20 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 21 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 22 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 23 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 24 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 25 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 26 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 27 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 28 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 29 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 30 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 31 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 32 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 33 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 34 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 35 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 36 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 37 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 38 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 39 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 40 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 41 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 42 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 43 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 44 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 45 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 46 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 47 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 48 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 49 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 50 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 51 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 52 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 53 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 54 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 55 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 56 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 57 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 58 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 59 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 60 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 61 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 62 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 63 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 64 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+[derive it]
+orders 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+pattern 0 rows 64 width 1 hash 8e3f47f9f046229618e1c0b26f7665421a401e9acbf089fbb45142f5ae17792b
+0 0 ... 000 .. A:06
+[text]
+title "title line"
+message 13 9e5fcbcf00d74eb61c586c47c9b303abaa31d77b4c115266fcfbfb4467c187dd
+smp 1 "s0" "s0"
+smp 2 "s1" "s1"
+smp 3 "s2" "s2"
+smp 4 "s3" "s3"
+smp 5 "s4" "s4"
+smp 6 "s5" "s5"
+smp 7 "s6" "s6"
+smp 8 "s7" "s7"
+smp 9 "s8" "s8"
+smp 10 "s9" "s9"
+smp 11 "s10" "s10"
+smp 12 "s11" "s11"
+smp 13 "s12" "s12"
+smp 14 "s13" "s13"
+smp 15 "s14" "s14"
+smp 16 "s15" "s15"
+smp 17 "s16" "s16"
+smp 18 "s17" "s17"
+smp 19 "s18" "s18"
+smp 20 "s19" "s19"
+smp 21 "s20" "s20"
+smp 22 "s21" "s21"
+smp 23 "s22" "s22"
+smp 24 "s23" "s23"
+smp 25 "s24" "s24"
+smp 26 "s25" "s25"
+smp 27 "s26" "s26"
+smp 28 "s27" "s27"
+smp 29 "s28" "s28"
+smp 30 "s29" "s29"
+smp 31 "s30" "s30"
+smp 32 "s31" "s31"
+smp 33 "s32" "s32"
+smp 34 "s33" "s33"
+smp 35 "s34" "s34"
+smp 36 "s35" "s35"
+smp 37 "s36" "s36"
+smp 38 "s37" "s37"
+smp 39 "s38" "s38"
+smp 40 "s39" "s39"
+smp 41 "s40" "s40"
+smp 42 "s41" "s41"
+smp 43 "s42" "s42"
+smp 44 "s43" "s43"
+smp 45 "s44" "s44"
+smp 46 "s45" "s45"
+smp 47 "s46" "s46"
+smp 48 "s47" "s47"
+smp 49 "s48" "s48"
+smp 50 "s49" "s49"
+smp 51 "s50" "s50"
+smp 52 "s51" "s51"
+smp 53 "s52" "s52"
+smp 54 "s53" "s53"
+smp 55 "s54" "s54"
+smp 56 "s55" "s55"
+smp 57 "s56" "s56"
+smp 58 "s57" "s57"
+smp 59 "s58" "s58"
+smp 60 "s59" "s59"
+smp 61 "s60" "s60"
+smp 62 "s61" "s61"
+smp 63 "s62" "s62"
+smp 64 "s63" "s63"
+[derive bass]
+unavailable
+[info]
+bassread none

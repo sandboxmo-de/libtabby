@@ -32,6 +32,21 @@ static size_t put_utf8(uint32_t cp, char *out)
 	return 3;
 }
 
+size_t tabby_song_message_line(const uint8_t *src, size_t n, uint8_t *out)
+{
+	size_t len = 0;
+
+	while (len < n && src[len] != 0)
+		len++;
+	while (len > 0 && (src[len - 1] == ' ' || src[len - 1] == '\t' || src[len - 1] == '\r'
+	    || src[len - 1] == '\n'))
+		len--;
+	for (n = 0; n < len; n++)
+		out[n] = src[n];
+	out[len] = '\n';
+	return len + 1;
+}
+
 uint8_t tabby_song_name_blank(const uint8_t *name, size_t n)
 {
 	size_t i;

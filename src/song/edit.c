@@ -226,6 +226,10 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	}
 	if (q->profile.format == TABBY_SONG_FORMAT_IT)
 		form = TABBY_FORM_SOURCE;
+	if (q->profile.format == TABBY_SONG_FORMAT_669 && form == TABBY_FORM_SOURCE && rows > 64) {
+		fail(e, TABBY_SONG_ERR_ARGUMENT);
+		return NULL;
+	}
 	s = find_staged(e, pattern);
 	if (s && !s->removed) {
 		if (form != s->form || (rows && rows != s->rows)) {
@@ -348,6 +352,12 @@ static int in_range(unsigned v, unsigned lo, unsigned hi)
 	return v >= lo && v <= hi;
 }
 
+/* The channels the song's own format can store */
+static uint32_t source_channels(int format)
+{
+	return format == TABBY_SONG_FORMAT_669 ? 8 : GRID;
+}
+
 int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 {
 	const unsigned vol = c->type[0], fx = c->type[1];
@@ -358,6 +368,9 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 		return 0;
 	if (!it && format == TABBY_SONG_FORMAT_MOD) {
 		if (c->note > 4095)
+			return 0;
+	} else if (!it && format == TABBY_SONG_FORMAT_669) {
+		if (c->note > TABBY_NOTE_LAST)
 			return 0;
 	} else if (c->note > TABBY_NOTE_LAST && c->note < (it ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED)) {
 		return 0;
@@ -385,6 +398,9 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 	} else if (format == TABBY_SONG_FORMAT_S3M) {
 		vol_ok |= vol == TABBY_CMD_IT_VOLUME || vol == TABBY_CMD_IT_PAN || vol == TABBY_CMD_S3M_VOLUME;
 		fx_ok |= in_range(fx, TABBY_CMD_IT_A, TABBY_CMD_IT_Z) || in_range(fx, TABBY_CMD_S3M_C, TABBY_CMD_S3M_X);
+	} else if (format == TABBY_SONG_FORMAT_669) {
+		vol_ok |= vol == TABBY_CMD_IT_VOLUME;
+		fx_ok |= in_range(fx, TABBY_CMD_669_FX, TABBY_CMD_669_FX + 15) && c->param[1] < 16;
 	} else {
 		fx_ok |= in_range(fx, TABBY_CMD_MOD_FX, TABBY_CMD_MOD_FX + 15);
 	}
@@ -395,6 +411,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 static int build_pattern(tabby_edit *e, struct staged *s)
 {
 	const int format = e->q->profile.format;
+	const uint32_t channels = s->form == TABBY_FORM_SOURCE ? source_channels(format) : GRID;
 	uint32_t r, c;
 
 	if (s->removed)
@@ -403,7 +420,7 @@ static int build_pattern(tabby_edit *e, struct staged *s)
 		for (c = 0; c < GRID; c++) {
 			const struct tabby_song_cell *cell = &s->grid[(size_t)r * GRID + c];
 
-			if (!tabby_song_cell_ok(cell, format, s->form)) {
+			if (!tabby_song_cell_ok(cell, format, s->form) || (c >= channels && !tabby_song_cell_empty(cell))) {
 				s->width = 0;
 				return TABBY_SONG_ERR_ARGUMENT;
 			}

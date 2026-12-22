@@ -234,6 +234,9 @@ static inline int tabby_changed(const uint8_t *set, uint32_t p)
 	return p < 65536 && ((set[p >> 3] >> (p & 7)) & 1);
 }
 
+/* 1 for a TABBY_SONG_RULES_* value this build has */
+int tabby_song_ruleset_built(int ruleset);
+
 /* Defaults of SPEC-song 8.1 and 10.1 */
 void tabby_song_sample_defaults(struct tabby_song_sample *s);
 void tabby_song_instrument_defaults(struct tabby_song_instrument *ins);
@@ -272,6 +275,10 @@ uint32_t tabby_song_instrument_count_rule(const tabby_song_instruments *s);
  * message set, 0x0D and 0x0A become LF. */
 size_t tabby_song_to_utf8(const uint8_t *src, size_t n, int codepage, int message, char *out,
 	size_t outsize);
+/* A line of a message stored in fields of n bytes: the bytes up to the first
+ * NUL without the spaces, tabs and line breaks at their end, then a line
+ * feed. out has room for n + 1 bytes. Returns how many it wrote. */
+size_t tabby_song_message_line(const uint8_t *src, size_t n, uint8_t *out);
 /* The blank-name test of SPEC-song 16 on a name field of n bytes: 1 when
  * its first 25 (or all, if it's shorter) are NULs and spaces */
 uint8_t tabby_song_name_blank(const uint8_t *name, size_t n);
@@ -329,6 +336,9 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
 
+/* Channels 0..count - 1 on the left and right in turn, the rest muted */
+void tabby_import_alternate_pans(tabby_song_sequence *q, int count);
+
 /* For a format without header fields of its own for them: the raw speed,
  * tempo, global volume and mixing volume repeat the stored ones
  * (SPEC-song 7.1) */
@@ -353,6 +363,7 @@ void tabby_song_loop_fixup(struct tabby_song_sample *s);
 /* Gives sample n the one-point AdLib placeholder */
 int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n);
 
+int tabby_import_669(struct tabby_import *imp);
 int tabby_import_it(struct tabby_import *imp);
 int tabby_import_xm(struct tabby_import *imp);
 int tabby_import_s3m(struct tabby_import *imp);
@@ -360,6 +371,7 @@ int tabby_import_mod(struct tabby_import *imp);     /* tagged */
 int tabby_import_mod15(struct tabby_import *imp);   /* untagged allowed */
 /* 1 when the importer would claim the file: its header reads in full and
  * passes the format's tests. Detection asks before allocating anything. */
+int tabby_probe_669(const void *data, size_t size);
 int tabby_probe_it(const void *data, size_t size);
 int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);

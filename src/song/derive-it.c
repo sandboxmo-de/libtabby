@@ -1071,6 +1071,119 @@ static int mo3_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s, u
 }
 
 /* ------------------------------------------------------------------------ */
+/* 669 patterns (SPEC-load-669 6) */
+
+/* What a running 669 command b does on a row, as an effect; *on is cleared
+ * for one that acts on a single row */
+static struct cmd fx669(int b, int *on)
+{
+	const int p = b & 15;
+	struct cmd r;
+
+	r.c = TABBY_ITR_FX_NONE;
+	r.p = p;
+	switch (b >> 4) {
+	case 0: r.c = FX('F'); break;
+	case 1: r.c = FX('E'); break;
+	case 2: r.c = FX('G'); break;
+	case 3: r.c = FX('F'); r.p = 0xF0 | p; *on = 0; break;
+	case 4: r.c = FX('J'); r.p = p * 17; break;
+	case 5: r.c = FX('A'); *on = 0; break;
+	case 6:
+		/* UNIS's slide to the right; the others have no IT command */
+		if (p == 1) {
+			r.c = FX('P');
+			r.p = 0xF4;
+		}
+		break;
+	case 7: r.c = FX('Q'); break;
+	default: break;
+	}
+	return r;
+}
+
+/* The first of channels 0..8 with no effect, or -1. A channel with an effect
+ * of type stop before it means there's nothing to find; -1 for no such type. */
+static int free_669(const struct tabby_itr_cell *row, int stop)
+{
+	int c;
+
+	for (c = 0; c < 9; c++) {
+		if (row[c].ft == stop)
+			return -1;
+		if (row[c].ft == TABBY_ITR_FX_NONE)
+			return c;
+	}
+	return -1;
+}
+
+/* Writes the commands out on every row they carry on over, then puts the
+ * pattern's speed on row 0 and, in a pattern of fewer than 32 rows, which the
+ * IT rules get as 32, a break on its last row. Channel 8 is one the format
+ * doesn't have, so the two always find room unless an A comes first. */
+static int pattern_669(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	struct tabby_itr_pattern *dp)
+{
+	const struct tabby_song_pattern *sp = &q->patterns[p];
+	const uint32_t rows = (uint32_t)sp->rows, width = sp->width > 9 ? sp->width : 9;
+	uint32_t r, c;
+	int k;
+
+	dp->rows = rows < 32 ? 32 : (int32_t)rows;
+	dp->cells = (struct tabby_itr_cell *)tabby_song_mem_zalloc(s->mem,
+		sizeof(*dp->cells) * (size_t)dp->rows * width);
+	if (!dp->cells)
+		return -1;
+	dp->width = width;
+	for (c = 0; sp->cells && c < sp->width; c++) {
+		int running = 0, on = 0;
+
+		for (r = 0; r < rows; r++) {
+			const struct tabby_song_cell *in = &sp->cells[(size_t)r * sp->width + c];
+			struct tabby_itr_cell *out = &dp->cells[(size_t)r * width + c];
+
+			out->note = in->note;
+			out->instrument = in->instrument;
+			if (in->type[0] == TABBY_CMD_IT_VOLUME) {
+				out->vt = TABBY_ITR_VOL_VOLUME;
+				out->vp = in->param[0];
+			}
+			if (in->note != TABBY_NOTE_NONE)
+				on = 0;
+			if (in->type[1] >= TABBY_CMD_669_FX && in->type[1] <= TABBY_CMD_669_FX + 15) {
+				running = (in->type[1] - TABBY_CMD_669_FX) << 4 | (in->param[1] & 15);
+				/* 0 stops a command, but d0 is one */
+				on = (running & 15) != 0 || running == 0x30;
+			}
+			if (on) {
+				const struct cmd e = fx669(running, &on);
+
+				out->ft = (uint8_t)e.c;
+				out->fp = (uint8_t)e.p;
+			}
+		}
+	}
+
+	k = free_669(dp->cells, FX('A'));
+	if (k >= 0) {
+		/* a pattern the file doesn't have, which only an edit adds, starts at
+		 * the song's initial speed */
+		dp->cells[k].ft = FX('A');
+		dp->cells[k].fp = p < q->settings.raw_pattern_count && p < 128 ? q->facts[p] : q->settings.speed;
+	}
+	if (rows >= 1 && rows < 32) {
+		struct tabby_itr_cell *row = dp->cells + (size_t)(rows - 1) * width;
+
+		k = free_669(row, -1);
+		if (k >= 0) {
+			row[k].ft = FX('C');
+			row[k].fp = 0;
+		}
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
 
 static size_t itr_bytes(const struct tabby_itr_pattern *pat)
 {
@@ -1242,6 +1355,7 @@ static uint32_t rewrite_order(const tabby_song_sequence *q)
 
 	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_XM:
+	case TABBY_SONG_FORMAT_669:
 		return R;
 	case TABBY_SONG_FORMAT_MOD: {
 		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest pattern of
@@ -1278,6 +1392,8 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 	sp = &q->patterns[p];
 	if (format == TABBY_SONG_FORMAT_MO3 && !sp->edited)
 		return mo3_pattern(q, s, p, dp);
+	if (format == TABBY_SONG_FORMAT_669 && sp->form == TABBY_FORM_SOURCE)
+		return pattern_669(q, s, p, dp);
 	dp->rows = sp->rows;
 	if (!sp->cells || sp->width == 0 || sp->rows == 0)
 		return 0;
