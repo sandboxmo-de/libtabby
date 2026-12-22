@@ -417,10 +417,10 @@ void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const 
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
  * background voice */
 void it_end_note(struct it_engine *en, struct it_voice *v, int c, int how);
-/* A voice as it is at the start, before its channel's settings (control 4) */
 /* A song's compatibility flags as the player reads them: with tracker_compat, eleven
  * count as set (control 3.3.1) */
 uint32_t it_compat(const struct it_engine *en, uint32_t song);
+/* A voice as it is at the start, before its channel's settings (control 4) */
 void it_voice_init(const struct it_engine *en, struct it_voice *v);
 /* Zxx again inside the voice update (voice 3.3 step 3) */
 void it_zxx_again(struct it_engine *en, struct it_voice *v, int c);
