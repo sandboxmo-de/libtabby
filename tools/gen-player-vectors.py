@@ -12,7 +12,8 @@ posloop.it and posloop.xm are the pattern-loop seek scenario of SPEC-player-bass
 channel, four orders of 16 rows at speed 6, a looped DC note, and patterns 0 and 1 looping rows
 2 to 5 four times (SB0 and SB3, or E60 and E63). p-delay-repeat.it has a delayed note
 under a pattern delay, p-filter-note.it a filtered note replaced by one with a Zxx,
-p-tremor-note.it tremor across two notes.
+p-tremor-note.it tremor across two notes. The p-s3m-*.s3m have S3M's C, V, X and S effects
+on a DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -186,6 +187,64 @@ def gslide_xm(points):
     return xm_song([xm_pattern(rows, 3)], [0], 3, points)
 
 
+def s3m_song(patterns, points, nchan):
+    """an S3M at speed 6 with one looped 16-bit sample at 44100 Hz; patterns are lists of
+    {row: [(channel, note or None, volume or None, effect letter or None, param)]}"""
+    n, npat = len(points), len(patterns)
+    body = bytearray(b'player'.ljust(28, b'\0') + b'\x1a\x10\0\0')
+    body += u16(npat + npat % 2) + u16(1) + u16(npat) + u16(0) + u16(0x1320) + u16(2) + b'SCRM'
+    body += bytes([64, 6, 125, 0xB0, 0, 0]) + bytes(10)
+    body += bytes([0, 9][:nchan]).ljust(32, b'\xff')
+    body += bytes(range(npat)) + b'\xff' * (npat % 2)
+    table = len(body)
+    body += bytes(2 + 2 * npat)
+
+    def place(blob):
+        body.extend(bytes(-len(body) % 16))
+        at = len(body) // 16
+        body.extend(blob)
+        return at
+
+    data = place(b''.join(u16(v + 32768) for v in points))
+    h = u8(1) + bytes(12) + u8(data >> 16) + u16(data) + u32(n) + u32(0) + u32(n) + u8(64)
+    h += u8(0) + u8(0) + u8(1 | 4) + u32(44100) + bytes(12) + bytes(28) + b'SCRS'
+    paras = [place(h)]
+    for rows in patterns:
+        d = b''
+        for r in range(64):
+            for c, note, vol, fx, param in rows.get(r, ()):
+                d += u8(c | (0x20 if note is not None else 0) | (0x40 if vol is not None else 0)
+                        | (0x80 if fx else 0))
+                d += u8(note) + u8(1) if note is not None else b''
+                d += u8(vol) if vol is not None else b''
+                d += u8(ord(fx) - 64) + u8(param) if fx else b''
+            d += b'\0'
+        paras.append(place(u16(len(d) + 2) + d))
+    body[table:table + 2 * len(paras)] = b''.join(u16(x) for x in paras)
+    return bytes(body)
+
+
+def s3m_effects():
+    """(name, module) of the S3M effect modules"""
+    dc = [8192] * 1000
+    note = (0, 0x40, None, None, 0)
+    # order k has Cxx on every row, so order k + 1 starts where the Cxx says
+    brk = [{r: [(1, None, None, 'C', p)] for r in range(64)}
+           for p in (0x00, 0x09, 0x10, 0x15, 0x30, 0x63, 0x1A, 0x40, 0x64, 0x99)] + [{63: [(0, None, 64, None, 0)]}]
+    brk[0][0] = brk[0][0] + [note]
+    vol = {2 * k: [(1, None, None, 'V', p)] for k, p in enumerate(
+        (0x40, 0x00, 0x08, 0x10, 0x18, 0x20, 0x21, 0x28, 0x30, 0x38, 0x3F, 0x40, 0x41, 0x50, 0x7F, 0x20))}
+    vol[0] = [note] + vol[0]
+    pan = {2 * k: [(0, None, None, 'X', p)] for k, p in enumerate(
+        (0x00, 0x10, 0x20, 0x40, 0x60, 0x7F, 0x80, 0x81, 0xA4, 0xFF))}
+    pan[0] = [(0, 0x40, None, 'X', 0)]
+    special = {2 * k: [(0, 0x40 if v is not None else None, v, 'S' if p else None, p)] for k, (v, p) in enumerate(
+        ((64, 0), (32, 0xD0), (64, 0xC0), (64, 0), (None, 0xA0), (None, 0xA1), (None, 0xA5), (None, 0xAC),
+         (None, 0x80), (None, 0x8F), (32, 0), (70, 0), (64, 0xC1), (64, 0)))}
+    return [('p-s3m-break.s3m', s3m_song(brk, dc, 2)), ('p-s3m-volume.s3m', s3m_song([vol], dc, 2)),
+            ('p-s3m-pan.s3m', s3m_song([pan], dc, 1)), ('p-s3m-special.s3m', s3m_song([special], dc, 1))]
+
+
 def kinds(bits, stereo):
     """(name, flags, loop, sus) with a sample length of 600"""
     return [
@@ -273,6 +332,10 @@ def main():
     with open(os.path.join(OUT, 'p-tremor-note.it'), 'wb') as f:
         f.write(build(smp, rows, nrows=8, speed=6))
     names.append('p-tremor-note.it')
+    for name, data in s3m_effects():
+        with open(os.path.join(OUT, name), 'wb') as f:
+            f.write(data)
+        names.append(name)
     print('%d files' % len(names))
 
 

@@ -290,8 +290,8 @@ LETTER = {'A': 0x21, 'B': 0x0E, 'C': 0x10, 'D': 0x22, 'E': 0x23, 'F': 0x24, 'G':
           'S': 0x2B, 'T': 0x2C, 'U': 0x27, 'V': 0x16, 'W': 0x2D, 'X': 0x0B, 'Y': 0x2E, 'Z': 0x2F}
 
 
-def bass(c, dropped, dropfx):
-    """SPEC-load-s3m 8.5 on an IT-rules cell: (note, ins, [(cmd, param)])"""
+def bass(c, dropped, dropfx, rule1x):
+    """SPEC-load-s3m 8.5 and 8.8 on a stored cell: (note, ins, [(cmd, param)])"""
     note, ins, vol, fx = c
     if dropped:
         note, ins, vol = 'none', 0, None
@@ -302,7 +302,7 @@ def bass(c, dropped, dropfx):
         bn = note + 1
     cmds = []
     if vol:
-        cmds.append((0x0F, min(vol[1], 64)) if vol[0] == 'v' else (0x0B, min(vol[1] * 4, 255)))
+        cmds.append((0x0B, min(vol[1] * 4, 255)) if vol[0] == 'p' else (0x0F, min(vol[1], 64)))
     if fx and fx[0] != '-':
         t, p = fx
         if t == 'K':
@@ -311,8 +311,14 @@ def bass(c, dropped, dropfx):
             cmds += [(0x06, 0), (0x22, p)]
         elif t == 'M' and p > 64:
             pass
-        elif t == 'X':
-            cmds.append((0x0B, min(2 * p, 255)))
+        elif t == 'sC' or t == 'sV':
+            cmds.append((LETTER[t[1]], p))
+        elif t == 'sX':
+            cmds.append((0x2B, 0x91) if p == 0xA4 and not rule1x else (0x0B, min(2 * p, 255)))
+        elif t == 'S' and p >> 4 == 0xA:
+            pass
+        elif t == 'S' and p == 0xC0:
+            cmds.append((0x2B, 0xC1))   # retail cuts on tick 1
         else:
             cmds.append((LETTER[t], p))
     return bn, ins, cmds
@@ -352,7 +358,7 @@ def one_pattern_case(name, rows, settings=None, gus_samples=(), extra=(), rulese
         if bass_lines:
             rule1x = rs == 'bass18'
             used = set()
-            for cells in forms:
+            for cells in stored:
                 for ch, c in cells.items():
                     s = settings_full[ch]
                     if (c[0] != 'none' or c[1]) and s < 16:
@@ -360,11 +366,11 @@ def one_pattern_case(name, rows, settings=None, gus_samples=(), extra=(), rulese
                     if c[3] and c[3][0] != '-' and (s < 16 if rule1x else s != 255):
                         used.add(ch)
             lines.append('[derive bass]')
-            for r, cells in enumerate(forms):
+            for r, cells in enumerate(stored):
                 for ch in sorted(cells):
                     if ch in used:
                         s = settings_full[ch]
-                        lines.append(bass_line(r, ch, bass(cells[ch], s >= 16, rule1x and s >= 16)))
+                        lines.append(bass_line(r, ch, bass(cells[ch], s >= 16, rule1x and s >= 16, rule1x)))
                     else:
                         lines.append('!%d %d *' % (r, ch))
         blocks.append((rs, lines + list(extra)))
@@ -610,13 +616,14 @@ for start in range(0, len(rows), 64):
                      rulesets=('it', 'bass20', 'bass18'))
 special = [(3, 0x0A), (3, 0x19), (3, 0xFF), (22, 0x40), (22, 0x80), (22, 0xFF),
            (24, 0x00), (24, 0x10), (24, 0x40), (24, 0x7F), (24, 0x80), (24, 0xA4)]
-one_pattern_case('s14-cvx', [[(0, None, None, None, e, p)] for e, p in special])
+one_pattern_case('s14-cvx', [[(0, None, None, None, e, p)] for e, p in special],
+                 rulesets=('it', 'bass20', 'bass18'))
 
 # 15: SD0, SC0, SAx
 rows = [[(0, 0x40, 1, 30, 19, 0xD0)], [(0, 0x40, 1, 30, 19, 0xC0)]]
-one_pattern_case('s15-sd0-sc0', rows)
+one_pattern_case('s15-sd0-sc0', rows, rulesets=('it', 'bass20', 'bass18'))
 sax = [[(c, None, None, None, 19, 0xA0 + x) for c in (0, 1, 2)] for x in range(16)]
-one_pattern_case('s15-sax', sax, settings=[0x00, 0x08, 0x10])
+one_pattern_case('s15-sax', sax, settings=[0x00, 0x08, 0x10], rulesets=('it', 'bass20', 'bass18'))
 one_pattern_case('s15-sax-gus', sax, settings=[0x00, 0x08, 0x10], gus_samples=(2,))
 
 # 16: two entries for one channel on a row
@@ -639,6 +646,10 @@ case('s17-used', f, [
                 'chn 2 204 64 1 1 0', 'chn 4 51 64 1 0 0', '0 2 0 0 33:6', '0 4 61 1', '!0 1 *', '!0 0 *']),
     ('bass18', ['[derive bass]', 'nch 1', 'channels 5', 'chn 2 204 64 0 1 1', 'chn 4 51 64 1 0 0',
                 '0 4 61 1 15:30', '!0 2 *'])])
+# channels that hold only an SC0, only an SA0 and only a note with SD0 count as used (8.8)
+one_pattern_case('s17-used-special', [[(0, 0x40, 1, None, None, None), (1, None, None, None, 19, 0xC0),
+                                       (2, None, None, None, 19, 0xA0), (3, 0x40, 1, None, 19, 0xD0)]],
+                 settings=[0, 1, 2, 3, 4], rulesets=('it', 'bass20', 'bass18'), extra=['nch 4', 'channels 4'])
 f = s3m(orders=[5, 200, 255], patterns=[pattern([])])
 case('s17-orders-fallback', f, all3(['[orders]', 'length 3', '005 200 255 *', '[derive bass]', 'orders 1',
                                      '000 200 255 *']))

@@ -6,8 +6,8 @@
 !0 0 *
 !1 0 *
 [derive bass]
-!0 0 *
-!1 0 *
+0 0 61 1 43:208
+1 0 62 2 43:208
 [info]
 warning s3m-double-entry 2
 @ bass20
@@ -18,7 +18,7 @@ warning s3m-double-entry 2
 !0 0 *
 !1 0 *
 [derive bass]
-!0 0 *
-!1 0 *
+0 0 61 1 43:208
+1 0 62 2 43:208
 [info]
 warning s3m-double-entry 2

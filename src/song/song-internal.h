@@ -597,7 +597,6 @@ struct tabby_bass_song {
 	int source;              /* TABBY_SONG_FORMAT_* */
 	uint32_t width;
 	int rule1x, first_used;  /* S3M: BASS 1.x's channel rule, its first used channel */
-	unsigned gus;            /* S3M */
 	uint32_t sample_count;
 	struct tabby_bass_sample *samples;
 	uint32_t instrument_count;
