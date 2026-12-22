@@ -329,6 +329,7 @@ int main(int argc, char **argv)
 		return 1;
 	tabby_song_options_default(&so);
 	so.ruleset = TABBY_SONG_RULES_IT;
+	so.untagged_mod = 1;
 	e = tabby_song_import(data, size, &so, &song);
 	free(data);
 	if (e != TABBY_SONG_OK) {

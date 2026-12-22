@@ -33,6 +33,7 @@
 #include "player/it/it.h"
 #include "tabby/asset.h"
 #include "tabby/player.h"
+#include "tabby/preview.h"
 #include "tabby/song.h"
 #include "player/player-internal.h"
 #include "player/it/it.h"
@@ -1907,6 +1908,203 @@ static void voice_limit(int n, char **files)
 		printf("     %lu lists reordered, %lu calls past the limit\n", reordered, skipped);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Numbers past the song's count (SPEC-player-it-control 1.3) */
+
+#define ROW 5760                 /* frames, at 48000 Hz, speed 6 and tempo 125 */
+
+struct past {
+	int instruments, old_effects;
+	int nna, map;                /* the instrument's, and the sample its map has for note 62 */
+	int note, number;            /* row 8's cell; -1 for no note, 0 for no number */
+};
+
+/* The module above with one sample and one instrument, its first note held, and
+ * another cell on row 8 */
+static size_t past_module(uint8_t *m, const struct past *c)
+{
+	size_t at;
+	uint8_t *p;
+
+	empty_envelope_module(m, 0);
+	w16(m + 0x2C, 9u | (c->instruments ? 4u : 0) | (c->old_effects ? 16u : 0));
+	p = m + (m[194] | m[195] << 8);
+	p[26] = (uint8_t)c->nna;
+	p[65 + 2 * 62] = (uint8_t)c->map;
+	at = (size_t)(m[202] | m[203] << 8);
+	p = m + at + 8 + 4 + 8;       /* row 8 */
+	memset(p, 0, 16);
+	if (c->note >= 0 || c->number) {
+		*p++ = 0x81;
+		*p++ = (uint8_t)((c->note >= 0 ? 1 : 0) | (c->number ? 2 : 0));
+		if (c->note >= 0)
+			*p++ = (uint8_t)c->note;
+		if (c->number)
+			*p++ = (uint8_t)c->number;
+	}
+	p += 8;
+	w16(m + at, (unsigned)(p - (m + at + 8)));
+	return (size_t)(p - m);
+}
+
+static tabby_player *past_player(const struct past *c, int32_t *buf, size_t frames)
+{
+	uint8_t m[1024];
+	const size_t size = past_module(m, c);
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_player *p = NULL;
+
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	if (tabby_song_import(m, size, &so, &song) != TABBY_SONG_OK) {
+		CHECK(0, "past the count: import");
+		return NULL;
+	}
+	defaults(&po);
+	po.rate = 48000;
+	CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "past the count: create");
+	tabby_song_release(&song);
+	if (p)
+		tabby_player_render(p, buf, frames, TABBY_PLAYER_S32);
+	return p;
+}
+
+static int background(const struct it_player *ip)
+{
+	int i, n = 0;
+
+	for (i = IT_CHANNELS; i < IT_VOICES; i++)
+		n += ip->v[i].has_data && ip->v[i].plen;
+	return n;
+}
+
+static void past_cells(int number)
+{
+	static int32_t buf[2 * 9 * ROW], same[2 * 9 * ROW];
+	const int slot = number <= 235;
+	struct past c = { 0, 0, 1, 1, 62, 0 };
+	const struct it_voice *v;
+	tabby_player *p, *q;
+
+	/* sample mode, a new note */
+	c.number = number;
+	p = past_player(&c, buf, 8 * ROW + 100);
+	v = &tabby_player_it_of(p)->v[0];
+	CHECK(slot ? (int)v->smp == number && !v->has_data && !v->plen && v->c5 == 8363 : v->smp == 1 && v->has_data,
+		"sample %d: a note plays sample %u", number, v->smp);
+	if (slot) {
+		/* a state keeps the voice on its slot */
+		size_t size;
+		uint8_t *s = save(p, &size);
+
+		q = past_player(&c, same, 10);
+		CHECK(s && tabby_player_load_state(q, s, size) == TABBY_PLAYER_OK
+			&& (int)tabby_player_it_of(q)->v[0].smp == number, "sample %d: state", number);
+		tabby_player_render(p, buf, ROW, TABBY_PLAYER_S32);
+		tabby_player_render(q, same, ROW, TABBY_PLAYER_S32);
+		CHECK(!memcmp(buf, same, ROW * 8), "sample %d: after a state", number);
+		free(s);
+		tabby_player_destroy(q);
+	}
+	tabby_player_destroy(p);
+
+	/* sample mode, the number alone: a slot takes the channel, and a refused one is
+	 * as if it weren't there */
+	c.note = -1;
+	p = past_player(&c, buf, 9 * ROW);
+	c.number = 0;
+	q = past_player(&c, same, 9 * ROW);
+	v = &tabby_player_it_of(p)->v[0];
+	CHECK(slot ? (int)v->smp == number && !v->plen : !memcmp(buf, same, sizeof(buf)), "sample %d without a note", number);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+
+	/* the sample map: a slot's note still gives the old one its new note action */
+	c.instruments = 1;
+	c.map = number;
+	c.note = 62;
+	c.number = 1;
+	p = past_player(&c, buf, 8 * ROW + 100);
+	v = &tabby_player_it_of(p)->v[0];
+	CHECK(background(tabby_player_it_of(p)) == slot, "map to %d: %d old notes", number, background(tabby_player_it_of(p)));
+	CHECK(!slot || ((int)v->smp == number && !v->has_data), "map to %d: sample %u", number, v->smp);
+	tabby_player_destroy(p);
+
+	/* a note off with an instrument that isn't there, under old effects */
+	c.map = 1;
+	c.note = 255;
+	c.number = number;
+	c.old_effects = 1;
+	p = past_player(&c, buf, 8 * ROW + 100);
+	CHECK(tabby_player_it_of(p)->v[0].ins == (slot ? 0u : 1u), "note off, instrument %d: %u stays", number,
+		tabby_player_it_of(p)->v[0].ins);
+	tabby_player_destroy(p);
+}
+
+/* The same numbers in notes played by hand */
+static void past_notes(int number)
+{
+	static int32_t buf[2 * 9 * ROW];
+	const int slot = number <= 235;
+	struct past c = { 1, 0, 1, 1, -1, 0 };
+	struct tabby_preview_options vo;
+	struct tabby_note note;
+	tabby_player *p = past_player(&c, buf, ROW);
+	struct it_player *ip = tabby_player_it_of(p);
+	tabby_preview *v = NULL;
+	uint32_t id = 77;
+	size_t k;
+	int loud = 0, err;
+
+	memset(&note, 0, sizeof(note));
+	note.size = sizeof(note);
+	note.sample = (uint32_t)number;
+	note.cell.note = TABBY_NOTE_FIRST + 60;
+	err = tabby_player_note_on(p, &note, &id);
+	tabby_player_render(p, buf, 100, TABBY_PLAYER_S32);
+	CHECK(id == 0 && err == (slot ? TABBY_PLAYER_OK : TABBY_PLAYER_ERR_ARGUMENT), "recorded sample %d: %d", number, err);
+	CHECK(background(ip) == slot && ip->v[0].has_data == !slot && (int)ip->v[0].smp == (slot ? number : 1),
+		"recorded sample %d: the old note", number);
+	note.sample = 0;
+	note.cell.instrument = (uint16_t)number;
+	CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "recorded instrument %d", number);
+
+	/* a preview's sample note has no instrument, so the old one is cut */
+	tabby_preview_options_default(&vo);
+	vo.ruleset = TABBY_SONG_RULES_IT;
+	vo.rate = 48000;
+	CHECK(tabby_preview_create(&v, &vo) == TABBY_PLAYER_OK && tabby_preview_follow(v, p) == TABBY_PLAYER_OK, "preview");
+	note.cell.instrument = 0;
+	note.sample = 1;
+	CHECK(tabby_preview_note_on(v, &note, &id) == TABBY_PLAYER_OK && id, "preview note");
+	tabby_preview_render(v, buf, 2000, TABBY_PLAYER_S32);
+	note.sample = (uint32_t)number;
+	CHECK(tabby_preview_note_on(v, &note, &id) == (slot ? TABBY_PLAYER_OK : TABBY_PLAYER_ERR_ARGUMENT) && !id,
+		"preview of sample %d", number);
+	tabby_preview_render(v, buf, 4000, TABBY_PLAYER_S32);
+	tabby_preview_render(v, buf, 2000, TABBY_PLAYER_S32);
+	for (k = 0; k < 2 * 2000; k++)
+		loud += buf[k] != 0;
+	CHECK((loud == 0) == slot, "preview of sample %d: %d samples of the old note", number, loud);
+	tabby_preview_destroy(v);
+	tabby_player_destroy(p);
+}
+
+static void past_count(int n, char **files)
+{
+	static const int numbers[] = { 2, 100, 235, 236, 255 };
+	size_t i;
+
+	(void)n;
+	(void)files;
+	for (i = 0; i < sizeof(numbers) / sizeof(numbers[0]); i++) {
+		past_cells(numbers[i]);
+		past_notes(numbers[i]);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
@@ -1914,7 +2112,7 @@ int main(int argc, char **argv)
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
-		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit },
+		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
 	};
 	size_t i;
 

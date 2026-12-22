@@ -223,7 +223,7 @@ static uint32_t mapped(const tabby_preview *v, const struct preview_note *n)
 static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 {
 	struct it_pool *po = pool_of(v);
-	const struct tabby_song_sample *smp = &n->bank->samples[n->smp - 1];
+	const struct tabby_song_sample *smp = it_bank_sample(n->bank, n->smp);
 	struct it_live *lv = &po->live[s];
 
 	po->recs[r].insset = n->insset;

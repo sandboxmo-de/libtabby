@@ -66,11 +66,21 @@ const struct tabby_song_instrument *it_instrument(const struct it_engine *en, ui
 	return en->recs[en->rec].insset->ins[n - 1];
 }
 
+const struct tabby_song_sample *it_bank_sample(const tabby_song_bank *bank, uint32_t n)
+{
+	/* one record for them all: which sample a voice plays goes by its number */
+	static const struct tabby_song_sample empty = { .volume = 256, .global_volume = 64, .c5speed = 8363 };
+
+	if (!bank || n < 1)
+		return NULL;
+	if (n <= bank->count)
+		return &bank->samples[n - 1];
+	return n <= TABBY_IT_SLOTS ? &empty : NULL;
+}
+
 const struct tabby_song_sample *it_sample(const struct it_engine *en, uint32_t n)
 {
-	if (n < 1 || n > en->nsamples)
-		return NULL;
-	return &en->recs[en->rec].bank->samples[n - 1];
+	return it_bank_sample(en->recs[en->rec].bank, n);
 }
 
 const struct tabby_song_instrument *it_voice_instrument(const struct it_engine *en, const struct it_voice *v)
@@ -84,16 +94,18 @@ const struct tabby_song_instrument *it_voice_instrument(const struct it_engine *
 
 const struct tabby_song_sample *it_voice_sample(const struct it_engine *en, const struct it_voice *v)
 {
-	const tabby_song_bank *bank = en->recs[v->smp_rec].bank;
-
-	if (!v->smp || !bank || v->smp > bank->count)
-		return NULL;
-	return &bank->samples[v->smp - 1];
+	return it_bank_sample(en->recs[v->smp_rec].bank, v->smp);
 }
 
 static int valid_sample(const struct it_engine *en, uint32_t n)
 {
-	return n >= 1 && n <= en->nsamples;
+	return n >= 1 && (n <= TABBY_IT_SLOTS || n <= en->nsamples);
+}
+
+/* Whether an instrument number isn't refused. There may be no instrument there. */
+static int instrument_in_range(const struct it_engine *en, uint32_t n)
+{
+	return n >= 1 && (n <= TABBY_IT_SLOTS || n <= en->ninstruments);
 }
 
 /* A bank outside 0..16383 (files write 0xFFFF) means none */
@@ -291,7 +303,7 @@ static void eval_macro(struct it_engine *en, struct it_voice *v, int c, const ui
 	uint8_t running = 0;
 
 	/* A last instrument of 0 is in range, so u still names one */
-	if (insmode(en) && (uint32_t)v->lastins <= en->ninstruments)
+	if (insmode(en) && (!v->lastins || instrument_in_range(en, (uint32_t)v->lastins)))
 		I = it_instrument(en, (uint32_t)(u ? u : v->lastins));
 	fake = !I || I->midi_channel_mask == 0;
 	if (fake)
@@ -933,7 +945,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 		v->cur[0] = v->cur[1] = 0;
 		return;
 	}
-	if ((uint32_t)ins > en->ninstruments)
+	if (!instrument_in_range(en, (uint32_t)ins))
 		ins = 0;
 	D = v->has_data ? v->smp : 0;
 	Rno = ins ? (uint32_t)ins : v->ins;
@@ -1078,7 +1090,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	const int32_t ivol1 = v->ivol;
 	int changed, reset, had_keyoff, sustain, retained = 0;
 
-	if (ins_note(en) ? i > en->ninstruments : i > en->nsamples)
+	if (ins_note(en) ? !instrument_in_range(en, i) : !valid_sample(en, i))
 		return;
 	if (!v->pnote)
 		return;
@@ -1344,14 +1356,15 @@ static void notes_and_instruments(struct it_engine *en, struct it_voice *v, int 
 			    || (compat(en, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && !v->has_data))
 				note = v->pnote;
 		} else {
-			if (valid_sample(en, (uint32_t)ins))
+			if (valid_sample(en, (uint32_t)ins)) {
 				v->vol = it_sample(en, (uint32_t)ins)->volume;
-			if ((uint32_t)ins != v->smp
-			    || (compat(en, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && !v->has_data))
-				note = v->pnote;
+				if ((uint32_t)ins != v->smp
+				    || (compat(en, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && !v->has_data))
+					note = v->pnote;
+			}
 		}
 	}
-	if (ins_note(en) ? (uint32_t)ins > en->ninstruments : (uint32_t)ins > en->nsamples)
+	if (ins_note(en) ? !instrument_in_range(en, (uint32_t)ins) : !valid_sample(en, (uint32_t)ins))
 		ins = 0;
 	if (note > 120) {
 		if (ins) {
@@ -2443,8 +2456,12 @@ int it_live_sample(const struct it_engine *en, const struct it_live *lv)
 	/* without an instrument the channel's last one plays */
 	if (!ins && !s)
 		return 1;
-	S = valid_sample(en, s) ? it_sample(en, s) : NULL;
-	return S && S->data && S->length;
+	if (!valid_sample(en, s))
+		return 0;
+	if (s > en->nsamples)
+		return IT_LIVE_EMPTY;
+	S = it_sample(en, s);
+	return S->data && S->length;
 }
 
 void it_live_replace(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv)

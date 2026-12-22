@@ -1012,7 +1012,8 @@ static void notes(int n, char **files)
 				note.channel = 64;
 				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT && !id, "%s: channel", name);
 				note.channel = 0;
-				note.sample = count + 1;
+				/* the IT rules have empty slots up to 235 */
+				note.sample = 1 + (rules[k].ruleset == TABBY_SONG_RULES_IT && count < 235 ? 235 : count);
 				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "%s: sample", name);
 				note.sample = 1;
 				note.bank = song.bank;

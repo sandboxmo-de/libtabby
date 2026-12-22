@@ -1086,7 +1086,7 @@ int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	if (!plays && n->cell.note)
 		return TABBY_PLAYER_OK;
-	if (plays) {
+	if (plays == 1) {
 		if (++ip->last_id == 0)
 			ip->last_id = 1;
 		lv.id = *id = ip->last_id;

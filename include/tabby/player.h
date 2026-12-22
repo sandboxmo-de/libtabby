@@ -220,8 +220,10 @@ struct tabby_note {
  * replaces it. After the song has ended, a note leaves the player idle.
  *
  * *id names the note until it stops, wherever a new note action moves it; it's
- * 0 when there's nothing to play. TABBY_PLAYER_ERR_ARGUMENT for a channel, note,
- * instrument, sample or command that isn't valid. Both calls are made under the
+ * 0 when there's nothing to play. Under the IT rules a sample number past the song's
+ * count, up to 235, is an empty slot: it plays silence, with id 0, in place of the
+ * channel's old note. TABBY_PLAYER_ERR_ARGUMENT for a channel, note, instrument,
+ * sample or command that isn't valid. Both calls are made under the
  * lock render holds and never allocate. */
 int tabby_player_note_on(tabby_player *p, const struct tabby_note *n, uint32_t *id);
 /* Ends a note as TABBY_NOTE_* says; id 0 ends every recorded one. An id that

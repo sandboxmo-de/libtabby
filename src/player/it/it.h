@@ -369,11 +369,13 @@ uint32_t it_song_rows(const struct tabby_itr_song *s, uint32_t pattern);
 uint32_t it_pattern_rows(const struct it_player *ip, uint32_t pattern);
 void it_seek_midi_flush(struct it_player *ip);
 /* A note from outside (SPEC-edit 6), for channel c and its voice v.
- * it_live_sample() says whether a cell has something to play: 1, 0, or -1 for an
+ * it_live_sample() says whether a cell has something to play: 1, 0, IT_LIVE_EMPTY for
+ * an empty slot, which silences the channel as a song's cell does, or -1 for an
  * instrument or sample that doesn't exist. it_live_begin() gives the channel
  * the cell, with its row starting now; it_live_run() runs the cell for a tick;
  * it_live_step() moves its row on a tick, and at the end stops it, which leaves
  * the channel an empty cell. it_live_update() is the voice update on the row's own clock. */
+#define IT_LIVE_EMPTY 2
 int it_live_sample(const struct it_engine *en, const struct it_live *lv);
 /* The new note action of v, whose channel's next note is lv's: for a pool,
  * where the two have voices of their own. v is no longer in front when it goes on. */
@@ -423,6 +425,9 @@ int it_freq_note(int32_t freq, uint32_t c5);
 int32_t it_slide(struct it_engine *en, struct it_voice *v, int32_t f, int k, int tone);
 int it_wave(struct it_engine *en, int type, int pos);
 const struct tabby_song_instrument *it_instrument(const struct it_engine *en, uint32_t n);
+/* A bank's record for a number, a default one for an empty slot past its count, or
+ * NULL for a number that doesn't exist (control 1.3) */
+const struct tabby_song_sample *it_bank_sample(const tabby_song_bank *bank, uint32_t n);
 const struct tabby_song_sample *it_sample(const struct it_engine *en, uint32_t n);
 /* What a voice's own numbers name: the records it resolved, which a rebind
  * leaves it until the next one */
