@@ -124,6 +124,7 @@ struct bass_chan {
 	int no_note;            /* a note cut or off since the last note */
 	/* XM, MOD and MTM: */
 	int has_sample;         /* the last note start found its sample, still sounding or not */
+	int failed;             /* it found none: FAILED_*, 0 for no */
 	int trem_set;           /* a tremolo's volume holds until something sets the volume */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
@@ -160,6 +161,10 @@ struct bass_chan {
 	int stop_next;          /* IT fade reached 0: the voice stops when the next tick starts */
 	int freq;
 };
+
+/* What a note that found nothing to play leaves behind. After FAILED_OFFSET, a numbered note's
+ * 9xx past the end of its sample, a note without a number does nothing until the next number. */
+enum { FAILED_NOTE = 1, FAILED_OFFSET };
 
 /* A cell played from outside the song (SPEC-edit 6): it runs on a channel in
  * place of the row's cell, for a row of its own */

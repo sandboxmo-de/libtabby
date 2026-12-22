@@ -1014,6 +1014,34 @@ static void restart_instrument(const struct bass_engine *en, struct bass_chan *c
 		ch->fade = bass_full_fade(en);
 }
 
+/* The instrument a cell's number names, NULL for none */
+static const struct bass_instrument *instrument_of(const struct bass_engine *en, int n)
+{
+	return ins_mode(en) && !direct(en) && n > 0 && n <= en->ninstruments ? &en->instruments[n] : NULL;
+}
+
+/* XM: what a number that starts no note does. Before the first note there's no
+ * instrument in use, and the named one's envelopes wait at their start. After a
+ * note that found nothing to play the envelopes stay where they are. */
+static void restart_by_number(const struct bass_engine *en, struct bass_chan *ch)
+{
+	const struct bass_instrument *named = instrument_of(en, ch->ins);
+	int i;
+
+	if (ch->failed) {
+		ch->keyon = 1;
+		ch->fading = 0;
+		ch->fade = bass_full_fade(en);
+		ch->env_level = 64;
+		if (ch->av_ip)
+			restart_autovibrato(ch);
+		return;
+	}
+	restart_instrument(en, ch, 1);
+	for (i = 0; !ch->ip && named && i < 3; i++)
+		xm_env_restart(&ch->env[i], &named->env[i]);
+}
+
 static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr)
 {
 	/* every format without the IT flag: without a volume envelope and an
@@ -2161,13 +2189,12 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 		filter_update(en, ch, -1);
 }
 
-/* An XM, MOD or MTM channel whose note start finds nothing to play goes silent,
- * and until the next one that does, only a note with an instrument number starts
- * anything */
-static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr)
+/* An XM, MOD or MTM channel whose note start finds nothing to play goes silent */
+static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr, int failed)
 {
 	bass_voice_stop(en, ch, 1);
 	ch->has_sample = 0;
+	ch->failed = failed;
 	ch->smpnum = 0;
 	if (with_instr && is_mtm(en))
 		ch->pan = ch->chpan = 128;
@@ -2190,20 +2217,18 @@ static void mtm_move(struct bass_chan *ch, uint32_t offset)
 	v->pos = offset;
 }
 
-/* The instrument a cell's number names, NULL for none */
-static const struct bass_instrument *instrument_of(const struct bass_engine *en, int n)
-{
-	return ins_mode(en) && !direct(en) && n > 0 && n <= en->ninstruments ? &en->instruments[n] : NULL;
-}
-
 /* An instrument number that starts no note resets the volume, and the pan where
  * the format has one. A MOD takes the sample the number names, an XM or MTM the
- * one that the channel's last note started. */
+ * one that the channel's last note started. After a note that found nothing the
+ * volume goes to 0, and before the first note it stays as it is. */
 static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n)
 {
 	volume_set(en, ch);
+	if (ch->failed)
+		ch->vol = 0;
 	if (is_mod(en)) {
-		instrument_defaults(en, ch, n, 1);
+		if (ch->has_sample)
+			instrument_defaults(en, ch, n, 1);
 	} else if (ch->has_sample) {
 		ch->vol = ch->si->volume;
 		if (is_xm(en) && ch->si->pan >= 0) {
@@ -2229,8 +2254,9 @@ static void restart_tremor(struct bass_chan *ch)
 
 /* The note and instrument of an XM, MOD or MTM cell (SPEC-player-bass 6.11 and
  * SPEC-load-mtm 8.2).
- * What decides is whether the channel's last note start found a sample, not
- * whether it still sounds. */
+ * A note without a number plays the number the channel named last. What a slide
+ * does depends on whether the last note start found a sample, not on whether it
+ * still sounds. */
 static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
@@ -2271,6 +2297,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 
 	if (c->instr) {
 		ch->ins = c->instr;
+		if (ch->failed)
+			ch->failed = FAILED_NOTE;
 		if (!xm)
 			ch->ip = instrument_of(en, ch->ins);
 		/* The number asks for the short ramp, unless the row has a key off. It
@@ -2303,9 +2331,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		smpnum = map_note(en, ch->ins, n, &note);
 		/* a MOD's slide to a note of another sample starts that sample */
 		other = mod && porta && ch->has_sample && ch->ins && smpnum != ch->smpnum;
-		if (ch->has_sample || (xm && porta) ? porta && !other : !c->instr) {
-			/* a slide's target, or a note with nothing to play. In an XM a
-			 * slide never starts one. */
+		if (porta && !other && (ch->has_sample || xm)) {
+			/* a slide's target. In an XM a slide never starts a note. */
 			if (ch->has_sample) {
 				set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
 				ch->last_note = n;
@@ -2315,15 +2342,22 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 					number_defaults(en, ch, n);
 				if (xm && c->instr)
 					restart_instrument(en, ch, 1);
-			} else if (xm && !ch->si) {
-				/* the channel has started nothing: the slide waits for a note */
-				set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
+			} else if (xm) {
+				/* before the channel's first note the slide waits for one */
+				if (!ch->si)
+					set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
+				if (c->instr) {
+					number_defaults(en, ch, n);
+					restart_by_number(en, ch);
+				}
 			}
 			return;
 		}
+		if (ch->failed == FAILED_OFFSET)
+			return;
 		/* a sample that a note from outside the song named isn't the channel's
 		 * instrument, so there's none to play this with */
-		if (!ch->ins)
+		if (!ch->ins && ch->id)
 			return;
 		si = sample_info(en, smpnum);
 		if (c->instr)
@@ -2333,7 +2367,16 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (past && ((mod && en->smp[smpnum].loop) || (en->flags & BASS_FMT_MODPLUG)))
 			past = 0;
 		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data || (past && c->instr)) {
-			no_sample(en, ch, c->instr != 0);
+			const struct bass_instrument *named = instrument_of(en, ch->ins);
+
+			no_sample(en, ch, c->instr != 0, past ? FAILED_OFFSET : FAILED_NOTE);
+			if (xm && !named) {
+				ch->av_ip = NULL;
+			} else if (xm) {
+				ch->ip = named;
+				if (c->instr)
+					restart_instrument(en, ch, 1);
+			}
 			return;
 		}
 		if (past && mtm) {
@@ -2358,6 +2401,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		ch->e5_tune = tune;
 		trigger_note(en, ch, n, c->instr != 0, has_offset ? offset : 0, has_offset, 0);
 		ch->has_sample = 1;
+		ch->failed = 0;
 		if (other) {
 			const int target = ch->period;
 
@@ -2387,7 +2431,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	} else if (c->instr) {
 		number_defaults(en, ch, -1);
 		if (xm)
-			restart_instrument(en, ch, 1);
+			restart_by_number(en, ch);
 	} else if (mtm && has_offset && ch->v.on) {
 		mtm_move(ch, offset);
 	}
