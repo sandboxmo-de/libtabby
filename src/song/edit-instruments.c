@@ -170,16 +170,27 @@ static uint8_t node_in(uint8_t n, uint8_t nodes)
 	return !nodes ? 0 : n < nodes ? n : (uint8_t)(nodes - 1);
 }
 
-/* Checks a changed envelope and fits its loops. Files can have nodes out of order; what
- * a host draws can't. */
-static int tidy_envelope(struct tabby_song_envelope *env)
+static int had_value(const struct tabby_song_envelope *env, uint8_t value)
+{
+	int k;
+
+	for (k = 0; k < env->nodes && k < TABBY_ENV_NODES; k++)
+		if (env->values[k] == value)
+			return 1;
+	return 0;
+}
+
+/* Checks a changed envelope and fits its loops. The ticks can come in any order, as they do
+ * in files. A value above 64 only comes from an old IT instrument, and stays allowed in an
+ * envelope that has it. */
+static int tidy_envelope(struct tabby_song_envelope *env, const struct tabby_song_envelope *was)
 {
 	int k;
 
 	if (env->nodes > TABBY_ENV_NODES)
 		return -1;
 	for (k = 0; k < env->nodes; k++)
-		if (env->values[k] > 64 || env->ticks[k] < (k ? env->ticks[k - 1] : 0) || env->ticks[k] > 65535)
+		if (env->ticks[k] < 0 || env->ticks[k] > 65535 || (env->values[k] > 64 && !had_value(was, env->values[k])))
 			return -1;
 	env->loop_start = node_in(env->loop_start, env->nodes);
 	env->loop_end = node_in(env->loop_end, env->nodes);
@@ -238,7 +249,7 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, str
 		edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_MAP;
 	for (k = 0; k < 3; k++) {
 		if (!same_envelope(&s.env[k], &was->env[k])) {
-			if (tidy_envelope(&s.env[k]) != 0)
+			if (tidy_envelope(&s.env[k], &was->env[k]) != 0)
 				return TABBY_SONG_ERR_ARGUMENT;
 			edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_ENVELOPE << k;
 		}
