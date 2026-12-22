@@ -54,8 +54,9 @@ struct bass_voice {
 };
 
 struct env_state {
-	int pos;                /* ticks since the node */
+	int pos;                /* where it is, as the nodes' places count */
 	int node;
+	int next;               /* XM: the node ahead, or the one it waits at */
 	int32_t value;          /* 16.16 */
 	int32_t slope;
 	int ended;
@@ -120,19 +121,18 @@ struct bass_chan {
 	int trem_set;           /* a tremolo's volume holds until something sets the volume */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
-	int gliss_exact;        /* where slides with glissando have come to since the note started,
-	                         * before rounding; 0 for none. Nothing else moves it. */
+	int gliss_pos;          /* where slides with glissando have come to since the note started,
+	                         * before rounding. Nothing else moves it. */
 	/* XM: */
 	const struct bass_instrument *av_ip;    /* the instrument whose autovibrato runs */
-	int av_restart;         /* it restarts after this tick */
+	int restart_late;       /* an E9x restarts it, and the fade level, after this tick */
 	int env_level;          /* the volume envelope's last value, 64 for none */
-	int pan_held;           /* the pan envelope stays where the key off found it */
 	int vol_set;            /* something set the volume on this tick */
 	int gvol;               /* the global volume the channel plays at */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;
-	int tremor_mute;        /* XM: tremor's off phase, kept through tick 0 */
+	int tremor_open;        /* XM: the volume is on, not silent. tremor counts down to the next switch. */
 	int glissando;
 	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
 	int loop_row, loop_count;

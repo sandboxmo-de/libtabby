@@ -787,8 +787,8 @@ static void speed_zero(struct bass_player *bp)
 	bp->tick_left = tick_frames(bp, tempo);
 }
 
-/* XM: whether a Gxx or Hxy acts on this tick, on any channel. A Gxx does on the
- * cell's first tick, and a Hxy on the others and all of a repeat's. */
+/* XM: whether a Gxx or Hxy acts on this tick, on any channel. A Gxx does on tick 0 of
+ * the row's first play, and a Hxy on the others and all of a repeat's. */
 static int global_volume_acts(const struct bass_player *bp)
 {
 	int c, i;
@@ -801,7 +801,7 @@ static int global_volume_acts(const struct bass_player *bp)
 		for (i = 0; i < ch->cell.ncmd; i++) {
 			const int cmd = ch->cell.cmd[i][0];
 
-			if ((cmd == BC_GLOBALVOL && !bp->tick) || (cmd == BC_XMGLOBALSLIDE && (bp->tick || bp->rep)))
+			if ((cmd == BC_GLOBALVOL && !bp->tick && !bp->rep) || (cmd == BC_XMGLOBALSLIDE && (bp->tick || bp->rep)))
 				return 1;
 		}
 	}
