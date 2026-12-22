@@ -380,7 +380,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)
 		target_link_libraries(tabby-live-test PRIVATE tabby)
-		foreach(c transport loop rows states record notes note-fuzz preview beside pool snapshot played oom pool-fuzz)
+		foreach(c transport loop rows states record notes note-fuzz preview beside pool snapshot formats played oom pool-fuzz)
 			add_test(NAME live-${c} COMMAND tabby-live-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()

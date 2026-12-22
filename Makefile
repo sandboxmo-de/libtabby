@@ -416,7 +416,7 @@ check-edit-tsan: $(TESTDIR)/edit-test-tsan
 # player: the rows of each mode, a looped pattern against orders of it, rows played one by one
 # against the song, saved states, notes and previews against a song that holds only that cell, a
 # song with previews beside it against the song alone, random calls, and renders on another thread
-LIVE_CASES = transport loop rows states record notes note-fuzz preview beside pool snapshot played oom pool-fuzz
+LIVE_CASES = transport loop rows states record notes note-fuzz preview beside pool snapshot formats played oom pool-fuzz
 $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/live-test.c libtabby.a -lm
 
