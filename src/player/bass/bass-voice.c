@@ -150,22 +150,22 @@ static float bits_float(uint32_t u)
 	return c.f;
 }
 
+/* The tuning the channel's note has: an E5x's, else its sample's */
+static uint32_t tune_word(const struct bass_chan *ch)
+{
+	return ch->e5_on ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
+}
+
 static int note_period(const struct bass_engine *en, int n, const struct bass_chan *ch)
 {
-	const uint32_t t = ch->e5_tune ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
+	const uint32_t t = tune_word(ch);
 	const uint32_t fl = en->flags;
 
 	if (n < 0)
 		n = 0;
 	if (fl & BASS_FMT_LINEAR)
 		return (145 - n) * 64 - ((int32_t)t >> 1);
-	if (is_mtm(en)) {
-		/* FT2's Amiga table. The finetune has no finer steps than the
-		 * table's, so the last entry needs no next one. */
-		const uint32_t j = (t >> 4) + 8 * (uint32_t)(n % 12);
-		return j < 112 ? bass_amiga_table[j] >> (n / 12) : 0;
-	}
-	if ((fl & BASS_FMT_NOTXM) && !(fl & BASS_FMT_MOD)) {
+	if ((fl & BASS_FMT_NOTXM) && !is_mod(en) && !is_mtm(en)) {
 		/* IT and S3M without linear slides: from the C5speed */
 		double p;
 		if (!t)
@@ -173,14 +173,15 @@ static int note_period(const struct bass_engine *en, int n, const struct bass_ch
 		p = (double)bits_float(en->pow_bits[768 - 64 * (n % 12)]) * 229079296.0 / (double)t;
 		return (int)p >> (n / 12);
 	} else {
-		/* XM without linear slides and MOD: FT2's Amiga table */
+		/* XM without linear slides, MOD and MTM: FT2's Amiga table. The last
+		 * entry has no next one, which only a finer tuning needs. */
 		const int j = (int)(t >> 4) + 8 * (n % 12);
 		const int f = t & 15;
 		int a, b;
-		if (j < 0 || j + 1 >= 112)
+		if (j < 0 || j + (f != 0) >= 112)
 			return 0;
 		a = bass_amiga_table[j];
-		b = bass_amiga_table[j + 1];
+		b = bass_amiga_table[j + (f != 0)];
 		return (a + (b - a) * f / 16) >> (n / 12);
 	}
 }
@@ -264,23 +265,33 @@ static void env_reset(struct env_state *e, const struct bass_env *env)
 		e->pos = e->node = e->value = e->slope = 0;
 }
 
+/* XM: whether the loop ends on the sustain point */
+static int ends_on_sustain(const struct bass_env *env)
+{
+	return (env->flags & BASS_ENV_SUSTAIN) && (env->flags & BASS_ENV_LOOP) && env->loop_end == env->sus_start
+		&& env->loop_start <= env->loop_end;
+}
+
 /* The value to use this tick, then one tick on.
  *
  * XM: pos moves on a tick, the node's slope is added to the 16.16 value,
  * and on reaching the next node the value becomes that node's. At the end
  * of the loop in use (the sustain point while the key is down, else the
- * loop) pos goes straight back to the loop's start and its value.
+ * loop) pos goes straight back to the loop's start and its value. A loop
+ * that ends on the sustain point runs only while the key is down, and the
+ * envelope doesn't hold there.
  *
  * The other formats (IT): see env_tick_it. */
 static int env_tick_xm(struct env_state *e, const struct bass_env *env, int keyon)
 {
 	const int value = e->value >> 16;
+	const int same_end = ends_on_sustain(env);
 	int ls = -1, le = -1;
 
-	if (keyon && (env->flags & BASS_ENV_SUSTAIN)) {
+	if (keyon && (env->flags & BASS_ENV_SUSTAIN) && !same_end) {
 		ls = env->sus_start;
 		le = env->sus_start;
-	} else if (env->flags & BASS_ENV_LOOP) {
+	} else if ((env->flags & BASS_ENV_LOOP) && (keyon || !same_end)) {
 		ls = env->loop_start;
 		le = env->loop_end;
 	}
@@ -685,35 +696,32 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 			offset = s->loop ? s->loop_start : 0;
 		else if (is_it(en) && (en->flags & BASS_FMT_ITNEW))
 			offset = 0;
-		else if ((is_it(en) || is_s3m(en) || is_mod(en)) && s->loop)
+		else if (!is_xm(en) && !is_mtm(en) && s->loop)
 			offset = s->loop_start;
 		else
 			offset = 0xFFFFFFFF;
 	}
 
-	ch->keyon = 1;
-	ch->fading = 0;
-	ch->fade = bass_full_fade(en);
+	/* in an XM the instrument number restarts these (restart_instrument) */
+	if (!is_xm(en)) {
+		ch->keyon = 1;
+		ch->fading = 0;
+		ch->fade = bass_full_fade(en);
+		ch->av_pos = 0;
+	}
 	ch->nna = ch->ip ? ch->ip->nna : 0;
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
 	ch->vib_ofs = ch->arp_ofs = 0;
 	ch->vc_vib = 0;
-	if (is_xm(en) ? !(ch->vib_wave & 4) : !(en->b & BASS_B_VIBRATO_1X) && !is_mtm(en))
+	if (!is_ft(en) && !(en->b & BASS_B_VIBRATO_1X))
 		ch->vib_pos = 0;
-	if (is_xm(en) && !(ch->trem_wave & 4))
-		ch->trem_pos = 0;
 	/* autovibrato: the position starts one step into the cycle */
-	ch->av_pos = 0;
 	ch->av_acc = 0;
 	ch->av_ofs = 0;
 	if (is_it(en)) {
 		ch->av_on = si && si->vib_rate && si->vib_depth;
 		if (ch->av_on)
 			ch->av_pos = si->vib_rate;
-	}
-	if (ch->ip && is_xm(en)) {
-		ch->av_pos = ch->ip->vib_rate;
-		ch->av_sweep = ch->ip->vib_sweep;
 	}
 
 	/* in IT instrument mode the sample global volume comes from the
@@ -722,7 +730,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 		ch->sgv = si ? si->global_volume : 64;
 
 	/* envelopes restart unless they carry */
-	if (ch->ip) {
+	if (ch->ip && !is_xm(en)) {
 		for (i = 0; i < 3; i++)
 			if (!(ch->ip->env[i].flags & BASS_ENV_CARRY) || !with_instr)
 				env_reset(&ch->env[i], &ch->ip->env[i]);
@@ -775,7 +783,7 @@ static void instrument_defaults(struct bass_engine *en, struct bass_chan *ch, in
 
 	smpnum = map_note(en, ch->ins, (n >= 0) ? n : ch->last_note, &note);
 	si = sample_info(en, smpnum);
-	if (!si && !is_xm(en))
+	if (!si)
 		si = ch->si;
 	if (si)
 		ch->vol = si->volume;
@@ -790,12 +798,50 @@ static void instrument_defaults(struct bass_engine *en, struct bass_chan *ch, in
 	}
 }
 
-/* An MTM's tremolo volume goes when something else sets the volume. Everywhere
- * else it lasts one tick. */
-static void drop_tremolo(const struct bass_engine *en, struct bass_chan *ch)
+/* Something worked out the channel's volume. In XM, MOD and MTM that ends a
+ * tremolo's, which holds until then; elsewhere a tremolo's lasts one tick. An XM
+ * channel also takes the global volume then (hear_global_volume). */
+static void volume_set(const struct bass_engine *en, struct bass_chan *ch)
 {
-	if (is_mtm(en))
+	if (is_ft(en))
 		ch->trem_ofs = ch->trem_set = 0;
+	ch->vol_set = 1;
+}
+
+/* XM: the envelopes, the key and the fade as at the start of a note */
+static void restart_envelopes(const struct bass_engine *en, struct bass_chan *ch)
+{
+	int i;
+
+	ch->keyon = 1;
+	ch->fading = 0;
+	ch->fade = bass_full_fade(en);
+	ch->env_level = 64;
+	ch->pan_held = 0;
+	for (i = 0; ch->ip && i < 2; i++)
+		env_reset(&ch->env[i], &ch->ip->env[i]);
+}
+
+/* XM: the autovibrato of the instrument in use, from its first step */
+static void restart_autovibrato(struct bass_chan *ch)
+{
+	ch->av_ip = ch->ip;
+	ch->av_pos = ch->ip ? ch->ip->vib_rate : 0;
+	ch->av_sweep = ch->ip ? ch->ip->vib_sweep : 0;
+	ch->av_restart = 0;
+}
+
+static void restart_instrument(const struct bass_engine *en, struct bass_chan *ch)
+{
+	restart_envelopes(en, ch);
+	restart_autovibrato(ch);
+}
+
+/* Whether an XM envelope waits at its sustain point */
+static int env_holds(const struct env_state *e, const struct bass_env *env)
+{
+	return (env->flags & BASS_ENV_ON) && (env->flags & BASS_ENV_SUSTAIN) && env->sus_start < env->nodes
+		&& !ends_on_sustain(env) && e->node == env->sus_start && e->pos == env->x[env->sus_start];
 }
 
 static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr)
@@ -803,6 +849,9 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 	/* every format without the IT flag: without a volume envelope and an
 	 * instrument number on the row the volume drops to 0 over a short ramp */
 	if (!is_it(en)) {
+		/* an XM's pan envelope that waits at its sustain point stays there */
+		if (is_xm(en) && ch->ip && ch->keyon && env_holds(&ch->env[1], &ch->ip->env[1]))
+			ch->pan_held = 1;
 		ch->keyon = 0;
 		if (ch->ip && (ch->ip->env[0].flags & BASS_ENV_ON)) {
 			ch->fading = 1;
@@ -811,7 +860,7 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 			if (!with_instr) {
 				ch->vol = 0;
 				ch->short_ramp = 1;
-				drop_tremolo(en, ch);
+				volume_set(en, ch);
 			}
 		}
 		return;
@@ -978,6 +1027,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 	const int xm = is_xm(en), it = is_it(en);
+	const struct bass_instrument *av = xm ? ch->av_ip : NULL;
+	const uint32_t gvol = (uint32_t)(xm ? ch->gvol : en->gvol);
 	int vol, vv, pan, period, e, sep_surround = 0;
 
 	if (!ch->v.on)
@@ -1000,14 +1051,15 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	if (!is_mtm(en) || ch->trem_set)
 		vol = CLAMP(vol, 0, 64);
 	if (it) {
-		uint32_t u = (uint32_t)en->gvol * (uint32_t)vol * (uint32_t)ch->fade;
+		uint32_t u = gvol * (uint32_t)vol * (uint32_t)ch->fade;
 		vv = (int)(((uint32_t)ch->chvol * (uint32_t)ch->sgv * (u >> 9)) >> 17);
 	} else {
-		vv = (int)(((uint32_t)en->gvol * (uint32_t)vol * (uint32_t)ch->fade) >> 13);
+		vv = (int)((gvol * (uint32_t)vol * (uint32_t)ch->fade) >> 13);
 	}
 	if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
 		e = env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm);
 		vv = e * vv >> 6;
+		ch->env_level = e;
 		if (it && ch->env[0].ended) {
 			ch->fading = 1;
 			/* a last value of 0 stops the voice with the 220-frame
@@ -1017,13 +1069,18 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 				return;
 			}
 		}
+	} else if (xm) {
+		/* a note without a number can bring in an instrument with no volume
+		 * envelope: the level the last one had stays */
+		vv = ch->env_level * vv >> 6;
 	}
 	ch->vv = vv;
 
 	/* pan */
 	pan = ch->pan;
 	if (ip && ins_mode(en) && (ip->env[1].flags & BASS_ENV_ON) && !ch->env_off[1]) {
-		const int pe = env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
+		const int pe = ch->pan_held ? ch->env[1].value >> 16 : env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
+
 		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
 	}
 	if (it) {
@@ -1057,24 +1114,24 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* autovibrato: XM's runs here, IT's in the channel's pass of the tick
 	 * (it_autovibrato), which background voices keep the last offset of */
-	if (xm && ip && ip->vib_depth && ip->vib_rate) {
+	if (av && av->vib_depth && av->vib_rate) {
 		const int u = ch->av_pos & 127, first = ch->av_pos < 128;
 		int w, d;
-		switch (ip->vib_type & 3) {
+		switch (av->vib_type & 3) {
 		default: case 0: w = bass_sine_table[u]; break;
 		case 1: w = 256; break;
 		case 2: w = first ? -2 * u : -(256 - 2 * u); break;
 		case 3: w = first ? 2 * u : 256 - 2 * u; break;
 		}
-		d = ip->vib_depth * w >> 8;
+		d = av->vib_depth * w >> 8;
 		if (ch->av_sweep > 0) {
 			ch->av_sweep--;
-			d = (ip->vib_sweep - ch->av_sweep) * d / ip->vib_sweep;
+			d = (av->vib_sweep - ch->av_sweep) * d / av->vib_sweep;
 		}
 		if (first)
 			d = -d;
 		period += d;
-		ch->av_pos = (ch->av_pos + ip->vib_rate) & 255;
+		ch->av_pos = (ch->av_pos + av->vib_rate) & 255;
 	} else if (it && ch->av_ofs) {
 		const int d = ch->av_ofs;
 		if (en->flags & BASS_FMT_LINEAR) {
@@ -1085,7 +1142,11 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		}
 	}
 
-	ch->freq = period_freq(en, period, ch->si ? ch->si->tune : 0);
+	/* an E9x's restart counts from the next tick on */
+	if (ch->av_restart)
+		restart_autovibrato(ch);
+
+	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1
 	    && !(en->flags & BASS_FMT_MODPLUG)) {
 		bass_voice_stop(en, ch, 0);
@@ -1184,8 +1245,7 @@ static int nearest_note(const struct bass_engine *en, const struct bass_chan *ch
 
 static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int speed)
 {
-	/* only an MTM's slides have glissando */
-	const int gliss = is_mtm(en) && ch->glissando;
+	const int gliss = is_ft(en) && ch->glissando;
 
 	if (!ch->target || !speed)
 		return;
@@ -1247,9 +1307,9 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		if (tick)
 			ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
 	} else if (!tick) {
-		/* XM, MOD, S3M: the last offset stays. In an MTM it's the last one a
+		/* The last offset stays. In XM, MOD and MTM it's the last one a
 		 * vibrato worked out, however many rows back. */
-		if (is_mtm(en))
+		if (is_ft(en))
 			ch->vib_ofs = ch->vib_store;
 		return;
 	}
@@ -1262,7 +1322,7 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		v = itnew ? -((ch->vib_depth * w) >> 6) : (ch->vib_depth * w) >> 5;
 	}
 	ch->vib_ofs = v >> 2;
-	if (is_mtm(en))
+	if (is_ft(en))
 		ch->vib_store = ch->vib_ofs;
 	if (!it)
 		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
@@ -1279,7 +1339,7 @@ static void do_tremolo(struct bass_engine *en, struct bass_chan *ch, int tick)
 	w = waveform(en, ch->trem_wave, ch->trem_pos, itnew, it, 1);
 	v = (ch->trem_depth * abs(w)) >> ((it || is_s3m(en)) ? 7 : 6);
 	ch->trem_ofs = (w < 0) ? -v : v;
-	ch->trem_set = 1;
+	ch->trem_set = ch->vol_set = 1;
 	ch->trem_pos = (ch->trem_pos + ch->trem_speed) & 255;
 }
 
@@ -1307,15 +1367,16 @@ static void retrigger(struct bass_engine *en, struct bass_chan *ch)
 static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
 	int first)
 {
-	const int it = is_it(en), xm = is_xm(en), mtm = is_mtm(en);
+	const int it = is_it(en), xm = is_xm(en), ft = is_ft(en);
 	const uint32_t fl = en->flags;
-	/* the tick for slides: when an MTM's row repeats, its tick 0 is one of them */
-	const int moving = tick ? tick : mtm && !first;
+	/* the tick for slides: when a row of an XM, MOD or MTM repeats, its tick 0 is
+	 * one of them */
+	const int moving = tick ? tick : ft && !first;
 	int i, has_vib = 0;
 
 	if (!c->ncmd) {
 		ch->arp_ofs = 0;
-		if (!mtm)
+		if (!ft || !ch->trem_set)
 			ch->trem_ofs = 0;
 		if (!tick && !(xm && ch->vc_vib))
 			ch->vib_ofs = 0;
@@ -1324,7 +1385,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 
 	/* arpeggio, tremolo and tremor act on one tick at a time */
 	ch->arp_ofs = 0;
-	if (!mtm)
+	if (!ft || !ch->trem_set)
 		ch->trem_ofs = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
@@ -1334,7 +1395,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick && first) {
 				ch->vol = MIN(p, 64);
 				ch->short_ramp = 1;
-				drop_tremolo(en, ch);
+				volume_set(en, ch);
 			}
 			break;
 		case BC_PAN:
@@ -1423,7 +1484,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				else
 					ch->vol -= m & 15;
 				ch->vol = CLAMP(ch->vol, 0, 64);
-				drop_tremolo(en, ch);
+				volume_set(en, ch);
 			}
 			break;
 		case BC_TREMOLO:
@@ -1463,11 +1524,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		case BC_XMGLOBALSLIDE:
 			if (!tick && p)
 				ch->mem_h = p;
-			/* Under a pattern delay retail BASS skips tick 1 of the row's
-			 * first play as well as tick 0, and slides on every tick of the
-			 * repeats, tick 0 included. Seen in its renders of an EEx row
-			 * with Hxy; the decomp's specs don't cover it. */
-			if (!en->live && (en->reps ? (!first || tick >= 2) : tick != 0)) {
+			if (moving && !en->live) {
 				const int m = ch->mem_h;
 				en->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
 				en->gvol = CLAMP(en->gvol, 0, 64);
@@ -1533,7 +1590,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			} else {
 				ch->arp_ofs = (int)((double)ch->period * arp_factor(en, k)) - ch->period;
 				/* 2.0's factor for an octave is a little under a half */
-				if (mtm && k == 12 && !(en->b & BASS_B_PITCH_1X))
+				if (ft && k == 12 && !(en->b & BASS_B_PITCH_1X))
 					ch->arp_ofs = (ch->period - 1) / 2 - ch->period;
 			}
 			break;
@@ -1545,8 +1602,12 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		case BC_XMSPEED:
 		case BC_JUMP:
 		case BC_BREAK:
-		case BC_GLOBALVOL:
 			break; /* global, see row_globals() */
+		case BC_GLOBALVOL:
+			/* an XM's acts in its channel's turn, the others' in row_globals() */
+			if (xm && !tick && !en->live)
+				en->gvol = MIN(p, 64);
+			break;
 		case BC_RETRIG: {
 			int y;
 			if (!tick && p)
@@ -1587,11 +1648,16 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			y = ch->mem_r & 15;
 			if (ch->retrig >= y) {
 				ch->retrig = 0;
-				retrig_volume(ch, ch->mem_r >> 4);
+				if ((ch->mem_r >> 4) & 7) {
+					retrig_volume(ch, ch->mem_r >> 4);
+					volume_set(en, ch);
+				}
 				retrigger(en, ch);
 				for (k = 0; k < c->ncmd; k++)
-					if (c->cmd[k][0] == BC_VOLUME)
+					if (c->cmd[k][0] == BC_VOLUME) {
 						ch->vol = MIN(c->cmd[k][1], 64);
+						volume_set(en, ch);
+					}
 			}
 			ch->retrig++;
 			break;
@@ -1611,9 +1677,10 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!off) off = 1;
 			/* XM tremor only counts on ticks other than 0; tick 0 keeps
 			 * the state of the tick before */
-			if (cmd != BC_XMTREMOR || tick) {
+			if (cmd != BC_XMTREMOR || moving) {
 				ch->tremor_mute = ch->tremor % (on + off) >= on;
 				ch->tremor++;
+				volume_set(en, ch);
 			}
 			ch->trem_ofs = ch->tremor_mute ? -64 : 0;
 			ch->short_ramp = 1;
@@ -1647,7 +1714,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				ch->mem_xp = p;
 			if (cmd == BC_XMPANSLIDE)
 				p = ch->mem_xp;
-			if (tick) {
+			if (moving) {
 				ch->pan += (p >> 4) ? (p >> 4) : -(p & 15);
 				ch->pan = CLAMP(ch->pan, 0, 255);
 			}
@@ -1697,15 +1764,17 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			}
 			break;
 		case BC_XMVCSLIDE:
-			if (tick) {
+			if (moving && p) {
 				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
 				ch->vol = CLAMP(ch->vol, 0, 64);
+				volume_set(en, ch);
 			}
 			break;
 		case BC_XMVCFINE:
-			if (!tick && first) {
+			if (!tick && first && p) {
 				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
 				ch->vol = CLAMP(ch->vol, 0, 64);
+				volume_set(en, ch);
 			}
 			break;
 		case BC_XMEXTRA: {
@@ -1727,38 +1796,41 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			case 4: if (!tick) ch->vib_wave = pick_wave(en, x); break;
 			case 7: if (!tick) ch->trem_wave = pick_wave(en, x); break;
 			case 8:
-				if (!tick && mtm) {
+				if (!tick && ft) {
 					ch->pan = ch->chpan = 16 * x;
 					ch->surround = 0;
 				}
 				break;
 			case 9:
-				if (x ? (moving && !(tick % x)) : !tick)
+				if (x ? (moving && !(tick % x)) : !tick) {
 					retrigger(en, ch);
+					if (xm) {
+						restart_envelopes(en, ch);
+						ch->av_restart = 1;
+					}
+				}
 				break;
 			case 0xA:
 				if (!tick && (first || !xm)) {
 					if (x) ch->mem_ea = x;
 					ch->vol = MIN(ch->vol + ch->mem_ea, 64);
-					drop_tremolo(en, ch);
+					volume_set(en, ch);
 				}
 				break;
 			case 0xB:
 				if (!tick && (first || !xm)) {
 					if (x) ch->mem_eb = x;
-					ch->vol = MAX(ch->vol - ch->mem_eb, 0);
-					if (mtm)
-						ch->vol = MIN(ch->vol, 64);
-					drop_tremolo(en, ch);
+					ch->vol = CLAMP(ch->vol - ch->mem_eb, 0, 64);
+					volume_set(en, ch);
 				}
 				break;
 			case 0xC:
 				if (tick == x) {
 					ch->vol = 0;
-					/* an MTM's cut is a slide over the whole tick */
-					if (!mtm)
+					/* a slide over the whole tick */
+					if (!ft)
 						ch->short_ramp = 1;
-					drop_tremolo(en, ch);
+					volume_set(en, ch);
 				}
 				break;
 			/* EFx does nothing. 1.8 plays it in a MOD or MTM as ProTracker's
@@ -1880,15 +1952,15 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 		filter_update(en, ch, -1);
 }
 
-/* An MTM channel whose note start finds nothing to play goes silent, and
- * until the next one that does, only a note with an instrument number starts
+/* An XM, MOD or MTM channel whose note start finds nothing to play goes silent,
+ * and until the next one that does, only a note with an instrument number starts
  * anything */
-static void mtm_no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr)
+static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr)
 {
 	bass_voice_stop(en, ch, 1);
 	ch->has_sample = 0;
 	ch->smpnum = 0;
-	if (with_instr)
+	if (with_instr && is_mtm(en))
 		ch->pan = ch->chpan = 128;
 }
 
@@ -1909,21 +1981,49 @@ static void mtm_move(struct bass_chan *ch, uint32_t offset)
 	v->pos = offset;
 }
 
-/* The note and instrument of an MTM cell (SPEC-load-mtm 8.2, rules 3 to 8, 13
- * and 14).
+/* The instrument a cell's number names, NULL for none */
+static const struct bass_instrument *instrument_of(const struct bass_engine *en, int n)
+{
+	return ins_mode(en) && !direct(en) && n > 0 && n <= en->ninstruments ? &en->instruments[n] : NULL;
+}
+
+/* An instrument number that starts no note resets the volume, and the pan where
+ * the format has one. A MOD takes the sample the number names, an XM or MTM the
+ * one that the channel's last note started. */
+static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n)
+{
+	volume_set(en, ch);
+	if (is_mod(en)) {
+		instrument_defaults(en, ch, n, 1);
+	} else if (ch->has_sample) {
+		ch->vol = ch->si->volume;
+		if (is_xm(en) && ch->si->pan >= 0) {
+			ch->pan = ch->si->pan;
+			ch->surround = 0;
+		}
+	} else if (is_mtm(en)) {
+		ch->pan = ch->chpan = 128;
+	}
+}
+
+/* The note and instrument of an XM, MOD or MTM cell (SPEC-player-bass 6.11 and
+ * SPEC-load-mtm 8.2).
  * What decides is whether the channel's last note start found a sample, not
  * whether it still sounds. */
-static void mtm_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
+static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
 {
+	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, n = c->note - 1, note, smpnum, i;
+	int porta = 0, has_offset = 0, tuned = 0, slides = 0, n = c->note - 1, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
 		const int extra = c->cmd[i][0] == BC_XMEXTRA ? c->cmd[i][1] : 0;
 
-		if (extra >> 4 == 5)
-			tune = (uint32_t)(((extra & 15) ^ 8) + 8) * 16;
+		if (extra >> 4 == 5) {
+			tuned = 1;
+			tune = (uint32_t)(xm ? extra & 15 : ((extra & 15) ^ 8) + (mtm ? 8 : 0)) * 16;
+		}
 		/* a delay with no note in the cell plays the last one again, one of 0
 		 * ticks only when the row repeats */
 		if (extra >> 4 == 13 && !c->note && ((extra & 15) || !first))
@@ -1935,66 +2035,119 @@ static void mtm_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 				ch->mem_o = c->cmd[i][1];
 			has_offset = 1;
 		}
+		/* these take over from an XM's volume column vibrato */
+		if (c->cmd[i][0] == BC_PORTAUP || c->cmd[i][0] == BC_PORTADOWN || c->cmd[i][0] == BC_VIBRATO
+		    || c->cmd[i][0] == BC_ARPEGGIO)
+			slides = 1;
 	}
 	offset = (uint32_t)ch->mem_o * 256;
 
 	if (c->instr) {
 		ch->ins = c->instr;
-		ch->ip = (ins_mode(en) && !direct(en) && c->instr <= en->ninstruments) ? &en->instruments[c->instr] : NULL;
+		if (!xm)
+			ch->ip = instrument_of(en, ch->ins);
+		/* The number asks for the short ramp, unless the row has a key off. It
+		 * only shows where the voice carries on, since a note start has its own
+		 * ramp. IT and S3M numbers never do. */
 		if (c->note != BASS_NOTE_OFF)
 			ch->short_ramp = 1;
 		if (!(ch->vib_wave & 4))
-			ch->vib_store = ch->vib_pos = 0;
+			ch->vib_store = ch->vib_ofs = ch->vib_pos = 0;
 		if (!(ch->trem_wave & 4))
 			ch->trem_pos = 0;
-		drop_tremolo(en, ch);
+		volume_set(en, ch);
+		/* a note alone leaves an XM's tremor and Rxy counts as they are */
+		if (xm) {
+			ch->tremor = 0;
+			ch->tremor_mute = 0;
+			ch->retrig = 1;
+		}
+	}
+	if (n >= 0 && n < 120) {
+		ch->vc_vib = 0;
+		ch->vib_ofs = 0;
+	} else if (slides && !c->note) {
+		ch->vc_vib = 0;
 	}
 
 	if (n >= 0 && n < 120) {
+		int past, other, period = 0, last = 0;
+
 		smpnum = map_note(en, ch->ins, n, &note);
-		if (ch->has_sample ? porta : !c->instr) {
+		/* a MOD's slide to a note of another sample starts that sample */
+		other = mod && porta && ch->has_sample && ch->ins && smpnum != ch->smpnum;
+		if (ch->has_sample ? porta && !other : !c->instr) {
 			/* a slide's target, or a note with nothing to play */
 			if (ch->has_sample) {
-				ch->target = note_period(en, note, ch);
+				ch->target = note_period(en, play_note_number(en, ch, note), ch);
 				ch->last_note = n;
 				if (en->live)
 					ch->id = en->live->id;
-				if (c->instr)
-					ch->vol = ch->si->volume;
+				if (c->instr) {
+					number_defaults(en, ch, n);
+					if (xm)
+						restart_instrument(en, ch);
+				}
 			}
 			return;
 		}
+		/* a sample that a note from outside the song named isn't the channel's
+		 * instrument, so there's none to play this with */
+		if (!ch->ins)
+			return;
 		si = sample_info(en, smpnum);
-		if (c->instr && si)
-			ch->vol = si->volume;
-		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data
-		    || (has_offset && offset >= en->smp[smpnum].length && c->instr)) {
-			mtm_no_sample(en, ch, c->instr != 0);
+		if (c->instr)
+			instrument_defaults(en, ch, n, !mtm);
+		past = has_offset && si && smpnum <= en->nsmp && offset >= en->smp[smpnum].length;
+		/* a MOD's loop plays from its start then */
+		if (past && ((mod && en->smp[smpnum].loop) || (en->flags & BASS_FMT_MODPLUG)))
+			past = 0;
+		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data || (past && c->instr)) {
+			no_sample(en, ch, c->instr != 0);
 			return;
 		}
-		if (has_offset && offset >= en->smp[smpnum].length) {
+		if (past && mtm) {
 			/* the old sound goes to the offset and fades from there */
 			if (ch->v.on)
 				mtm_move(ch, offset);
 			bass_voice_stop(en, ch, 1);
 			return;
 		}
-		ch->e5_tune = porta ? 0 : tune;
+		if (xm) {
+			/* the instrument comes into use, and starts again unless this is
+			 * a note without a number */
+			ch->ip = instrument_of(en, ch->ins);
+			if (c->instr || !c->note)
+				restart_instrument(en, ch);
+		}
+		if (other) {
+			period = ch->period;
+			last = ch->start_note;
+		}
+		ch->e5_on = tuned && !porta;
+		ch->e5_tune = tune;
 		ch->gliss_exact = 0;
 		trigger_note(en, ch, n, c->instr != 0, has_offset ? offset : 0, has_offset, 0);
-		/* a slide does nothing until it has had a note */
-		ch->target = 0;
 		ch->has_sample = 1;
+		if (other) {
+			ch->target = ch->period;
+			ch->period = period;
+			ch->start_note = last;
+		} else if (!xm) {
+			/* a slide does nothing until it has had a note */
+			ch->target = 0;
+		}
 	} else if (c->note == BASS_NOTE_OFF) {
 		note_off(en, ch, c->instr != 0);
+		if (c->instr)
+			number_defaults(en, ch, -1);
 	} else if (c->note == BASS_NOTE_CUT) {
 		bass_voice_stop(en, ch, 1);
 	} else if (c->instr) {
-		if (ch->has_sample)
-			ch->vol = ch->si->volume;
-		else
-			ch->pan = ch->chpan = 128;
-	} else if (has_offset && ch->v.on) {
+		number_defaults(en, ch, -1);
+		if (xm)
+			restart_instrument(en, ch);
+	} else if (mtm && has_offset && ch->v.on) {
 		mtm_move(ch, offset);
 	}
 }
@@ -2004,8 +2157,8 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	int i;
 
-	if (is_mtm(en)) {
-		mtm_row_cell(en, ch, c, first);
+	if (is_ft(en)) {
+		ft_row_cell(en, ch, c, first);
 		return;
 	}
 	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
@@ -2024,13 +2177,14 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 	channel_row_cell(en, ch, c);
 }
 
+/* The same for IT and S3M */
 static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
 {
-	const int it = is_it(en), xm = is_xm(en);
+	const int it = is_it(en);
 	const uint32_t fl = en->flags;
 	const int playing = ch->v.on;
 	const int same_ins = c->instr && c->instr == ch->ins;
-	int porta = 0, i, has_offset = 0, pitch_fx = 0;
+	int porta = 0, i, has_offset = 0;
 	uint32_t offset = 0;
 
 	ch->row_vol = ch->vol;
@@ -2047,9 +2201,6 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 		}
 		if (cmd == BC_RETRIG && p)
 			ch->mem_q = p;
-		if (cmd == BC_PORTAUP || cmd == BC_PORTADOWN || cmd == BC_PORTAUPIT || cmd == BC_PORTADOWNIT
-		    || cmd == BC_VIBRATO || cmd == BC_ARPEGGIO)
-			pitch_fx = 1;
 	}
 	if (has_offset)
 		offset = (uint32_t)ch->mem_o * 256 + (it ? (uint32_t)ch->mem_ohigh * 65536 : 0);
@@ -2064,19 +2215,6 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 	if (c->instr) {
 		ch->ins = c->instr;
 		ch->ip = (ins_mode(en) && !direct(en) && c->instr <= en->ninstruments) ? &en->instruments[c->instr] : NULL;
-		/* XM, MOD and MTM: an instrument number asks for the short ramp,
-		 * unless the row has a key off. It only shows where the voice
-		 * carries on, since a note start has its own ramp. IT and S3M
-		 * instrument numbers never do. */
-		if (!it && !is_s3m(en) && c->note != BASS_NOTE_OFF)
-			ch->short_ramp = 1;
-		/* XM tremor and Rxy count again from an instrument number, on
-		 * a tone-porta row too; a note alone leaves both counts alone */
-		if (xm) {
-			ch->tremor = 0;
-			ch->tremor_mute = 0;
-			ch->retrig = 1;
-		}
 	}
 
 	/* The held panbrello offset stops applying at a note-start pass that
@@ -2097,7 +2235,6 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 		ch->no_note = 0;
 		if (porta && playing) {
 			int note, smpnum;
-			const struct bass_sample_info *keep = ch->si;
 			smpnum = map_note(en, ch->ins, n, &note);
 			/* With Gxx sharing E/F's memory, another instrument (in 1.x
 			 * also another sample of the same one) starts its sample at
@@ -2111,14 +2248,11 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 				ch->period = period;
 				ch->target = note_period(en, play_note_number(en, ch, ch->note), ch);
 			} else {
-				if (!xm && sample_info(en, smpnum))
+				if (sample_info(en, smpnum))
 					ch->si = sample_info(en, smpnum);
 				ch->target = note_period(en, play_note_number(en, ch, note), ch);
-				if (xm)
-					ch->si = keep;
-				else
-					ch->smpnum = smpnum ? smpnum : ch->smpnum;
-				if (!xm && smpnum)
+				ch->smpnum = smpnum ? smpnum : ch->smpnum;
+				if (smpnum)
 					ch->si = sample_info(en, smpnum);
 			}
 			ch->last_note = n;
@@ -2155,7 +2289,6 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 				}
 			}
 		}
-		ch->vc_vib = 0;
 		ch->vib_ofs = 0;
 	} else if (c->note == BASS_NOTE_OFF) {
 		note_off(en, ch, c->instr != 0);
@@ -2165,7 +2298,7 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 	} else if (c->note == BASS_NOTE_CUT) {
 		bass_voice_stop(en, ch, 1);
 		ch->no_note = 1;
-	} else if (c->instr && (is_s3m(en) || (it && !(fl & BASS_FMT_INSTRUMENTS)))) {
+	} else if (c->instr && !it_ins_mode(en)) {
 		/* an instrument alone plays the channel's note again, unless the
 		 * last thing on the channel was a note cut or off */
 		if (!ch->no_note) {
@@ -2174,49 +2307,35 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 				ch->target = ch->period;
 		}
 	} else if (c->instr) {
-		if (it_ins_mode(en)) {
-			/* Nothing after a note cut or off. On a playing channel a
-			 * Gxx row or the channel's own instrument leaves the voice
-			 * running and only resets the volume, with the row's passes.
-			 * Otherwise the old voice gets the NNA and the instrument
-			 * starts on the channel's current note. */
-			if (ch->no_note) {
-				/* nothing */
-			} else if (playing && (porta || same_ins)) {
-				instrument_defaults(en, ch, -1, 0);
-				/* Gxx with an instrument and no note: with shared Gxx
-				 * the envelopes restart and the pan resets too, with
-				 * compatible Gxx only the volume resets */
-				if (porta && (fl & BASS_FMT_GXXSHARES) && ch->ip) {
-					for (i = 0; i < 3; i++)
-						if (!(ch->ip->env[i].flags & BASS_ENV_CARRY))
-							env_reset(&ch->env[i], &ch->ip->env[i]);
-				}
-				if (porta)
-					note_pass(en, ch, 1, (fl & BASS_FMT_GXXSHARES) != 0);
-				else
-					note_pass(en, ch, 1, !(fl & BASS_FMT_ITNEW));
-			} else {
-				instrument_defaults(en, ch, ch->last_note, 1);
-				if (trigger_note(en, ch, ch->last_note, 1, offset, has_offset, 0)) {
-					ch->target = ch->period;
-					note_pass(en, ch, 1, 1);
-				}
+		/* Nothing after a note cut or off. On a playing channel a
+		 * Gxx row or the channel's own instrument leaves the voice
+		 * running and only resets the volume, with the row's passes.
+		 * Otherwise the old voice gets the NNA and the instrument
+		 * starts on the channel's current note. */
+		if (ch->no_note) {
+			/* nothing */
+		} else if (playing && (porta || same_ins)) {
+			instrument_defaults(en, ch, -1, 0);
+			/* Gxx with an instrument and no note: with shared Gxx
+			 * the envelopes restart and the pan resets too, with
+			 * compatible Gxx only the volume resets */
+			if (porta && (fl & BASS_FMT_GXXSHARES) && ch->ip) {
+				for (i = 0; i < 3; i++)
+					if (!(ch->ip->env[i].flags & BASS_ENV_CARRY))
+						env_reset(&ch->env[i], &ch->ip->env[i]);
 			}
+			if (porta)
+				note_pass(en, ch, 1, (fl & BASS_FMT_GXXSHARES) != 0);
+			else
+				note_pass(en, ch, 1, !(fl & BASS_FMT_ITNEW));
 		} else {
-			instrument_defaults(en, ch, -1, 1);
-			if (xm && ch->ip) {
-				int k;
-				ch->fade = 32500;
-				ch->fading = 0;
-				ch->keyon = 1;
-				for (k = 0; k < 2; k++)
-					env_reset(&ch->env[k], &ch->ip->env[k]);
+			instrument_defaults(en, ch, ch->last_note, 1);
+			if (trigger_note(en, ch, ch->last_note, 1, offset, has_offset, 0)) {
+				ch->target = ch->period;
+				note_pass(en, ch, 1, 1);
 			}
 		}
 	}
-	if (pitch_fx && !c->note)
-		ch->vc_vib = 0;
 }
 
 /* the cell's note delay, or -1 for none */
@@ -2236,7 +2355,7 @@ static int cell_delay(const struct bass_chan *ch, const struct bass_cell *c)
 	return -1;
 }
 
-void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
+static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
 {
 	int et = tick;
 
@@ -2268,6 +2387,25 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 	if (is_it(en))
 		it_autovibrato(en, ch);
 	channel_effects(en, ch, &ch->cell, et, first);
+}
+
+/* When an XM's channel works out its level again, with the global volume as it
+ * stands at its turn: when any channel's Gxx or Hxy acts on this tick, on an
+ * instrument number, and whenever its own volume, fade or volume envelope moves.
+ * In between it keeps the old one. */
+static void hear_global_volume(struct bass_engine *en, struct bass_chan *ch)
+{
+	const struct bass_instrument *ip = ch->ip;
+
+	if (ch->vol_set || en->gvol_acts || (ip && (ch->fading || (ip->env[0].flags & BASS_ENV_ON))))
+		ch->gvol = en->gvol;
+	ch->vol_set = 0;
+}
+
+void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
+{
+	channel_cell_tick(en, ch, tick, first, extra_ticks);
+	hear_global_volume(en, ch);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2307,6 +2445,8 @@ void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num,
 	 * octaves below the C that plays at the C4speed (our note 60) */
 	ch->last_note = is_s3m(en) ? 12 : 0;
 	ch->start_note = ch->last_note;
+	ch->gvol = en->gvol;
+	ch->env_level = 64;
 	ch->cutoff = 127;
 	ch->e6x_order = -1;
 	ch->keyoff_tick = -1;
