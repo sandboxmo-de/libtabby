@@ -56,8 +56,9 @@ struct bass_voice {
 };
 
 struct env_state {
-	int pos;                /* ticks since the node */
+	int pos;                /* where it is, as the nodes' places count */
 	int node;
+	int next;               /* XM: the node ahead, or the one it waits at */
 	int32_t value;          /* 16.16 */
 	int32_t slope;
 	int ended;
@@ -97,7 +98,7 @@ struct bass_chan {
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
-	int vib_store;          /* 1.x IT and MTM: the offset of the last vibrato tick that computed one */
+	int vib_store;          /* 1.x IT, XM, MOD and MTM: the offset of the last vibrato tick that computed one */
 	int vc_vib;             /* XM volume column vibrato offset still applied */
 	int av_pos, av_acc, av_sweep; /* autovibrato */
 	int av_on;              /* IT: the channel runs its sample's autovibrato */
@@ -117,16 +118,25 @@ struct bass_chan {
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
-	int has_sample;         /* MTM: the last note start found its sample, still sounding or not */
-	int trem_set;           /* MTM: a tremolo's volume holds until something sets the volume */
-	uint32_t e5_tune;       /* MTM: the tune word an E5x gave the note, else 0 */
-	/* MTM: where slides with glissando have come to since the note started, before
-	 * rounding; 0 for none. Nothing else moves it. */
-	int gliss_exact;
+	/* XM, MOD and MTM: */
+	int has_sample;         /* the last note start found its sample, still sounding or not */
+	int trem_set;           /* a tremolo's volume holds until something sets the volume */
+	int e5_on;              /* an E5x tuned the note */
+	uint32_t e5_tune;       /* and its tune word */
+	int slide_dir;          /* where the period of the last target set was: 1 above the channel's, -1
+	                         * below, 0 at it or no target. 1 once a slide down has arrived. */
+	int gliss_pos;          /* where slides with glissando have come to since the note started,
+	                         * before rounding. A plain slide sets it when it arrives. */
+	/* XM: */
+	const struct bass_instrument *av_ip;    /* the instrument whose autovibrato runs */
+	int restart_late;       /* an E9x restarts it, and the fade level, after this tick */
+	int env_level;          /* the volume envelope's last value, 64 for none */
+	int vol_set;            /* something set the volume on this tick */
+	int gvol;               /* the global volume the channel plays at */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;
-	int tremor_mute;        /* XM: tremor's off phase, kept through tick 0 */
+	int tremor_open;        /* XM: the volume is on, not silent. tremor counts down to the next switch. */
 	int glissando;
 	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
 	int loop_row, loop_count;
@@ -183,6 +193,7 @@ struct bass_engine {
 	const uint8_t *sfx_macro;       /* 16 */
 	const uint8_t (*zxx_macro)[2];  /* 128 */
 	int speed, tempo, gvol;
+	int gvol_acts;          /* XM: a Gxx or Hxy acts on this tick */
 	int reps;               /* repetitions of the row (SEx) */
 	int shift, multiplier;  /* the gain */
 	uint8_t pantab[256];
@@ -233,11 +244,13 @@ static inline int is_it(const struct bass_engine *en) { return (en->flags & BASS
 static inline int is_s3m(const struct bass_engine *en) { return (en->flags & BASS_FMT_S3M) != 0; }
 static inline int is_mod(const struct bass_engine *en) { return (en->flags & BASS_FMT_MOD) != 0; }
 /* An MTM, or an MO3 made from one: the format word has not-XM and names no other
- * format. BASS plays those by rules of their own (SPEC-load-mtm 8.2). */
+ * format */
 static inline int is_mtm(const struct bass_engine *en)
 {
 	return (en->flags & (BASS_FMT_NOTXM | BASS_FMT_IT | BASS_FMT_S3M | BASS_FMT_MOD)) == BASS_FMT_NOTXM;
 }
+/* The formats that share FastTracker's and ProTracker's commands: XM, MOD and MTM */
+static inline int is_ft(const struct bass_engine *en) { return !is_it(en) && !is_s3m(en); }
 static inline int ins_mode(const struct bass_engine *en)
 {
 	return is_xm(en) || (en->flags & BASS_FMT_INSTRUMENTS);
@@ -334,6 +347,12 @@ void bass_live_stop(struct bass_chan *ch, struct bass_live *lv);
  * heard at all. step does this; a channel that loses the cell needs it too. */
 void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
 /* The fade a note starts with */
+/* Whether an XM envelope waits at its sustain point, which pos has moved on from */
+static inline int bass_xm_env_waits(const struct env_state *e, const struct bass_env *env)
+{
+	return e->next == e->node && e->node < env->nodes && e->pos >= env->x[e->node];
+}
+
 static inline int bass_full_fade(const struct bass_engine *en)
 {
 	return is_it(en) || is_s3m(en) ? 32767 : 32500;
@@ -346,6 +365,11 @@ void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, i
 /* An edit of instruments (SPEC-edit 8.1), for a voice on one whose record was was and is
  * now ch->ip */
 void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, const struct bass_instrument *was);
+/* The same for the instrument whose autovibrato runs, once av_ip has the new record */
+void bass_voice_follow_autovibrato(struct bass_chan *ch, const struct bass_instrument *was);
+/* The song has the other kind of slides now. An XM, MOD or MTM channel's pitch becomes that
+ * of its last note in the new units, and it has no slide target. */
+void bass_voice_new_slides(const struct bass_engine *en, struct bass_chan *ch);
 /* Ends a voice's note as TABBY_NOTE_* says */
 void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
 

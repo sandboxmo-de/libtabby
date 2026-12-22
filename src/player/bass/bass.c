@@ -326,7 +326,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_GLOBALVOL:
-				if (!tick)
+				/* an XM's acts in its channel's turn (channel_effects) */
+				if (!tick && !xm)
 					bp->en.gvol = MIN(p, it ? 128 : 64);
 				break;
 			case BC_JUMP:
@@ -412,7 +413,6 @@ static void row_globals(struct bass_player *bp, int tick_)
 			}
 		}
 	}
-	(void)xm;
 }
 
 static void record_row(struct bass_player *bp)
@@ -620,6 +620,13 @@ static int next_row(struct bass_player *bp)
 	return 1;
 }
 
+/* Whether an F00 ends the song or starts it again: in XM and MTM. In a MOD it does
+ * nothing, and with vblank timing it's a speed. */
+static int f00_stops(const struct bass_player *bp)
+{
+	return (is_xm(&bp->en) || is_mtm(&bp->en)) && !(bp->bs->flags & BASS_FMT_VBLANK);
+}
+
 /* Whether a row holds an F00 */
 static int row_stops(struct bass_player *bp, int p, int r)
 {
@@ -799,6 +806,27 @@ static void speed_zero(struct bass_player *bp)
 	bp->tick_left = tick_frames(bp, tempo);
 }
 
+/* XM: whether a Gxx or Hxy acts on this tick, on any channel. A Gxx does on tick 0 of
+ * the row's first play, and a Hxy on the others and all of a repeat's. */
+static int global_volume_acts(const struct bass_player *bp)
+{
+	int c, i;
+
+	for (c = 0; c < bp->bs->channels && c < 64; c++) {
+		const struct bass_chan *ch = &bp->ch[c];
+
+		if (is_live(bp, c) || ch->delayed)
+			continue;
+		for (i = 0; i < ch->cell.ncmd; i++) {
+			const int cmd = ch->cell.cmd[i][0];
+
+			if ((cmd == BC_GLOBALVOL && !bp->tick && !bp->rep) || (cmd == BC_XMGLOBALSLIDE && (bp->tick || bp->rep)))
+				return 1;
+		}
+	}
+	return 0;
+}
+
 static void run_tick(struct bass_player *bp)
 {
 	int c;
@@ -815,7 +843,7 @@ static void run_tick(struct bass_player *bp)
 
 	/* the next tick, or the next row */
 	bp->tick++;
-	if ((is_xm(&bp->en) || is_mtm(&bp->en)) && !(bp->bs->flags & BASS_FMT_VBLANK) && (bp->loops || bp->mode == TABBY_MODE_PATTERN)
+	if (f00_stops(bp) && (bp->loops || bp->mode == TABBY_MODE_PATTERN)
 	    && bp->mode <= TABBY_MODE_PATTERN
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps && next_row_stops(bp)) {
 		speed_zero(bp);
@@ -837,11 +865,11 @@ static void run_tick(struct bass_player *bp)
 						silent_tick(bp);
 					return;
 				}
-				/* an MTM row with an F00 never plays. This is the first row
+				/* a row with an F00 never plays. This is the first row
 				 * of the song, or one with no repeat left. The song ends
 				 * with the row before, or after a silent tick when there's
 				 * none. */
-				if (is_mtm(&bp->en) && row_stops(bp, bp->pattern, bp->row)) {
+				if (f00_stops(bp) && row_stops(bp, bp->pattern, bp->row)) {
 					if (bp->loops || bp->locked || bp->mode == TABBY_MODE_PATTERN) {
 						speed_zero(bp);
 					} else if (fresh) {
@@ -865,6 +893,7 @@ static void run_tick(struct bass_player *bp)
 	if (bp->live_set)
 		live_tick(bp);
 	row_globals(bp, bp->tick);
+	bp->en.gvol_acts = is_xm(&bp->en) && global_volume_acts(bp);
 	for (c = 0; c < nchan; c++) {
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
@@ -1335,12 +1364,17 @@ void bass_player_lock_order(struct bass_player *bp, int on)
 
 void bass_player_set_live(struct bass_player *bp, int what, int value)
 {
+	int c;
+
 	if (what == TABBY_LIVE_SPEED)
 		bp->en.speed = value;
 	else if (what == TABBY_LIVE_TEMPO)
 		bp->en.tempo = value;
 	else
 		bp->en.gvol = is_it(&bp->en) ? value : value / 2;
+	/* the host's volume is for every channel, whatever its cells do */
+	for (c = 0; what == TABBY_LIVE_GLOBAL_VOLUME && c < 64; c++)
+		bp->ch[c].gvol = bp->en.gvol;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1753,6 +1787,8 @@ static void free_old_records(struct bass_player *bp)
 		const int old_smp = in_block(ch->v.smp, r->smp, r->smp_bytes);
 		if (old_ip)
 			ch->ip = NULL;
+		if (in_block(ch->av_ip, r->instruments, r->instruments_bytes))
+			ch->av_ip = NULL;
 		if (old_vip)
 			ch->voice_ip = NULL;
 		if (old_si) {
@@ -2155,7 +2191,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 			on = 1;
 			n = (int)tabby_new_number(change, (uint32_t)(ch->si - old.samples));
 			ch->si = n && n <= r->nsamples ? &r->samples[n] : NULL;
-			/* an MTM's cells take the last note's sample from there */
+			/* an XM, MOD or MTM's cells take the last note's sample from there */
 			if (!ch->si)
 				ch->has_sample = 0;
 		}
@@ -2170,8 +2206,17 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 
 			n = (int)new_instrument(edit->set, old.ins, from - old.instruments);
 			ch->ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
-			if (ch->v.on && ch->ip)
+			/* an XM's envelopes go on in the next note, so they follow in silence too */
+			if ((ch->v.on || is_xm(&bp->en)) && ch->ip)
 				bass_voice_follow_instrument(&bp->en, ch, from);
+		}
+		if (in_block(ch->av_ip, old.instruments, old.instruments_bytes)) {
+			const struct bass_instrument *from = ch->av_ip;
+
+			n = (int)new_instrument(edit->set, old.ins, from - old.instruments);
+			ch->av_ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
+			if (ch->av_ip)
+				bass_voice_follow_autovibrato(ch, from);
 		}
 		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes)) {
 			n = (int)new_instrument(edit->set, old.ins, ch->voice_ip - old.instruments);
@@ -2336,7 +2381,7 @@ static void leave_settings(struct bass_player *bp, const struct tabby_bass_song 
 			bass_voice_stop(&bp->en, ch, 1);
 		/* an envelope command goes by the channel's instrument */
 		if (bp->bs->flags & ~now->flags & BASS_FMT_INSTRUMENTS)
-			ch->ip = NULL;
+			ch->ip = ch->av_ip = NULL;
 		/* a note that waits for its delay */
 		if (muted && i < 64)
 			ch->cell.note = ch->cell.instr = 0;
@@ -2395,8 +2440,11 @@ void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_cha
 		leave_settings(bp, &ed->song.m, change->settings);
 	bass_song_update_swap(&ed->song, bp->bs);
 	take_song(bp);
-	if ((flags ^ bp->bs->flags) & BASS_FMT_LINEAR)
+	if ((flags ^ bp->bs->flags) & BASS_FMT_LINEAR) {
 		retune(bp);
+		for (i = 0; i < 64; i++)
+			bass_voice_new_slides(&bp->en, &bp->ch[i]);
+	}
 	if (change->settings)
 		follow_channels(bp, change->settings);
 	bp->last_row.valid = 0;

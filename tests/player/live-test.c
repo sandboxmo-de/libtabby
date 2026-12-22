@@ -481,8 +481,8 @@ static void transport(int n, char **files)
 /* ------------------------------------------------------------------------ */
 /* A looped pattern against orders of it (SPEC-edit 11, check 5) */
 
-/* Whether a MOD or MTM pattern has effect fx with these bits of its parameter */
-static int has_mod_effect(const tabby_song_sequence *q, uint32_t pattern, unsigned fx, int mask, int bits)
+/* Whether an XM, MOD or MTM pattern has effect fx with these bits of its parameter */
+static int has_ft_effect(const tabby_song_sequence *q, uint32_t pattern, unsigned fx, int mask, int bits)
 {
 	const int32_t rows = tabby_song_pattern_rows(q, pattern);
 	int32_t i;
@@ -491,7 +491,7 @@ static int has_mod_effect(const tabby_song_sequence *q, uint32_t pattern, unsign
 		struct tabby_song_cell c;
 
 		tabby_song_cell_get(q, pattern, (uint32_t)i / 64, (uint32_t)i % 64, &c);
-		if (c.type[1] == TABBY_CMD_MOD_FX + fx && (c.param[1] & mask) == bits)
+		if ((c.type[1] == TABBY_CMD_MOD_FX + fx || c.type[1] == TABBY_CMD_XM_FX + fx) && (c.param[1] & mask) == bits)
 			return 1;
 	}
 	return 0;
@@ -525,12 +525,12 @@ static void loop(int n, char **files)
 			po.channels = 1 + (i & 1);
 			po.playthrough = 0;
 			/* patterns whose Bxx or end marker the song would follow elsewhere
-			 * are left out, and an MTM's with an F00, which ends a song and
+			 * are left out, and an XM's or MTM's with an F00, which ends a song and
 			 * starts a looped pattern again */
 			for (p = 0; p < 240 && tabby_song_pattern_rows(a.sequence, p) <= 0; p++)
 				;
 			if (p < 240 && !has_effect(&itr.pat[p], "BT")
-			    && !(a.sequence->profile.format == TABBY_SONG_FORMAT_MTM && has_mod_effect(a.sequence, p, 15, 0xFF, 0))
+			    && !(a.sequence->profile.format != TABBY_SONG_FORMAT_MOD && has_ft_effect(a.sequence, p, 15, 0xFF, 0))
 			    && (pa = player_on(&a, &po)) != NULL) {
 				uint8_t orders[3];
 				tabby_edit *e;
@@ -555,7 +555,7 @@ static void loop(int n, char **files)
 						other = got;
 					/* BASS ends a song on pattern loops that never finish,
 					 * where a looped pattern goes on */
-					if (other < got && tabby_player_ended(pb) && has_mod_effect(a.sequence, p, 14, 0xF0, 0x60))
+					if (other < got && tabby_player_ended(pb) && has_ft_effect(a.sequence, p, 14, 0xF0, 0x60))
 						got = other;
 					if (got != other || memcmp(x, y, got * 4 * (size_t)po.channels)) {
 						CHECK(0, "%s, %s: pattern %u differs at %lu (%lu and %lu frames)", rules[k].name, files[i],

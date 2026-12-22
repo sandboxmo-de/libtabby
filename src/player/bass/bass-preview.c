@@ -80,6 +80,8 @@ static void enter(tabby_preview *v, int s)
 		flags = p->insmode ? flags | BASS_FMT_INSTRUMENTS : flags & ~(uint32_t)BASS_FMT_INSTRUMENTS;
 	po->en.flags = flags;
 	po->en.gvol = v->lent ? po->gvol : flags & BASS_FMT_IT ? 128 : 64;
+	/* no command changes it here, so a voice always has the pool's */
+	po->ch[s].gvol = po->en.gvol;
 }
 
 static void fill(tabby_preview *v, int r, const struct tabby_song_sample *ss, struct tabby_bass_sample *info);
@@ -618,6 +620,8 @@ static void follow(tabby_preview *v, const struct tabby_song_change *change)
 			if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r && po->ch[s].v.on && po->ch[s].ip) {
 				enter(v, s);
 				bass_voice_follow_instrument(&po->en, &po->ch[s], &was);
+				if (po->ch[s].av_ip)
+					bass_voice_follow_autovibrato(&po->ch[s], &was);
 			}
 	}
 }
