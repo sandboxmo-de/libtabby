@@ -1228,18 +1228,29 @@ static void it_autovibrato(struct bass_engine *en, struct bass_chan *ch)
 	ch->av_pos = (ch->av_pos + si->vib_rate) & 255;
 }
 
+/* The global volume an XM's channel plays at (hear_global_volume). One that's let
+ * go has the one that all of the tick's cells have left. */
+static int heard_global_volume(const struct bass_engine *en, struct bass_chan *ch)
+{
+	if (!ch->keyon)
+		ch->gvol = en->gvol;
+	return ch->gvol;
+}
+
 void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 	const int xm = is_xm(en), it = is_it(en);
 	const struct bass_instrument *av = xm ? ch->av_ip : NULL;
-	const uint32_t gvol = (uint32_t)(xm ? ch->gvol : en->gvol);
+	uint32_t gvol = (uint32_t)en->gvol;
 	int vol, vv, pan, period, e, sep_surround = 0;
 
 	if (!ch->v.on)
 		return;
 
 	/* volume */
+	if (xm)
+		gvol = (uint32_t)heard_global_volume(en, ch);
 	if (ch->fading && ip && ins_mode(en)) {
 		ch->fade -= (int32_t)ip->fadeout;
 		if (ch->fade <= 0) {
@@ -2677,7 +2688,8 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 /* When an XM's channel works out its level again, with the global volume as it
  * stands at its turn: when any channel's Gxx or Hxy acts on this tick, on an
  * instrument number, and whenever its own volume, fade or volume envelope moves.
- * In between it keeps the old one. */
+ * In between it keeps the old one. A channel that's let go takes it after every
+ * cell of the tick (heard_global_volume). */
 static void hear_global_volume(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
