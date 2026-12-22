@@ -321,9 +321,11 @@ void it_ramp_lengths(struct it_engine *en)
 /* ------------------------------------------------------------------------ */
 /* Envelopes (voice 7) */
 
+/* A loop or sustain can name a slot past the last node, and its tick is what the record has
+ * there */
 static int32_t node_tick(const struct tabby_song_envelope *E, int i)
 {
-	return i >= 0 && i < E->nodes ? E->ticks[i] : 0;
+	return i >= 0 && i < TABBY_ENV_NODES ? E->ticks[i] : 0;
 }
 
 static inline TABBY_ALWAYS_INLINE void step_envelope(struct it_engine *en, struct it_voice *v, const struct tabby_song_instrument *I, int k)

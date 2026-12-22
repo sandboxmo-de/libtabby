@@ -4,7 +4,7 @@
 (TESTPLAN-players 8).
 
     check-it-vectors.py TOOL VECTORS_DIR MODULES_DIR [--only CASE,...] [--kinds start,middle,...]
-                        [-j N] [-v] [--tracker-compat [--cases TSV,DIR]]
+                        [-j N] [-v] [--tracker-compat] [--cases TSV,DIR]
 
 TOOL is build/it-tick-dump. VECTORS_DIR holds VECTORS.tsv, JUMP-VECTORS.tsv and
 MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. DUMP-IGNORE.tsv in
@@ -17,7 +17,8 @@ Prints one line per check and a count per kind.
 --tracker-compat turns that option on and expects the reference build's own results, which are in
 the fork columns where the two differ. It does start, middle and render, without the cases that
 differ because the reference depends on the call size (entry 8 of DIFFERENCES.md). --cases adds
-the files of it-tracker-compat-cases.py, written to DIR, with their results in TSV."""
+the files of it-tracker-compat-cases.py, written to DIR, with their results in TSV. Without
+--tracker-compat it's for those of it-edit-cases.py, whose slide-* files are edited first."""
 
 import argparse
 import concurrent.futures
@@ -46,7 +47,7 @@ def read_tsv(path):
 
 
 def module(mdir, case):
-    for ext in ('.it', '.xm', '.s3m', '.mod'):
+    for ext in ('.it', '.xm', '.s3m', '.mod', '.mo3'):
         p = os.path.join(mdir, case + ext)
         if os.path.exists(p):
             return p
@@ -166,7 +167,9 @@ def hash_check(tool, path, options, want_dump, want_render):
     """A run that has only the hash of its dump"""
     with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
         out = os.path.join(work, 'd.txt')
-        run([tool, '--dump', out, '--ticks', '3000', '--chunk', '512'] + options + [path])
+        r = run([tool, '--dump', out, '--ticks', '3000', '--chunk', '512'] + options + [path])
+        if r.returncode != 0:
+            return [('case-dump', False, 'tool failed: ' + r.stderr.decode()[:200])]
         with open(out, 'rb') as f:
             dumped = hashlib.sha256(f.read()).hexdigest() == want_dump
     got = run([tool, '--hash', '--chunk', '512'] + options + [path]).stdout.decode().strip()
@@ -271,10 +274,11 @@ def main():
                     n, w = item.split('=', 1)
                     jobs.append(('render' + n, case, lambda c=case, n=n, w=w:
                                  render_check(a.tool, a.modules, c, int(n), w, compat)))
-    if compat and a.cases:
+    if a.cases:
         tsv, folder = a.cases.split(',')
         for row in read_tsv(tsv):
-            options = compat + ([] if row['options'] == '-' else row['options'].split())
+            slides = ['--note-slides'] if row['case'].startswith('slide-') else []
+            options = compat + slides + ([] if row['options'] == '-' else row['options'].split())
             jobs.append(('case', row['case'] + ' ' + row['options'], lambda r=row, o=options: hash_check(
                 a.tool, module(folder, r['case']), o, r['dump_sha256'], r['render512'])))
     if 'jump' in kinds and os.path.exists(os.path.join(a.vectors, 'JUMP-VECTORS.tsv')):

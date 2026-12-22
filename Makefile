@@ -370,6 +370,8 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # The IT-rules player: its own earlier renders, the output forms, seeks, events, mute, rebinding,
 # options, saved states (exactness, refusals, edited songs), the out-of-memory sweep and
 # damaged songs and states
+# Songs for the edit tests, with the reference player's renders in edit-renders.txt
+EDIT_VECTORS = $(sort $(wildcard tests/player/edit-vectors/*))
 IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
 	tracker-mute mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
@@ -378,6 +380,7 @@ $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(H
 
 check-it-player: $(TESTDIR)/it-player-test
 	$(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
+	$(TESTDIR)/it-player-test reference tests/player/edit-renders.txt $(EDIT_VECTORS)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
 
 $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -386,6 +389,7 @@ $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.
 
 check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
+	$(TESTDIR)/it-player-test-asan reference tests/player/edit-renders.txt $(EDIT_VECTORS)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(PLAYER_FILES) || exit 1; done
 
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,

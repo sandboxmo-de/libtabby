@@ -9,7 +9,7 @@
  *
  *   it-tick-dump [--chunk N] [--ticks N] [--frames N] [--middle] [--jump FRAME:MODE:ORDER:ROW]
  *                [--dump FILE] [--midi-log FILE] [--hash] [--rate HZ] [--format s16|float]
- *                [--interp N] [--loops N] [--no-ignore-back] [--no-ramping] [--tracker-compat]
+ *                [--interp N] [--loops N] [--no-ignore-back] [--no-ramping] [--tracker-compat] [--note-slides]
  *                [--mute FRAME:CHANNEL:0|1]... [--solo FRAME:CHANNEL]...
  *                [--voice-limit N | --voice-limit FRAME:N]... [--host-mute]
  *                [--key FRAME:CHANNEL:SAMPLE:INSTRUMENT:NOTE:VOLUME:EFFECT:PARAM]...
@@ -36,6 +36,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "tabby/edit.h"
 #include "tabby/player.h"
 #include "tabby/song.h"
 #include "tabby/asset.h"
@@ -77,6 +78,31 @@ static int cell_note(int n)
 
 /* The ids of the keys down, per channel and note */
 static uint32_t held[IT_CHANNELS][256];
+
+/* An IT file has no code for note slides, so a test file has Y and Z where it wants them up and
+ * down */
+static int note_slides(tabby_song_sequence *q)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
+	tabby_edit *e;
+	uint32_t n;
+	int32_t k;
+
+	if (tabby_edit_begin(&e, q) != TABBY_SONG_OK)
+		return -1;
+	for (n = 0; n < slots; n++) {
+		const int32_t rows = tabby_song_pattern_rows(q, n);
+		struct tabby_song_cell *c = rows > 0 ? tabby_edit_pattern(e, n, 0, TABBY_FORM_SOURCE) : NULL;
+
+		for (k = 0; c && k < 64 * rows; k++) {
+			if (c[k].type[1] == TABBY_CMD_IT_Z - 1)
+				c[k].type[1] = TABBY_CMD_IT_NOTE_SLIDE_UP;
+			else if (c[k].type[1] == TABBY_CMD_IT_Z)
+				c[k].type[1] = TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+		}
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
 
 static int press(tabby_player *p, const struct change *ch)
 {
@@ -330,7 +356,7 @@ int main(int argc, char **argv)
 	struct change *changes;
 	char **args;
 	int i, k, e, nchanges = 0, nargs = 1, ramping = 1, host_mute = 0, compat = 0, limit = 0, muting = 0,
-		drop_tails = 0;
+		drop_tails = 0, slides = 0;
 
 	memset(&r, 0, sizeof(r));
 	r.limit = 3000;
@@ -383,6 +409,8 @@ int main(int argc, char **argv)
 			host_mute = 1;
 		else if (!strcmp(argv[i], "--tracker-compat"))
 			compat = 1;
+		else if (!strcmp(argv[i], "--note-slides"))
+			slides = 1;
 		else if (!strcmp(argv[i], "--mute") && i + 1 < argc) {
 			if (sscanf(argv[++i], "%ld:%d:%d", &ch->frame, &ch->a, &ch->b) != 3)
 				return 2;
@@ -454,6 +482,10 @@ int main(int argc, char **argv)
 	free(data);
 	if (e != TABBY_SONG_OK) {
 		fprintf(stderr, "import error %d\n", e);
+		return 1;
+	}
+	if (slides && note_slides(song.sequence) != TABBY_SONG_OK) {
+		fprintf(stderr, "the edit was refused\n");
 		return 1;
 	}
 	if (midi && tabby_event_ring_create(&ring, 65536, NULL) != 0)

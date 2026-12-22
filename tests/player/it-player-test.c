@@ -8,6 +8,8 @@
  *
  *   it-player-test renders LIST FILE...  renders the files and compares with LIST
  *   it-player-test write LIST FILE...    writes LIST from the current renders
+ *   it-player-test reference LIST FILE...  the reference player's renders of files with unusual
+ *                                        envelopes and commands
  *   it-player-test forms FILE...         the output forms and mono against each other
  *   it-player-test seeks FILE...         where each seek mode lands, and refusals
  *   it-player-test events FILE...        row, wrap, end and MIDI events
@@ -230,6 +232,61 @@ static void renders(const char *list, int n, char **files)
 	fclose(t);
 	free(want);
 	free(got);
+}
+
+/* The whole of each file, 512 frames per call. LIST has the hashes and lengths the reference
+ * player gave. */
+static void reference(const char *list, int n, char **files)
+{
+	size_t size = 0;
+	char *text = read_file(list, &size), *line, *next;
+	int i, lines = 0;
+
+	for (line = text; line && line < text + size; line = next) {
+		char name[80], want[128], got[128], hex[65];
+		struct tabby_player_options po;
+		struct sha256 h;
+		int16_t buf[512 * 2];
+		tabby_player *p;
+		size_t done = 0, k;
+
+		next = memchr(line, '\n', size - (size_t)(line - text));
+		if (!next)
+			break;
+		*next++ = 0;
+		if (*line == '#')
+			continue;
+		lines++;
+		if (sscanf(line, "%79s %127s", name, want) != 2) {
+			CHECK(0, "%s: line %d", list, lines);
+			continue;
+		}
+		for (i = 0; i < n && strcmp(base_name(files[i]), name) != 0; i++)
+			;
+		CHECK(i < n, "no file for %s", name);
+		if (i == n)
+			continue;
+		defaults(&po);
+		po.seed = 1;
+		po.loops = 0;
+		po.ignore_backward_jumps = 1;
+		p = player_for(files[i], &po);
+		CHECK(p != NULL, "%s: no player", name);
+		if (!p)
+			continue;
+		sha256_init(&h);
+		do {
+			k = tabby_player_render(p, buf, 512, TABBY_PLAYER_S16);
+			sha256_update(&h, buf, k * 4);
+			done += k;
+		} while (k == 512);
+		sha256_hex(&h, hex);
+		snprintf(got, sizeof(got), "%s:%lu", hex, (unsigned long)done);
+		CHECK(!strcmp(got, want), "%s: %s, the reference gives %s", name, got, want);
+		tabby_player_destroy(p);
+	}
+	CHECK(lines == n, "%d files, and %d lines in %s", n, lines, list);
+	free(text);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -3156,6 +3213,8 @@ int main(int argc, char **argv)
 
 	if (argc >= 4 && !strcmp(argv[1], "renders")) {
 		renders(argv[2], argc - 3, argv + 3);
+	} else if (argc >= 4 && !strcmp(argv[1], "reference")) {
+		reference(argv[2], argc - 3, argv + 3);
 	} else if (argc >= 4 && !strcmp(argv[1], "write")) {
 		FILE *f = fopen(argv[2], "w");
 
