@@ -110,7 +110,7 @@ endif()
 if(TABBY_SONG)
 	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
 		src/song/samples.c src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c
-		src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c)
+		src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c)
 endif()
 
 # The BASS player's ln, sin and powers of two come from geom's f64 module (geom 1.0.0,

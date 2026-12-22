@@ -1442,6 +1442,7 @@ static void read_kind(const struct bass_player *bp, struct tabby_bass_kind *kind
 	kind->flags = bp->bs->flags;
 	kind->source = bp->bs->model.source;
 	kind->made_from = bp->seq->profile.made_from;
+	kind->turned = bp->seq->mo3_slides_turned;
 }
 
 void bass_player_lend(const struct bass_player *bp, struct bass_engine *en, struct tabby_bass_kind *kind)

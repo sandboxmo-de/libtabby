@@ -35,7 +35,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c
+	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \

@@ -195,6 +195,9 @@ struct tabby_song_sequence {
 	/* MTM: how many rows of its patterns play under the IT rules, 0..64. The
 	 * patterns themselves have at least 32. */
 	uint8_t mtm_rows;
+	/* MO3: 1 when an edit gave the song the other kind of pitch slides than the file's, which
+	 * its samples' tuning words are for */
+	uint8_t mo3_slides_turned;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
@@ -280,6 +283,14 @@ int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t f
 
 /* What an edit replaces, for the players that have to follow it. old is the
  * sequence as it still is, now what the commit makes of it. */
+/* What an edit does to a song's settings, channels and macros */
+struct tabby_settings_change {
+	struct tabby_song_settings was, now;
+	struct tabby_song_channel channels_were[TABBY_SONG_CHANNELS], channels[TABBY_SONG_CHANNELS];
+	int macros;               /* they changed */
+	int changed;              /* anything a player reads did */
+};
+
 struct tabby_song_change {
 	const tabby_song_sequence *old, *now;
 	const uint8_t *changed;   /* bit n: pattern n is new; for the patterns players can reach */
@@ -288,6 +299,7 @@ struct tabby_song_change {
 	int position;             /* TABBY_KEEP_ORDER_NUMBER or TABBY_FOLLOW_MUSIC */
 	const struct tabby_bank_change *bank;   /* or NULL when no sample changes */
 	const struct tabby_set_change *set;     /* or NULL when no instrument does */
+	const struct tabby_settings_change *settings;   /* or NULL when nothing players read does */
 };
 
 /* A player or a preview pool, for the edits of what it plays */
@@ -786,6 +798,7 @@ struct tabby_bass_kind {
 	unsigned flags;          /* TABBY_BF_* */
 	int source;              /* TABBY_SONG_FORMAT_* */
 	int made_from;           /* MO3: what the file was made from */
+	int turned;              /* MO3: the sequence's mo3_slides_turned */
 };
 /* How many sample records a player on such a song has for a bank, when it had had */
 /* The same for instruments */
@@ -809,6 +822,9 @@ int tabby_bass_instrument_record(const struct tabby_bass_kind *k, const tabby_so
 int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset);
 /* The BASS mixing level of a mixing volume (SPEC-load-it 11.1) */
 int tabby_bass_level(int mixing_volume);
+/* What an MO3's header has for the macros: the SFx bytes and the Zxx pairs, 0 for a macro
+ * BASS has no use for */
+void tabby_bass_macro_bytes(const uint8_t *macros, uint8_t sfx[16], uint8_t zxx[256]);
 /* strtol(text, NULL, 16) on a macro slot's text, by the rule of SPEC-load-it 11.3 */
 long tabby_bass_hex_number(const char *text);
 

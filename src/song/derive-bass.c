@@ -121,6 +121,20 @@ static void macro_summary(const uint8_t *macros, struct tabby_bass_song *bs)
 	}
 }
 
+void tabby_bass_macro_bytes(const uint8_t *macros, uint8_t sfx[16], uint8_t zxx[256])
+{
+	struct tabby_bass_song bs;
+	int i;
+
+	macro_summary(macros, &bs);
+	for (i = 0; i < 16; i++)
+		sfx[i] = (uint8_t)(bs.sfx_kind[i] + 1);
+	for (i = 0; i < 128; i++) {
+		zxx[2 * i] = (uint8_t)bs.zxx_value[i];
+		zxx[2 * i + 1] = (uint8_t)(bs.zxx_kind[i] + 1);
+	}
+}
+
 /* The BASS command of each IT letter A..Z, with the same meaning; K and L
  * split into two commands below */
 static const uint8_t it_letter[26] = {
@@ -357,6 +371,16 @@ static void scan_it(const tabby_song_sequence *q, const struct tabby_bass_song *
 		}
 }
 
+/* The channels the song mutes, in a format that has no such flag: an import gives it only to
+ * the channels past the song's own, whose cells play */
+static void mute_channels(const tabby_song_sequence *q, int channels, struct tabby_bass_song *bs)
+{
+	int c;
+
+	for (c = 0; c < channels && c < 64; c++)
+		bs->dropped[c] = (q->channels[c].flags & TABBY_CHANNEL_MUTED) != 0;
+}
+
 /* The records of an edited sample come from its fields, whatever the format */
 static void record_of(const struct tabby_bass_song *bs, const tabby_song_sequence *q, int ruleset,
 	const struct tabby_song_sample *s, struct tabby_bass_sample *o)
@@ -366,6 +390,7 @@ static void record_of(const struct tabby_bass_song *bs, const tabby_song_sequenc
 	k.flags = bs->flags;
 	k.source = q->profile.format;
 	k.made_from = q->profile.made_from;
+	k.turned = q->mo3_slides_turned;
 	tabby_bass_sample_record(&k, ruleset, s, o);
 }
 
@@ -985,6 +1010,7 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 	for (p = 0; p < patterns && p < q->pattern_slots; p++)
 		if (q->patterns[p].rows > 0)
 			bs->rows[p] = (uint32_t)q->patterns[p].rows;
+	mute_channels(q, (int)channels, bs);
 	bs->source = TABBY_SONG_FORMAT_MO3;
 	bs->width = (uint32_t)bs->channels;
 	if (from)
@@ -1000,7 +1026,7 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 		bs->sample_count = nsmp;
 	}
 	for (i = 0; i < nsmp && i < tabby_song_bank_count(bank); i++)
-		if (bank->samples[i].edited)
+		if (bank->samples[i].edited || q->mo3_slides_turned)
 			record_of(bs, q, TABBY_SONG_RULES_BASS20, &bank->samples[i], &bs->samples[i]);
 		else
 			mo3_sample(&bank->samples[i], flags, &bs->samples[i]);
@@ -1106,6 +1132,7 @@ static int derive_mod(const tabby_song_sequence *q, int ruleset, struct tabby_so
 	for (p = 0; p < q->pattern_slots; p++)
 		if (q->patterns[p].rows > 0)
 			bs->rows[p] = (uint32_t)q->patterns[p].rows;
+	mute_channels(q, st->channel_count, bs);
 	bs->source = q->profile.format;
 	bs->width = width < 64 ? width : 64;
 	if (from)
@@ -1312,6 +1339,7 @@ static int derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem, c
 
 		bs->rows[p] = (uint32_t)(rows <= 0 ? 64 : rows);
 	}
+	mute_channels(q, st->channel_count, bs);
 	bs->source = TABBY_SONG_FORMAT_XM;
 	bs->width = bs->channels < 64 ? (uint32_t)bs->channels : 64;
 	if (from)
@@ -1591,6 +1619,7 @@ static void it_form_row(const struct tabby_bass_song *bs, const tabby_song_seque
 	kind.flags = bs->flags;
 	kind.source = bs->source;
 	kind.made_from = q->profile.made_from;
+	kind.turned = q->mo3_slides_turned;
 	for (c = 0; c < bs->width; c++) {
 		if (s3m && !bs->used[c])
 			continue;
@@ -1666,6 +1695,21 @@ static int bass_loads(int format)
 		&& format != TABBY_SONG_FORMAT_ULT;
 }
 
+/* Whether an MO3's tuning words go by its slides: a finetune's steps with linear ones, and Hz
+ * without. In an XM, MOD or MTM they're a finetune either way. */
+static int word_is_pitch(const struct tabby_bass_kind *k)
+{
+	return (k->flags & TABBY_BF_NOT_XM) && !(k->flags & TABBY_BF_MOD) && !plays_mtm(k);
+}
+
+static int32_t word_from_c5(const struct tabby_bass_kind *k, int ruleset, const struct tabby_song_sample *s)
+{
+	struct tabby_bass_sample o;
+
+	it_sample(s, (k->flags & TABBY_BF_LINEAR) != 0, ruleset, &o);
+	return o.tune;
+}
+
 /* An edited sample's, from its fields. What the player's pitch reads goes by the song's
  * flags. A tuning in that form is exact, and any other is the nearest BASS can play. */
 static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const struct tabby_song_sample *s,
@@ -1679,7 +1723,7 @@ static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const st
 	 * isn't in its units. */
 	if (bass_loads(s->origin))
 		o->vol = mod ? s->raw_volume : imin(s->raw_volume, 64);
-	if (s->tuning == TABBY_TUNING_MO3 && k->source == TABBY_SONG_FORMAT_MO3) {
+	if (s->tuning == TABBY_TUNING_MO3 && k->source == TABBY_SONG_FORMAT_MO3 && !(k->turned && word_is_pitch(k))) {
 		o->tune = (int32_t)(k->flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM) ? s->mo3_word : s->mo3_word & 0xF8u);
 		o->relnote = s->mo3_transpose;
 	} else if (xm && s->tuning == TABBY_TUNING_XM) {
@@ -1711,6 +1755,8 @@ void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, cons
 	}
 	if (s->origin == TABBY_SONG_FORMAT_MO3 && k->source == TABBY_SONG_FORMAT_MO3 && from == to) {
 		mo3_sample(s, k->flags, o);
+		if (k->turned && word_is_pitch(k))
+			o->tune = word_from_c5(k, ruleset, s);
 		return;
 	}
 	if (s->origin == to && to == TABBY_SONG_FORMAT_XM) {
@@ -1818,13 +1864,18 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 		}
 		break;
 	case TABBY_SONG_FORMAT_MO3:
-		for (c = 0; c < bs->width; c++)
+		for (c = 0; c < bs->width; c++) {
 			bass_cell(q, p, r, c, &out[c]);
+			if (bs->dropped[c])
+				out[c].note = out[c].instrument = 0;
+		}
 		break;
 	case TABBY_SONG_FORMAT_MOD:
 	case TABBY_SONG_FORMAT_MTM:
 		for (c = 0; c < bs->width; c++) {
 			tabby_song_cell_get(q, p, r, c, &cell);
+			if (bs->dropped[c])
+				cell.note = cell.instrument = 0;
 			if (bs->source == TABBY_SONG_FORMAT_MOD)
 				out[c].note = (uint8_t)mod_bass_note(cell.note);
 			else if (cell.note > tabby_mo3_note_shift(bs->source))
@@ -1840,6 +1891,11 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 			break;
 		for (c = 0; c < bs->width; c++) {
 			tabby_song_cell_get(q, p, r, c, &cell);
+			if (bs->dropped[c]) {
+				cell.note = TABBY_NOTE_NONE;
+				cell.instrument = 0;
+				cell.type[0] = TABBY_CMD_NONE;
+			}
 			xm_cell(&cell, &out[c]);
 		}
 		break;

@@ -182,6 +182,30 @@ int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n);
  * fix_references the cells of a song in instrument mode get the new numbers. */
 int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references);
 
+/* The song's own values to change, valid until prepare: the settings, channel 0..63, the
+ * macros (TABBY_SONG_MACROS slots of 32 bytes), and the message, which the call copies.
+ *
+ * Of the settings an edit takes the title, flags, compat, speed (1..255), tempo (31..255),
+ * global_volume, mixing_volume and pan_separation (0..128), restart (0..255) and the
+ * highlights, and of a channel pan, volume and flags. The rest is ignored: the raw fields
+ * are the file's header, which prepare brings along for what changed. The BASS rules play
+ * from it, so what a format's header has no field for, such as an XM's global volume or a
+ * MOD's speed, only reaches the IT rules. The message is UTF-8 without NULs, and CR LF and
+ * CR become LF.
+ *
+ * On a playing song the initial speed, tempo and global volume count from the next reset
+ * seek or stop; tabby_player_set_live() has the running ones. The mixing volume and pan
+ * separation count from the next tick. The effect flags, the compatibility flags and the
+ * macros count from the next row. With other pitch slides, sounding notes slide the new way
+ * under the IT rules, and stop under BASS. Going to instruments or to samples stops every
+ * note. A channel takes an edited volume, pan or muted flag at once, whatever effects had
+ * set, and with the tracker_mute option the flag acts as tabby_player_mute(). The mono flag
+ * is for players made later. */
+struct tabby_song_settings *tabby_edit_settings(tabby_edit *e);
+struct tabby_song_channel *tabby_edit_channel(tabby_edit *e, int channel);
+uint8_t *tabby_edit_macros(tabby_edit *e);
+int tabby_edit_message(tabby_edit *e, const char *utf8, size_t length);
+
 /* Sets the song identity saved states are matched on, for a new song or a
  * copy that goes its own way */
 int tabby_edit_identity(tabby_edit *e, uint64_t identity);

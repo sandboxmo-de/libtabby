@@ -44,6 +44,7 @@ static void format_kind(const struct tabby_song_sample *s, struct tabby_bass_kin
 
 	k->source = s->origin == TABBY_SONG_FORMAT_NONE ? TABBY_SONG_FORMAT_IT : s->origin;
 	k->made_from = s->made_from;
+	k->turned = 0;
 	switch (format) {
 	case TABBY_SONG_FORMAT_XM:
 		k->flags = BASS_FMT_LINEAR;

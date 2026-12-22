@@ -5,7 +5,8 @@
  */
 
 /* What an open edit holds. edit.c has the transaction, patterns and orders;
- * edit-samples.c the bank's part. */
+ * edit-samples.c the bank's part, edit-instruments.c the instrument set's and
+ * edit-settings.c the song's own values. */
 
 #ifndef TABBY_EDIT_INTERNAL_H_
 #define TABBY_EDIT_INTERNAL_H_
@@ -62,6 +63,18 @@ struct tabby_set_build {
 	uint8_t *kept;                  /* per old record: 1 when the new table has it too */
 };
 
+/* The settings, the channels, the macros and the message, which are staged together */
+struct tabby_staged_song {
+	struct tabby_song_settings settings;
+	struct tabby_song_channel channels[TABBY_SONG_CHANNELS];
+	uint8_t macros[TABBY_SONG_MACROS * 32];
+	int message_staged;
+	/* in the sequence's memory; after a commit it's the one that was replaced */
+	char *message;
+	size_t message_length, message_size;
+	struct tabby_settings_change change;
+};
+
 struct tabby_edit {
 	struct tabby_song_mem mem;      /* the edit's own memory */
 	tabby_song_sequence *q;
@@ -95,6 +108,7 @@ struct tabby_edit {
 	uint32_t *ins_moved;            /* ins_count + 1 entries */
 	uint32_t ins_count;
 	struct tabby_set_build *set_build;      /* NULL when no instrument does */
+	struct tabby_staged_song *song; /* NULL when none of its parts is staged */
 	struct tabby_song_change change;
 };
 
@@ -123,5 +137,10 @@ int tabby_edit_set_build(tabby_edit *e);
 void tabby_edit_set_swap(tabby_edit *e);
 void tabby_edit_set_drop(tabby_edit *e);
 void tabby_edit_instruments_end(tabby_edit *e);
+
+/* edit-settings.c: build puts what's staged in now, swap in the sequence */
+int tabby_edit_song_build(tabby_edit *e);
+void tabby_edit_song_swap(tabby_edit *e);
+void tabby_edit_song_end(tabby_edit *e);
 
 #endif

@@ -121,6 +121,7 @@ void tabby_edit_end(tabby_edit *e)
 	drop_build(e);
 	tabby_edit_samples_end(e);
 	tabby_edit_instruments_end(e);
+	tabby_edit_song_end(e);
 	while (e->staged) {
 		struct tabby_staged_pattern *s = e->staged;
 
@@ -323,7 +324,7 @@ int tabby_edit_restart_rewrite(tabby_edit *e)
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
-	if (e->staged || e->orders_staged)
+	if (e->staged || e->orders_staged || e->song)
 		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 	q = e->q;
 	if (tabby_itr_derive(q, &e->mem, &itr) != TABBY_SONG_OK)
@@ -553,13 +554,15 @@ int tabby_edit_prepare(tabby_edit *e)
 		error = tabby_edit_bank_build(e);
 	if (error == TABBY_SONG_OK)
 		error = tabby_edit_set_build(e);
+	if (error == TABBY_SONG_OK)
+		error = tabby_edit_song_build(e);
 	if (error == TABBY_SONG_OK) {
 		if (e->orders_staged) {
 			memcpy(e->now->orders, e->orders, sizeof(e->now->orders));
 			e->now->order_length = e->order_count;
 			e->now->orders_form = e->orders_form;
 		}
-		if (e->restart_staged)
+		if (e->restart_staged && !e->song)
 			e->now->settings.restart = 0;
 		if (e->identity_staged)
 			e->now->settings.identity = e->identity;
@@ -573,6 +576,7 @@ int tabby_edit_prepare(tabby_edit *e)
 		change->position = e->position;
 		change->bank = e->bank_build ? &e->bank_build->change : NULL;
 		change->set = e->set_build ? &e->set_build->change : NULL;
+		change->settings = e->song && e->song->change.changed ? &e->song->change : NULL;
 		for (u = gather(e); u && error == TABBY_SONG_OK; u = u->chain)
 			error = u->prepare(u, change);
 	}
@@ -604,6 +608,7 @@ int tabby_edit_commit(tabby_edit *e)
 		u->leave(u, &e->change);
 	tabby_edit_bank_swap(e);
 	tabby_edit_set_swap(e);
+	tabby_edit_song_swap(e);
 	patterns = q->patterns;
 	slots = q->pattern_slots;
 	q->patterns = now->patterns;
