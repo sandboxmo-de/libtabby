@@ -96,6 +96,7 @@ static void lend(tabby_preview *v)
 	en->settings = from->settings;
 	en->macros = from->macros;
 	en->compat = from->compat;
+	en->tracker_compat = from->tracker_compat;
 	po->song_flags = from->song_flags;
 	/* not the running volume: a preview is still heard after a fade */
 	en->gvol = en->pgvol = from->settings->global_volume;
@@ -186,6 +187,7 @@ static int create(tabby_preview *v)
 	tabby_song_default_macros(po->macros);
 	po->en.macros = po->macros;
 	po->en.compat = TABBY_COMPAT_ALL;
+	po->en.tracker_compat = v->opt.tracker_compat != 0;
 	po->en.gvol = po->en.pgvol = 128;
 	po->en.tempo = 125;
 	po->speed = 6;

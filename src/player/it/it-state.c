@@ -23,7 +23,7 @@
 #define LIST_MAX (1u << 20)
 
 /* bit 1 is kept for an OPL section */
-enum { FLAG_NO_DATA = 1, FLAG_TRACKER_MUTE = 4 };
+enum { FLAG_NO_DATA = 1, FLAG_TRACKER_MUTE = 4, FLAG_TRACKER_COMPAT = 8 };
 
 static const uint8_t magic[4] = { 'T', 'b', 'I', 'S' };
 
@@ -126,8 +126,8 @@ static const struct field voice_fields[] = {
 	V(ins, 2, 1, 0, 65535),
 	V(has_data, 1, 1, 0, 1),
 	V(wrapped, 1, 1, 0, 1),
-	V(freq, 4, 1, -S31, S31),
-	V(ptarget, 4, 1, -S31, S31),
+	V(freq, 4, 1, -S31 - 1, S31),
+	V(ptarget, 4, 1, -S31 - 1, S31),
 	V(pins, 1, 1, 0, 255),
 	V(ivol, 2, 1, 0, 1024),
 	V(last_ivol, 2, 1, 0, 1024),
@@ -168,7 +168,7 @@ static const struct field voice_fields[] = {
 	V(avib_pos, 4, 1, 0, S31),
 	V(delay, 4, 1, -(1 << 24), 1 << 24),
 	V(cut, 4, 1, -(1 << 24), 1 << 24),
-	V(retrig, 4, 1, -(1 << 24), 1 << 24),
+	V(retrig, 4, 1, -S31 - 1, 1 << 24),
 	V(tremor, 1, 1, 0, 255),
 	V(pl_count, 1, 1, 0, 255),
 	V(pl_row, 2, 1, 0, 65535),
@@ -494,7 +494,7 @@ static uint32_t get32(const uint8_t *p)
 static uint32_t state_flags(const struct it_player *ip)
 {
 	return (ip->recs[0].bank && ip->recs[0].bank->structure_only ? FLAG_NO_DATA : 0)
-		| (ip->tracker_mute ? FLAG_TRACKER_MUTE : 0);
+		| (ip->tracker_mute ? FLAG_TRACKER_MUTE : 0) | (ip->en.tracker_compat ? FLAG_TRACKER_COMPAT : 0);
 }
 
 static uint32_t pattern_code(const struct it_player *ip, uint32_t pattern)

@@ -674,7 +674,7 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 	if (p->it) {
 		int err;
 
-		if (!o.tracker_mute != !p->opt.tracker_mute)
+		if (!o.tracker_mute != !p->opt.tracker_mute || !o.tracker_compat != !p->opt.tracker_compat)
 			return TABBY_PLAYER_ERR_ARGUMENT;
 		err = it_player_set_options(p->it, &o);
 		if (err == 0) {

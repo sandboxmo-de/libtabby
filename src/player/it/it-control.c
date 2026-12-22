@@ -121,6 +121,13 @@ static int midi_instrument(const struct tabby_song_instrument *I)
 		|| I->midi_channel_mask == 0x10011);
 }
 
+/* Whether an instrument is exempt from the rules for empty map slots: with
+ * tracker_compat none is (control 3.3.2 rule 4) */
+static int plays_empty_slots(const struct it_engine *en, const struct tabby_song_instrument *I)
+{
+	return !en->tracker_compat && midi_instrument(I);
+}
+
 /* The note map: model entries are 0..119, the player's notes 1..120 */
 static int map_note(const struct tabby_song_instrument *I, int n)
 {
@@ -190,6 +197,18 @@ static int cell_note(unsigned n)
 /* ------------------------------------------------------------------------ */
 /* Start state (control 4) */
 
+uint32_t it_compat(const struct it_engine *en, uint32_t song)
+{
+	static const uint32_t set = 1u << TABBY_COMPAT_PERIODS_ARE_HERTZ | 1u << TABBY_COMPAT_IT_INITIAL_NOTE_MEMORY
+		| 1u << TABBY_COMPAT_IT_DCT_BEHAVIOUR | 1u << TABBY_COMPAT_IT_SAMPLE_AND_HOLD_PANBRELLO
+		| 1u << TABBY_COMPAT_IT_PORTA_NO_NOTE | 1u << TABBY_COMPAT_IT_FIRST_TICK_HANDLING
+		| 1u << TABBY_COMPAT_IT_PANBRELLO_HOLD | 1u << TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO
+		| 1u << TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL | 1u << TABBY_COMPAT_IT_OFFSET_WITH_INSTR_NUMBER
+		| 1u << TABBY_COMPAT_IT_DOUBLE_PORTAMENTO_SLIDES;
+
+	return en->tracker_compat ? song | set : song;
+}
+
 void it_voice_init(const struct it_engine *en, struct it_voice *v)
 {
 	memset(v, 0, sizeof(*v));
@@ -229,7 +248,7 @@ void it_row_settings(struct it_player *ip)
 
 	/* an edited mono flag is only for players made after it */
 	ip->en.song_flags = (s->flags & ~TABBY_SONG_MONO) | (ip->en.song_flags & TABBY_SONG_MONO);
-	ip->en.compat = s->compat;
+	ip->en.compat = it_compat(&ip->en, s->compat);
 	memcpy(ip->macros, ip->q->macros, sizeof(ip->macros));
 	ip->row_settings = 0;
 }
@@ -1153,7 +1172,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 
 		if (valid_sample(en, m))
 			D = m;
-		else if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !midi_instrument(R))
+		else if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !plays_empty_slots(en, R))
 			return;
 	}
 	for (i = en->bg - 1; i < en->voices; i++) {
@@ -1293,7 +1312,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	if (I && real_note(v->pnote)) {
 		const uint32_t m = mapped_sample(en, I, v->pnote);
 
-		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !midi_instrument(I) && m == 0) {
+		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !plays_empty_slots(en, I) && m == 0) {
 			v->ins = i;
 			v->ins_rec = en->rec;
 			return;
@@ -1340,7 +1359,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 			if (compat(en, TABBY_COMPAT_IT_CARRY_AFTER_NOTE_OFF))
 				always = changed || v->fade == 0 || !real_note(v->r_note);
 			else
-				always = changed || v->fade == 0 || (v->flags & IT_F_KEYOFF);
+				always = changed || (v->fade == 0 && !en->tracker_compat) || (v->flags & IT_F_KEYOFF);
 			env_reset(en, v, always, porta);
 		} else if (!(I->flags & TABBY_INS_ENV_ON)) {
 			v->env[0] = 0;
@@ -1455,7 +1474,7 @@ static void note_change(struct it_engine *en, struct it_voice *v, int note, int 
 	if (I && real_note(note)) {
 		const uint32_t m = mapped_sample(en, I, note);
 
-		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !midi_instrument(I) && m == 0)
+		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !plays_empty_slots(en, I) && m == 0)
 			return;
 		if (!(keep && porta && v->smp) && valid_sample(en, m))
 			s = m;
@@ -1651,9 +1670,10 @@ static void p_step(struct it_engine *en, struct it_voice *v, int param, int fr)
 {
 	int x, y, d = 0;
 
-	(void)en;
 	if (param)
 		v->m_p = param;
+	if (en->tracker_compat)
+		v->pbr_delta = 0;
 	x = v->m_p >> 4;
 	y = v->m_p & 15;
 	if (y == 0xF && x) {
@@ -1925,6 +1945,8 @@ static void s_effect(struct it_engine *en, struct it_voice *v, int c, int param)
 			v->flags |= IT_F_SURROUND;
 			v->pan = 128;
 			v->span = 0;
+			if (en->tracker_compat)
+				v->pbr_delta = 0;
 		} else if (x == 0xE) {
 			v->flags &= ~IT_F_BACKWARDS;
 		} else if (x == 0xF) {
@@ -2120,8 +2142,11 @@ static void effect(struct it_engine *en, struct it_voice *v, int c)
 				int n;
 				int32_t f;
 
+				/* the counter stays down while the position is exactly 0 */
+				if (en->tracker_compat && compat(en, TABBY_COMPAT_IT_SHORT_SAMPLE_RETRIG) && !v->pos)
+					break;
 				v->retrig = y;
-				if (compat(en, TABBY_COMPAT_IT_SHORT_SAMPLE_RETRIG) && !v->plen
+				if (!en->tracker_compat && compat(en, TABBY_COMPAT_IT_SHORT_SAMPLE_RETRIG) && !v->plen
 				    && !midi_instrument(it_voice_instrument(en, v)))
 					break;
 				if (x) {
@@ -2236,7 +2261,7 @@ static void effect(struct it_engine *en, struct it_voice *v, int c)
 					v->pbr_held = val;
 				}
 				v->pbr_pos++;
-				v->pbr_delta = v->pbr_held;
+				v->pbr_delta = en->tracker_compat ? val : v->pbr_held;
 			} else {
 				v->pbr_pos += v->pbr_speed;
 				v->pbr_delta = val;
@@ -2305,7 +2330,7 @@ static int empty_slot(const struct it_engine *en, struct it_voice *v)
 	if (!v->r_ins || !compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL) || !ins_note(en))
 		return 0;
 	I = it_instrument(en, (uint32_t)v->r_ins);
-	if (!I || midi_instrument(I) || !real_note(n) || mapped_sample(en, I, n) != 0)
+	if (!I || plays_empty_slots(en, I) || !real_note(n) || mapped_sample(en, I, n) != 0)
 		return 0;
 	v->pnote = n;
 	v->r_vt = 0;
@@ -2349,8 +2374,9 @@ static int cell_channel(struct it_engine *en, struct it_voice *v, int c, int dps
 	if (start && !en->flow_only)
 		notes_and_instruments(en, v, c, &porta);
 	/* With SDx the memories are set on the tick the delay runs out, after
-	 * the note starts, so an NNA copy keeps the earlier values */
-	if (dps && (sdx ? start && ftick : en->t.row_pass))
+	 * the note starts, so an NNA copy keeps the earlier values. With
+	 * tracker_compat such a cell doesn't set them. */
+	if (dps && (sdx ? start && ftick && !en->tracker_compat : en->t.row_pass))
 		porta_memory(en, v);
 	if (!en->flow_only)
 		volume_column(en, v, start, en->t.first || en->t.row_pass);

@@ -349,7 +349,8 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	ip->en.midi.pending = ip->midi_pending;
 	ip->en.midi.pending_size = sizeof(ip->midi_pending);
 	ip->en.song_flags = q->settings.flags;
-	ip->en.compat = q->settings.compat;
+	ip->en.tracker_compat = o->tracker_compat != 0;
+	ip->en.compat = it_compat(&ip->en, q->settings.compat);
 	memcpy(ip->macros, tabby_song_sequence_macros(q), sizeof(ip->macros));
 	ip->en.rate = o->rate;
 	ip->en.channels = o->channels;

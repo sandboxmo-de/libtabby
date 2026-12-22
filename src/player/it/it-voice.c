@@ -146,12 +146,56 @@ static int64_t linear_steps(int64_t f, int k, int periods)
 	return f;
 }
 
+static int32_t low32(int64_t x)
+{
+	const uint32_t u = (uint32_t)x;
+
+	return u > INT32_TOP ? -(int32_t)(UINT32_MAX - u) - 1 : (int32_t)u;
+}
+
+/* The law with tracker_compat (control 3.3.2 rule 1): one linear step, and results that
+ * can wrap, reach 0 or go below it */
+static int32_t tracker_slide(const struct it_engine *en, int32_t f, int k, int tone)
+{
+	const int64_t K = 14317456;
+	int64_t d, r;
+
+	if (linear(en)) {
+		int a = k < 0 ? -k : k;
+		uint32_t t;
+		int32_t to;
+
+		if (a > 1020)
+			a = 1020;
+		if (a < 16)
+			t = k > 0 ? it_fine_up[a] : it_fine_down[a];
+		else
+			t = k > 0 ? it_coarse_up[a / 4] : it_coarse_down[a / 4];
+		to = low32((f * (int64_t)t + 32768) / 65536);
+		return to != f ? to : low32((int64_t)f + (k > 0 ? 1 : -1));
+	}
+	if (k < 0) {
+		d = (int64_t)f * -k + K;
+		return d ? low32((K * f) / d) : 0;
+	}
+	d = low32(K - (int64_t)f * k);
+	if (d <= 0) {
+		if (!tone)
+			return 0;
+		d = 1;
+	}
+	r = (K * f) / d;
+	return low32(cap31(r));
+}
+
 int32_t it_slide(struct it_engine *en, struct it_voice *v, int32_t f, int k, int tone)
 {
 	int64_t r;
 
 	if (f == 0 || k == 0)
 		return f;
+	if (en->tracker_compat)
+		return tracker_slide(en, f, k, tone);
 	if (!hertz(en)) {
 		if (linear(en)) {
 			r = linear_steps(f, k, 1);
@@ -405,8 +449,14 @@ static inline TABBY_ALWAYS_INLINE void volume_chain(struct it_engine *en, struct
 				vol = 0;
 			}
 		}
-		if (!compat(en, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION) && I->pps && v->note)
-			v->fpan = clampi(v->fpan + ((v->note - (int)I->ppc - 1) * I->pps) / 2, 0, 256);
+		if (!compat(en, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION) && I->pps && v->note) {
+			const int32_t p = v->fpan + ((v->note - (int)I->ppc - 1) * I->pps) / 2;
+
+			if (!en->tracker_compat)
+				v->fpan = clampi(p, 0, 256);
+			else if (v->fpan)
+				v->fpan = p;
+		}
 	} else if (v->flags & IT_F_NOTEFADE) {
 		v->fade = 0;
 		vol = 0;

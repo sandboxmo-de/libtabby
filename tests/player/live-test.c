@@ -1133,6 +1133,7 @@ static void note_fuzz(int n, char **files)
 			po.playthrough = 0;
 			po.channels = 1 + (i & 1);
 			po.tracker_mute = (i >> 1) & 1;
+			po.tracker_compat = (i >> 3) & 1;
 			po.voice_limit = i & 4 ? 4 : 0;
 			p = player_on(&song, &po);
 			before = counted.calls;
@@ -2323,11 +2324,13 @@ static void pool_fuzz(int n, char **files)
 
 			options(&po, rules[k].ruleset);
 			po.playthrough = 0;
-			for (m = 0; m < 2; m++)
+			for (m = 0; m < 2; m++) {
+				po.tracker_compat = ((i >> 1) ^ m) & 1;
 				if (counted_song(files[(i + m * 37) % n], rules[k].ruleset, &song[m]) == TABBY_SONG_OK)
 					p[m] = player_on(&song[m], &po);
 				else
 					memset(&song[m], 0, sizeof(song[m]));
+			}
 			for (j = 0; j < 200; j++, made++) {
 				m = (int)(draw() & 1);
 				switch (draw() % 24) {

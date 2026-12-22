@@ -9,7 +9,7 @@
  *
  *   it-tick-dump [--chunk N] [--ticks N] [--frames N] [--middle] [--jump FRAME:MODE:ORDER:ROW]
  *                [--dump FILE] [--midi-log FILE] [--hash] [--rate HZ] [--format s16|float]
- *                [--interp N] [--loops N] [--no-ignore-back] [--no-ramping]
+ *                [--interp N] [--loops N] [--no-ignore-back] [--no-ramping] [--tracker-compat]
  *                [--mute FRAME:CHANNEL:0|1]... [--solo FRAME:CHANNEL]...
  *                [--voice-limit N | --voice-limit FRAME:N]... [--host-mute]
  *                [--key FRAME:CHANNEL:SAMPLE:INSTRUMENT:NOTE:VOLUME:EFFECT:PARAM]...
@@ -329,7 +329,7 @@ int main(int argc, char **argv)
 	char line[96];
 	struct change *changes;
 	char **args;
-	int i, k, e, nchanges = 0, nargs = 1, ramping = 1, host_mute = 0, limit = 0, muting = 0,
+	int i, k, e, nchanges = 0, nargs = 1, ramping = 1, host_mute = 0, compat = 0, limit = 0, muting = 0,
 		drop_tails = 0;
 
 	memset(&r, 0, sizeof(r));
@@ -381,6 +381,8 @@ int main(int argc, char **argv)
 			ramping = 0;
 		else if (!strcmp(argv[i], "--host-mute"))
 			host_mute = 1;
+		else if (!strcmp(argv[i], "--tracker-compat"))
+			compat = 1;
 		else if (!strcmp(argv[i], "--mute") && i + 1 < argc) {
 			if (sscanf(argv[++i], "%ld:%d:%d", &ch->frame, &ch->a, &ch->b) != 3)
 				return 2;
@@ -468,6 +470,7 @@ int main(int argc, char **argv)
 	po.ramping = ramping;
 	po.tracker_mute = muting && !host_mute;
 	po.voice_limit = limit;
+	po.tracker_compat = compat;
 	e = tabby_player_create(&p, song.sequence, &po);
 	tabby_song_release(&song);
 	if (e != TABBY_PLAYER_OK) {

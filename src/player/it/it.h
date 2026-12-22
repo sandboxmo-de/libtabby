@@ -234,7 +234,8 @@ struct it_engine {
 	uint32_t ninstruments, nsamples;   /* in that one */
 
 	/* the song's values */
-	uint32_t song_flags, compat;
+	uint32_t song_flags;
+	uint32_t compat;           /* its compatibility flags, as it_compat() reads them */
 	const struct tabby_song_settings *settings;  /* mixing volume and pan separation */
 	const uint8_t *macros;     /* TABBY_SONG_MACROS of 32 bytes */
 	uint32_t tempo;
@@ -259,6 +260,7 @@ struct it_engine {
 	int channels;
 	int interp, ramping, surround;
 	int ramp_up, ramp_down;
+	int tracker_compat;        /* the tracker's rules for old songs (control 3.3) */
 	int voice_limit;           /* voices heard in a piece (mixer 2.6), or 0 for all */
 
 	struct it_clock t;
@@ -416,6 +418,9 @@ void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const 
  * background voice */
 void it_end_note(struct it_engine *en, struct it_voice *v, int c, int how);
 /* A voice as it is at the start, before its channel's settings (control 4) */
+/* A song's compatibility flags as the player reads them: with tracker_compat, eleven
+ * count as set (control 3.3.1) */
+uint32_t it_compat(const struct it_engine *en, uint32_t song);
 void it_voice_init(const struct it_engine *en, struct it_voice *v);
 /* Zxx again inside the voice update (voice 3.3 step 3) */
 void it_zxx_again(struct it_engine *en, struct it_voice *v, int c);

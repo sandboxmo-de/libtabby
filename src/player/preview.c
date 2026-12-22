@@ -287,7 +287,8 @@ int tabby_preview_set_options(tabby_preview *v, const struct tabby_preview_optio
 	int e;
 
 	if (!v || !opt || !read_options(opt, &o) || o.ruleset != v->opt.ruleset || o.voices != v->opt.voices
-	    || o.allocator != v->opt.allocator || (o.midi_events && !v->opt.midi_events && v->rules == &tabby_preview_it))
+	    || o.allocator != v->opt.allocator || (v->rules == &tabby_preview_it
+	    && ((o.midi_events && !v->opt.midi_events) || !o.tracker_compat != !v->opt.tracker_compat)))
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	e = v->rules->options(v, &o);
 	if (e != TABBY_PLAYER_OK)

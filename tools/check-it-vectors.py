@@ -4,7 +4,7 @@
 (TESTPLAN-players 8).
 
     check-it-vectors.py TOOL VECTORS_DIR MODULES_DIR [--only CASE,...] [--kinds start,middle,...]
-                        [-j N] [-v]
+                        [-j N] [-v] [--tracker-compat [--cases TSV,DIR]]
 
 TOOL is build/it-tick-dump. VECTORS_DIR holds VECTORS.tsv, JUMP-VECTORS.tsv and
 MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. DUMP-IGNORE.tsv in
@@ -12,7 +12,12 @@ the folder above that names dump fields to leave out. Kinds: start, middle, rend
 16384 frames per call, plus the other sizes listed), jump, midi, gaussian (the renders again
 with Gaussian interpolation, from GAUSSIAN-VECTORS.tsv), events (mutes, solo and voice limits
 and notes played by hand between render calls, from EVENT-VECTORS.tsv, with their MIDI logs).
-Prints one line per check and a count per kind."""
+Prints one line per check and a count per kind.
+
+--tracker-compat turns that option on and expects the reference build's own results, which are in
+the fork columns where the two differ. It does start, middle and render, without the cases that
+differ because the reference depends on the call size (entry 8 of DIFFERENCES.md). --cases adds
+the files of it-tracker-compat-cases.py, written to DIR, with their results in TSV."""
 
 import argparse
 import concurrent.futures
@@ -134,10 +139,10 @@ def without_envelope_position(text):
     return re.sub(r'(?m)^(v .*? env )-?\d+ ', r'\1* ', text)
 
 
-def dump_check(tool, vdir, mdir, case, kind, expected, ticks, ignore=()):
+def dump_check(tool, vdir, mdir, case, kind, expected, ticks, ignore=(), extra=()):
     with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
         r, got, start = dump(tool, work, ['--ticks', str(ticks)] + (['--middle'] if kind == 'middle' else [])
-                             + [module(mdir, case)])
+                             + list(extra) + [module(mdir, case)])
         if r.returncode != 0:
             return False, 'tool failed: ' + r.stderr.decode()[:200]
     name = '%s.%s%s.txt.gz' % (case, kind, '.expected' if expected else '')
@@ -155,6 +160,17 @@ def render_check(tool, mdir, case, chunk, want, extra=()):
     r = run([tool, '--hash', '--chunk', str(chunk)] + list(extra) + [module(mdir, case)])
     got = r.stdout.decode().strip()
     return got == want, '' if got == want else 'got %s want %s' % (got, want)
+
+
+def hash_check(tool, path, options, want_dump, want_render):
+    """A run that has only the hash of its dump"""
+    with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
+        out = os.path.join(work, 'd.txt')
+        run([tool, '--dump', out, '--ticks', '3000', '--chunk', '512'] + options + [path])
+        with open(out, 'rb') as f:
+            dumped = hashlib.sha256(f.read()).hexdigest() == want_dump
+    got = run([tool, '--hash', '--chunk', '512'] + options + [path]).stdout.decode().strip()
+    return [('case-dump', dumped, ''), ('case-render512', got == want_render, 'got ' + got)]
 
 
 def jump_checks(tool, vdir, mdir, row, kinds):
@@ -214,8 +230,13 @@ def main():
     ap.add_argument('--kinds', default='start,middle,render,jump,midi,gaussian,events')
     ap.add_argument('-j', type=int, default=2)
     ap.add_argument('-v', action='store_true')
+    ap.add_argument('--tracker-compat', action='store_true')
+    ap.add_argument('--cases')
     a = ap.parse_args()
     kinds = set(a.kinds.split(','))
+    compat = ['--tracker-compat'] if a.tracker_compat else []
+    if compat:
+        kinds &= {'start', 'middle', 'render'}
     only = set(a.only.split(',')) if a.only else None
 
     jobs = []
@@ -225,24 +246,37 @@ def main():
         if only and case not in only:
             continue
         expected = row['status'] != 'fork'
+        if compat and expected:
+            if 'entry 8' in row['status']:
+                continue
+            expected = False
+            for col in ('render512', 'render16384', 'render_other'):
+                if row['fork_' + col] != '-':
+                    row[col] = row['fork_' + col]
         if 'start' in kinds:
             jobs.append(('start', case, lambda c=case, e=expected, t=row['start_ticks']:
                          dump_check(a.tool, a.vectors, a.modules, c, 'start', e and os.path.exists(
-                             os.path.join(a.vectors, 'dumps', c + '.start.expected.txt.gz')), 3000, ignore.get(c, ()))))
+                             os.path.join(a.vectors, 'dumps', c + '.start.expected.txt.gz')), 3000, ignore.get(c, ()), compat)))
         if 'middle' in kinds and row['middle_sha256'] != '-':
             jobs.append(('middle', case, lambda c=case, e=expected:
                          dump_check(a.tool, a.vectors, a.modules, c, 'middle', e and os.path.exists(
-                             os.path.join(a.vectors, 'dumps', c + '.middle.expected.txt.gz')), 500, ignore.get(c, ()))))
+                             os.path.join(a.vectors, 'dumps', c + '.middle.expected.txt.gz')), 500, ignore.get(c, ()), compat)))
         if 'render' in kinds:
             for n, col in ((512, 'render512'), (16384, 'render16384')):
                 if row[col] != '-':
                     jobs.append(('render%d' % n, case, lambda c=case, n=n, w=row[col]:
-                                 render_check(a.tool, a.modules, c, n, w)))
+                                 render_check(a.tool, a.modules, c, n, w, compat)))
             if row['render_other'] != '-':
                 for item in row['render_other'].split(','):
                     n, w = item.split('=', 1)
                     jobs.append(('render' + n, case, lambda c=case, n=n, w=w:
-                                 render_check(a.tool, a.modules, c, int(n), w)))
+                                 render_check(a.tool, a.modules, c, int(n), w, compat)))
+    if compat and a.cases:
+        tsv, folder = a.cases.split(',')
+        for row in read_tsv(tsv):
+            options = compat + ([] if row['options'] == '-' else row['options'].split())
+            jobs.append(('case', row['case'] + ' ' + row['options'], lambda r=row, o=options: hash_check(
+                a.tool, module(folder, r['case']), o, r['dump_sha256'], r['render512'])))
     if 'jump' in kinds and os.path.exists(os.path.join(a.vectors, 'JUMP-VECTORS.tsv')):
         for row in read_tsv(os.path.join(a.vectors, 'JUMP-VECTORS.tsv')):
             if only and row['case_id'] not in only and row['jump_id'] not in only:

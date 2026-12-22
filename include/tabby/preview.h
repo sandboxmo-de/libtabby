@@ -28,7 +28,7 @@
  *
  * A pool that follows a player reads that player's song: its slide mode, old
  * effects and compatibility rules, macros, mixing volume and pan separation,
- * the player's mixing options, and the speed and tempo of the moment. It plays at
+ * the player's mixing options and tracker_compat, and the speed and tempo of the moment. It plays at
  * the song's initial global volume, so previews are still heard after a song has
  * faded out. Every note has ticks of its own, starting with its first frame. With
  * no song the pool has an empty song's values (speed 6, tempo 125), and a sample
@@ -72,6 +72,7 @@ struct tabby_preview_options {
 	tabby_event_ring *events;  /* IT rules: where MIDI messages go, or NULL */
 	int midi_events;           /* IT rules: post them. Asking for them later than at
 	                              create is an argument error. */
+	int tracker_compat;        /* IT rules, as for a player */
 };
 
 /* The IT rules, rate 48000, 2 channels, 32 voices, and the rest as
@@ -82,9 +83,9 @@ void tabby_preview_options_default(struct tabby_preview_options *opt);
 int tabby_preview_create(tabby_preview **out, const struct tabby_preview_options *opt);
 /* lock, unless nothing renders the pool any more. Notes let go of their banks. */
 void tabby_preview_destroy(tabby_preview *v);
-/* lock. The rule set, the voice count and the allocator need a new pool. A new
- * rate or channel count stops every note. While a player is followed, its
- * mixing options, behavior flags and gain are used in place of these. */
+/* lock. The rule set, the voice count, the allocator and tracker_compat need a new
+ * pool. A new rate or channel count stops every note. While a player is followed, its
+ * mixing options, behavior flags, tracker_compat and gain are used in place of these. */
 int tabby_preview_set_options(tabby_preview *v, const struct tabby_preview_options *opt);
 
 /* lock. Takes the song's values from a player from now on; notes that sound get

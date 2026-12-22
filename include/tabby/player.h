@@ -102,6 +102,11 @@ struct tabby_player_options {
 	                              tabby_player_mute() */
 	int voice_limit;           /* how many voices are heard at once, 4..256, or 0 for no limit.
 	                              The loudest are kept, about as Schism does playing live */
+	int tracker_compat;        /* for a front end that has to match a tracker exactly: songs from
+	                              that tracker's old versions play as it plays them today. Eleven
+	                              of the song's compatibility flags count as set, and a few of the
+	                              tracker's own rules apply in every song, such as for pitch slides
+	                              at their limits, random panbrello and retriggers. */
 };
 
 /* rate 48000, 2 channels, seed 1, loops 0, amplify 50, playthrough
@@ -124,8 +129,8 @@ int tabby_player_ruleset(const tabby_player *p);
 
 /* Changes the flags a rule set lets change while playing, the amplify level,
  * the loop count, the rate, the event ring and the voice limit, between render calls.
- * The rule set, the channel count, the seed, the allocator and tracker_mute need a new
- * player. On an error nothing changes. */
+ * The rule set, the channel count, the seed, the allocator, tracker_mute and
+ * tracker_compat need a new player. On an error nothing changes. */
 int tabby_player_set_options(tabby_player *p, const struct tabby_player_options *opt);
 
 /* Writes up to frames frames and returns how many it wrote: all of them, or
@@ -359,7 +364,8 @@ size_t tabby_player_save_state(const tabby_player *p, void *buf, size_t size);
  * it). The options stay the player's own, apart from the rate, which becomes
  * the one the state was saved at; tabby_player_set_options() changes it back.
  * Mute and solo come from the state, so a player with tracker_mute takes only states
- * from one with it, and one without it only the others. A voice whose sample or instrument an
+ * from one with it, and one without it only the others. The same goes for
+ * tracker_compat, since it can change what a voice's pitch means. A voice whose sample or instrument an
  * edit removed stops. TABBY_PLAYER_ERR_STATE when the state doesn't fit; on
  * any error nothing changes. */
 int tabby_player_load_state(tabby_player *p, const void *buf, size_t size);

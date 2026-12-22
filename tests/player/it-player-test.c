@@ -825,6 +825,9 @@ static void options(int n, char **files)
 	po = base;
 	po.tracker_mute = 1;
 	CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_ERR_ARGUMENT, "tracker_mute change");
+	po = base;
+	po.tracker_compat = 1;
+	CHECK(tabby_player_set_options(p, &po) == TABBY_PLAYER_ERR_ARGUMENT, "tracker_compat change");
 	tabby_player_destroy(p);
 	base.playthrough = 0;
 	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK
@@ -1334,6 +1337,7 @@ static int fuzz_run(const char *name, const uint8_t *data, size_t size, int vari
 	po.interpolation = variant % 5;
 	po.ignore_backward_jumps = (variant >> 4) & 1;
 	po.tracker_mute = variant % 3 == 0;
+	po.tracker_compat = (variant >> 1) & 1;
 	po.midi_events = 1;
 	po.events = ring;
 	po.allocator = &a;
@@ -1395,6 +1399,7 @@ static void fuzz_states(int n, char **files)
 
 		defaults(&po);
 		po.loops = -1;
+		po.tracker_compat = i & 1;
 		s = state_at(files[i], &po, 7777, &size);
 		p = player_for(files[i], &po);
 		copy = malloc(size ? size : 1);
@@ -2167,6 +2172,215 @@ static void restored_pan(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* The tracker_compat option (SPEC-player-it-control 3.3) */
+
+/* The module with other compatibility flags and the cells fill writes. With once its sample
+ * has no loop and its instrument a MIDI channel. */
+static int compat_song(struct tabby_song *song, int once, uint32_t compat, void (*fill)(struct tabby_song_cell *))
+{
+	const struct past c = { 1, 0, 0, 1, -1, 0 };
+	uint8_t m[1024];
+	const size_t size = past_module(m, &c);
+	struct tabby_song_options so;
+	struct tabby_song_cell *cells;
+	int16_t *data;
+	tabby_edit *e;
+	int i;
+
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	if (tabby_song_import(m, size, &so, song) != TABBY_SONG_OK || tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK) {
+		CHECK(0, "tracker_compat: the song");
+		return 0;
+	}
+	if (once) {
+		tabby_edit_sample(e, 1)->flags &= ~(uint32_t)TABBY_SAMPLE_LOOP;
+		tabby_edit_instrument(e, 1)->midi_channel_mask = 1;
+	}
+	tabby_edit_settings(e)->compat = compat;
+	/* the module's sample is flat, which sounds the same at any speed */
+	data = (int16_t *)tabby_edit_sample_data(e, 1, 64, TABBY_DATA_16BIT);
+	for (i = 0; i < 64; i++)
+		data[i] = (int16_t)(i * i * 7 - 9000);
+	cells = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	memset(cells, 0, sizeof(*cells) * 64 * 16);
+	if (fill)
+		fill(cells);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "tracker_compat: the edit");
+	return 1;
+}
+
+/* With a MIDI channel, a sample that's over gets its retriggers, but none with the option */
+static void retrigger_cell(struct tabby_song_cell *c)
+{
+	c->note = 61;
+	c->instrument = 1;
+	c->type[1] = TABBY_CMD_IT_LETTER('Q');
+	c->param[1] = 2;
+}
+
+/* A slide up past 2^31 - 1, and a retrigger on a channel that has nothing to play */
+static void edge_cells(struct tabby_song_cell *cells)
+{
+	int row;
+
+	cells[0].note = 61;
+	cells[0].instrument = 1;
+	for (row = 0; row < 16; row++) {
+		cells[64 * row].type[1] = TABBY_CMD_IT_LETTER('F');
+		cells[64 * row].param[1] = 0xDF;
+		cells[64 * row + 1].type[1] = TABBY_CMD_IT_LETTER('Q');
+		cells[64 * row + 1].param[1] = 1;
+	}
+}
+
+static tabby_player *compat_player(const struct tabby_song *song, int compat)
+{
+	struct tabby_player_options po;
+	tabby_player *p = NULL;
+
+	defaults(&po);
+	po.rate = 48000;
+	po.tracker_compat = compat;
+	CHECK(tabby_player_create(&p, song->sequence, &po) == TABBY_PLAYER_OK, "tracker_compat: create");
+	return p;
+}
+
+static void compat_states(void)
+{
+	static int32_t a[2 * ROW], b[2 * ROW];
+	struct tabby_song song;
+	tabby_player *on, *off, *other;
+	struct it_player *ip;
+	int row, below = 0, counted = 0;
+
+	if (!compat_song(&song, 0, TABBY_COMPAT_ALL, edge_cells))
+		return;
+	on = compat_player(&song, 1);
+	off = compat_player(&song, 0);
+	other = compat_player(&song, 1);
+	ip = tabby_player_it_of(on);
+	for (row = 0; row < 15; row++) {
+		size_t size;
+		uint8_t *s;
+
+		tabby_player_render(on, a, ROW - 700, TABBY_PLAYER_S32);
+		below += ip->v[0].freq < 0;
+		counted += ip->v[1].retrig < 0;
+		s = save(on, &size);
+		CHECK(s && tabby_player_load_state(off, s, size) == TABBY_PLAYER_ERR_STATE, "row %d: a player without it takes the state",
+			row);
+		CHECK(s && tabby_player_load_state(other, s, size) == TABBY_PLAYER_OK, "row %d: the state", row);
+		free(s);
+		tabby_player_render(on, a, 700, TABBY_PLAYER_S32);
+		tabby_player_render(other, b, 700, TABBY_PLAYER_S32);
+		CHECK(!memcmp(a, b, 700 * 8), "row %d: another sound from the state", row);
+		tabby_player_render(off, a, ROW, TABBY_PLAYER_S32);
+		CHECK(tabby_player_it_of(off)->v[0].freq >= 0, "row %d: a negative frequency without the option", row);
+		s = save(off, &size);
+		CHECK(s && tabby_player_load_state(other, s, size) == TABBY_PLAYER_ERR_STATE, "row %d: a player with it takes the state", row);
+		free(s);
+	}
+	CHECK(below && counted, "tracker_compat: %d negative frequencies, %d counters below 0", below, counted);
+	tabby_player_destroy(on);
+	tabby_player_destroy(off);
+	tabby_player_destroy(other);
+	tabby_song_release(&song);
+}
+
+/* Eleven flags count as set, also after an edit; the song keeps its own */
+static void compat_flags(void)
+{
+	static int32_t buf[2 * ROW];
+	const uint32_t own = 1u << TABBY_COMPAT_IT_SHORT_SAMPLE_RETRIG | 1u << TABBY_COMPAT_IT_DO_NOT_OVERRIDE_CHANNEL_PAN
+		| 1u << TABBY_COMPAT_IT_PANNING_RESET | 1u << TABBY_COMPAT_IT_PITCH_PAN_SEPARATION
+		| 1u << TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT | 1u << TABBY_COMPAT_IT_PORTAMENTO_SWAP_RESETS_POS
+		| 1u << TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER | 1u << TABBY_COMPAT_IT_CARRY_AFTER_NOTE_OFF
+		| 1u << TABBY_COMPAT_IT_COMPAT_GXX_CARRY_PORTA_WITH_INS;
+	const uint32_t all = (uint32_t)TABBY_COMPAT_ALL;
+	struct tabby_song song;
+	tabby_player *p[2];
+	tabby_edit *e;
+	int k;
+
+	if (!compat_song(&song, 0, 0, edge_cells))
+		return;
+	for (k = 0; k < 2; k++) {
+		p[k] = compat_player(&song, k);
+		CHECK(tabby_player_it_of(p[k])->en.compat == (k ? all & ~own : 0), "flags at create, %d", k);
+		tabby_player_render(p[k], buf, ROW / 2, TABBY_PLAYER_S32);
+	}
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_settings(e)->compat = 1u << TABBY_COMPAT_IT_PANNING_RESET;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "flags: the edit");
+	for (k = 0; k < 2; k++) {
+		tabby_player_render(p[k], buf, ROW, TABBY_PLAYER_S32);
+		CHECK(tabby_player_it_of(p[k])->en.compat == ((k ? all & ~own : 0) | 1u << TABBY_COMPAT_IT_PANNING_RESET),
+			"flags after an edit, %d", k);
+		tabby_player_destroy(p[k]);
+	}
+	CHECK(tabby_song_sequence_settings(song.sequence)->compat == 1u << TABBY_COMPAT_IT_PANNING_RESET, "the song's flags");
+	tabby_song_release(&song);
+}
+
+/* A pool plays by the option of the player it follows, or by its own */
+static void compat_previews(void)
+{
+	static int32_t want[2][2 * ROW], got[2 * ROW];
+	struct tabby_song song, empty;
+	int k, follow, loud;
+
+	if (!compat_song(&song, 1, TABBY_COMPAT_ALL, retrigger_cell) || !compat_song(&empty, 1, TABBY_COMPAT_ALL, NULL))
+		return;
+	for (k = 0; k < 2; k++) {
+		tabby_player *p = compat_player(&song, k), *q = compat_player(&empty, k);
+
+		tabby_player_render(p, want[k], ROW, TABBY_PLAYER_S32);
+		for (follow = 0; follow < 2; follow++) {
+			struct tabby_preview_options vo;
+			struct tabby_note n;
+			tabby_preview *v = NULL;
+			uint32_t id = 0;
+
+			tabby_preview_options_default(&vo);
+			vo.interpolation = TABBY_INTERP_LINEAR;
+			vo.tracker_compat = follow ? !k : k;
+			CHECK(tabby_preview_create(&v, &vo) == TABBY_PLAYER_OK, "preview");
+			if (follow)
+				CHECK(tabby_preview_follow(v, q) == TABBY_PLAYER_OK, "follow");
+			vo.tracker_compat = !vo.tracker_compat;
+			CHECK(tabby_preview_set_options(v, &vo) == TABBY_PLAYER_ERR_ARGUMENT, "a preview's tracker_compat change");
+			memset(&n, 0, sizeof(n));
+			n.size = sizeof(n);
+			n.instruments = song.instruments;
+			n.bank = song.bank;
+			retrigger_cell(&n.cell);
+			CHECK(tabby_preview_note_on(v, &n, &id) == TABBY_PLAYER_OK && id, "preview note");
+			tabby_preview_render(v, got, ROW, TABBY_PLAYER_S32);
+			CHECK(!memcmp(got, want[k], sizeof(got)), "option %d, %s: the preview isn't the player's note", k,
+				follow ? "following" : "alone");
+			tabby_preview_destroy(v);
+		}
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
+	for (k = 2 * ROW / 2, loud = 0; k < 2 * ROW; k++)
+		loud += want[0][k] != 0;
+	CHECK(loud && memcmp(want[0], want[1], sizeof(want[0])), "the option makes no difference to the note");
+	tabby_song_release(&song);
+	tabby_song_release(&empty);
+}
+
+static void tracker_compat(int n, char **files)
+{
+	(void)n;
+	(void)files;
+	compat_states();
+	compat_flags();
+	compat_previews();
+}
+
+/* ------------------------------------------------------------------------ */
 /* An idle player's ticks (SPEC-player-it-control 6.5): none starts a row */
 
 static int idle_ticks, idle_first;
@@ -2787,7 +3001,7 @@ int main(int argc, char **argv)
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
-		{ "restored-pan", restored_pan }, { "idle", idle },
+		{ "restored-pan", restored_pan }, { "tracker-compat", tracker_compat }, { "idle", idle },
 		{ "tracker-key", tracker_key }, { "rebind-numbers", rebind_numbers },
 		{ "snapshot-units", snapshot_units }, { "key-midi", key_midi },
 	};
