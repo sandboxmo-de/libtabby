@@ -531,8 +531,11 @@ static void declick(struct it_player *ip, void *out, uint32_t n, int format)
 			}
 			ip->fade_left--;
 		}
-		if (!fading && f + 1 < n)
+		/* with no fade left only the last frame matters */
+		if (!fading && f + 1 < n) {
+			f = n - 2;
 			continue;
+		}
 		for (c = 0; c < ch; c++) {
 			const size_t i = (size_t)f * (size_t)ch + (size_t)c;
 			float last;
