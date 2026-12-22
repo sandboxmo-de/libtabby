@@ -306,11 +306,13 @@ static int edge_window(struct bass_player *bp, struct bass_smp *s, const struct 
 		}
 	}
 	s->win_from = from;
-	s->win_bytes = (size_t)(len - from + 1) * nchan * sizeof(int16_t);
+	/* a voice turned backwards at the sample's very end reads one frame past
+	 * the one after the sample, which is silent */
+	s->win_bytes = (size_t)(len - from + 2) * nchan * sizeof(int16_t);
 	s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
 	if (!s->win)
 		return -1;
-	for (f = from; f <= len; f++)
+	for (f = from; f <= len + 1; f++)
 		for (c = 0; c < nchan; c++)
 			s->win[(size_t)(f - from) * nchan + c] = (int16_t)(f < len ? smp_raw(s, c, f) : 0);
 	for (o = 0; o < edge->count; o++) {
@@ -634,7 +636,9 @@ static void env_slope(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->node;
 	if (n + 1 < env->nodes && env->x[n + 1] > env->x[n])
-		e->slope = (int32_t)(((int32_t)env->y[n + 1] - env->y[n]) * 65536 / ((int32_t)env->x[n + 1] - env->x[n]));
+		/* BASS's 32-bit product, which wraps for a step of 32768 or more */
+		e->slope = (int32_t)((uint32_t)((int32_t)env->y[n + 1] - env->y[n]) << 16)
+			/ ((int32_t)env->x[n + 1] - env->x[n]);
 	else
 		e->slope = 0;
 }
