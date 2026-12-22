@@ -1059,7 +1059,7 @@ static int ilog(int32 n)
 }
 
 #ifndef M_PI
-  #define M_PI  3.14159265358979323846264f  // from CRC
+  #define M_PI  3.14159265358979323846264  // from CRC; libtabby: a double, as in math.h
 #endif
 
 // code length assigned to a value with no huffman encoding

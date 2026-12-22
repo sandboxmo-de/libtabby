@@ -371,8 +371,14 @@ see `src/bundled/PATCHES.md`.
   `tests/decode/decode-hashes.txt`. That file is what the same case prints
   when built against the fork's decoder at 3977be19 on macOS arm64. On the
   Wii (devkitPPC, run in Dolphin) the MP3 lines match it and the Vorbis
-  lines don't, for the fork's decoder and this one alike: stb_vorbis decodes
-  in float through the platform's libm, so its output follows the libm.
+  lines didn't, for the fork's decoder and this one alike. The cause found
+  since is pi: with `-std=c99`, newlib, mingw and glibc don't define `M_PI`,
+  and stb_vorbis's own value was a float, which changed its tables. The value
+  is a double now, and Windows and glibc builds give macOS's samples on the
+  test vectors and on 60 real files. The Wii hasn't been run again since.
+- `tests/decode/vorbis-tables-test.c` (run by `make check-decode`, CTest
+  `decode-vorbis-tables`) checks stb_vorbis's setup tables for all eight
+  block sizes against fixed hashes, using its own pi on every platform.
 - `tools/check-reach.sh` (`make check-reach`, CTest `reach`) links
   `tests/reach/reach.c`, a program that uses only the public calls, against
   the static library and checks that the link took nothing but libtabby

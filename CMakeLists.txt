@@ -292,6 +292,17 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 	elseif(TABBY_DECODE)
 		message(STATUS "tabby: some decoders are off, so the decode tests aren't registered")
 	endif()
+	if(TABBY_DECODE AND TABBY_DECODE_VORBIS)
+		# includes stb_vorbis's source, so it doesn't link the library
+		add_executable(tabby-vorbis-tables-test tests/decode/vorbis-tables-test.c)
+		set_target_properties(tabby-vorbis-tables-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_compile_options(tabby-vorbis-tables-test PRIVATE
+			$<$<C_COMPILER_ID:GNU,Clang,AppleClang>:-ffp-contract=off -Wno-unused-function>)
+		if(NOT WIN32)
+			target_link_libraries(tabby-vorbis-tables-test PRIVATE m)
+		endif()
+		add_test(NAME decode-vorbis-tables COMMAND tabby-vorbis-tables-test)
+	endif()
 
 	if(TABBY_SFX)
 		add_executable(tabby-sfx-test tests/sfx/sfx-test.c)

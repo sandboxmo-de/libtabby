@@ -155,8 +155,13 @@ $(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h
 
 DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis vorbis_floor0 flac error_string allocator
 
-check-decode: $(TESTDIR)/decode-test
+# stb_vorbis's setup tables, made with its own value of pi. It includes the decoder's source.
+$(TESTDIR)/vorbis-tables-test: tests/decode/vorbis-tables-test.c src/bundled/stb_vorbis/stb_vorbis.c | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) -Wno-unused-function $(CFLAGS) -o $@ $< -lm
+
+check-decode: $(TESTDIR)/decode-test $(TESTDIR)/vorbis-tables-test
 	$(TESTDIR)/decode-test $(DECODE_CASES)
+	$(TESTDIR)/vorbis-tables-test
 	sh tests/decode/check-hashes.sh $(TESTDIR)/decode-test $(TESTDIR)/decode-hashes.txt
 
 # Regenerates the Vorbis floor 0 vectors and compares them with the committed ones. Needs
