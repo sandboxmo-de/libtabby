@@ -220,7 +220,8 @@ static void edit_669(void)
 	tabby_edit_end(e);
 	/* only the IT rules play it */
 	tabby_player_options_default(&po);
-	CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "669: create");
+	CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK
+		&& tabby_player_ruleset(p) == TABBY_SONG_RULES_IT, "669: create");
 	tabby_player_destroy(p);
 	po.ruleset = TABBY_SONG_RULES_BASS20;
 	CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_ERR_CONTENT && !p, "669: create under BASS");

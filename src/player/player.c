@@ -834,6 +834,11 @@ void tabby_player_position(const tabby_player *p, struct tabby_player_position *
 	pos->frames = bass_player_delivered(p->bass);
 }
 
+int tabby_player_ruleset(const tabby_player *p)
+{
+	return p ? p->ruleset : 0;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Live state (SPEC-edit 9) */
 

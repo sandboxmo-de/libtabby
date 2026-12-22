@@ -401,6 +401,7 @@ static int options(const char *dir)
 	po.rate = 44100;
 	if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK)
 		return 1;
+	bad += tabby_player_ruleset(p) != TABBY_SONG_RULES_BASS20 || tabby_player_ruleset(NULL) != 0;
 	/* the tail fade is read once */
 	po.flags = 0x23F01;    /* the 2.0 preset without TAIL_FADE */
 	bad += tabby_player_set_options(p, &po) != TABBY_PLAYER_ERR_ARGUMENT;

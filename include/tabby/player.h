@@ -114,6 +114,9 @@ typedef struct tabby_player tabby_player;
 int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 	const struct tabby_player_options *opt);
 void tabby_player_destroy(tabby_player *p);
+/* The rule set in use, TABBY_SONG_RULES_IT, _BASS20 or _BASS18: what was asked
+ * for, or the sequence's import rule set for DEFAULT. 0 for NULL. */
+int tabby_player_ruleset(const tabby_player *p);
 
 /* Changes the flags a rule set lets change while playing, the amplify level,
  * the loop count, the rate and the event ring, between render calls. The rule set, the
