@@ -224,6 +224,12 @@ static int32_t freq_step(int freq, unsigned rate)
 /* ------------------------------------------------------------------------ */
 /* envelopes */
 
+/* BASS's 32-bit sum: a damaged file's node values go past the range */
+static int32_t wrap_add(int32_t a, int32_t b)
+{
+	return (int32_t)((uint32_t)a + (uint32_t)b);
+}
+
 static void env_slope(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->node;
@@ -284,7 +290,7 @@ static int env_tick_xm(struct env_state *e, const struct bass_env *env, int keyo
 	else if (e->node + 1 < env->nodes && e->pos >= env->x[e->node + 1])
 		env_jump(e, env, e->node + 1);
 	else
-		e->value += e->slope;
+		e->value = wrap_add(e->value, e->slope);
 	if (e->node + 1 >= env->nodes && le < 0)
 		e->ended = 1;
 	return value;
@@ -337,7 +343,7 @@ static int env_tick_it(struct env_state *e, const struct bass_env *env, int keyo
 			e->ended = 1;
 	}
 	e->pos++;
-	e->value += e->slope;
+	e->value = wrap_add(e->value, e->slope);
 	return value;
 }
 
@@ -1599,7 +1605,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 						continue;
 					env_jump(&ch->env[k], e, n);
 					if (p > e->x[n] && n + 1 < e->nodes) {
-						ch->env[k].value += ch->env[k].slope * (p - e->x[n]);
+						ch->env[k].value = wrap_add(ch->env[k].value,
+								(int32_t)((uint32_t)ch->env[k].slope * (uint32_t)(p - e->x[n])));
 						ch->env[k].pos = p;
 					}
 				}
