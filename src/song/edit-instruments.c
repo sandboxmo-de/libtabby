@@ -11,16 +11,23 @@
 
 #include "edit-internal.h"
 
+#define MAX_INSTRUMENTS 65535u
+
+/* What a host can change in flags */
+#define EDIT_FLAGS (0xFFFu | TABBY_INS_FILTER | TABBY_INS_SET_PAN)
+
 /* ------------------------------------------------------------------------ */
-/* Prepare */
+/* Staging */
 
 /* Gives a sample map the numbers its samples have after a move; whether any changed */
 static int renumber(const tabby_edit *e, uint16_t map[120])
 {
 	int k, changed = 0;
 
+	if (!e->moved || !e->fix_references)
+		return 0;
 	for (k = 0; k < 120; k++) {
-		const uint32_t to = tabby_moved(e->moved, e->bank->count, map[k]);
+		const uint32_t to = tabby_moved(e->moved, e->bank_count, map[k]);
 
 		if (to != map[k]) {
 			map[k] = (uint16_t)to;
@@ -30,38 +37,281 @@ static int renumber(const tabby_edit *e, uint16_t map[120])
 	return changed;
 }
 
-/* An MO3 file's stored records, which the BASS rules read, with the same done to them */
+/* The record in slot n now, or NULL */
+static const struct tabby_song_instrument *current(const tabby_edit *e, uint32_t n)
+{
+	return n <= e->ins->count ? e->ins->ins[n - 1] : NULL;
+}
+
+static struct tabby_staged_instrument *stage(tabby_edit *e, uint32_t n)
+{
+	struct tabby_staged_instrument *s;
+
+	for (s = e->instruments; s; s = s->next)
+		if (s->n == n)
+			return s;
+	s = (struct tabby_staged_instrument *)tabby_song_mem_zalloc(&e->mem, sizeof(*s));
+	if (!s) {
+		tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
+		return NULL;
+	}
+	s->n = n;
+	if (current(e, n))
+		s->was = *current(e, n);
+	else
+		tabby_song_instrument_defaults(&s->was);
+	renumber(e, s->was.sample_map);
+	s->rec = s->was;
+	s->next = e->instruments;
+	e->instruments = s;
+	return s;
+}
+
+struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n)
+{
+	struct tabby_staged_instrument *s;
+
+	if (!e || e->state != TABBY_EDIT_OPEN)
+		return NULL;
+	if (n < 1 || n > MAX_INSTRUMENTS) {
+		tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
+		return NULL;
+	}
+	s = stage(e, n);
+	if (!s)
+		return NULL;
+	if (s->removed) {
+		s->removed = 0;
+		tabby_song_instrument_defaults(&s->rec);
+	}
+	return &s->rec;
+}
+
+int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n)
+{
+	struct tabby_staged_instrument *s;
+
+	if (!e)
+		return TABBY_SONG_ERR_ARGUMENT;
+	if (e->state != TABBY_EDIT_OPEN)
+		return TABBY_SONG_ERR_BUSY;
+	if (n < 1 || n > e->ins->count)
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
+	s = stage(e, n);
+	if (!s)
+		return e->error;
+	s->removed = 1;
+	return TABBY_SONG_OK;
+}
+
+void tabby_edit_instruments_end(tabby_edit *e)
+{
+	while (e->instruments) {
+		struct tabby_staged_instrument *s = e->instruments;
+
+		e->instruments = s->next;
+		tabby_song_mem_free(&e->mem, s, sizeof(*s));
+	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* Prepare: the records */
+
+static int same_envelope(const struct tabby_song_envelope *a, const struct tabby_song_envelope *b)
+{
+	int k;
+
+	if (a->nodes != b->nodes || a->loop_start != b->loop_start || a->loop_end != b->loop_end
+	    || a->sustain_start != b->sustain_start || a->sustain_end != b->sustain_end)
+		return 0;
+	for (k = 0; k < a->nodes && k < TABBY_ENV_NODES; k++)
+		if (a->ticks[k] != b->ticks[k] || a->values[k] != b->values[k])
+			return 0;
+	return 1;
+}
+
+static uint8_t node_in(uint8_t n, uint8_t nodes)
+{
+	return !nodes ? 0 : n < nodes ? n : (uint8_t)(nodes - 1);
+}
+
+/* Checks a changed envelope and fits its loops. Files can have nodes out of order; what
+ * a host draws can't. */
+static int tidy_envelope(struct tabby_song_envelope *env)
+{
+	int k;
+
+	if (env->nodes > TABBY_ENV_NODES)
+		return -1;
+	for (k = 0; k < env->nodes; k++)
+		if (env->values[k] > 64 || env->ticks[k] < (k ? env->ticks[k - 1] : 0) || env->ticks[k] > 65535)
+			return -1;
+	env->loop_start = node_in(env->loop_start, env->nodes);
+	env->loop_end = node_in(env->loop_end, env->nodes);
+	env->sustain_start = node_in(env->sustain_start, env->nodes);
+	env->sustain_end = node_in(env->sustain_end, env->nodes);
+	if (env->loop_end < env->loop_start)
+		env->loop_end = env->loop_start;
+	if (env->sustain_end < env->sustain_start)
+		env->sustain_end = env->sustain_start;
+	return 0;
+}
+
+/* Everything that's heard but the maps, the envelopes and the fadeout */
+static int same_values(const struct tabby_song_instrument *a, const struct tabby_song_instrument *b)
+{
+	return a->flags == b->flags && a->pan == b->pan && a->global_volume == b->global_volume && a->nna == b->nna
+		&& a->dct == b->dct && a->dca == b->dca && a->pps == b->pps && a->ppc == b->ppc
+		&& a->vol_swing == b->vol_swing && a->pan_swing == b->pan_swing && a->cutoff == b->cutoff
+		&& a->resonance == b->resonance && a->midi_channel_mask == b->midi_channel_mask
+		&& a->midi_program == b->midi_program && a->midi_bank == b->midi_bank && a->vib_type == b->vib_type
+		&& a->vib_sweep == b->vib_sweep && a->vib_depth == b->vib_depth && a->vib_rate == b->vib_rate
+		&& a->mute == b->mute;
+}
+
+/* The record a staged one becomes, with what an edit can change, checked where it was
+ * changed. fresh is for one the set doesn't have. */
+static int tidy(const struct tabby_staged_instrument *st, int fresh, struct tabby_song_instrument *out)
+{
+	const struct tabby_song_instrument *was = &st->was;
+	struct tabby_song_instrument s = st->rec;
+	int k, edited = 0;
+
+	s.flags = (was->flags & ~EDIT_FLAGS) | (s.flags & EDIT_FLAGS);
+	s.first_sample = was->first_sample;
+	s.sample_count = was->sample_count;
+	s.xm_fadeout = was->xm_fadeout;
+	s.xm_reach = was->xm_reach;
+	memcpy(s.xm_keymap, was->xm_keymap, sizeof(s.xm_keymap));
+	s.xm_env = NULL;
+	s.layout = was->layout;
+	s.name_blank = was->name_blank;
+
+	if (!tabby_edit_text_ok(s.name) || !tabby_edit_text_ok(s.filename)
+	    || (s.pan != was->pan && s.pan > 256) || (s.global_volume != was->global_volume && s.global_volume > 128)
+	    || (s.nna != was->nna && s.nna > 3) || (s.dct != was->dct && s.dct > 3) || (s.dca != was->dca && s.dca > 2)
+	    || (s.pps != was->pps && (s.pps < -32 || s.pps > 32)) || (s.ppc != was->ppc && s.ppc > 119)
+	    || (s.vol_swing != was->vol_swing && s.vol_swing > 100) || (s.pan_swing != was->pan_swing && s.pan_swing > 64)
+	    || (s.fadeout != was->fadeout && s.fadeout > 65535))
+		return TABBY_SONG_ERR_ARGUMENT;
+	for (k = 0; k < 120; k++)
+		if (s.note_map[k] != was->note_map[k] && s.note_map[k] > 119)
+			return TABBY_SONG_ERR_ARGUMENT;
+	if (memcmp(s.note_map, was->note_map, sizeof(s.note_map)) != 0)
+		edited |= TABBY_EDITED_FIELDS;
+	if (memcmp(s.sample_map, was->sample_map, sizeof(s.sample_map)) != 0)
+		edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_MAP;
+	for (k = 0; k < 3; k++) {
+		if (!same_envelope(&s.env[k], &was->env[k])) {
+			if (tidy_envelope(&s.env[k]) != 0)
+				return TABBY_SONG_ERR_ARGUMENT;
+			edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_ENVELOPE << k;
+		}
+		if ((s.flags ^ was->flags) & (0xFu << (4 * k)))
+			edited |= TABBY_EDITED_ENVELOPE << k;
+	}
+	if (s.fadeout != was->fadeout)
+		edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_FADEOUT;
+	if (!same_values(&s, was))
+		edited |= TABBY_EDITED_FIELDS;
+	/* one that BASS's walk of an XM file never got to has nothing stored, and it plays once
+	 * it's edited */
+	if (fresh || (edited && s.xm_reach != TABBY_SONG_XM_HEADER))
+		edited = TABBY_EDITED_FIELDS | TABBY_EDITED_MAP | TABBY_EDITED_FADEOUT | 7 * TABBY_EDITED_ENVELOPE;
+	if (edited)
+		s.xm_reach = TABBY_SONG_XM_HEADER;
+	if (strcmp(s.name, was->name) != 0)
+		s.name_blank = tabby_edit_blank(s.name);
+	s.edited = (uint8_t)(was->edited | edited);
+	*out = s;
+	return TABBY_SONG_OK;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Prepare: the table */
+
+/* An MO3 file's stored records and names, which the BASS rules read, for the new table */
 static int build_mo3(tabby_edit *e, struct tabby_set_build *sb)
 {
 	const struct tabby_song_instruments *was = &sb->change.was;
+	struct tabby_song_instruments *now = &sb->change.now;
+	const size_t record = TABBY_SONG_MO3_INSTRUMENT_RECORD, names = (size_t)2 * TABBY_SONG_TEXT_MAX;
+	const struct tabby_staged_instrument *st;
 	uint32_t i;
 	int k;
 
-	sb->change.now.mo3_records = (uint8_t *)tabby_song_mem_alloc(&e->ins->mem, (size_t)TABBY_MO3_INS_BYTES * was->count);
-	if (!sb->change.now.mo3_records)
+	now->mo3_records = (uint8_t *)tabby_song_mem_zalloc(&e->ins->mem, (size_t)TABBY_MO3_INS_BYTES * now->count);
+	if (!now->mo3_records)
 		return TABBY_SONG_ERR_NOMEM;
-	memcpy(sb->change.now.mo3_records, was->mo3_records, (size_t)TABBY_MO3_INS_BYTES * was->count);
-	for (i = 0; i < was->count; i++)
-		for (k = 0; k < 120; k++) {
+	for (i = 0; i < now->count; i++) {
+		uint8_t *r = now->mo3_records + record * i;
+
+		if (i < was->count && !tabby_instrument_gone(&sb->change, i + 1)) {
+			memcpy(r, was->mo3_records + record * i, record);
+			memcpy(now->mo3_records + record * now->count + names * i,
+				was->mo3_records + record * was->count + names * i, names);
+		} else {
+			/* one that maps every note to no sample */
+			for (k = 0; k < 120; k++)
+				r[4 + 4 * k + 2] = r[4 + 4 * k + 3] = 255;
+		}
+		for (k = 0; k < 120 && e->moved && e->fix_references; k++) {
 			/* the sample, counted from 0 */
-			uint8_t *at = sb->change.now.mo3_records + (size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * i + 4 + 4 * k + 2;
+			uint8_t *at = r + 4 + 4 * k + 2;
 			const uint32_t n = ((at[0] | (uint32_t)at[1] << 8) + 1) & 0xFFFF;
-			const uint32_t to = (tabby_moved(e->moved, e->bank->count, n) + 0xFFFF) & 0xFFFF;
+			const uint32_t to = (tabby_moved(e->moved, e->bank_count, n) + 0xFFFF) & 0xFFFF;
 
 			at[0] = (uint8_t)to;
 			at[1] = (uint8_t)(to >> 8);
 		}
+	}
+	for (st = e->instruments; st; st = st->next)
+		if (!st->removed) {
+			char *name = (char *)now->mo3_records + record * now->count + names * (st->n - 1);
+
+			memcpy(name, st->rec.name, TABBY_SONG_TEXT_MAX);
+			memcpy(name + TABBY_SONG_TEXT_MAX, st->rec.filename, TABBY_SONG_TEXT_MAX);
+		}
+	return TABBY_SONG_OK;
+}
+
+/* Puts a record of its own in slot i of the new table */
+static int put(tabby_edit *e, struct tabby_set_build *sb, uint32_t i, const struct tabby_song_instrument *rec,
+	const struct tabby_song_xm_envelopes *xm_env)
+{
+	struct tabby_song_mem *m = &e->ins->mem;
+	struct tabby_song_instrument *in = (struct tabby_song_instrument *)tabby_song_mem_alloc(m, sizeof(*in));
+
+	if (!in)
+		return TABBY_SONG_ERR_NOMEM;
+	*in = *rec;
+	in->xm_env = NULL;
+	sb->change.now.ins[i] = in;
+	sb->mine[i] = 1;
+	if (xm_env) {
+		struct tabby_song_xm_envelopes *env = (struct tabby_song_xm_envelopes *)tabby_song_mem_alloc(m, sizeof(*env));
+
+		if (!env)
+			return TABBY_SONG_ERR_NOMEM;
+		*env = *xm_env;
+		in->xm_env = env;
+	}
 	return TABBY_SONG_OK;
 }
 
 int tabby_edit_set_build(tabby_edit *e)
 {
 	tabby_song_instruments *s = e->ins;
+	const struct tabby_staged_instrument *st;
 	struct tabby_set_build *sb;
-	uint32_t i;
+	uint32_t i, count = s->count;
+	int error;
 
-	if (!e->moved || !e->fix_references)
+	if (!e->instruments && (!e->moved || !e->fix_references))
 		return TABBY_SONG_OK;
+	for (st = e->instruments; st; st = st->next)
+		if (st->n > count)
+			count = st->n;
 	sb = (struct tabby_set_build *)tabby_song_mem_zalloc(&e->mem, sizeof(*sb));
 	if (!sb)
 		return TABBY_SONG_ERR_NOMEM;
@@ -70,39 +320,42 @@ int tabby_edit_set_build(tabby_edit *e)
 	sb->change.was = sb->change.now = *s;
 	sb->change.now.ins = NULL;
 	sb->change.now.mo3_records = NULL;
-	if (s->count) {
-		sb->change.now.ins = (struct tabby_song_instrument **)tabby_song_mem_zalloc(&s->mem, sizeof(*s->ins) * s->count);
-		sb->mine = (uint8_t *)tabby_song_mem_zalloc(&e->mem, s->count);
-		if (!sb->change.now.ins || !sb->mine)
+	sb->change.now.count = count;
+	if (count) {
+		sb->change.now.ins = (struct tabby_song_instrument **)tabby_song_mem_zalloc(&s->mem, sizeof(*s->ins) * count);
+		sb->mine = (uint8_t *)tabby_song_mem_zalloc(&e->mem, count);
+		sb->kept = (uint8_t *)tabby_song_mem_zalloc(&e->mem, s->count + 1u);
+		if (!sb->change.now.ins || !sb->mine || !sb->kept)
 			return TABBY_SONG_ERR_NOMEM;
 	}
-	for (i = 0; i < s->count; i++) {
-		uint16_t map[120];
-		struct tabby_song_instrument *in;
+	for (i = 0; i < count; i++) {
+		const struct tabby_song_instrument *in = current(e, i + 1);
+		struct tabby_song_instrument rec;
+		int renumbered;
 
-		sb->change.now.ins[i] = s->ins[i];
-		if (!s->ins[i])
+		for (st = e->instruments; st && st->n != i + 1; st = st->next)
+			;
+		if (st ? st->removed : !in)
 			continue;
-		memcpy(map, s->ins[i]->sample_map, sizeof(map));
-		if (!renumber(e, map))
-			continue;
-		in = (struct tabby_song_instrument *)tabby_song_mem_alloc(&s->mem, sizeof(*in));
-		if (!in)
-			return TABBY_SONG_ERR_NOMEM;
-		*in = *s->ins[i];
-		in->xm_env = NULL;
-		sb->change.now.ins[i] = in;
-		sb->mine[i] = 1;
-		if (s->ins[i]->xm_env) {
-			struct tabby_song_xm_envelopes *env = (struct tabby_song_xm_envelopes *)tabby_song_mem_alloc(&s->mem, sizeof(*env));
-
-			if (!env)
-				return TABBY_SONG_ERR_NOMEM;
-			*env = *s->ins[i]->xm_env;
-			in->xm_env = env;
+		rec = st ? st->was : *in;
+		/* a staged one has its map renumbered already */
+		renumbered = st && in ? memcmp(st->was.sample_map, in->sample_map, sizeof(rec.sample_map)) != 0
+			: renumber(e, rec.sample_map);
+		if (st) {
+			error = tidy(st, !in, &rec);
+			if (error != TABBY_SONG_OK)
+				return error;
 		}
-		memcpy(in->sample_map, map, sizeof(map));
-		in->edited |= TABBY_EDITED_MAP;
+		if (renumbered)
+			rec.edited |= TABBY_EDITED_MAP;
+		if (!st && !renumbered) {
+			sb->change.now.ins[i] = s->ins[i];
+			sb->kept[i] = 1;
+			continue;
+		}
+		error = put(e, sb, i, &rec, in ? in->xm_env : NULL);
+		if (error != TABBY_SONG_OK)
+			return error;
 	}
 	return s->mo3_records ? build_mo3(e, sb) : TABBY_SONG_OK;
 }
@@ -124,26 +377,31 @@ void tabby_edit_set_swap(tabby_edit *e)
 void tabby_edit_set_drop(tabby_edit *e)
 {
 	struct tabby_set_build *sb = e->set_build;
-	struct tabby_song_instruments *t;
 	struct tabby_song_mem *m = &e->ins->mem;
+	struct tabby_song_instruments *t;
 	uint32_t i;
+	int done;
 
 	if (!sb)
 		return;
 	/* the table that isn't the set's, with the records only it has */
-	t = e->state == TABBY_EDIT_COMMITTED ? &sb->change.was : &sb->change.now;
+	done = e->state == TABBY_EDIT_COMMITTED;
+	t = done ? &sb->change.was : &sb->change.now;
 	if (t->ins) {
-		for (i = 0; i < t->count; i++)
-			if (sb->mine && sb->mine[i] && t->ins[i]) {
-				tabby_song_mem_free(m, (void *)t->ins[i]->xm_env, sizeof(*t->ins[i]->xm_env));
-				tabby_song_mem_free(m, t->ins[i], sizeof(*t->ins[i]));
-			}
+		for (i = 0; i < t->count; i++) {
+			if (!t->ins[i] || (done ? sb->kept[i] : !sb->mine || !sb->mine[i]))
+				continue;
+			tabby_song_mem_free(m, (void *)t->ins[i]->xm_env, sizeof(*t->ins[i]->xm_env));
+			tabby_song_mem_free(m, t->ins[i], sizeof(*t->ins[i]));
+		}
 		tabby_song_mem_free(m, t->ins, sizeof(*t->ins) * t->count);
 	}
 	if (t->mo3_records)
 		tabby_song_mem_free(m, t->mo3_records, (size_t)TABBY_MO3_INS_BYTES * t->count);
 	if (sb->mine)
-		tabby_song_mem_free(&e->mem, sb->mine, sb->change.was.count);
+		tabby_song_mem_free(&e->mem, sb->mine, sb->change.now.count);
+	if (sb->kept)
+		tabby_song_mem_free(&e->mem, sb->kept, sb->change.was.count + 1u);
 	tabby_song_mem_free(&e->mem, sb, sizeof(*sb));
 	e->set_build = NULL;
 }

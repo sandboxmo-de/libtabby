@@ -147,7 +147,8 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
-	if ((!from && count) || count > MAX_SAMPLES || e->move_staged || e->samples || (fix_references && e->staged))
+	if ((!from && count) || count > MAX_SAMPLES || e->move_staged || e->samples
+	    || (fix_references && (e->staged || e->instruments)))
 		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 	for (i = 0; i < count; i++)
 		if (from[i] > e->bank->count)
@@ -189,12 +190,12 @@ void tabby_edit_samples_end(tabby_edit *e)
 /* ------------------------------------------------------------------------ */
 /* Prepare: the records */
 
-static int text_ok(const char *t)
+int tabby_edit_text_ok(const char *t)
 {
 	return memchr(t, 0, TABBY_SONG_TEXT_MAX) != NULL;
 }
 
-static uint8_t blank(const char *name)
+uint8_t tabby_edit_blank(const char *name)
 {
 	int i;
 
@@ -270,14 +271,14 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 
 	if ((s.volume != was->volume && s.volume > 256) || (s.global_volume != was->global_volume && s.global_volume > 64)
 	    || (s.pan != was->pan && s.pan > 256) || (s.vib_type != was->vib_type && s.vib_type > TABBY_VIB_RANDOM)
-	    || !text_ok(s.name) || !text_ok(s.filename) || tidy_tuning(was, &s) < 0)
+	    || !tabby_edit_text_ok(s.name) || !tabby_edit_text_ok(s.filename) || tidy_tuning(was, &s) < 0)
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (s.volume != was->volume)
 		s.raw_volume = (uint8_t)(s.origin != TABBY_SONG_FORMAT_ULT ? s.volume / 4 : s.volume > 255 ? 255 : s.volume);
 	if (s.pan != was->pan || (s.flags ^ was->flags) & TABBY_SAMPLE_PAN)
 		s.raw_pan = raw_pan(&s);
 	if (strcmp(s.name, was->name) != 0)
-		s.name_blank = blank(s.name);
+		s.name_blank = tabby_edit_blank(s.name);
 	*out = s;
 	return TABBY_SONG_OK;
 }

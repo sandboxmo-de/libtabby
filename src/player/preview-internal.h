@@ -83,8 +83,8 @@ struct preview_rules {
 	void (*join)(tabby_preview *v, int s);
 	/* an edit of samples: the voices that can't go on, while the bank is as it was, and
 	 * then what the others and the records take over (SPEC-edit 7.2) */
-	void (*leave)(tabby_preview *v, const struct tabby_bank_change *c);
-	void (*follow)(tabby_preview *v, const struct tabby_bank_change *c);
+	void (*leave)(tabby_preview *v, const struct tabby_song_change *change);
+	void (*follow)(tabby_preview *v, const struct tabby_song_change *change);
 	size_t (*render)(tabby_preview *v, void *out, size_t frames, int format);
 	void (*snapshot)(const tabby_preview *v, int s, struct tabby_player_voice *out);
 };

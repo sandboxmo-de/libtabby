@@ -353,6 +353,20 @@ static int env_tick_it(struct env_state *e, const struct bass_env *env, int keyo
 	return value;
 }
 
+/* Puts an envelope at a tick, or at its last point for one past that */
+static void env_seek(struct env_state *e, const struct bass_env *env, int pos)
+{
+	int n = 0;
+
+	while (n + 1 < env->nodes && env->x[n + 1] <= pos)
+		n++;
+	env_jump(e, env, n);
+	if (pos > env->x[n] && n + 1 < env->nodes) {
+		e->value = wrap_add(e->value, (int32_t)((uint32_t)e->slope * (uint32_t)(pos - env->x[n])));
+		e->pos = pos;
+	}
+}
+
 static int env_tick(struct env_state *e, const struct bass_env *env, int keyon, int xm)
 {
 	if (env->nodes < 2)
@@ -502,6 +516,8 @@ static void note_pass(struct bass_engine *en, struct bass_chan *ch, int vol, int
 	}
 }
 
+static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_value);
+
 void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int was, int now, int stereo)
 {
 	struct bass_voice *v = &ch->v;
@@ -534,6 +550,56 @@ void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, i
 	}
 }
 
+static int same_points(const struct bass_env *a, const struct bass_env *b)
+{
+	return a->nodes == b->nodes && !memcmp(a->x, b->x, sizeof(a->x[0]) * a->nodes)
+		&& !memcmp(a->y, b->y, sizeof(a->y[0]) * a->nodes);
+}
+
+void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, const struct bass_instrument *was)
+{
+	const struct bass_instrument *ip = ch->ip;
+	int k;
+
+	for (k = 0; k < 3; k++) {
+		struct env_state *e = &ch->env[k];
+
+		/* one that S7x switched stays so */
+		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_ON)
+			ch->env_off[k] = 0;
+		if (same_points(&was->env[k], &ip->env[k]))
+			continue;
+		e->ended = 0;
+		if (ip->env[k].nodes)
+			env_seek(e, &ip->env[k], MAX(e->pos, 0));
+		else
+			env_reset(e, &ip->env[k]);
+	}
+	if (!is_it(en))
+		return;
+	if (it_ins_mode(en) && was->global_volume != ip->global_volume) {
+		const int full = ch->si ? ch->si->global_volume : 64, had = full * was->global_volume >> 7;
+
+		/* a random volume keeps its share, as for a sample's */
+		if (!had || ch->sgv == had)
+			ch->sgv = full * ip->global_volume >> 7;
+		else if (ch->sgv < had)
+			ch->sgv = ch->sgv * ip->global_volume / was->global_volume;
+	}
+	if (was->pps != ip->pps || was->ppc != ip->ppc)
+		ch->ppan = ip->pps ? (ch->note - ip->ppc) * ip->pps / 2 : 0;
+	if (was->pan != ip->pan && ip->pan >= 0) {
+		ch->pan = ip->pan;
+		ch->surround = 0;
+	}
+	if (was->cutoff != ip->cutoff && (ip->cutoff & 0x80))
+		ch->cutoff = ip->cutoff & 0x7F;
+	if (was->resonance != ip->resonance && (ip->resonance & 0x80))
+		ch->resonance = ip->resonance & 0x7F;
+	if (was->cutoff != ip->cutoff || was->resonance != ip->resonance)
+		filter_update(en, ch, -1);
+}
+
 static int play_note_number(const struct bass_engine *en, const struct bass_chan *ch, int n)
 {
 	/* a MOD's or MTM's own samples have none */
@@ -542,7 +608,6 @@ static int play_note_number(const struct bass_engine *en, const struct bass_chan
 	return n;
 }
 
-static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_value);
 static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p);
 
 /* note off for a background voice: released, and fading unless a volume
@@ -1715,18 +1780,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick && ch->ip) {
 				int k;
 				for (k = 0; k < 2; k++) {
-					const struct bass_env *e = &ch->ip->env[k];
-					int n = 0;
-					while (n + 1 < e->nodes && e->x[n + 1] <= p)
-						n++;
-					if (!e->nodes)
-						continue;
-					env_jump(&ch->env[k], e, n);
-					if (p > e->x[n] && n + 1 < e->nodes) {
-						ch->env[k].value = wrap_add(ch->env[k].value,
-								(int32_t)((uint32_t)ch->env[k].slope * (uint32_t)(p - e->x[n])));
-						ch->env[k].pos = p;
-					}
+					if (ch->ip->env[k].nodes)
+						env_seek(&ch->env[k], &ch->ip->env[k], p);
 				}
 			}
 			break;

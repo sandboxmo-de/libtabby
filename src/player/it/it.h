@@ -402,8 +402,9 @@ int it_free_voice(struct it_engine *en, const struct it_voice *ch);
 /* An edit of samples (SPEC-edit 7.2), for one voice: before the bank changes, stops one
  * that can't go on, with its last value left to decay unless the host mutes it; after,
  * takes over what changed */
-void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c, int muted);
+void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change, int muted);
 void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c);
+void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const struct tabby_set_change *c);
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
  * background voice */
 void it_end_note(struct it_engine *en, struct it_voice *v, int c, int how);
@@ -504,9 +505,10 @@ void it_record_clear(struct it_record *r);
 int it_player_edit_prepare(struct it_player *ip, const struct tabby_song_change *change);
 void it_player_edit_commit(struct it_player *ip);
 void it_player_edit_finish(struct it_player *ip);
-void it_player_leave(struct it_player *ip, const struct tabby_bank_change *c);
+void it_player_leave(struct it_player *ip, const struct tabby_song_change *change);
 /* own: the edit is of the player's sequence, whose cells may have new numbers too */
 void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own);
+void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c);
 
 /* it-state.c */
 size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size);

@@ -17,6 +17,7 @@
  *                                    against a player made after the edit
  *   edit-test voices                 what a sounding note does when its sample is edited
  *   edit-test moves FILE...          samples moved, with every reference renumbered: the same song
+ *   edit-test instruments FILE...    instrument fields and envelopes, on held notes and against new players
  *   edit-test tuning FILE...         changed and new samples at their C5 speed, in every format
  *   edit-test previews FILE...       a pool's notes while their bank is edited
  *   edit-test oom FILE...            every allocation of an edit failed in turn, two players on
@@ -1571,6 +1572,496 @@ static void voices(int n, char **files)
 	}
 }
 
+/* The song of one note with instrument 1 on it, whose volume envelope holds 64 */
+static void instrument_song(struct tabby_song *song, int ruleset)
+{
+	struct tabby_song_instrument *in;
+	tabby_edit *e;
+	int k;
+
+	ramp_song(song, ruleset);
+	song->sequence->settings.flags |= TABBY_SONG_INSTRUMENTS;
+	tabby_edit_begin(&e, song->sequence);
+	in = tabby_edit_instrument(e, 1);
+	for (k = 0; k < 120; k++)
+		in->sample_map[k] = 1;
+	in->flags = TABBY_INS_ENV_ON;
+	in->env[0].nodes = 2;
+	in->env[0].ticks[1] = 100;
+	in->env[0].values[0] = in->env[0].values[1] = 64;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "instrument song");
+}
+
+#define EDIT_INSTRUMENT(song, n, what) \
+	do { \
+		tabby_edit *e_; \
+		struct tabby_song_instrument *in; \
+		tabby_edit_begin(&e_, (song).sequence); \
+		in = tabby_edit_instrument(e_, n); \
+		what; \
+		CHECK(tabby_edit_apply(e_, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: editing an instrument", r); \
+	} while (0)
+
+/* What a sounding voice does when its instrument changes (SPEC-edit 8.1) */
+static void instrument_voices(int ruleset, const char *r)
+{
+	const size_t tick = 882;
+	struct tabby_player_voice v, w;
+	struct tabby_song song, other;
+	tabby_player *p, *q;
+	tabby_edit *e;
+	int m;
+
+	instrument_song(&song, ruleset);
+	instrument_song(&other, ruleset);
+	p = player_on(&song, ruleset, 0, NULL);
+	q = player_on(&other, ruleset, 0, NULL);
+	CHECK(voice_after(p, 30 * tick, &v) == 1 && v.instrument == 1, "%s: the note", r);
+	voice_after(q, 30 * tick, &w);
+	/* what counts from the next note, or never, isn't heard */
+	EDIT_INSTRUMENT(song, 1, (in->nna = 2, in->sample_map[60] = 0, in->note_map[60] = 3, strcpy(in->name, "x")));
+	for (m = 0; m < 5; m++)
+		CHECK(same_call(p, q, 1000), "%s: the maps and the new note action change a held note", r);
+	voice_after(p, 1, &v);
+	/* a point dragged under the note is there a tick later, and the place stays */
+	EDIT_INSTRUMENT(song, 1, (in->env[0].values[0] = 16, in->env[0].values[1] = 16));
+	voice_after(p, 2 * tick, &w);
+	CHECK(w.final_volume > v.final_volume / 5 && w.final_volume < v.final_volume / 3, "%s: final volume %d of %d", r,
+		w.final_volume, v.final_volume);
+	CHECK(w.envelope[0] == v.envelope[0] + 2, "%s: the envelope went from %d to %d", r, v.envelope[0], w.envelope[0]);
+	/* halfway up a new slope at tick 50 */
+	EDIT_INSTRUMENT(song, 1, (in->env[0].nodes = 3, in->env[0].ticks[1] = v.envelope[0] - 10, in->env[0].values[1] = 0,
+		in->env[0].ticks[2] = v.envelope[0] + 20, in->env[0].values[2] = 64));
+	voice_after(p, 3 * tick, &w);
+	CHECK(w.final_volume > v.final_volume * 4 / 10 && w.final_volume < v.final_volume * 6 / 10, "%s: on the slope: %d of %d",
+		r, w.final_volume, v.final_volume);
+	/* shorter than the place it's at: the last point */
+	EDIT_INSTRUMENT(song, 1, (in->env[0].nodes = 2, in->env[0].ticks[1] = 5, in->env[0].values[1] = 32));
+	CHECK(voice_after(p, 2 * tick, &w) == 1 && w.final_volume > v.final_volume * 4 / 10
+		&& w.final_volume < v.final_volume * 6 / 10, "%s: past the end: %d of %d", r, w.final_volume, v.final_volume);
+	EDIT_INSTRUMENT(song, 1, in->flags &= ~TABBY_INS_ENV_ON);
+	CHECK(voice_after(p, 2 * tick, &w) == 1 && w.final_volume >= v.final_volume * 9 / 10, "%s: envelope off: %d of %d", r,
+		w.final_volume, v.final_volume);
+	voice_after(p, tick, &v);
+	EDIT_INSTRUMENT(song, 1, in->global_volume = 64);
+	voice_after(p, 2 * tick, &w);
+	CHECK(w.final_volume * 2 > v.final_volume * 9 / 10 && w.final_volume * 2 < v.final_volume * 11 / 10,
+		"%s: half the global volume: %d of %d", r, w.final_volume, v.final_volume);
+	EDIT_INSTRUMENT(song, 1, (in->flags |= TABBY_INS_SET_PAN, in->pan = 0, in->cutoff = 128 | 40, in->resonance = 128 | 5));
+	voice_after(p, 2 * tick, &w);
+	CHECK(w.pan == 0 && w.cutoff == 40 && w.resonance == 5, "%s: pan %d, filter %d %d", r, w.pan, w.cutoff, w.resonance);
+	/* and a change of something else leaves those alone, whatever effects made of them */
+	EDIT_INSTRUMENT(song, 1, (in->global_volume = 100, in->pps = 8, in->ppc = 48));
+	voice_after(p, 2 * tick, &w);
+	CHECK(w.cutoff == 40 && w.final_pan > 0, "%s: filter %d, final pan %d", r, w.cutoff, w.final_pan);
+	/* a number that had no instrument */
+	EDIT_INSTRUMENT(song, 7, (in->sample_map[60] = 1, in->global_volume = 128));
+	{
+		struct tabby_note note;
+		uint32_t id = 0;
+
+		memset(&note, 0, sizeof(note));
+		note.size = sizeof(note);
+		note.channel = 3;
+		note.cell.note = 61;
+		note.cell.instrument = 7;
+		CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_OK && id, "%s: a note on a new instrument", r);
+		voice_after(p, tick, &w);
+		{
+			struct tabby_player_voice both[4];
+
+			CHECK(look(p, both, 4) == 2, "%s: the new instrument is silent", r);
+		}
+	}
+	/* refused, with nothing changed */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_instrument(e, 1)->env[1].nodes = 2;
+	tabby_edit_instrument(e, 1)->env[1].ticks[0] = 9;
+	tabby_edit_instrument(e, 1)->env[1].ticks[1] = 3;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_ERR_ARGUMENT, "%s: points out of order", r);
+	tabby_edit_begin(&e, song.sequence);
+	CHECK(tabby_edit_instrument_remove(e, 8) == TABBY_SONG_ERR_ARGUMENT, "%s: removing what isn't there", r);
+	tabby_edit_end(e);
+	/* gone */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_instrument_remove(e, 1);
+	tabby_edit_instrument_remove(e, 7);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && !tabby_song_instruments_get(song.instruments, 1),
+		"%s: removal", r);
+	CHECK(look(p, &w, 1) == 0 && silent_after(p, 4000), "%s: a removed instrument sounds", r);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	tabby_song_release(&song);
+	tabby_song_release(&other);
+}
+
+/* A pool's held note follows its instrument as a player's does */
+static void instrument_pool(int ruleset, const char *r)
+{
+	static float x[2][2 * 4096];
+	struct tabby_preview_options vo;
+	struct tabby_song song;
+	struct tabby_note note;
+	tabby_preview *pool = NULL;
+	tabby_edit *e;
+	float top[2] = { 0, 0 };
+	int j, k;
+
+	instrument_song(&song, ruleset);
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	vo.rate = 44100;
+	tabby_preview_create(&pool, &vo);
+	memset(&note, 0, sizeof(note));
+	note.size = sizeof(note);
+	note.cell.note = 61;
+	note.cell.instrument = 1;
+	note.bank = song.bank;
+	note.instruments = song.instruments;
+	CHECK(tabby_preview_note_on(pool, &note, NULL) == TABBY_PLAYER_OK, "%s: a pool's note", r);
+	tabby_preview_render(pool, x[0], 4096, TABBY_PLAYER_FLOAT);
+	for (j = 0; j < 2; j++) {
+		tabby_preview_render(pool, x[j], 4096, TABBY_PLAYER_FLOAT);
+		tabby_preview_render(pool, x[j], 4096, TABBY_PLAYER_FLOAT);
+		for (k = 0; k < 2 * 4096; k++)
+			if (x[j][k] > top[j])
+				top[j] = x[j][k];
+		if (!j)
+			EDIT_INSTRUMENT(song, 1, (in->env[0].values[0] = 16, in->env[0].values[1] = 16));
+	}
+	CHECK(top[1] > top[0] * 0.15f && top[1] < top[0] * 0.35f, "%s: a pool's envelope: %f of %f", r, top[1], top[0]);
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_instrument_remove(e, 1);
+	tabby_edit_apply(e, NULL, NULL, NULL);
+	tabby_preview_render(pool, x[0], 4096, TABBY_PLAYER_FLOAT);
+	tabby_preview_render(pool, x[0], 4096, TABBY_PLAYER_FLOAT);
+	for (k = 0; k < 2 * 4096 && x[0][k] == 0; k++)
+		;
+	CHECK(k == 2 * 4096, "%s: a pool plays a removed instrument", r);
+	tabby_preview_destroy(pool);
+	tabby_song_release(&song);
+}
+
+static void random_instruments(tabby_edit *e, const tabby_song_instruments *set)
+{
+	const uint32_t count = tabby_song_instruments_count(set);
+	int k, j;
+
+	for (k = (int)(draw() % 4); k > 0; k--) {
+		const uint32_t n = 1 + draw() % (count + (count < 40));
+		struct tabby_song_instrument *in = tabby_edit_instrument(e, n);
+		struct tabby_song_envelope *env;
+
+		if (!in)
+			return;
+		if (n <= count && draw() % 9 == 0) {
+			tabby_edit_instrument_remove(e, n);
+			continue;
+		}
+		if (draw() % 2) {
+			env = &in->env[draw() % 3];
+			env->nodes = (uint8_t)(draw() % 33);
+			for (j = 0; j < env->nodes; j++) {
+				env->ticks[j] = (j ? env->ticks[j - 1] : 0) + (int32_t)(draw() % 9);
+				env->values[j] = (uint8_t)(draw() % 65);
+			}
+			env->loop_start = (uint8_t)(draw() % 34);
+			env->loop_end = (uint8_t)(draw() % 34);
+			env->sustain_start = (uint8_t)(draw() % 34);
+			env->sustain_end = (uint8_t)(draw() % 34);
+			in->flags = draw() & 0x3FFF;
+		}
+		if (draw() % 2) {
+			in->global_volume = (uint8_t)(draw() % 129);
+			in->pan = (uint16_t)(draw() % 257);
+			in->fadeout = draw() % 1000;
+			in->pps = (int8_t)((int)(draw() % 65) - 32);
+			in->cutoff = (uint8_t)draw();
+			in->resonance = (uint8_t)draw();
+			in->nna = (uint8_t)(draw() % 4);
+			in->dct = (uint8_t)(draw() % 4);
+			in->dca = (uint8_t)(draw() % 3);
+			in->vol_swing = (uint8_t)(draw() % 101);
+			in->pan_swing = (uint8_t)(draw() % 65);
+		}
+		if (draw() % 3 == 0)
+			for (j = 0; j < 120; j++) {
+				in->note_map[j] = (uint8_t)(draw() % 120);
+				in->sample_map[j] = (uint16_t)(draw() % 12);
+			}
+	}
+}
+
+/* Makes every stored form of the instruments stop counting, or puts the fields back */
+static void nudge(tabby_song_sequence *q, int back)
+{
+	const tabby_song_instruments *set = tabby_song_sequence_instruments(q);
+	uint32_t n, count = tabby_song_instruments_count(set);
+	const int by = back ? -1 : 1;
+	tabby_edit *e;
+
+	tabby_edit_begin(&e, q);
+	for (n = 1; n <= count; n++) {
+		struct tabby_song_instrument *in;
+		int k;
+
+		if (!tabby_song_instruments_get(set, n))
+			continue;
+		in = tabby_edit_instrument(e, n);
+		in->flags ^= TABBY_INS_ENV_CARRY | TABBY_INS_ENV_CARRY << 4;
+		in->fadeout = (uint32_t)((int32_t)in->fadeout + by);
+		for (k = 0; k < 120; k++)
+			in->sample_map[k] = (uint16_t)(in->sample_map[k] + by);
+	}
+	n = (uint32_t)tabby_edit_apply(e, NULL, NULL, NULL);
+	CHECK(n == TABBY_SONG_OK, "nudging the instruments gave %d", (int)n);
+}
+
+/* The first instrument BASS has differently in two songs, or 0; what gets the field */
+static uint32_t instrument_differs(const tabby_song_sequence *a, const tabby_song_sequence *b, int ruleset, const char **what)
+{
+	struct tabby_song_mem mem;
+	struct tabby_bass_song x, y;
+	uint32_t i, found = 0;
+	int k, j;
+
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (tabby_bass_derive(a, ruleset, &mem, &x) != 0)
+		return 0;
+	if (tabby_bass_derive(b, ruleset, &mem, &y) != 0) {
+		tabby_bass_free(&x);
+		return 1;
+	}
+	*what = "count";
+	if (x.instrument_count != y.instrument_count)
+		found = 1;
+	for (i = 0; i < x.instrument_count && !found; i++) {
+		const struct tabby_bass_instrument *s = &x.instruments[i], *o = &y.instruments[i];
+
+		if (!tabby_song_instruments_get(tabby_song_sequence_instruments(a), i + 1))
+			continue;
+		*what = NULL;
+		if (memcmp(s->sample_map, o->sample_map, sizeof(s->sample_map)) != 0)
+			*what = "sample map";
+		if (memcmp(s->note_map, o->note_map, sizeof(s->note_map)) != 0)
+			*what = "note map";
+		if (s->fade != o->fade)
+			*what = "fadeout";
+		if (s->pan != o->pan || s->gvol != o->gvol || s->nna != o->nna || s->dct != o->dct || s->dca != o->dca
+		    || s->pps != o->pps || s->ppc != o->ppc || s->vswing != o->vswing || s->pswing != o->pswing
+		    || s->cutoff != o->cutoff || s->reso != o->reso || s->vibtype != o->vibtype || s->sweep != o->sweep
+		    || s->depth != o->depth || s->rate != o->rate || s->mute != o->mute)
+			*what = "a value";
+		for (k = 0; k < 3; k++) {
+			const struct tabby_bass_envelope *c = &s->env[k], *d = &o->env[k];
+
+			/* one that's off can say anything */
+			if (!(c->flags & TABBY_BE_ON) && !(d->flags & TABBY_BE_ON))
+				continue;
+			if (c->flags != d->flags || c->nodes != d->nodes)
+				*what = "envelope flags or count";
+			else if ((c->flags & TABBY_BE_LOOP && (c->loop_start != d->loop_start || c->loop_end != d->loop_end))
+			    || (c->flags & TABBY_BE_SUSTAIN && (c->sustain_start != d->sustain_start || c->sustain_end != d->sustain_end)))
+				*what = "envelope loops";
+			else
+				for (j = 0; j < c->nodes; j++)
+					if (c->ticks[j] != d->ticks[j] || c->values[j] != d->values[j])
+						*what = "envelope points";
+		}
+		if (*what)
+			found = i + 1;
+	}
+	tabby_bass_free(&x);
+	tabby_bass_free(&y);
+	return found;
+}
+
+/* An edit of an XM's pan envelope leaves BASS the volume envelope the file has */
+static void one_envelope(const char *path, int ruleset)
+{
+	struct tabby_song song;
+	struct tabby_song_mem mem;
+	struct tabby_bass_song x, y;
+	tabby_edit *e;
+
+	if (import(path, ruleset, NULL, &song) != TABBY_SONG_OK)
+		return;
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (song.instruments->ins[0]->xm_reach == TABBY_SONG_XM_HEADER
+	    && tabby_bass_derive(song.sequence, TABBY_SONG_RULES_BASS20, &mem, &x) == 0) {
+		const uint32_t have = tabby_song_instruments_count(song.instruments);
+		const uint32_t add = 3 + (have > x.instrument_count ? have : x.instrument_count);
+
+		tabby_edit_begin(&e, song.sequence);
+		tabby_edit_instrument(e, 1)->env[1].nodes = 1;
+		tabby_edit_instrument(e, 1)->env[1].values[0] = 7;
+		tabby_edit_instrument(e, 1)->env[1].ticks[0] = 0;
+		/* and one past the file's count */
+		tabby_edit_instrument(e, add)->sample_map[60] = 1;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the pan envelope", path);
+		if (tabby_bass_derive(song.sequence, TABBY_SONG_RULES_BASS20, &mem, &y) == 0) {
+			CHECK(y.instrument_count == add, "%s: %u instruments with one added, not %u", path, (unsigned)y.instrument_count,
+				(unsigned)add);
+			CHECK(!x.instrument_count || (!memcmp(&x.instruments[0].env[0], &y.instruments[0].env[0], sizeof(x.instruments[0].env[0]))
+				&& x.instruments[0].fade == y.instruments[0].fade && y.instruments[0].env[1].values[0] == 7),
+				"%s: the pan envelope's edit changes something else", path);
+			tabby_bass_free(&y);
+		}
+		tabby_bass_free(&x);
+	}
+	tabby_song_release(&song);
+}
+
+/* An instrument taken out of an MO3 leaves BASS no sample to play for it */
+static void mo3_removed(const char *path)
+{
+	struct tabby_song song;
+	struct tabby_song_mem mem;
+	struct tabby_bass_song x;
+	tabby_edit *e;
+	int k;
+
+	if (import(path, TABBY_SONG_RULES_BASS20, NULL, &song) != TABBY_SONG_OK)
+		return;
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (song.instruments->mo3_records && song.instruments->ins[0]) {
+		tabby_edit_begin(&e, song.sequence);
+		tabby_edit_instrument_remove(e, 1);
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: removal", path);
+		if (tabby_bass_derive(song.sequence, TABBY_SONG_RULES_BASS20, &mem, &x) == 0) {
+			for (k = 0; k < 120 && x.instrument_count; k++)
+				CHECK(!x.instruments[0].sample_map[k], "%s: a removed instrument has sample %u", path,
+					x.instruments[0].sample_map[k]);
+			tabby_bass_free(&x);
+		}
+	}
+	tabby_song_release(&song);
+}
+
+/* A note that sounds on through a rebind follows edits of the assets it's still on */
+static void rebound(int ruleset, const char *r)
+{
+	struct tabby_song song, next;
+	struct tabby_player_voice v, w;
+	tabby_song_sequence *q;
+	tabby_player *p;
+
+	instrument_song(&song, ruleset);
+	p = player_on(&song, ruleset, 0, NULL);
+	voice_after(p, 9000, &v);
+	/* the edit goes through a song that's still on the old assets */
+	CHECK(tabby_song_create_empty(NULL, &next) == TABBY_SONG_OK, "empty");
+	q = next.sequence;
+	tabby_song_sequence_bind(q, song.instruments, song.bank);
+	tabby_song_instruments_release(next.instruments);
+	tabby_song_bank_release(next.bank);
+	instrument_song(&next, ruleset);
+	tabby_song_sequence_bind(song.sequence, next.instruments, next.bank);
+	CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "%s: rebind", r);
+	voice_after(p, 2000, &v);
+	/* a new sample has the instruments made again */
+	{
+		tabby_edit *e;
+		int8_t *d;
+
+		tabby_edit_begin(&e, q);
+		d = (int8_t *)tabby_edit_sample_data(e, 3, 100, 0);
+		memset(d, 50, 100);
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a sample after a rebind", r);
+	}
+	CHECK(voice_after(p, 2000, &w) == 1 && w.envelope[0] > v.envelope[0], "%s: a new sample on the old bank: envelope at %d", r,
+		w.envelope[0]);
+	{
+		struct tabby_song old;
+
+		old.sequence = q;
+		EDIT_INSTRUMENT(old, 1, (in->env[0].values[0] = 16, in->env[0].values[1] = 16));
+	}
+	CHECK(voice_after(p, 3000, &w) == 1 && w.final_volume < v.final_volume / 3 && w.final_volume > v.final_volume / 5,
+		"%s: after a rebind: %d of %d", r, w.final_volume, v.final_volume);
+	tabby_player_destroy(p);
+	tabby_song_sequence_release(q);
+	tabby_song_release(&song);
+	tabby_song_release(&next);
+}
+
+static void instruments(int n, char **files)
+{
+	unsigned long songs = 0, nudged = 0, differ = 0;
+	const char *what = "";
+	int i, k, m, round;
+
+	for (k = 0; k < RULES; k++) {
+		instrument_voices(rules[k].ruleset, rules[k].name);
+		instrument_pool(rules[k].ruleset, rules[k].name);
+		rebound(rules[k].ruleset, rules[k].name);
+	}
+	for (i = 0; i < n; i++)
+		mo3_removed(files[i]);
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song a, b;
+			tabby_player *pa = open_song(files[i], rules[k].ruleset, -1, &a), *pb, *pc;
+
+			if (!pa)
+				continue;
+			pb = open_song(files[i], rules[k].ruleset, -1, &b);
+			if (!tabby_song_instruments_count(b.instruments)) {
+				tabby_player_destroy(pa);
+				tabby_player_destroy(pb);
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+				continue;
+			}
+			songs++;
+			/* the fields say what the stored forms did */
+			if (a.instruments->ins[0] && a.instruments->ins[0]->xm_env)
+				one_envelope(files[i], rules[k].ruleset);
+			nudge(b.sequence, 0);
+			nudge(b.sequence, 1);
+			if (k && instrument_differs(a.sequence, b.sequence, rules[k].ruleset, &what))
+				differ++;
+			for (m = 0; m < 60; m++)
+				if (!same_call(pa, pb, 1024)) {
+					printf("     %s %s: the stored form plays differently, call %d\n", files[i], rules[k].name, m);
+					nudged++;
+					break;
+				}
+			/* a player that has been there all along plays what a new one does */
+			tabby_player_destroy(pa);
+			for (round = 0; round < 3; round++) {
+				tabby_edit *e;
+
+				pa = player_on(&b, rules[k].ruleset, -1, NULL);
+				tabby_edit_begin(&e, b.sequence);
+				random_instruments(e, b.instruments);
+				m = tabby_edit_apply(e, NULL, NULL, NULL);
+				CHECK(m == TABBY_SONG_OK, "%s: random instruments gave %d", files[i], m);
+				pc = player_on(&b, rules[k].ruleset, -1, NULL);
+				for (m = 0; pa && pc && m < 30; m++) {
+					tabby_player_render(pb, (float[2 * 512]){ 0 }, 512, TABBY_PLAYER_FLOAT);
+					if (!same_call(pa, pc, 1024)) {
+						CHECK(0, "%s %s: a new player on the edited instruments differs in call %d", files[i],
+							rules[k].name, m);
+						break;
+					}
+				}
+				tabby_player_destroy(pa);
+				tabby_player_destroy(pc);
+			}
+			tabby_player_destroy(pb);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+	if (!bad)
+		/* the importer's fix-ups of FT2 envelopes are in the fields and not in the stored form */
+		printf("     %lu songs; from its fields BASS has other records in %lu, and plays %lu differently\n", songs, differ,
+			nudged);
+}
+
 /* Whether the BASS rules derive the same from two songs, but for the samples' order: those
  * of the first at the numbers map gives them */
 static int same_records(const tabby_song_sequence *a, const tabby_song_sequence *b, int ruleset, const uint32_t *map,
@@ -2175,6 +2666,17 @@ static int busy_edit(tabby_edit **e, tabby_song_sequence *q)
 		tabby_edit_sample_data(*e, 2, 5000, TABBY_DATA_16BIT);
 		tabby_edit_sample(*e, tabby_song_bank_count(tabby_song_sequence_bank(q)) + 3);
 	}
+	/* an instrument, a new one and one less */
+	{
+		struct tabby_song_instrument *in = tabby_edit_instrument(*e, 1);
+		const uint32_t count = tabby_song_instruments_count(tabby_song_sequence_instruments(q));
+
+		if (in)
+			in->global_volume = 100;
+		tabby_edit_instrument(*e, count + 2);
+		if (count > 1)
+			tabby_edit_instrument_remove(*e, 2);
+	}
 	memset(list, 0, sizeof(list));
 	memcpy(list + 1, orders, length < 200 ? length : 200);
 	tabby_edit_orders(*e, list, (length < 200 ? length : 200) + 1, tabby_song_orders_form(q), TABBY_FOLLOW_MUSIC);
@@ -2400,6 +2902,7 @@ static int random_edit(tabby_edit **out, tabby_song_sequence *q)
 			list[i] = (uint8_t)(draw() % 14 ? draw() % 11 : draw());
 		tabby_edit_orders(e, list, count, (int)(draw() & 1), (int)(draw() & 1));
 	}
+	random_instruments(e, tabby_song_sequence_instruments(q));
 	random_samples(e, tabby_song_sequence_bank(q));
 	*out = e;
 	return 0;
@@ -2551,7 +3054,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
 #endif

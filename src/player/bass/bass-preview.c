@@ -489,8 +489,9 @@ static void render_mono(tabby_preview *v, void *out, size_t frames, int format)
 	}
 }
 
-static void leave(tabby_preview *v, const struct tabby_bank_change *c)
+static void leave(tabby_preview *v, const struct tabby_song_change *change)
 {
+	const struct tabby_bank_change *c = change->bank;
 	struct bass_pool *po = pool_of(v);
 	int s;
 
@@ -499,9 +500,15 @@ static void leave(tabby_preview *v, const struct tabby_bank_change *c)
 		const struct preview_record *rec = &v->recs[v->slots[s].rec];
 		uint32_t n;
 
-		if (v->slots[s].state != PREVIEW_PLAYING || rec->bank != c->bank || !ch->v.on)
+		if (v->slots[s].state != PREVIEW_PLAYING || !ch->v.on)
 			continue;
 		enter(v, s);
+		if (change->set && rec->insset == change->set->insset && tabby_instrument_gone(change->set, rec->ins)) {
+			bass_voice_stop(&po->en, ch, 1);
+			continue;
+		}
+		if (!c || rec->bank != c->bank)
+			continue;
 		n = tabby_new_number(c, rec->smp);
 		if ((n >= 1 && n <= c->now.count && (c->now.samples[n - 1].flags & TABBY_SAMPLE_ADLIB))
 		    || !tabby_voice_goes_on(c, rec->smp, (int32_t)ch->v.pos, !ch->keyon))
@@ -526,7 +533,7 @@ static void new_units(tabby_preview *v, int r, const struct tabby_song_sample *s
 			v->slots[s].flags = po->kinds[r].flags;
 }
 
-static void follow(tabby_preview *v, const struct tabby_bank_change *c)
+static void follow_samples(tabby_preview *v, const struct tabby_bank_change *c)
 {
 	struct bass_pool *po = pool_of(v);
 	int s, r;
@@ -553,6 +560,31 @@ static void follow(tabby_preview *v, const struct tabby_bank_change *c)
 				enter(v, s);
 				bass_voice_follow(&po->en, &po->ch[s], c->what[rec->smp - 1], gvol, po->samples[r + 1].global_volume,
 					stereo);
+			}
+	}
+}
+
+static void follow(tabby_preview *v, const struct tabby_song_change *change)
+{
+	struct bass_pool *po = pool_of(v);
+	int s, r;
+
+	if (change->bank)
+		follow_samples(v, change->bank);
+	for (r = 0; r < v->count && change->set; r++) {
+		const struct preview_record *rec = &v->recs[r];
+		const struct bass_instrument was = po->instruments[r + 1];
+		struct tabby_bass_instrument ins;
+
+		if (rec->insset != change->set->insset || !rec->ins)
+			continue;
+		if (!tabby_bass_instrument_record(&po->kinds[r], rec->insset, rec->ins, tabby_song_bank_count(rec->bank), &ins))
+			memset(&ins, 0, sizeof(ins));
+		bass_copy_instrument(&ins, &po->instruments[r + 1]);
+		for (s = 0; s < v->count; s++)
+			if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r && po->ch[s].v.on && po->ch[s].ip) {
+				enter(v, s);
+				bass_voice_follow_instrument(&po->en, &po->ch[s], &was);
 			}
 	}
 }

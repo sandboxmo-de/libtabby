@@ -328,6 +328,9 @@ static inline int bass_full_fade(const struct bass_engine *en)
  * changed in the sample it's on, once v.smp and si have the new records. was and now are
  * that sample's global volumes, and stereo says whether its data was. */
 void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int was, int now, int stereo);
+/* An edit of instruments (SPEC-edit 8.1), for a voice on one whose record was was and is
+ * now ch->ip */
+void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, const struct bass_instrument *was);
 /* Ends a voice's note as TABBY_NOTE_* says */
 void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
 

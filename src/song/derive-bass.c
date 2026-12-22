@@ -390,6 +390,41 @@ static void it_sample(const struct tabby_song_sample *s, int linear, int ruleset
 }
 
 /* An instrument's (11.6), with a bank of S samples */
+/* A file's instrument count with what edits have added past it */
+static uint32_t grown(const tabby_song_instruments *set, uint32_t count)
+{
+	uint32_t n;
+
+	for (n = set ? set->count : 0; n > count; n--)
+		if (set->ins[n - 1] && (set->ins[n - 1]->edited & TABBY_EDITED_FIELDS))
+			return n;
+	return count;
+}
+
+/* A model envelope as BASS has them, cut to its 25 points */
+static void model_envelope(const struct tabby_song_instrument *in, int e, struct tabby_bass_envelope *be)
+{
+	const struct tabby_song_envelope *ev = &in->env[e];
+	const uint32_t f = in->flags >> (4 * e);
+	int k;
+
+	be->flags = ((f & TABBY_INS_ENV_ON) ? TABBY_BE_ON : 0)
+		| ((f & TABBY_INS_ENV_SUSTAIN) ? TABBY_BE_SUSTAIN : 0)
+		| ((f & TABBY_INS_ENV_LOOP) ? TABBY_BE_LOOP : 0)
+		| ((f & TABBY_INS_ENV_CARRY) ? TABBY_BE_CARRY : 0);
+	if (e == TABBY_ENV_PITCH && (in->flags & TABBY_INS_FILTER))
+		be->flags |= TABBY_BE_FILTER;
+	be->nodes = ev->nodes < 1 ? 1 : ev->nodes > 25 ? 25 : ev->nodes;
+	be->loop_start = ev->loop_start;
+	be->loop_end = ev->loop_end;
+	be->sustain_start = ev->sustain_start;
+	be->sustain_end = ev->sustain_end;
+	for (k = 0; k < be->nodes; k++) {
+		be->ticks[k] = (uint16_t)ev->ticks[k];
+		be->values[k] = (int32_t)ev->values[k] * (e == TABBY_ENV_PITCH ? 32 : 1);
+	}
+}
+
 static void it_instrument(const struct tabby_song_instrument *in, uint32_t S, struct tabby_bass_instrument *o)
 {
 	int n, e;
@@ -399,29 +434,8 @@ static void it_instrument(const struct tabby_song_instrument *in, uint32_t S, st
 		o->note_map[n] = in->note_map[n];
 		o->sample_map[n] = in->sample_map[n] <= S ? in->sample_map[n] : 0;
 	}
-	for (e = 0; e < 3; e++) {
-		const struct tabby_song_envelope *ev = &in->env[e];
-		struct tabby_bass_envelope *be = &o->env[e];
-		int k;
-
-		const uint32_t f = in->flags >> (4 * e);
-
-		be->flags = ((f & TABBY_INS_ENV_ON) ? TABBY_BE_ON : 0)
-			| ((f & TABBY_INS_ENV_SUSTAIN) ? TABBY_BE_SUSTAIN : 0)
-			| ((f & TABBY_INS_ENV_LOOP) ? TABBY_BE_LOOP : 0)
-			| ((f & TABBY_INS_ENV_CARRY) ? TABBY_BE_CARRY : 0);
-		if (e == TABBY_ENV_PITCH && (in->flags & TABBY_INS_FILTER))
-			be->flags |= TABBY_BE_FILTER;
-		be->nodes = ev->nodes < 1 ? 1 : ev->nodes > 25 ? 25 : ev->nodes;
-		be->loop_start = ev->loop_start;
-		be->loop_end = ev->loop_end;
-		be->sustain_start = ev->sustain_start;
-		be->sustain_end = ev->sustain_end;
-		for (k = 0; k < be->nodes; k++) {
-			be->ticks[k] = (uint16_t)ev->ticks[k];
-			be->values[k] = (int32_t)ev->values[k] * (e == TABBY_ENV_PITCH ? 32 : 1);
-		}
-	}
+	for (e = 0; e < 3; e++)
+		model_envelope(in, e, &o->env[e]);
 	o->fade = in->layout == TABBY_INS_LAYOUT_OLD ? in->fadeout / 2 : in->fadeout;
 	o->gvol = imin(in->global_volume, 128);
 	o->pan = (in->flags & TABBY_INS_SET_PAN) ? imin(in->pan, 255) : -1;
@@ -860,6 +874,35 @@ static void mo3_instrument(const uint8_t *r, uint32_t nsmp, struct tabby_bass_in
 	o->rate = v[3];
 }
 
+/* Instrument n of a set in an MO3 song: from the file's record, or from its fields once
+ * they're edited. 0 when the set has neither. */
+static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uint32_t nsmp, int xm,
+	struct tabby_bass_instrument *o)
+{
+	const struct tabby_song_instrument *in = tabby_song_instruments_get(set, n);
+	const uint8_t *r = tabby_song_instruments_mo3_record(set, n);
+	int k;
+
+	if (!in || !(in->edited & TABBY_EDITED_FIELDS)) {
+		if (r)
+			mo3_instrument(r, nsmp, o);
+		return r != NULL;
+	}
+	it_instrument(in, nsmp, o);
+	if (!xm)
+		return 1;
+	/* the model's maps are for the IT rules' notes, an octave up */
+	for (k = 0; k < 120; k++) {
+		o->note_map[k] = (uint8_t)k;
+		o->sample_map[k] = k < 96 && in->sample_map[k + 12] <= nsmp ? in->sample_map[k + 12] : 0;
+	}
+	o->vibtype = in->vib_type;
+	o->sweep = in->vib_sweep;
+	o->depth = in->vib_depth;
+	o->rate = in->vib_rate;
+	return 1;
+}
+
 static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, const struct from *from,
 	struct tabby_bass_song *bs)
 {
@@ -885,7 +928,7 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 			patterns = p + 1;
 	if (orders < 256 || q->order_length < 256)
 		orders = q->order_length;
-	nins = mo3_le16(h + 9);
+	nins = grown(ins, mo3_le16(h + 9));
 	nsmp = mo3_le16(h + 11);
 	/* an edit can have added some */
 	if (nsmp < tabby_song_bank_count(bank))
@@ -966,10 +1009,7 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 		bs->instrument_count = nins;
 	}
 	for (i = 0; i < nins; i++) {
-		const uint8_t *r = tabby_song_instruments_mo3_record(ins, i + 1);
-
-		if (r)
-			mo3_instrument(r, nsmp, &bs->instruments[i]);
+		mo3_set_instrument(ins, i + 1, nsmp, !(flags & TABBY_BF_NOT_XM), &bs->instruments[i]);
 	}
 	return TABBY_SONG_OK;
 }
@@ -1166,9 +1206,9 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 	if (in->xm_reach != TABBY_SONG_XM_HEADER)
 		return;
 	/* the model's map is for the IT rules' notes, an octave up */
-	for (n = 0; n < 96 && in->edited; n++)
+	for (n = 0; n < 96 && (in->edited & TABBY_EDITED_MAP); n++)
 		o->sample_map[n] = in->sample_map[n + 12];
-	for (n = 0; n < 96 && !in->edited; n++)
+	for (n = 0; n < 96 && !(in->edited & TABBY_EDITED_MAP); n++)
 		o->sample_map[n] = in->xm_keymap[n] < in->sample_count
 			? (uint16_t)(in->first_sample + in->xm_keymap[n]) : 0;
 	for (e = 0; e < 2; e++) {
@@ -1176,6 +1216,12 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 		struct tabby_song_xm_envelope zero, *raw = &zero;
 		int k;
 
+		if (in->edited & (TABBY_EDITED_ENVELOPE << e)) {
+			model_envelope(in, e, be);
+			/* XM has nothing to carry them with */
+			be->flags &= ~(unsigned)TABBY_BE_CARRY;
+			continue;
+		}
 		memset(&zero, 0, sizeof(zero));
 		if (in->xm_env)
 			raw = (struct tabby_song_xm_envelope *)&in->xm_env->env[e];
@@ -1194,7 +1240,7 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 	o->sweep = in->vib_sweep;
 	o->depth = in->vib_depth;
 	o->rate = in->vib_rate;
-	o->fade = in->xm_fadeout;
+	o->fade = in->edited & TABBY_EDITED_FADEOUT ? in->fadeout : in->xm_fadeout;
 	o->mute = in->mute == 1;
 }
 
@@ -1281,7 +1327,7 @@ static int derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem, c
 			xm_sample(&bank->samples[i], &bs->samples[i]);
 
 	/* instruments (11.3) */
-	I = st->raw_instrument_count;
+	I = grown(iset, st->raw_instrument_count);
 	if (I) {
 		bs->instruments = (struct tabby_bass_instrument *)tabby_song_mem_zalloc(mem,
 			sizeof(*bs->instruments) * I);
@@ -1346,6 +1392,16 @@ uint32_t tabby_bass_sample_count(const struct tabby_bass_kind *k, const tabby_so
 	case TABBY_SONG_FORMAT_MOD: return count > 31 ? count : 31;
 	case TABBY_SONG_FORMAT_MO3: return count > had ? count : had;
 	default: return tabby_song_sample_count_rule(bank);
+	}
+}
+
+uint32_t tabby_bass_instrument_count(const struct tabby_bass_kind *k, const tabby_song_instruments *set, uint32_t had)
+{
+	switch (k->source) {
+	case TABBY_SONG_FORMAT_XM:
+	case TABBY_SONG_FORMAT_MO3: return grown(set, had);
+	case TABBY_SONG_FORMAT_IT: return tabby_song_instrument_count_rule(set);
+	default: return had;
 	}
 }
 
@@ -1682,10 +1738,8 @@ int tabby_bass_instrument_record(const struct tabby_bass_kind *k, const tabby_so
 	const struct tabby_song_instrument *in = tabby_song_instruments_get(set, n);
 
 	memset(o, 0, sizeof(*o));
-	if (k->source == TABBY_SONG_FORMAT_MO3 && set->mo3_records && n >= 1 && n <= set->count) {
-		mo3_instrument(tabby_song_instruments_mo3_record(set, n), samples, o);
+	if (k->source == TABBY_SONG_FORMAT_MO3 && mo3_set_instrument(set, n, samples, !(k->flags & TABBY_BF_NOT_XM), o))
 		return 1;
-	}
 	if (!in)
 		return 0;
 	if (k->source == TABBY_SONG_FORMAT_XM && set->format == TABBY_SONG_FORMAT_XM)

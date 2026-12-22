@@ -119,6 +119,7 @@ void tabby_edit_end(tabby_edit *e)
 		return;
 	drop_build(e);
 	tabby_edit_samples_end(e);
+	tabby_edit_instruments_end(e);
 	while (e->staged) {
 		struct tabby_staged_pattern *s = e->staged;
 

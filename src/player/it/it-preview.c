@@ -381,17 +381,17 @@ static void join(tabby_preview *v, int s)
 	(void)s;
 }
 
-static void leave(tabby_preview *v, const struct tabby_bank_change *c)
+static void leave(tabby_preview *v, const struct tabby_song_change *change)
 {
 	struct it_pool *po = pool_of(v);
 	int s;
 
 	for (s = 0; s < v->count; s++)
 		if (v->slots[s].state == PREVIEW_PLAYING)
-			it_voice_leave(&po->en, &po->v[s], c, 0);
+			it_voice_leave(&po->en, &po->v[s], change, 0);
 }
 
-static void follow(tabby_preview *v, const struct tabby_bank_change *c)
+static void follow_samples(tabby_preview *v, const struct tabby_bank_change *c)
 {
 	struct it_pool *po = pool_of(v);
 	int s, r;
@@ -420,6 +420,20 @@ static void follow(tabby_preview *v, const struct tabby_bank_change *c)
 			/* the mode the voice's instrument volume is worked out in */
 			enter(v, s);
 			it_voice_follow(&po->en, &po->v[s], c);
+		}
+}
+
+static void follow(tabby_preview *v, const struct tabby_song_change *change)
+{
+	struct it_pool *po = pool_of(v);
+	int s;
+
+	if (change->bank)
+		follow_samples(v, change->bank);
+	for (s = 0; s < v->count && change->set; s++)
+		if (v->slots[s].state == PREVIEW_PLAYING) {
+			enter(v, s);
+			it_voice_follow_instrument(&po->en, &po->v[s], change->set);
 		}
 }
 

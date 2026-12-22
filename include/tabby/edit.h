@@ -162,6 +162,21 @@ void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_
  * ones. In a sample-mode song that includes patterns, with fix_references. */
 int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references);
 
+/* An instrument's record to change, valid until prepare. A number the set has no
+ * instrument at, up to 65535, makes one with the defaults. The stored forms (xm_*,
+ * layout, name_blank and the raw envelopes) belong to the importers and are ignored.
+ * Loop and sustain points are fitted to the envelope's nodes, whose ticks can't go down.
+ *
+ * Voices follow the envelopes at the next tick, each at the tick it has reached, and
+ * the global volume, fadeout, pitch-pan separation, default pan, cutoff and resonance
+ * with them. A pan or filter setting replaces what effects had set, and only when it was
+ * itself changed. The rest counts from the next note, and the duplicate check from the
+ * next check. */
+struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n);
+
+/* Takes an instrument out, and leaves its number empty. Its voices stop. */
+int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n);
+
 /* Sets the song identity saved states are matched on, for a new song or a
  * copy that goes its own way */
 int tabby_edit_identity(tabby_edit *e, uint64_t identity);

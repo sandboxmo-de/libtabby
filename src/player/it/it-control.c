@@ -772,13 +772,11 @@ static int plays_on(const struct it_engine *en, const struct it_voice *v, const 
 	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == c->bank;
 }
 
-void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c, int muted)
+/* Stops a voice, with the click its removal makes smoothed out unless it's muted */
+static void silence(struct it_engine *en, struct it_voice *v, int muted)
 {
 	int k;
 
-	if (!plays_on(en, v, c)
-	    || tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
-		return;
 	for (k = 0; k < 2; k++) {
 		if (!muted)
 			en->dry[k] = (int32_t)((uint32_t)en->dry[k] + (uint32_t)v->tail[k]);
@@ -789,6 +787,17 @@ void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby
 	v->rampn = 0;
 	v->has_data = 0;
 	v->flags &= ~IT_F_BACKWARDS;
+}
+
+void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change, int muted)
+{
+	const struct tabby_bank_change *c = change->bank;
+
+	if (c && plays_on(en, v, c) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
+		silence(en, v, muted);
+	else if (change->set && v->has_data && v->plen && en->recs[v->ins_rec].insset == change->set->insset
+	    && tabby_instrument_gone(change->set, v->ins))
+		silence(en, v, muted);
 }
 
 /* The loop a sounding voice should be in: the sustain loop until it's released, then the
@@ -889,6 +898,65 @@ static void instrument_pan(struct it_engine *en, struct it_voice *v, const struc
 		v->span = 0;
 	v->pan = p;
 	v->flags &= ~IT_F_SURROUND;
+}
+
+/* What the pitch-pan separation adds for the voice's note */
+static int32_t separation(const struct it_voice *v, const struct tabby_song_instrument *I)
+{
+	return v->note ? ((v->note - (int32_t)I->ppc - 1) * I->pps) / 2 : 0;
+}
+
+void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const struct tabby_set_change *c)
+{
+	static const uint32_t on[3] = { IT_F_VOLENV, IT_F_PANENV, IT_F_PITCHENV };
+	const int in_pan = compat(en, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION);
+	const struct tabby_song_instrument *was, *I;
+	const struct tabby_song_sample *S;
+	int k, pan;
+
+	if (!v->ins || v->ins > c->was.count || v->ins > c->now.count || en->recs[v->ins_rec].insset != c->insset
+	    || !v->has_data || !v->plen)
+		return;
+	was = c->was.ins[v->ins - 1];
+	I = c->now.ins[v->ins - 1];
+	if (!was || !I || was == I)
+		return;
+	/* the envelopes' places are ticks, which stay. One that S7x switched stays so. */
+	for (k = 0; k < 3; k++)
+		if ((was->flags ^ I->flags) & (TABBY_INS_ENV_ON << (4 * k)))
+			v->flags = I->flags & (TABBY_INS_ENV_ON << (4 * k)) ? v->flags | on[k] : v->flags & ~on[k];
+	S = it_voice_sample(en, v);
+	if (S && was->global_volume != I->global_volume)
+		v->ivol = (S->global_volume * I->global_volume) >> 7;
+	if (was->cutoff != I->cutoff && (I->cutoff & 0x80))
+		v->cutoff = I->cutoff & 0x7F;
+	if (was->resonance != I->resonance && (I->resonance & 0x80))
+		v->reso = I->resonance & 0x7F;
+	if ((was->cutoff != I->cutoff || was->resonance != I->resonance) && !(I->flags & TABBY_INS_FILTER)) {
+		/* a filter that's all the way open only goes off with a note otherwise */
+		if (v->cutoff >= 127 && v->reso <= 0)
+			v->flags &= ~IT_F_FILTER;
+		else
+			it_filter_setup(en, v, 256, !(v->flags & IT_F_FILTER));
+	}
+
+	pan = (I->flags & TABBY_INS_SET_PAN) && (was->pan != I->pan || !(was->flags & TABBY_INS_SET_PAN));
+	if (pan) {
+		const uint16_t span = v->span;
+
+		instrument_pan(en, v, I, S);
+		/* what a later row goes back to is the channel's own */
+		if (span)
+			v->span = span;
+	}
+	/* with the switch it's in the pan since the note, otherwise the voice update adds it */
+	if (in_pan && (pan || was->pps != I->pps || was->ppc != I->ppc)) {
+		const int32_t p = v->pan + separation(v, I) - (pan ? 0 : separation(v, was));
+
+		if (!v->span)
+			v->span = (uint16_t)(v->pan + 1);
+		v->pan = p < 0 ? 0 : p > 256 ? 256 : p;
+	}
 }
 
 static void restore_pan(struct it_voice *v)

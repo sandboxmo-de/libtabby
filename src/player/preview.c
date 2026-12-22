@@ -159,16 +159,16 @@ static void edit_leave(struct tabby_song_user *u, const struct tabby_song_change
 {
 	tabby_preview *v = pool_with(u);
 
-	if (change->bank)
-		v->rules->leave(v, change->bank);
+	if (change->bank || change->set)
+		v->rules->leave(v, change);
 }
 
 static void edit_commit(struct tabby_song_user *u, const struct tabby_song_change *change)
 {
 	tabby_preview *v = pool_with(u);
 
-	if (change->bank)
-		v->rules->follow(v, change->bank);
+	if (change->bank || change->set)
+		v->rules->follow(v, change);
 }
 
 static void edit_finish(struct tabby_song_user *u)

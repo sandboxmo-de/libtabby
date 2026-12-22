@@ -386,13 +386,17 @@ static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_chang
 	 * new identity alone changes nothing a player derives */
 	const int own = change->old == p->seq && (change->patterns || change->orders);
 
-	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq) && played_make(p, &p->edited_played,
-	    change->bank->now.count, tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq)),
-	    change->bank->moved != NULL) < 0)
+	const int bank = change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq);
+	const int set = change->set && change->set->insset == tabby_song_sequence_instruments(p->seq);
+
+	if ((bank || set) && played_make(p, &p->edited_played,
+	    bank ? change->bank->now.count : tabby_song_bank_count(tabby_song_sequence_bank(p->seq)),
+	    set ? change->set->now.count : tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq)),
+	    bank && change->bank->moved) < 0)
 		return TABBY_SONG_ERR_NOMEM;
 	if (p->it)
 		return own ? it_player_edit_prepare(p->it, change) : TABBY_SONG_OK;
-	if (!own && !change->bank)
+	if (!own && !change->bank && !change->set)
 		return TABBY_SONG_OK;
 	if (bass_player_edit_prepare(p->bass, change, own) != 0)
 		return TABBY_SONG_ERR_NOMEM;
@@ -407,27 +411,30 @@ static void edit_leave(struct tabby_song_user *u, const struct tabby_song_change
 {
 	tabby_player *p = player_of(u);
 
-	if (!change->bank)
+	if (!change->bank && !change->set)
 		return;
 	if (p->it)
-		it_player_leave(p->it, change->bank);
+		it_player_leave(p->it, change);
 	else
-		bass_player_leave(p->bass, change->bank);
+		bass_player_leave(p->bass, change);
 }
 
 static void edit_commit(struct tabby_song_user *u, const struct tabby_song_change *change)
 {
 	tabby_player *p = player_of(u);
 
-	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq)) {
-		if (change->bank->moved)
-			played_move(p, &p->edited_played, change->bank);
-		else
-			played_swap(p, &p->edited_played);
-	}
+	const int bank = change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq);
+	const int set = change->set && change->set->insset == tabby_song_sequence_instruments(p->seq);
+
+	if (bank && change->bank->moved)
+		played_move(p, &p->edited_played, change->bank);
+	else if (bank || set)
+		played_swap(p, &p->edited_played);
 	if (p->it) {
 		if (change->bank)
 			it_player_follow(p->it, change->bank, change->old == p->seq);
+		if (change->set)
+			it_player_follow_instruments(p->it, change->set);
 		it_player_edit_commit(p->it);
 		return;
 	}

@@ -250,9 +250,16 @@ struct tabby_set_change {
 	tabby_song_instruments *insset;
 	struct tabby_song_instruments was, now;
 };
-/* What an instrument's edited says: its sample map, or anything else, isn't what the
- * file had */
-enum { TABBY_EDITED_MAP = 1 };
+/* Whether voices on what was instrument n have none now */
+static inline int tabby_instrument_gone(const struct tabby_set_change *c, uint32_t n)
+{
+	return n >= 1 && n <= c->was.count && c->was.ins[n - 1] && (n > c->now.count || !c->now.ins[n - 1]);
+}
+/* What in an instrument isn't what the file had, so that the stored form of it doesn't
+ * count: the sample map, the fadeout, and envelope e with TABBY_EDITED_ENVELOPE << e.
+ * FIELDS is for anything a host changed, where a renumbered map alone leaves an MO3's
+ * record good. */
+enum { TABBY_EDITED_MAP = 1, TABBY_EDITED_FADEOUT = 2, TABBY_EDITED_FIELDS = 4, TABBY_EDITED_ENVELOPE = 8 };
 
 /* What becomes of a voice that played frame of what was sample n: 1 when it goes on. It stops when
  * the sample or its waveform has gone, or is replaced by one that's shorter and has no
@@ -769,6 +776,8 @@ struct tabby_bass_kind {
 	int made_from;           /* MO3: what the file was made from */
 };
 /* How many sample records a player on such a song has for a bank, when it had had */
+/* The same for instruments */
+uint32_t tabby_bass_instrument_count(const struct tabby_bass_kind *k, const tabby_song_instruments *set, uint32_t had);
 uint32_t tabby_bass_sample_count(const struct tabby_bass_kind *k, const tabby_song_bank *bank, uint32_t had);
 /* How far the IT rules' notes are above BASS's in it */
 int tabby_bass_note_shift(const struct tabby_bass_kind *k);

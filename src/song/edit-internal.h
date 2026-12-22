@@ -49,9 +49,17 @@ struct tabby_bank_build {
 	uint32_t old_count, count;
 };
 
+struct tabby_staged_instrument {
+	struct tabby_staged_instrument *next;
+	uint32_t n;
+	int removed;
+	struct tabby_song_instrument was, rec;  /* as for samples */
+};
+
 struct tabby_set_build {
 	struct tabby_set_change change;
-	uint8_t *mine;                  /* per record: 1 when each table has one of its own */
+	uint8_t *mine;                  /* per new record: 1 when the edit made it */
+	uint8_t *kept;                  /* per old record: 1 when the new table has it too */
 };
 
 struct tabby_edit {
@@ -80,6 +88,7 @@ struct tabby_edit {
 	 * pattern table that was replaced. */
 	tabby_song_sequence *now;
 	struct tabby_bank_build *bank_build;    /* NULL when no sample changes */
+	struct tabby_staged_instrument *instruments;
 	struct tabby_set_build *set_build;      /* NULL when no instrument does */
 	struct tabby_song_change change;
 };
@@ -94,10 +103,14 @@ int tabby_edit_bank_build(tabby_edit *e);
 void tabby_edit_bank_swap(tabby_edit *e);
 void tabby_edit_bank_drop(tabby_edit *e);
 void tabby_edit_samples_end(tabby_edit *e);
+/* Whether a name ends inside its array, and whether it's an empty or blank one */
+int tabby_edit_text_ok(const char *t);
+uint8_t tabby_edit_blank(const char *name);
 
 /* edit-instruments.c, the same for the instrument set */
 int tabby_edit_set_build(tabby_edit *e);
 void tabby_edit_set_swap(tabby_edit *e);
 void tabby_edit_set_drop(tabby_edit *e);
+void tabby_edit_instruments_end(tabby_edit *e);
 
 #endif
