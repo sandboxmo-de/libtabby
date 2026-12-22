@@ -1745,6 +1745,20 @@ static void instrument_song(struct tabby_song *song, int ruleset)
 	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "instrument song");
 }
 
+#define EDIT_SONG(q, what) \
+	do { \
+		tabby_edit *e_; \
+		struct tabby_song_settings *st; \
+		struct tabby_song_channel *ch; \
+		tabby_edit_begin(&e_, q); \
+		st = tabby_edit_settings(e_); \
+		ch = tabby_edit_channel(e_, 0); \
+		what; \
+		(void)st; \
+		(void)ch; \
+		CHECK(tabby_edit_apply(e_, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: editing the settings", r); \
+	} while (0)
+
 #define EDIT_INSTRUMENT(song, n, what) \
 	do { \
 		tabby_edit *e_; \
@@ -2437,6 +2451,405 @@ static void instrument_numbers(int ruleset, const char *r)
 	}
 }
 
+/* An XM of one instrument on two channels (SPEC-player-bass 6.11): a volume and a pan envelope
+ * that wait at tick 20, a fadeout, and an autovibrato with a sweep. Channel 1 has a note with a
+ * key off on row 10, a note without a number on row 20 and one with it on row 30. slide 1 has
+ * a 3xx with a note on row 2 and one without on rows 4 and 32, and slide 2 has a sample without
+ * a loop, which is over in 12 ticks. */
+#define XM_KEY_OFF (10 * 6)
+static void put(uint8_t **d, unsigned v, int bytes)
+{
+	for (; bytes; bytes--, v >>= 8)
+		*(*d)++ = (uint8_t)v;
+}
+
+static void put_xm_envelope(uint8_t *d)
+{
+	static const uint8_t points[4][2] = { { 0, 8 }, { 10, 64 }, { 20, 40 }, { 60, 4 } };
+	int k;
+
+	for (k = 0; k < 4; k++) {
+		d[4 * k] = points[k][0];
+		d[4 * k + 2] = points[k][1];
+	}
+}
+
+static void xm_song(struct tabby_song *song, int ruleset, int slide, int linear)
+{
+	static uint8_t file[8192];
+	struct tabby_song_options so;
+	uint8_t *d = file, *size;
+	int k;
+
+	memset(file, 0, sizeof(file));
+	memcpy(d, "Extended Module: edit", 21);
+	file[37] = 0x1A;
+	memcpy(file + 38, "FastTracker v2.00", 17);
+	d = file + 58;
+	put(&d, 0x104, 2);
+	put(&d, 276, 4);
+	put(&d, 1, 2);
+	put(&d, 0, 2);
+	put(&d, 2, 2);
+	put(&d, 1, 2);
+	put(&d, 1, 2);
+	put(&d, (unsigned)linear, 2);
+	put(&d, 6, 2);
+	put(&d, 125, 2);
+	d = file + 60 + 276;
+	put(&d, 9, 4);
+	put(&d, 0, 1);
+	put(&d, 64, 2);
+	size = d;
+	d += 2;
+	for (k = 0; k < 64; k++) {
+		static const uint8_t cells[][6] = {
+			{ 0, 49, 1, 0, 0, 0 }, { 10, 97, 0, 0, 0, 0 }, { 20, 53, 0, 0, 0, 0 }, { 30, 49, 1, 0, 0, 0 },
+			{ 2, 56, 0, 0, 3, 4 }, { 4, 0, 0, 0, 3, 4 }, { 32, 0, 0, 0, 3, 4 },
+		};
+		const int count = slide == 1 ? 7 : 4;
+		int j;
+
+		for (j = 0; j < count && cells[j][0] != k; j++)
+			;
+		if (j < count) {
+			memcpy(d, cells[j] + 1, 5);
+			d += 5;
+		} else {
+			put(&d, 0x80, 1);
+		}
+		put(&d, 0x80, 1);
+	}
+	k = (int)(d - size) - 2;
+	put(&size, (unsigned)k, 2);
+	size = d;
+	put(&d, 263, 4);
+	d = size + 27;
+	put(&d, 1, 2);
+	put(&d, 40, 4);
+	put_xm_envelope(size + 129);
+	put_xm_envelope(size + 177);
+	size[225] = size[226] = 4;
+	size[227] = size[230] = 2;      /* the sustain points */
+	size[233] = size[234] = 3;      /* on, with sustain */
+	size[235] = 0;
+	size[236] = 60;                 /* sweep, depth and rate */
+	size[237] = 12;
+	size[238] = 20;
+	size[239] = 0;
+	size[240] = 1;                  /* fadeout 256 */
+	d = size + 263;
+	put(&d, 2000, 4);
+	put(&d, 0, 4);
+	put(&d, 2000, 4);
+	put(&d, 64, 1);
+	put(&d, 0, 1);
+	put(&d, slide != 2, 1);
+	put(&d, 128, 1);
+	d = size + 263 + 40;
+	/* deltas of a triangle */
+	for (k = 0; k < 2000; k++)
+		*d++ = k % 40 < 20 ? 5 : (uint8_t)-5;
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	CHECK(tabby_song_import(file, (size_t)(d - file), &so, song) == TABBY_SONG_OK, "the XM song");
+}
+
+/* The BASS engine takes an XM's edited envelope from the fields, so both songs of a comparison
+ * have all of theirs from there */
+static void xm_from_fields(struct tabby_song *song, const char *r)
+{
+	EDIT_INSTRUMENT(*song, 1, (in->env[0].values[1] = 63, in->env[1].values[1] = 60));
+}
+
+static void xm_ticks(tabby_player *p, int ticks, struct tabby_player_voice *v)
+{
+	memset(v, 0, sizeof(*v));
+	voice_after(p, (size_t)ticks * 882, v);
+}
+
+/* An XM instrument edited, moved and removed under its note: in the attack, held at the sustain
+ * point, after the key off, and in the note after it, which goes on with the same envelopes */
+static void xm_instruments(int ruleset, const char *r)
+{
+	static const int at[] = { 1, 5, 11, 20, 21, 22, 40, XM_KEY_OFF - 1, XM_KEY_OFF, XM_KEY_OFF + 1, XM_KEY_OFF + 9,
+		XM_KEY_OFF + 45, 20 * 6 + 3, 30 * 6 + 4 };
+	static const uint32_t from[] = { 0, 0, 1 }, none[] = { 0 };
+	struct tabby_player_voice v, w;
+	struct tabby_song a, b;
+	tabby_player *p, *q;
+	tabby_edit *e;
+	size_t i;
+	int k, m;
+
+	for (i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+		for (k = 0; k < 8; k++) {
+			const int removed = k == 6 || k == 7;
+
+			xm_song(&a, ruleset, 0, 1);
+			xm_song(&b, ruleset, 0, 1);
+			xm_from_fields(&a, r);
+			xm_from_fields(&b, r);
+			p = player_on(&a, ruleset, 0, NULL);
+			q = player_on(&b, ruleset, 0, NULL);
+			xm_ticks(p, at[i], &v);
+			xm_ticks(q, at[i], &w);
+			switch (k) {
+			case 0:
+				EDIT_INSTRUMENT(b, 1, strcpy(in->name, "renamed"));
+				break;
+			case 1:
+				/* the same points staged again */
+				EDIT_INSTRUMENT(b, 1, (in->env[0].values[1] = 63, in->fadeout = in->fadeout));
+				break;
+			case 2:
+				/* there and back between two calls */
+				EDIT_INSTRUMENT(b, 1, (in->env[0].values[1] = 20, in->env[1].values[2] = 9, in->env[1].ticks[3] = 90));
+				EDIT_INSTRUMENT(b, 1, (in->env[0].values[1] = 63, in->env[1].values[2] = a.instruments->ins[0]->env[1].values[2],
+					in->env[1].ticks[3] = a.instruments->ins[0]->env[1].ticks[3]));
+				break;
+			case 3:
+				/* a point more, on the last slope's end */
+				EDIT_INSTRUMENT(b, 1, (in->env[0].nodes = 5, in->env[0].ticks[4] = in->env[0].ticks[3] + 40,
+					in->env[0].values[4] = in->env[0].values[3]));
+				break;
+			case 4:
+				EDIT_INSTRUMENT(b, 5, in->global_volume = 9);
+				break;
+			case 5:
+				tabby_edit_begin(&e, b.sequence);
+				tabby_edit_map_instruments(e, from, 3, 1);
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: moving an XM's instrument", r);
+				break;
+			case 6:
+				tabby_edit_begin(&e, b.sequence);
+				tabby_edit_instrument_remove(e, 1);
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: removing an XM's instrument", r);
+				break;
+			case 7:
+				tabby_edit_begin(&e, b.sequence);
+				tabby_edit_map_instruments(e, none, 1, 1);
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: deleting an XM's instrument", r);
+				break;
+			}
+			for (m = 0; m < 260 && !removed; m++)
+				if (!same_call(p, q, 1024)) {
+					CHECK(0, "%s: XM edit %d at tick %d changes call %d", r, k, at[i], m);
+					break;
+				}
+			if (removed)
+				CHECK(!look(q, &w, 1) && silent_after(q, 230000), "%s: an XM instrument removed at tick %d sounds", r, at[i]);
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+}
+
+/* What an edit of an XM instrument does to its envelopes and its autovibrato */
+static void xm_envelopes(int ruleset, const char *r)
+{
+	struct tabby_player_voice v, w;
+	struct tabby_song song, other;
+	tabby_player *p, *q;
+	int k, sweep;
+
+	/* held at the sustain point: its level, its place both ways, and the end of the wait */
+	xm_song(&song, ruleset, 0, 1);
+	p = player_on(&song, ruleset, 0, NULL);
+	xm_ticks(p, 40, &v);
+	CHECK(v.envelope[0] == 20 && v.envelope[1] == 20, "%s: a held envelope is at %d and %d", r, v.envelope[0], v.envelope[1]);
+	EDIT_INSTRUMENT(song, 1, in->env[0].values[2] = 20);
+	xm_ticks(p, 2, &w);
+	CHECK(w.envelope[0] == 20 && abs(2 * w.final_volume - v.final_volume) < 40, "%s: a held point at half: %d of %d", r,
+		w.final_volume, v.final_volume);
+	EDIT_INSTRUMENT(song, 1, in->env[0].ticks[2] = 15);
+	xm_ticks(p, 3, &v);
+	CHECK(v.envelope[0] == 15 && v.final_volume == w.final_volume, "%s: a held point moved back: at %d, %d of %d", r,
+		v.envelope[0], v.final_volume, w.final_volume);
+	EDIT_INSTRUMENT(song, 1, in->env[0].ticks[2] = 18);
+	xm_ticks(p, 6, &v);
+	CHECK(v.envelope[0] == 18 && v.final_volume == w.final_volume, "%s: a held point moved on: at %d, %d of %d", r,
+		v.envelope[0], v.final_volume, w.final_volume);
+	EDIT_INSTRUMENT(song, 1, in->flags &= ~TABBY_INS_ENV_SUSTAIN);
+	xm_ticks(p, 5, &v);
+	CHECK(v.envelope[0] > 18 && v.final_volume < w.final_volume, "%s: no sustain: at %d, %d of %d", r, v.envelope[0],
+		v.final_volume, w.final_volume);
+	/* off is the full level, and on again starts it */
+	EDIT_INSTRUMENT(song, 1, in->flags &= ~TABBY_INS_ENV_ON);
+	xm_ticks(p, 1, &v);
+	CHECK(v.envelope[0] == -1 && v.final_volume > 3 * w.final_volume, "%s: no envelope: %d of %d", r, v.final_volume,
+		w.final_volume);
+	EDIT_INSTRUMENT(song, 1, in->flags |= TABBY_INS_ENV_ON);
+	xm_ticks(p, 1, &w);
+	CHECK(w.envelope[0] == 0 && w.final_volume < v.final_volume / 4, "%s: an envelope switched on: at %d, %d of %d", r,
+		w.envelope[0], w.final_volume, v.final_volume);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* a pan envelope still waits after the key off, and follows its point */
+	xm_song(&song, ruleset, 0, 1);
+	p = player_on(&song, ruleset, 0, NULL);
+	xm_ticks(p, XM_KEY_OFF + 5, &v);
+	EDIT_INSTRUMENT(song, 1, (in->env[1].values[2] = 32, in->env[1].ticks[2] = 25));
+	xm_ticks(p, 9, &w);
+	CHECK(v.envelope[1] == 20 && w.envelope[1] == 25 && v.final_pan > 128 && abs(w.final_pan - 128) < 2,
+		"%s: a released pan envelope goes from %d to %d, pan %d to %d", r, v.envelope[1], w.envelope[1], v.final_pan,
+		w.final_pan);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* an edit after the sample has ended: the next note goes on with the same envelopes */
+	xm_song(&song, ruleset, 2, 1);
+	p = player_on(&song, ruleset, 0, NULL);
+	xm_ticks(p, 40, &v);
+	CHECK(!look(p, &v, 1), "%s: a sample that's over sounds", r);
+	EDIT_INSTRUMENT(song, 1, (in->env[0].nodes = 2, in->env[0].ticks[1] = 5, in->env[0].values[1] = 32, in->fadeout = 0,
+		in->flags &= ~TABBY_INS_ENV_SUSTAIN));
+	xm_ticks(p, 20 * 6 + 2 - 40, &v);
+	xm_ticks(p, 5, &w);
+	CHECK(v.final_volume && v.final_volume == w.final_volume, "%s: past the end of an envelope edited in silence: %d, then %d",
+		r, v.final_volume, w.final_volume);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* the autovibrato's sweep keeps the ticks it has run, through an edit and back */
+	for (sweep = 0; sweep < 256; sweep += 51)
+		for (k = 0; k < 2; k++) {
+			int m, alike = 1;
+
+			xm_song(&song, ruleset, 0, 1);
+			xm_song(&other, ruleset, 0, 1);
+			p = player_on(&song, ruleset, 0, NULL);
+			q = player_on(&other, ruleset, 0, NULL);
+			xm_ticks(p, 30, &v);
+			xm_ticks(q, 30, &v);
+			EDIT_INSTRUMENT(song, 1, in->vib_sweep = (uint8_t)sweep);
+			if (k)
+				EDIT_INSTRUMENT(song, 1, in->vib_sweep = 60);
+			for (m = 0; m < 20; m++)
+				alike &= same_call(p, q, 1024);
+			CHECK(alike == k, "%s: a sweep of %d%s", r, sweep, k ? " and back" : "");
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_song_release(&song);
+			tabby_song_release(&other);
+		}
+}
+
+/* The other kind of slides while a slide is going on: silence, and the next note with a number
+ * is that of a new player on the edited song. The slide's
+ * target is gone, but a later 3xx with a note sets one. */
+static void xm_slides(int ruleset, const char *r)
+{
+	static const int at[] = { 8, 15, 27, 100 };
+	struct tabby_player_voice v, w;
+	struct tabby_song song;
+	tabby_player *p, *q;
+	size_t i;
+	int linear, m;
+
+	for (linear = 0; linear < 2; linear++)
+		for (i = 0; i < sizeof(at) / sizeof(at[0]); i++) {
+			xm_song(&song, ruleset, 1, linear);
+			EDIT_INSTRUMENT(song, 1, in->vib_depth = 0);
+			p = player_on(&song, ruleset, 0, NULL);
+			xm_ticks(p, at[i], &v);
+			EDIT_SONG(song.sequence, st->flags ^= TABBY_SONG_LINEAR);
+			CHECK(!look(p, &v, 1), "%s: a note sounds after the slides changed at tick %d", r, at[i]);
+			q = player_on(&song, ruleset, 0, NULL);
+			xm_ticks(p, 185 - at[i], &v);
+			xm_ticks(q, 185, &w);
+			CHECK(v.step == w.step && v.step && v.final_volume == w.final_volume, "%s: slides changed at tick %d: step %d, not %d",
+				r, at[i], (int)v.step, (int)w.step);
+			for (m = 0; m < 5; m++)
+				if (!same_call(p, q, 1024)) {
+					CHECK(0, "%s: slides changed at tick %d: call %d", r, at[i], m);
+					break;
+				}
+			/* the 3xx with a note is on tick 12 */
+			if (at[i] < 12)
+				xm_ticks(q, 12, &v);
+			xm_ticks(p, 12, &w);
+			CHECK(v.step == w.step, "%s: slides changed at tick %d: a slide goes from step %d to %d", r, at[i], (int)v.step,
+				(int)w.step);
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_song_release(&song);
+		}
+}
+
+/* The same edits under a pool's notes */
+static void xm_pool(int ruleset, const char *r)
+{
+	static const int at[] = { 3, 12, 25, 60 };
+	static const uint32_t from[] = { 0, 0, 1 };
+	static float x[2][2 * 882];
+	struct tabby_preview_options vo;
+	struct tabby_song song[2];
+	struct tabby_note note;
+	tabby_edit *e;
+	size_t i;
+	int j, k, m, off;
+
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	vo.rate = 44100;
+	for (i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+		for (off = 0; off < 2; off++)
+			for (k = 0; k < 4; k++) {
+				tabby_preview *pool[2];
+				uint32_t id[2];
+				int loud = 0;
+
+				for (j = 0; j < 2; j++) {
+					xm_song(&song[j], ruleset, 0, 1);
+					xm_from_fields(&song[j], r);
+					tabby_preview_create(&pool[j], &vo);
+					memset(&note, 0, sizeof(note));
+					note.size = sizeof(note);
+					note.cell.note = 61;
+					note.cell.instrument = 1;
+					note.bank = song[j].bank;
+					note.instruments = song[j].instruments;
+					CHECK(tabby_preview_note_on(pool[j], &note, &id[j]) == TABBY_PLAYER_OK, "%s: a pool's XM note", r);
+				}
+				for (m = 0; m < 160; m++) {
+					if (off && m == at[i] - 1)
+						for (j = 0; j < 2; j++)
+							tabby_preview_note_off(pool[j], id[j], TABBY_NOTE_RELEASE);
+					if (m == at[i] && k == 0) {
+						EDIT_INSTRUMENT(song[1], 1, (in->env[0].values[2] = 3, in->env[0].nodes = 3, in->vib_sweep = 0));
+						EDIT_INSTRUMENT(song[1], 1, (in->env[0].values[2] = song[0].instruments->ins[0]->env[0].values[2],
+							in->env[0].nodes = 4, in->vib_sweep = song[0].instruments->ins[0]->vib_sweep));
+					} else if (m == at[i] && k == 1) {
+						tabby_edit_begin(&e, song[1].sequence);
+						tabby_edit_map_instruments(e, from, 3, 1);
+						CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: moving a pool's XM instrument", r);
+					} else if (m == at[i] && k == 2) {
+						tabby_edit_begin(&e, song[1].sequence);
+						tabby_edit_instrument_remove(e, 1);
+						CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: removing a pool's XM instrument", r);
+					} else if (m == at[i] && k == 3) {
+						EDIT_INSTRUMENT(song[1], 1, (in->env[0].nodes = 2, in->env[1].nodes = 1, in->vib_sweep = 1));
+					}
+					for (j = 0; j < 2; j++)
+						tabby_preview_render(pool[j], x[j], 882, TABBY_PLAYER_FLOAT);
+					if ((k == 1 || (k == 0 && at[i] < 60)) && memcmp(x[0], x[1], sizeof(x[0]))) {
+						CHECK(0, "%s: a pool's XM edit %d at tick %d%s changes tick %d", r, k, at[i], off ? ", released" : "", m);
+						break;
+					}
+					for (j = 0; j < 2 * 882 && m > at[i] + 2; j++)
+						loud += x[1][j] != 0;
+				}
+				CHECK((k == 2) == !loud, "%s: a pool's XM edit %d at tick %d: %d samples", r, k, at[i], loud);
+				for (j = 0; j < 2; j++) {
+					tabby_preview_destroy(pool[j]);
+					tabby_song_release(&song[j]);
+				}
+			}
+}
+
 static void instruments(int n, char **files)
 {
 	unsigned long songs = 0, nudged = 0, differ = 0;
@@ -2448,6 +2861,12 @@ static void instruments(int n, char **files)
 		instrument_pool(rules[k].ruleset, rules[k].name);
 		rebound(rules[k].ruleset, rules[k].name);
 		instrument_numbers(rules[k].ruleset, rules[k].name);
+		if (rules[k].ruleset == TABBY_SONG_RULES_IT)
+			continue;
+		xm_instruments(rules[k].ruleset, rules[k].name);
+		xm_envelopes(rules[k].ruleset, rules[k].name);
+		xm_slides(rules[k].ruleset, rules[k].name);
+		xm_pool(rules[k].ruleset, rules[k].name);
 	}
 	for (i = 0; i < n; i++)
 		mo3_removed(files[i]);
@@ -3376,20 +3795,6 @@ static void random_settings(tabby_edit *e)
 }
 
 /* What a settings edit does while the song plays (SPEC-edit 8.2) */
-#define EDIT_SONG(q, what) \
-	do { \
-		tabby_edit *e_; \
-		struct tabby_song_settings *st; \
-		struct tabby_song_channel *ch; \
-		tabby_edit_begin(&e_, q); \
-		st = tabby_edit_settings(e_); \
-		ch = tabby_edit_channel(e_, 0); \
-		what; \
-		(void)st; \
-		(void)ch; \
-		CHECK(tabby_edit_apply(e_, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: editing the settings", r); \
-	} while (0)
-
 static float loudest(tabby_player *p, size_t frames)
 {
 	static float x[2 * 4096];
