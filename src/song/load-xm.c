@@ -620,8 +620,10 @@ static int read_sample_data(struct xm *x, uint32_t n)
 		s->loop_start >>= 1;
 		s->loop_end >>= 1;
 	}
+	tabby_import_sample_cut_off(imp, s, x->adpcm[n] ? 16 + ((uint64_t)s->length + 1) / 2
+		: (uint64_t)s->length * (s->flags & TABBY_SAMPLE_STEREO ? 2 : 1) * (s->flags & TABBY_SAMPLE_16BIT ? 2 : 1));
 	if (imp->structure_only) {
-		tabby_rd_seek_rel(&imp->rd, x->adpcm[n] ? 16 + ((int64_t)x->stored_size[n] + 1) / 2
+		tabby_import_sample_pass(imp, x->adpcm[n] ? 16 + ((int64_t)x->stored_size[n] + 1) / 2
 			: (int64_t)x->stored_size[n]);
 		return 0;
 	}
@@ -1026,6 +1028,8 @@ int tabby_import_xm(struct tabby_import *imp)
 		bass_ok = bass_walk(x, 0, NULL) == 0;
 	/* Schism's patterns are only kept when they're the model's */
 	x->store_patterns = !bass_ok;
+	/* data the end of the file cuts short is read as BASS reads it (9) */
+	imp->cut_samples = bass_ok;
 
 	/* orders (3) */
 	q->order_length = x->h.songlen > 256 ? 256 : x->h.songlen;
@@ -1065,7 +1069,7 @@ int tabby_import_xm(struct tabby_import *imp)
 			memset(&bass, 0, sizeof(bass));
 			if (bass_walk(x, 1, &bass) != 0)
 				return TABBY_IMPORT_NOMEM;
-			same = schism_length == q->order_length
+			same = !imp->samples_cut && schism_length == q->order_length
 				&& memcmp(schism_orders, q->orders, 256) == 0
 				&& memcmp(x->schism.pat, bass.pat, sizeof(bass.pat)) == 0
 				&& memcmp(x->schism.ins + 1, bass.ins + 1, sizeof(bass.ins) - sizeof(bass.ins[0])) == 0

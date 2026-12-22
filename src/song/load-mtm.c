@@ -199,19 +199,28 @@ int tabby_import_mtm(struct tabby_import *imp)
 	}
 
 	differs |= beats < 64 || patterns > PATTERNS || orders > 128;
-	q->profile.mtm_walk = !bass ? TABBY_SONG_WALK_SCHISM
-		: differs ? TABBY_SONG_WALK_BASS_DIFFERS : TABBY_SONG_WALK_BASS_SAME;
 
 	/* the comment (6) */
 	if (tabby_import_message_lines(imp, comment, 40) != 0)
 		return TABBY_IMPORT_NOMEM;
-	for (i = 0; i < samples && !imp->structure_only; i++) {
+	/* data the end of the file cuts short is read as BASS reads it (8.1) */
+	imp->cut_samples = bass;
+	for (i = 0; i < samples; i++) {
+		struct tabby_song_sample *s = &imp->bank->samples[i];
 		struct tabby_sr_format f = { 8, TABBY_SR_MONO, 0, TABBY_SR_UNSIGNED };
+		uint32_t bytes = s->length;
 
-		if (imp->bank->samples[i].flags & TABBY_SAMPLE_16BIT)
+		if (s->flags & TABBY_SAMPLE_16BIT) {
 			f.bits = 16;
-		if (tabby_import_sample_data(imp, i + 1, &f) != 0)
+			bytes *= 2;
+		}
+		tabby_import_sample_cut_off(imp, s, bytes);
+		if (imp->structure_only)
+			tabby_import_sample_pass(imp, bytes);
+		else if (tabby_import_sample_data(imp, i + 1, &f) != 0)
 			return TABBY_IMPORT_NOMEM;
 	}
+	q->profile.mtm_walk = !bass ? TABBY_SONG_WALK_SCHISM
+		: differs || imp->samples_cut ? TABBY_SONG_WALK_BASS_DIFFERS : TABBY_SONG_WALK_BASS_SAME;
 	return TABBY_IMPORT_OK;
 }

@@ -26,6 +26,7 @@
  *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
+ *   player-test import-rules DIR    songs imported under one rule set and played under another
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1439,6 +1440,106 @@ static int posloop_wav(char **argv)
 	return 0;
 }
 
+/* Files whose samples the rule sets read differently: the length of sample
+ * n and whether it loops, as the IT rules, bass20 and bass18 import it */
+static const struct {
+	const char *file;
+	uint32_t n;
+	struct { uint32_t length; int loops; } read[3];
+} mixed[] = {
+	{ "p-mod-a-len-2-play.mod", 1, { { 2, 0 }, { 0, 0 }, { 0, 0 } } },
+	{ "p-mod-d-loop-2-2.mod", 1, { { 2000, 0 }, { 2000, 0 }, { 2000, 1 } } },
+	{ "p-mod-g-cut-loop.mod", 2, { { 4000, 1 }, { 4000, 1 }, { 4000, 1 } } },
+	{ "p-mod-g-cut-two.mod", 3, { { 3000, 0 }, { 0, 0 }, { 0, 0 } } },
+	{ "p-xm-g-16-cut-101.xm", 2, { { 2000, 0 }, { 2000, 0 }, { 2000, 0 } } },
+	{ "p-xm-g-cut-0.xm", 2, { { 2000, 0 }, { 0, 0 }, { 0, 0 } } },
+	{ "p-mtm-g-cut-101.mtm", 2, { { 2000, 0 }, { 2000, 0 }, { 2000, 0 } } },
+	{ "p-mtm-g-cut-0.mtm", 2, { { 2000, 0 }, { 0, 0 }, { 0, 0 } } },
+};
+
+/* The bank's lengths, loops and data */
+static void bank_hash(const tabby_song_bank *b, char out[65])
+{
+	struct sha256 h;
+	uint32_t n;
+
+	sha256_init(&h);
+	for (n = 1; n <= tabby_song_bank_count(b); n++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(b, n);
+		const uint32_t v[4] = { s->length, s->loop_start, s->loop_end, s->flags };
+
+		sha256_update(&h, v, sizeof(v));
+		if (s->data)
+			sha256_update(&h, s->data, (size_t)s->length * ((s->flags & TABBY_SAMPLE_16BIT) ? 2 : 1));
+	}
+	sha256_hex(&h, out);
+}
+
+/* A song keeps the samples of the rule set it was imported under. Each file,
+ * imported under each rule set, plays to its end under all of them. */
+static int import_rules(const char *dir)
+{
+	static const int sets[3] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+	static float buf[2 * 1024];
+	size_t i;
+	int from, to, bad = 0;
+
+	for (i = 0; i < sizeof(mixed) / sizeof(mixed[0]); i++)
+		for (from = 0; from < 3; from++) {
+			const struct tabby_song_sample *s;
+			struct tabby_song song;
+			char before[65], after[65];
+			char path[1024];
+
+			snprintf(path, sizeof(path), "%s/%s", dir, mixed[i].file);
+			if (import(path, sets[from], &song) != TABBY_SONG_OK) {
+				fprintf(stderr, "FAIL import rules %s: no import\n", mixed[i].file);
+				return 1;
+			}
+			s = tabby_song_bank_sample(song.bank, mixed[i].n);
+			if (!s || s->length != mixed[i].read[from].length
+			    || ((s->flags & TABBY_SAMPLE_LOOP) != 0) != mixed[i].read[from].loops) {
+				fprintf(stderr, "FAIL import rules %s: sample %u under rule set %d\n", mixed[i].file,
+					(unsigned)mixed[i].n, sets[from]);
+				bad++;
+			}
+			bank_hash(song.bank, before);
+			for (to = 0; to < 3; to++) {
+				struct tabby_player_options po;
+				tabby_player *p;
+				size_t done = 0, got;
+
+				tabby_player_options_default(&po);
+				po.ruleset = sets[to];
+				po.rate = 44100;
+				if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK) {
+					fprintf(stderr, "FAIL import rules %s: no player\n", mixed[i].file);
+					bad++;
+					continue;
+				}
+				do {
+					got = tabby_player_render(p, buf, 1024, TABBY_PLAYER_FLOAT);
+					done += got;
+				} while (got == 1024 && done < 44100 * 30);
+				tabby_player_destroy(p);
+				if (got == 1024 || done == 0) {
+					fprintf(stderr, "FAIL import rules %s: %lu frames under rule set %d\n", mixed[i].file,
+						(unsigned long)done, sets[to]);
+					bad++;
+				}
+			}
+			bank_hash(song.bank, after);
+			if (strcmp(before, after)) {
+				fprintf(stderr, "FAIL import rules %s: playing changed the samples\n", mixed[i].file);
+				bad++;
+			}
+			tabby_song_release(&song);
+		}
+	if (!bad)
+		printf("ok   player import rules\n");
+	return bad != 0;
+}
+
 /* One cut or damaged module: if it imports, a player for it renders a
  * second in calls of random sizes and formats, seeks with keep and
  * play-through, and mutes a channel, and every byte comes back. A damaged
@@ -2006,6 +2107,8 @@ int main(int argc, char **argv)
 		return note_cut(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "blank-patterns"))
 		return blank_patterns(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "import-rules"))
+		return import_rules(argv[2]);
 	if (argc >= 3 && (!strcmp(argv[1], "rules") || !strcmp(argv[1], "write-rules")))
 		return rules(argv[2], argc - 3, argv + 3, argv[1][0] == 'w');
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
@@ -2032,6 +2135,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | blank-patterns DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

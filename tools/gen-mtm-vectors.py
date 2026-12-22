@@ -219,17 +219,24 @@ def read(f, rs):
             loop, end = theirs, cut
         if not loop:
             start = end = 0
-        data = '-'
+        data, cut_off = '-', False
         if frames:
-            pts = f[at:at + frames * (1 + wide)]
-            if len(pts) == frames * (1 + wide):
+            want = frames * (1 + wide)
+            pts = f[at:at + want]
+            if bass and len(pts) < want:
+                # the bytes that are there, then zeros; none at all is an empty sample
+                differs, cut_off = True, not pts
+                pts, at = bytes(b ^ 0x80 if not wide or j & 1 else b for j, b in enumerate(pts.ljust(want, b'\0'))), len(f)
+            elif len(pts) == want:
                 at += len(pts)
                 pts = bytes(b ^ 0x80 if not wide or j & 1 else b for j, b in enumerate(pts))
             else:
-                pts = bytes(frames * (1 + wide))
+                pts = bytes(want)
             data = sha(pts)
             end = min(end, frames)
-            if start >= end:
+            if cut_off:
+                frames, data = 0, '-'
+            elif start >= end:
                 start = end = 0
                 loop = False
         flags = ','.join(x for x, on in (('16bit', wide), ('loop', loop)) if on) or '-'
@@ -368,6 +375,7 @@ case('t07-16bit', mtm(samples=[sample(b'w', n, a, b, attr=1) for n, a, b in
 case('t07-names', mtm(samples=[sample(b'a name of 22 bytes, ok'), sample(b'\0hidden'), sample(b'\x80')]))
 case('t07-count-255', mtm(samples=[sample(b's%d' % i, i & 1) for i in range(255)]))
 case('t07-short-data', mtm(samples=[sample(b'long', 30, 2, 20), sample(b'fits', 10)])[:-20])
+case('t07-short-16bit', mtm(samples=[sample(b'long', 30, 2, 20, attr=1), sample(b'none', 10)])[:-23])
 
 # ---------------------------------------------------------------------------------------------
 # The comment (6)

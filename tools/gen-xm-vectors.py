@@ -100,6 +100,14 @@ def delta16(points):
     return out
 
 
+def undelta8(data):
+    out, v = bytearray(), 0
+    for b in data:
+        v = (v + b) & 255
+        out.append(v)
+    return bytes(out)
+
+
 def sample_header(length=0, ls=0, ll=0, vol=64, fine=0, type=0, pan=128, rel=0, res=0, name=b''):
     return (u32(length) + u32(ls) + u32(ll) + u8(vol) + u8(fine) + u8(type) + u8(pan) + u8(rel)
             + u8(res) + name.ljust(22, b'\0')[:22])
@@ -1006,21 +1014,40 @@ def bass_ins_zero(k):
 
 
 # A sample length far past the end: Schism's reader stays put when the data is short and reads
-# instrument 2 straight after, while BASS's walk moves past the end and never reaches it.
+# instrument 2 straight after, while BASS reads the rest of the file as the sample and never
+# reaches the instrument.
 i1 = instrument(name=b'long', keymap=[0] * 96, samples=[(sample_header(length=100000, name=b'a'), b'')])
 i2 = instrument(name=b'two', keymap=[0] * 96, fade=300, vib=(1, 2, 3, 4),
                 samples=[smp([9, 8], vol=40, pan=99, fine=-16, rel=3, name=b'b')])
 f = song_with([i1, i2])
+rest = undelta8(b''.join([i2[0]] + i2[1] + i2[2]).ljust(100000, b'\0'))
 case('x34-bass-unreached', f, [
     ('it', ['[samples]', 'count 2', 'smp 2 len 2 * tune xm:3:-16:%d vol 160 rawvol 40 * rawpan 99 *' % c5speed(3, -16),
             '[instruments]', 'ins 2 fade 300 *', 'autovib 1 2 3 4',
             '[derive bass]', 'ins 2 300 128 -1 0 0 0 0 0 0 0 0 0 1 2 3 4 0',
             'smp 2 %d 3 40 99 64 0 0 0 0' % bass_tune(-16)]),
     ('bass20', ['[profile]', 'xmwalk bass differs',
-                '[samples]', 'count 2',
-                'smp 2 len 2 * tune xm:0:0:%d vol 160 rawvol 0 * rawpan 0 * origin xm *' % c5speed(3, -16),
-                '[instruments]', 'ins 2 fade 300 *', 'xmvol 0 0 0 0 0' + ' 0:0' * 12, 'autovib 0 0 0 0',
-                '[derive bass]', bass_ins_zero(2), 'smp 2 0 0 0 0 0 0 0 0 0'])])
+                '[samples]', 'count 1', 'smp 1 len 100000 * data %s' % sha(rest),
+                '[instruments]', 'count 2', 'ins 2 fade 0 *', 'xmvol 0 0 0 0 0' + ' 0:0' * 12, 'autovib 0 0 0 0',
+                '[derive bass]', bass_ins_zero(2)])])
+
+# Data the end of the file cuts short (9): under BASS's rules the bytes that are there, then zero
+# bytes, all decoded as one run of deltas; and no bytes at all, an empty sample. In 8 and 16
+# bits with half a point left, in stereo with some of the right channel left, and in ADPCM.
+ad = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+wide = struct.pack('<4h', 1000, 1300, 1300 + (2700 & 255), 1300 + (2700 & 255))
+for name, (head, data), keep, points in (
+        ('8', smp([3, 9, 4, 7, 1, 2]), 3, bytes([3, 9, 4, 4, 4, 4])),
+        ('16', smp([1000, 1300, 4000, 5000], bits=16), 5, wide),
+        ('stereo', (sample_header(length=8, type=0x20), delta8([1, 2, 3, 4]) + delta8([5, 6, 7, 8])), 6,
+         bytes([1, 5, 2, 6, 3, 6, 4, 6])),
+        ('adpcm', (sample_header(length=8, res=0xAD), bytes(ad) + bytes([0x21, 0x43, 0x65, 0x87])), 18,
+         adpcm(ad, [0x21, 0x43, 0, 0], 8))):
+    size = len(points) // (2 if name in ('16', 'stereo') else 1)
+    it = ['[profile]', 'xmwalk schism', '[samples]', 'count 2', 'smp 1 len %d *' % size]
+    f = song_with([instrument(name=b'cut', samples=[(head, data[:keep]), (sample_header(length=1), b'')])])
+    bass = ['[profile]', 'xmwalk bass differs', '[samples]', 'count 2', 'smp 1 len %d * data %s' % (size, sha(points)), 'smp 2 len 0 *']
+    case('x36-cut-' + name, f, [('it', it), ('bass20', bass), ('bass18', bass)])
 
 # The file ends inside the only instrument's header. Schism's walk reads on past the end, where
 # single-byte reads give the end marker (stored as 255) and wider reads give 0, so the raw

@@ -27,7 +27,7 @@ raw 6 125 128 48
 [samples]
 count 31
 smp 1 len 0 *
-smp 2 len 2 *
+smp 2 len 0 *
 smp 3 len 131070 *
 smp 4 * vol 256 rawvol 64 *
 smp 5 * vol 256 rawvol 65 *

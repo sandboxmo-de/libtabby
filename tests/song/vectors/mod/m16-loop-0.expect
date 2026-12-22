@@ -1,0 +1,15 @@
+@ it
+[profile]
+modwalk schism
+[samples]
+smp 1 len 8 loop 0 2 * flags - *
+@ bass20
+[profile]
+modwalk bass same
+[samples]
+smp 1 len 8 loop 0 2 * flags - *
+@ bass18
+[profile]
+modwalk bass same
+[samples]
+smp 1 len 8 loop 0 2 * flags - *

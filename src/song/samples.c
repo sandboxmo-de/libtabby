@@ -93,7 +93,7 @@ static int16_t point16(const uint8_t *b, int big_endian, int encoding, uint16_t 
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4): a 16-step table, then 4-bit codes,
  * low nibble first. data may be NULL. */
-static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len)
+static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len, int cut)
 {
 	const uint64_t n = ((uint64_t)len + 1) / 2;
 	int8_t table[16];
@@ -102,7 +102,7 @@ static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len)
 	uint32_t at = 0;
 	int8_t v = 0;
 
-	if (!tabby_rd_avail(rd, n + 16))
+	if (!cut && !tabby_rd_avail(rd, n + 16))
 		return;
 	if (!data) {
 		tabby_rd_skip(rd, n + 16);
@@ -126,7 +126,7 @@ static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len)
 	}
 }
 
-static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct tabby_sr_format *f)
+static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct tabby_sr_format *f, int cut)
 {
 	const int stereo = f->layout != TABBY_SR_MONO;
 	const int ch = stereo ? 2 : 1;
@@ -136,7 +136,7 @@ static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct
 	/* no data (a partial import left it out): move the reader as the reads
 	 * below would */
 	if (!data) {
-		if (tabby_rd_avail(rd, (uint64_t)len * (f->bits == 8 ? ch : 2)))
+		if (cut || tabby_rd_avail(rd, (uint64_t)len * (f->bits == 8 ? ch : 2)))
 			tabby_rd_skip(rd, (uint64_t)len * ch * (f->bits / 8));
 		return;
 	}
@@ -144,7 +144,7 @@ static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct
 	if (f->bits == 8) {
 		int8_t *d = (int8_t *)data;
 
-		if (!tabby_rd_avail(rd, (uint64_t)len * ch))
+		if (!cut && !tabby_rd_avail(rd, (uint64_t)len * ch))
 			return;
 		if (f->layout == TABBY_SR_STEREO_SPLIT) {
 			for (c = 0; c < 2; c++)
@@ -166,7 +166,7 @@ static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct
 		uint8_t b[2];
 
 		/* every 16-bit layout checks only 2 * length bytes */
-		if (!tabby_rd_avail(rd, (uint64_t)len * 2))
+		if (!cut && !tabby_rd_avail(rd, (uint64_t)len * 2))
 			return;
 		if (f->layout == TABBY_SR_MONO) {
 			uint16_t run = 0;
@@ -326,6 +326,21 @@ static void it_compressed_channel(struct tabby_rd *rd, void *data, int step, uin
 
 /* ------------------------------------------------------------------------ */
 
+void tabby_import_sample_cut_off(struct tabby_import *imp, struct tabby_song_sample *s, uint64_t bytes)
+{
+	if (!imp->cut_samples || s->length == 0 || tabby_rd_avail(&imp->rd, bytes))
+		return;
+	imp->samples_cut = 1;
+	if (!tabby_rd_avail(&imp->rd, 1))
+		s->length = 0;
+}
+
+void tabby_import_sample_pass(struct tabby_import *imp, int64_t bytes)
+{
+	if (tabby_rd_seek_rel(&imp->rd, bytes) != 0 && imp->cut_samples)
+		tabby_rd_seek_end(&imp->rd, 0);
+}
+
 int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f)
 {
 	tabby_song_bank *b = imp->bank;
@@ -372,9 +387,9 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
 		}
 	} else if (f->encoding == TABBY_SR_ADPCM) {
-		read_adpcm(&imp->rd, (int8_t *)data, s->length);
+		read_adpcm(&imp->rd, (int8_t *)data, s->length, imp->cut_samples);
 	} else {
-		read_pcm(&imp->rd, data, s->length, f);
+		read_pcm(&imp->rd, data, s->length, f, imp->cut_samples);
 	}
 	/* SPEC-song 8.8: only a sample whose data was allocated */
 	if (data)
