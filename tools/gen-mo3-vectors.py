@@ -357,8 +357,10 @@ case('o14-xm-autovib', container(m), all3(['[samples]', 'smp 1 * vib ramp %d 32 
 # without a volume envelope the IT rules get one that ends the note at a key off, whatever
 # the record keeps behind the cleared flag
 off = envelope(nodes=3, points=[(0, 64), (10, 32), (20, 8)])
-swing = envelope(flags=1, nodes=2, points=[(0, 0), (8, 64)])
-for name, flags, fade, loop, envs in (('fade', 0, 1000, 'on,sus nodes 2 loop 0 0', [off, swing, envelope()]),
+# a loop the IT rules put another point in, and pitch values with more bits than they keep
+swing = envelope(flags=5, nodes=3, loop=(0, 2), points=[(0, 0), (8, 64), (20, 20)])
+bend = envelope(flags=1, nodes=2, points=[(0, 333), (4, 1700)])
+for name, flags, fade, loop, envs in (('fade', 0, 1000, 'on,sus nodes 2 loop 0 0', [off, swing, bend]),
         ('linear', 1, 0, 'on,loop,sus nodes 2 loop 0 2',
          [envelope(flags=6, nodes=3, sus=(1, 1), loop=(0, 2), points=[(0, 64), (10, 32), (20, 8)]), envelope(), envelope()])):
     r = ins_record(pairs=pairs, envs=envs, fade=fade)

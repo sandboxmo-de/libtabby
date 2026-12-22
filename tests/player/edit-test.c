@@ -1965,8 +1965,7 @@ static int late_cut(const char *path, int ruleset, const char *r)
 			p[j] = player_on(&song[j], ruleset, 0, NULL);
 		}
 		if (p[0] && p[1])
-			EDIT_INSTRUMENT(song[1], 1, (in->nna = (uint8_t)(in->nna ^ 1), in->env[2].nodes = 1,
-				in->env[2].values[0] = 32, in->env[2].ticks[0] = 0));
+			EDIT_INSTRUMENT(song[1], 1, in->nna = (uint8_t)(in->nna ^ 1));
 		for (m = 0; m < 400 && p[0] && p[1]; m++) {
 			struct tabby_player_voice v;
 
@@ -2012,6 +2011,53 @@ static void mo3_removed(const char *path)
 		}
 	}
 	tabby_song_release(&song);
+}
+
+/* Edits each envelope of an XM-type MO3's first instrument in turn: BASS gets that one from
+ * the model, and the other two as the record has them. Returns whether the file has one. */
+static int mo3_envelopes(const char *path, int ruleset, const char *r)
+{
+	struct tabby_song song;
+	struct tabby_song_mem mem;
+	struct tabby_bass_song x, y;
+	int e, k, ran = 0;
+
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	for (e = 0; e < 3; e++) {
+		struct tabby_song_envelope want;
+
+		if (import(path, ruleset, NULL, &song) != TABBY_SONG_OK)
+			return 0;
+		if (song.sequence->profile.made_from != TABBY_SONG_FORMAT_XM || !song.instruments->mo3_records
+		    || !song.instruments->count || !song.instruments->ins[0]
+		    || tabby_bass_derive(song.sequence, ruleset, &mem, &x) != 0) {
+			tabby_song_release(&song);
+			return 0;
+		}
+		EDIT_INSTRUMENT(song, 1, (in->flags = (in->flags & ~(0xFu << (4 * e) | TABBY_INS_FILTER)) | TABBY_INS_ENV_ON << (4 * e),
+			in->env[e].nodes = 3, in->env[e].ticks[0] = 0, in->env[e].ticks[1] = 5, in->env[e].ticks[2] = 9,
+			in->env[e].values[0] = 11, in->env[e].values[1] = 13, in->env[e].values[2] = 30, want = in->env[e]));
+		if (tabby_bass_derive(song.sequence, ruleset, &mem, &y) == 0) {
+			for (k = 0; k < 3; k++) {
+				const struct tabby_bass_envelope *a = &x.instruments[0].env[k], *b = &y.instruments[0].env[k];
+				int n, same = b->flags == TABBY_BE_ON && b->nodes == 3;
+
+				if (k != e) {
+					CHECK(!memcmp(a, b, sizeof(*a)), "%s %s: editing envelope %d changes %d for BASS", path, r, e, k);
+					continue;
+				}
+				for (n = 0; n < 3; n++)
+					same &= b->ticks[n] == want.ticks[n] && b->values[n] == want.values[n] * (k == 2 ? 32 : 1);
+				CHECK(same, "%s %s: BASS doesn't get the edited envelope %d", path, r, k);
+			}
+			tabby_bass_free(&y);
+			ran = 1;
+		}
+		tabby_bass_free(&x);
+		tabby_song_release(&song);
+	}
+	return ran;
 }
 
 /* A note that sounds on through a rebind follows edits of the assets it's still on */
@@ -2242,7 +2288,7 @@ static void instruments(int n, char **files)
 {
 	unsigned long songs = 0, nudged = 0, differ = 0;
 	const char *what = "";
-	int i, k, m, round, cut[2] = { 0, 0 };
+	int i, k, m, round, cut[2] = { 0, 0 }, turns = 0;
 
 	for (k = 0; k < RULES; k++) {
 		instrument_voices(rules[k].ruleset, rules[k].name);
@@ -2255,6 +2301,11 @@ static void instruments(int n, char **files)
 	for (i = 0; i < n; i++)
 		for (k = 1; k < RULES; k++)
 			cut[strstr(files[i], ".mo3") != NULL] += late_cut(files[i], rules[k].ruleset, rules[k].name);
+	for (i = 0; i < n; i++)
+		for (k = 1; k < RULES; k++)
+			turns += mo3_envelopes(files[i], rules[k].ruleset, rules[k].name);
+	if (n && !bad)
+		printf("     each envelope edited in %d MO3 runs\n", turns);
 	if (n && !bad)
 		printf("     key off with no envelope in %d XM and %d MO3 runs\n", cut[0], cut[1]);
 	for (i = 0; i < n && bad < 20; i++)
