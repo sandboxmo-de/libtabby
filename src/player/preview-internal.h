@@ -81,6 +81,10 @@ struct preview_rules {
 	int (*steal)(tabby_preview *v, int old);
 	/* a slot that waits, when frames past the last delivered one are mixed */
 	void (*join)(tabby_preview *v, int s);
+	/* an edit of samples: the voices that can't go on, while the bank is as it was, and
+	 * then what the others and the records take over (SPEC-edit 7.2) */
+	void (*leave)(tabby_preview *v, const struct tabby_bank_change *c);
+	void (*follow)(tabby_preview *v, const struct tabby_bank_change *c);
 	size_t (*render)(tabby_preview *v, void *out, size_t frames, int format);
 	void (*snapshot)(const tabby_preview *v, int s, struct tabby_player_voice *out);
 };

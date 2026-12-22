@@ -152,6 +152,15 @@ static const uint32_t finetune_hz[16] = {
 	8363, 8413, 8463, 8529, 8581, 8651, 8723, 8757, 7895, 7941, 7985, 8046, 8107, 8169, 8232, 8280,
 };
 
+uint32_t tabby_mod_c5speed(uint8_t fine, int alt)
+{
+	if (alt == TABBY_FINETUNE_MTM)
+		return (uint32_t)(8363.0 * pow(2.0, 16.0 * (double)(int8_t)fine / 1536.0));
+	if (alt)
+		return (uint32_t)(8363.0 * pow(2.0, -(double)(int8_t)(uint8_t)((fine * 8) & 0xFF) / 1536.0));
+	return finetune_hz[fine & 15];
+}
+
 static int read_sample_headers(struct mod *m)
 {
 	struct tabby_import *imp = m->imp;
@@ -185,13 +194,7 @@ static int read_sample_headers(struct mod *m)
 		s->tuning = TABBY_TUNING_MOD;
 		s->mod_finetune = fine;
 		s->mod_alt = (uint8_t)m->alt;
-		if (m->alt) {
-			const int sb = (int)(int8_t)(uint8_t)((fine * 8) & 0xFF);
-
-			s->c5speed = (uint32_t)(8363.0 * pow(2.0, -(double)sb / 1536.0));
-		} else {
-			s->c5speed = finetune_hz[fine & 15];
-		}
+		s->c5speed = tabby_mod_c5speed(fine, m->alt);
 		s->global_volume = 64;
 		s->vib_type = TABBY_VIB_SINE;
 		s->vib_rate = s->vib_depth = s->vib_speed = 0;

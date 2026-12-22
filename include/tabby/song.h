@@ -578,6 +578,8 @@ struct tabby_song_sample {
 	 * bytes after an embedded NUL included; the counting rules use this, not
 	 * name */
 	uint8_t name_blank;
+	uint8_t edited;           /* 1 once an edit has changed it: the BASS rule sets then read the
+	                             fields above, where they'd read the record as stored */
 	/* length * channels points, 8-bit or 16-bit signed, interleaved; NULL
 	 * when there's no data */
 	const void *data;

@@ -229,3 +229,26 @@ void it_player_edit_commit(struct it_player *ip)
 	if (ed->flow)
 		ip->dur_unknown = 1;
 }
+
+/* ------------------------------------------------------------------------ */
+/* Edited samples (SPEC-edit 7.2) */
+
+void it_player_leave(struct it_player *ip, const struct tabby_bank_change *c)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++) {
+		const int ch = i < IT_CHANNELS ? i : ip->v[i].owner - 1;
+
+		it_voice_leave(&ip->en, &ip->v[i], c, ch >= 0 && ((ip->en.muted >> ch) & 1));
+	}
+}
+
+void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++)
+		it_voice_follow(&ip->en, &ip->v[i], c);
+	ip->en.nsamples = tabby_song_bank_count(ip->recs[0].bank);
+}

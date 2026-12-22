@@ -1,0 +1,87 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* What an open edit holds. edit.c has the transaction, patterns and orders;
+ * edit-samples.c the bank's part. */
+
+#ifndef TABBY_EDIT_INTERNAL_H_
+#define TABBY_EDIT_INTERNAL_H_
+
+#include "song-internal.h"
+#include "tabby/edit.h"
+
+enum { TABBY_EDIT_OPEN = 0, TABBY_EDIT_PREPARED, TABBY_EDIT_COMMITTED };
+
+struct tabby_staged_pattern {
+	struct tabby_staged_pattern *next;
+	uint32_t pattern;
+	uint32_t rows;
+	int form;
+	int removed;
+	struct tabby_song_cell *grid;   /* rows * 64 cells, or NULL */
+	/* built by prepare: the cells the sequence gets, no wider than needed */
+	uint32_t width;
+	struct tabby_song_cell *cells;
+};
+
+struct tabby_staged_sample {
+	struct tabby_staged_sample *next;
+	uint32_t n;
+	struct tabby_song_sample was;   /* the record it started from */
+	struct tabby_song_sample rec;   /* what the host writes */
+	/* the waveform, in the bank's memory. A commit gives it to the bank. */
+	int data_staged;
+	uint32_t frames, data_flags;    /* TABBY_DATA_* */
+	void *data;
+	size_t data_bytes;
+};
+
+/* The bank as prepare builds it: a new table of records beside the one that plays.
+ * What didn't change shares its data and edge records with the old table. */
+struct tabby_bank_build {
+	struct tabby_bank_change change;
+	uint8_t *what;                  /* change.what */
+	uint8_t *mine;                  /* per new record: KEEP_* bits of what the edit made */
+	uint8_t *kept;                  /* per old record: KEEP_* bits of what the new table has */
+	uint32_t old_count, count;
+};
+
+struct tabby_edit {
+	struct tabby_song_mem mem;      /* the edit's own memory */
+	tabby_song_sequence *q;
+	tabby_song_instruments *ins;
+	tabby_song_bank *bank;
+	int state;                      /* TABBY_EDIT_* */
+	int error;                      /* the first staging error */
+	struct tabby_staged_pattern *staged;
+	uint8_t changed[TABBY_CHANGED_BYTES];
+	int orders_staged, orders_form, position;
+	uint8_t orders[256];
+	uint32_t order_count;
+	int restart_staged;             /* the restart order becomes 0 */
+	int identity_staged;
+	uint64_t identity;
+	struct tabby_staged_sample *samples;
+	/* prepare: the sequence as it will be. The patterns nothing touched share
+	 * their cells with the one that's playing. After a commit it holds the
+	 * pattern table that was replaced. */
+	tabby_song_sequence *now;
+	struct tabby_bank_build *bank_build;    /* NULL when no sample changes */
+	struct tabby_song_change change;
+};
+
+/* Keeps the first staging error, and returns this one */
+int tabby_edit_fail(tabby_edit *e, int error);
+
+/* edit-samples.c. build makes bank_build from what's staged; swap puts it in the
+ * bank, in the commit; drop frees it, or after a commit what it replaced; end frees
+ * what's staged. */
+int tabby_edit_bank_build(tabby_edit *e);
+void tabby_edit_bank_swap(tabby_edit *e);
+void tabby_edit_bank_drop(tabby_edit *e);
+void tabby_edit_samples_end(tabby_edit *e);
+
+#endif

@@ -9,52 +9,16 @@
 
 #include <string.h>
 
-#include "song-internal.h"
-#include "tabby/edit.h"
+#include "edit-internal.h"
 
 #define GRID 64
-
-enum { OPEN = 0, PREPARED, COMMITTED };
-
-struct staged {
-	struct staged *next;
-	uint32_t pattern;
-	uint32_t rows;
-	int form;
-	int removed;
-	struct tabby_song_cell *grid;   /* rows * GRID cells, or NULL */
-	/* built by prepare: the cells the sequence gets, no wider than needed */
-	uint32_t width;
-	struct tabby_song_cell *cells;
-};
-
-struct tabby_edit {
-	struct tabby_song_mem mem;      /* the edit's own memory */
-	tabby_song_sequence *q;
-	tabby_song_instruments *ins;
-	tabby_song_bank *bank;
-	int state;
-	int error;                      /* the first staging error */
-	struct staged *staged;
-	uint8_t changed[TABBY_CHANGED_BYTES];
-	int orders_staged, orders_form, position;
-	uint8_t orders[256];
-	uint32_t order_count;
-	int restart_staged;             /* the restart order becomes 0 */
-	int identity_staged;
-	uint64_t identity;
-	/* prepare: the sequence as it will be. The patterns nothing touched share
-	 * their cells with the one that's playing. After a commit it holds the
-	 * pattern table that was replaced. */
-	tabby_song_sequence *now;
-};
 
 static size_t cell_bytes(uint32_t rows, uint32_t width)
 {
 	return sizeof(struct tabby_song_cell) * (size_t)rows * width;
 }
 
-static int fail(tabby_edit *e, int error)
+int tabby_edit_fail(tabby_edit *e, int error)
 {
 	if (!e->error)
 		e->error = error;
@@ -120,14 +84,15 @@ static void drop_build(tabby_edit *e)
 {
 	tabby_song_sequence *q = e->q;
 	struct tabby_song_user *u;
-	struct staged *s;
+	struct tabby_staged_pattern *s;
 
 	if (!e->now)
 		return;
+	tabby_edit_bank_drop(e);
 	for (u = gather(e); u; u = u->chain)
 		u->finish(u);
 	for (s = e->staged; s; s = s->next) {
-		if (e->state != COMMITTED) {
+		if (e->state != TABBY_EDIT_COMMITTED) {
 			tabby_song_mem_free(&q->mem, s->cells, cell_bytes(s->rows, s->width));
 		} else if (s->pattern < e->now->pattern_slots) {
 			const struct tabby_song_pattern *old = &e->now->patterns[s->pattern];
@@ -151,8 +116,9 @@ void tabby_edit_end(tabby_edit *e)
 	if (!e)
 		return;
 	drop_build(e);
+	tabby_edit_samples_end(e);
 	while (e->staged) {
-		struct staged *s = e->staged;
+		struct tabby_staged_pattern *s = e->staged;
 
 		e->staged = s->next;
 		tabby_song_mem_free(&e->mem, s->grid, cell_bytes(s->rows, GRID));
@@ -209,9 +175,9 @@ static uint32_t source_rows(int format)
 	return 65535;
 }
 
-static struct staged *find_staged(tabby_edit *e, uint32_t pattern)
+static struct tabby_staged_pattern *find_staged(tabby_edit *e, uint32_t pattern)
 {
-	struct staged *s;
+	struct tabby_staged_pattern *s;
 
 	for (s = e->staged; s; s = s->next)
 		if (s->pattern == pattern)
@@ -219,12 +185,12 @@ static struct staged *find_staged(tabby_edit *e, uint32_t pattern)
 	return NULL;
 }
 
-static struct staged *add_staged(tabby_edit *e, uint32_t pattern)
+static struct tabby_staged_pattern *add_staged(tabby_edit *e, uint32_t pattern)
 {
-	struct staged *s = (struct staged *)tabby_song_mem_zalloc(&e->mem, sizeof(*s));
+	struct tabby_staged_pattern *s = (struct tabby_staged_pattern *)tabby_song_mem_zalloc(&e->mem, sizeof(*s));
 
 	if (!s) {
-		fail(e, TABBY_SONG_ERR_NOMEM);
+		tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
 		return NULL;
 	}
 	s->pattern = pattern;
@@ -236,7 +202,7 @@ static struct staged *add_staged(tabby_edit *e, uint32_t pattern)
 }
 
 /* Copies the pattern as it is into the grid, in the grid's form */
-static int copy_pattern(tabby_edit *e, struct staged *s)
+static int copy_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 {
 	const tabby_song_sequence *q = e->q;
 	const uint32_t have = (uint32_t)tabby_song_pattern_rows(q, s->pattern);
@@ -263,26 +229,26 @@ static int copy_pattern(tabby_edit *e, struct staged *s)
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form)
 {
 	const tabby_song_sequence *q;
-	struct staged *s;
+	struct tabby_staged_pattern *s;
 	int32_t have;
 
-	if (!e || e->state != OPEN)
+	if (!e || e->state != TABBY_EDIT_OPEN)
 		return NULL;
 	q = e->q;
 	if (pattern >= tabby_song_pattern_limit(q) || rows > 65535 || (form != TABBY_FORM_SOURCE && form != TABBY_FORM_IT)) {
-		fail(e, TABBY_SONG_ERR_ARGUMENT);
+		tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
 	}
 	if (q->profile.format == TABBY_SONG_FORMAT_IT)
 		form = TABBY_FORM_SOURCE;
 	if (form == TABBY_FORM_SOURCE && rows > source_rows(q->profile.format)) {
-		fail(e, TABBY_SONG_ERR_ARGUMENT);
+		tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
 	}
 	s = find_staged(e, pattern);
 	if (s && !s->removed) {
 		if (form != s->form || (rows && rows != s->rows)) {
-			fail(e, TABBY_SONG_ERR_ARGUMENT);
+			tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 			return NULL;
 		}
 		return s->grid;
@@ -290,7 +256,7 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	/* a pattern removed earlier in the edit starts empty */
 	have = s ? -1 : tabby_song_pattern_rows(q, pattern);
 	if (have >= 0 && form == TABBY_FORM_SOURCE && q->patterns[pattern].form == TABBY_FORM_IT) {
-		fail(e, TABBY_SONG_ERR_ARGUMENT);
+		tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
 	}
 	if (!s && !(s = add_staged(e, pattern)))
@@ -300,7 +266,7 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	s->form = form;
 	s->grid = (struct tabby_song_cell *)tabby_song_mem_zalloc(&e->mem, cell_bytes(s->rows, GRID));
 	if (!s->grid || (have > 0 && copy_pattern(e, s) != 0)) {
-		fail(e, TABBY_SONG_ERR_NOMEM);
+		tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
 		return NULL;
 	}
 	s->removed = 0;
@@ -309,14 +275,14 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 
 int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern)
 {
-	struct staged *s;
+	struct tabby_staged_pattern *s;
 
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (e->state != OPEN)
+	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
 	if (pattern >= tabby_song_pattern_limit(e->q))
-		return fail(e, TABBY_SONG_ERR_ARGUMENT);
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 	s = find_staged(e, pattern);
 	if (!s && !(s = add_staged(e, pattern)))
 		return TABBY_SONG_ERR_NOMEM;
@@ -328,11 +294,11 @@ int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int 
 {
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (e->state != OPEN)
+	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
 	if ((!orders && count) || count > 256 || (form != TABBY_FORM_SOURCE && form != TABBY_FORM_IT)
 	    || (position != TABBY_KEEP_ORDER_NUMBER && position != TABBY_FOLLOW_MUSIC))
-		return fail(e, TABBY_SONG_ERR_ARGUMENT);
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 	memset(e->orders, 255, sizeof(e->orders));
 	if (count)
 		memcpy(e->orders, orders, count);
@@ -351,13 +317,13 @@ int tabby_edit_restart_rewrite(tabby_edit *e)
 
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (e->state != OPEN)
+	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
 	if (e->staged || e->orders_staged)
-		return fail(e, TABBY_SONG_ERR_ARGUMENT);
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 	q = e->q;
 	if (tabby_itr_derive(q, &e->mem, &itr) != TABBY_SONG_OK)
-		return fail(e, TABBY_SONG_ERR_NOMEM);
+		return tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
 	if (itr.jump_pattern >= 0) {
 		const struct tabby_itr_pattern *pat = &itr.pat[itr.jump_pattern];
 		struct tabby_song_cell *grid = tabby_edit_pattern(e, (uint32_t)itr.jump_pattern, (uint32_t)pat->rows,
@@ -386,7 +352,7 @@ int tabby_edit_identity(tabby_edit *e, uint64_t identity)
 {
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (e->state != OPEN)
+	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
 	e->identity_staged = 1;
 	e->identity = identity;
@@ -461,7 +427,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 }
 
 /* Checks one staged pattern and makes the cells the sequence gets */
-static int build_pattern(tabby_edit *e, struct staged *s)
+static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 {
 	const int format = e->q->profile.format;
 	const uint32_t channels = s->form == TABBY_FORM_SOURCE ? source_channels(format) : GRID;
@@ -497,7 +463,7 @@ static int build_table(tabby_edit *e)
 {
 	const tabby_song_sequence *q = e->q;
 	tabby_song_sequence *now = e->now;
-	const struct staged *s;
+	const struct tabby_staged_pattern *s;
 	uint32_t slots = q->pattern_slots, i;
 
 	for (s = e->staged; s; s = s->next)
@@ -556,14 +522,14 @@ static void update_counts(tabby_edit *e)
 
 int tabby_edit_prepare(tabby_edit *e)
 {
-	struct tabby_song_change change;
+	struct tabby_song_change *change;
 	struct tabby_song_user *u;
-	struct staged *s;
+	struct tabby_staged_pattern *s;
 	int error = TABBY_SONG_OK;
 
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (e->state != OPEN)
+	if (e->state != TABBY_EDIT_OPEN)
 		return TABBY_SONG_ERR_BUSY;
 	if (e->error)
 		return e->error;
@@ -579,6 +545,8 @@ int tabby_edit_prepare(tabby_edit *e)
 		error = build_pattern(e, s);
 	if (error == TABBY_SONG_OK && e->staged)
 		error = build_table(e);
+	if (error == TABBY_SONG_OK)
+		error = tabby_edit_bank_build(e);
 	if (error == TABBY_SONG_OK) {
 		if (e->orders_staged) {
 			memcpy(e->now->orders, e->orders, sizeof(e->now->orders));
@@ -590,20 +558,22 @@ int tabby_edit_prepare(tabby_edit *e)
 		if (e->identity_staged)
 			e->now->settings.identity = e->identity;
 		update_counts(e);
-		change.old = e->q;
-		change.now = e->now;
-		change.changed = e->changed;
-		change.patterns = e->staged != NULL;
-		change.orders = e->orders_staged;
-		change.position = e->position;
+		change = &e->change;
+		change->old = e->q;
+		change->now = e->now;
+		change->changed = e->changed;
+		change->patterns = e->staged != NULL;
+		change->orders = e->orders_staged;
+		change->position = e->position;
+		change->bank = e->bank_build ? &e->bank_build->change : NULL;
 		for (u = gather(e); u && error == TABBY_SONG_OK; u = u->chain)
-			error = u->prepare(u, &change);
+			error = u->prepare(u, change);
 	}
 	if (error != TABBY_SONG_OK) {
 		drop_build(e);
 		return error;
 	}
-	e->state = PREPARED;
+	e->state = TABBY_EDIT_PREPARED;
 	return TABBY_SONG_OK;
 }
 
@@ -619,10 +589,13 @@ int tabby_edit_commit(tabby_edit *e)
 
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (e->state != PREPARED)
+	if (e->state != TABBY_EDIT_PREPARED)
 		return TABBY_SONG_ERR_BUSY;
 	q = e->q;
 	now = e->now;
+	for (u = gather(e); u; u = u->chain)
+		u->leave(u, &e->change);
+	tabby_edit_bank_swap(e);
 	patterns = q->patterns;
 	slots = q->pattern_slots;
 	q->patterns = now->patterns;
@@ -634,8 +607,8 @@ int tabby_edit_commit(tabby_edit *e)
 	q->orders_form = now->orders_form;
 	q->settings = now->settings;
 	for (u = gather(e); u; u = u->chain)
-		u->commit(u);
-	e->state = COMMITTED;
+		u->commit(u, &e->change);
+	e->state = TABBY_EDIT_COMMITTED;
 	return TABBY_SONG_OK;
 }
 

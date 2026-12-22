@@ -141,7 +141,13 @@ static int read_options(const struct tabby_preview_options *in, struct tabby_pre
 		&& o->voices <= 256 && o->interpolation >= TABBY_INTERP_NEAREST && o->interpolation <= TABBY_INTERP_GAUSSIAN;
 }
 
-/* A pool plays nothing the edits of a song change by themselves */
+static tabby_preview *pool_with(struct tabby_song_user *u)
+{
+	return (tabby_preview *)(void *)((char *)u - offsetof(struct tabby_preview, user));
+}
+
+/* A pool has room for everything its records take over, so it derives them in the commit:
+ * that's a few hundred points for each record on the bank */
 static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_change *change)
 {
 	(void)u;
@@ -149,7 +155,23 @@ static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_chang
 	return TABBY_SONG_OK;
 }
 
-static void edit_nothing(struct tabby_song_user *u)
+static void edit_leave(struct tabby_song_user *u, const struct tabby_song_change *change)
+{
+	tabby_preview *v = pool_with(u);
+
+	if (change->bank)
+		v->rules->leave(v, change->bank);
+}
+
+static void edit_commit(struct tabby_song_user *u, const struct tabby_song_change *change)
+{
+	tabby_preview *v = pool_with(u);
+
+	if (change->bank)
+		v->rules->follow(v, change->bank);
+}
+
+static void edit_finish(struct tabby_song_user *u)
 {
 	(void)u;
 }
@@ -209,7 +231,9 @@ int tabby_preview_create(tabby_preview **out, const struct tabby_preview_options
 	v->count = (int)o.voices;
 	v->follower.gone = player_gone;
 	v->user.prepare = edit_prepare;
-	v->user.commit = v->user.finish = edit_nothing;
+	v->user.leave = edit_leave;
+	v->user.commit = edit_commit;
+	v->user.finish = edit_finish;
 	v->slots = (struct preview_slot *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->slots) * o.voices);
 	v->recs = (struct preview_record *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->recs) * o.voices);
 	if (v->slots && v->recs)

@@ -124,6 +124,29 @@ int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int 
  * IT rules add no jump. It has to come before anything else in the edit. */
 int tabby_edit_restart_rewrite(tabby_edit *e);
 
+/* A sample's record to change, valid until prepare. A number past the bank's count, up
+ * to 65535, adds samples, with default ones in between. length, data and the 16-bit and
+ * stereo flags belong to the next call and are ignored, and so are the stored forms
+ * (raw_volume, raw_pan, the mo3_* fields and the rest an importer fills in), which
+ * prepare brings along. Loops are fitted to the waveform as an import does it. For the
+ * tuning, change c5speed, or tuning with the fields of that form; the other form follows.
+ *
+ * Voices follow a loop at once, and the global volume and vibrato at the next tick. The
+ * default volume and pan and the tuning count from the next note. */
+struct tabby_song_sample *tabby_edit_sample(tabby_edit *e, uint32_t n);
+
+/* A sample's new waveform: frames frames of zeros to write over, interleaved, signed and
+ * in native byte order, valid until prepare. frames 0 takes the waveform away; the call
+ * then returns a pointer that isn't for writing. NULL is an error. Asking again for the
+ * same sample starts over.
+ *
+ * A voice on the sample carries on at the same frame of the new data, with the loop the
+ * record has then, or stops when it's past the end and has no loop. With
+ * TABBY_DATA_STOP_VOICES they all stop. A voice stops as at a note cut. A sample with
+ * TABBY_SAMPLE_ADLIB plays its registers and has no waveform. */
+enum { TABBY_DATA_16BIT = 0x1, TABBY_DATA_STEREO = 0x2, TABBY_DATA_STOP_VOICES = 0x4 };
+void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags);
+
 /* Sets the song identity saved states are matched on, for a new song or a
  * copy that goes its own way */
 int tabby_edit_identity(tabby_edit *e, uint64_t identity);

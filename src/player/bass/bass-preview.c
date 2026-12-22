@@ -22,6 +22,7 @@ struct bass_pool {
 	struct bass_smp *smp;
 	struct bass_source *src;
 	uint8_t *windows;          /* BASS_WINDOW_BYTES for each */
+	struct tabby_bass_kind *kinds;  /* the song each was derived for, from 0 */
 	struct tabby_bass_kind kind;   /* a followed song's */
 	int gvol;                  /* and its global volume */
 	int span_left;             /* mono: what's left of the current BASS read */
@@ -140,6 +141,7 @@ static void destroy(tabby_preview *v)
 	tabby_song_mem_free(m, po->smp, sizeof(*po->smp) * (n + 1));
 	tabby_song_mem_free(m, po->src, sizeof(*po->src) * (n + 1));
 	tabby_song_mem_free(m, po->windows, (size_t)BASS_WINDOW_BYTES * n);
+	tabby_song_mem_free(m, po->kinds, sizeof(*po->kinds) * n);
 	tabby_song_mem_free(m, po->en.acc, sizeof(int32_t) * (size_t)po->en.acc_values);
 	tabby_song_mem_free(m, po, sizeof(*po));
 	v->rule = NULL;
@@ -164,9 +166,11 @@ static int create(tabby_preview *v)
 	po->smp = (struct bass_smp *)tabby_song_mem_zalloc(m, sizeof(*po->smp) * (n + 1));
 	po->src = (struct bass_source *)tabby_song_mem_zalloc(m, sizeof(*po->src) * (n + 1));
 	po->windows = (uint8_t *)tabby_song_mem_zalloc(m, (size_t)BASS_WINDOW_BYTES * n);
+	po->kinds = (struct tabby_bass_kind *)tabby_song_mem_zalloc(m, sizeof(*po->kinds) * n);
 	en->acc_values = acc_values(v->opt.rate);
 	en->acc = (int32_t *)tabby_song_mem_zalloc(m, sizeof(int32_t) * (size_t)en->acc_values);
-	if (!po->ch || !po->live || !po->instruments || !po->samples || !po->smp || !po->src || !po->windows || !en->acc)
+	if (!po->ch || !po->live || !po->instruments || !po->samples || !po->smp || !po->src || !po->windows || !po->kinds
+	    || !en->acc)
 		return TABBY_PLAYER_ERR_NOMEM;
 	en->rate = v->opt.rate;
 	en->instruments = po->instruments;
@@ -251,6 +255,27 @@ static uint32_t mapped(const tabby_preview *v, const struct preview_note *n)
 	return ins.sample_map[cell.note - 1];
 }
 
+/* Fills record r for a sample. The kind is the one it was loaded with. */
+static void fill(tabby_preview *v, int r, const struct tabby_song_sample *ss, struct tabby_bass_sample *info)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_engine *en = &po->en;
+	const struct tabby_bass_kind *kind = &po->kinds[r];
+	struct tabby_edge_override ov[TABBY_EDGE_BASS_MAX];
+	struct bass_smp *smp = &po->smp[r + 1];
+	uint32_t count;
+
+	tabby_bass_sample_record(kind, en->b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20, ss, info);
+	bass_copy_sample(info, &po->samples[r + 1]);
+	/* an AdLib sample has none and doesn't play, whatever the record held before */
+	memset(smp, 0, sizeof(*smp));
+	count = tabby_song_sample_has_edges(ss) ? tabby_song_edge_bass_list(ss, ov) : 0;
+	if (count && bass_smp_setup(smp, ss, en->b, kind->flags, ov, count)) {
+		smp->win = (int16_t *)(void *)(po->windows + (size_t)r * BASS_WINDOW_BYTES);
+		bass_smp_window(smp, en->b, ov, count);
+	}
+}
+
 static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 {
 	struct bass_pool *po = pool_of(v);
@@ -259,14 +284,11 @@ static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 	const struct tabby_song_sample *ss = &n->bank->samples[n->smp - 1];
 	const int num = r + 1;
 	struct bass_live *lv = &po->live[s];
-	struct tabby_edge_override ov[TABBY_EDGE_BASS_MAX];
 	struct tabby_bass_kind kind = po->kind;
 	struct tabby_bass_sample info;
 	struct tabby_bass_instrument ins;
 	struct tabby_bass_cell cell;
 	struct tabby_song_cell in = n->n->cell;
-	struct bass_smp *smp = &po->smp[num];
-	uint32_t count;
 
 	if (!v->lent)
 		format_kind(ss, &kind);
@@ -278,23 +300,9 @@ static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 	po->src[num].bank = n->bank;
 	po->src[num].ins = (int)n->ins;
 	po->src[num].smp = (int)n->smp;
-	tabby_bass_sample_record(&kind, en->b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20, ss,
-		&info);
-	bass_copy_sample(&info, &po->samples[num]);
-	/* an AdLib sample has none and doesn't play, whatever the record held before */
-	memset(smp, 0, sizeof(*smp));
-	count = tabby_song_sample_has_edges(ss) ? tabby_song_edge_bass_list(ss, ov) : 0;
-	if (count && bass_smp_setup(smp, ss, en->b, en->flags, ov, count)) {
-		smp->win = (int16_t *)(void *)(po->windows + (size_t)r * BASS_WINDOW_BYTES);
-		bass_smp_window(smp, en->b, ov, count);
-	}
+	po->kinds[r] = kind;
+	fill(v, r, ss, &info);
 
-	/* BASS doesn't read a transpose in a MOD or MTM song, so the note has it */
-	if ((is_mod(en) || is_mtm(en)) && info.relnote) {
-		const int note = in.note + info.relnote;
-
-		in.note = (uint16_t)CLAMP(note, TABBY_NOTE_FIRST, TABBY_NOTE_LAST);
-	}
 	tabby_bass_note_cell(&kind, &in, &cell);
 	memset(lv, 0, sizeof(*lv));
 	bass_copy_cell(&cell, &lv->cell);
@@ -481,6 +489,64 @@ static void render_mono(tabby_preview *v, void *out, size_t frames, int format)
 	}
 }
 
+static void leave(tabby_preview *v, const struct tabby_bank_change *c)
+{
+	struct bass_pool *po = pool_of(v);
+	int s;
+
+	for (s = 0; s < v->count; s++) {
+		struct bass_chan *ch = &po->ch[s];
+		const struct preview_record *rec = &v->recs[v->slots[s].rec];
+
+		if (v->slots[s].state != PREVIEW_PLAYING || rec->bank != c->bank || !ch->v.on)
+			continue;
+		enter(v, s);
+		if ((rec->smp <= c->now.count && (c->now.samples[rec->smp - 1].flags & TABBY_SAMPLE_ADLIB))
+		    || !tabby_voice_goes_on(c, rec->smp, (int32_t)ch->v.pos, !ch->keyon))
+			bass_voice_stop(&po->en, ch, 1);
+	}
+}
+
+/* Without a player to follow, a sample's units come from its own fields, so an edit can
+ * change them. The notes that wait take the new ones, unless a playing note is on the same
+ * record. */
+static void new_units(tabby_preview *v, int r, const struct tabby_song_sample *ss)
+{
+	struct bass_pool *po = pool_of(v);
+	int s;
+
+	for (s = 0; s < v->count; s++)
+		if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r)
+			return;
+	format_kind(ss, &po->kinds[r]);
+	for (s = 0; s < v->count; s++)
+		if (v->slots[s].state == PREVIEW_WAITING && v->slots[s].rec == r)
+			v->slots[s].flags = po->kinds[r].flags;
+}
+
+static void follow(tabby_preview *v, const struct tabby_bank_change *c)
+{
+	struct bass_pool *po = pool_of(v);
+	int s, r;
+
+	for (r = 0; r < v->count; r++) {
+		const struct preview_record *rec = &v->recs[r];
+		const int gvol = po->samples[r + 1].global_volume, stereo = po->smp[r + 1].stereo;
+		struct tabby_bass_sample info;
+
+		if (rec->bank != c->bank || rec->smp > c->now.count || !c->what[rec->smp - 1])
+			continue;
+		if (!v->lent)
+			new_units(v, r, &c->now.samples[rec->smp - 1]);
+		fill(v, r, &c->now.samples[rec->smp - 1], &info);
+		for (s = 0; s < v->count; s++)
+			if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r && po->ch[s].v.on) {
+				enter(v, s);
+				bass_voice_follow(&po->en, &po->ch[s], c->what[rec->smp - 1], gvol, stereo);
+			}
+	}
+}
+
 static size_t render(tabby_preview *v, void *out, size_t frames, int format)
 {
 	struct bass_pool *po = pool_of(v);
@@ -525,5 +591,5 @@ static void snapshot(const tabby_preview *v, int s, struct tabby_player_voice *o
 }
 
 const struct preview_rules tabby_preview_bass = {
-	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render, snapshot,
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, leave, follow, render, snapshot,
 };

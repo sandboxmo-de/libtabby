@@ -45,7 +45,7 @@ struct tabby_player {
 	struct bass_player *bass;
 	struct it_player *it;
 	struct tabby_player_follower *followers;   /* preview pools */
-	struct tabby_played played;
+	struct tabby_played played, edited_played;
 	uint64_t mute, solo;
 	struct visits visits;
 	struct visits edited;      /* an open edit's, or after its commit the one it replaced */
@@ -152,15 +152,15 @@ static void played_free(tabby_player *p, struct tabby_played *r)
 	memset(r, 0, sizeof(*r));
 }
 
-/* Gets what p's record needs for the bank and instrument set bound now: their
- * counts, and new arrays only where p's have no room */
-static int played_prepare(tabby_player *p, struct tabby_played *r)
+/* Gets what p's record needs for so many samples and instruments: the counts, and new
+ * arrays only where p's have no room */
+static int played_make(tabby_player *p, struct tabby_played *r, uint32_t samples, uint32_t instruments)
 {
 	int k;
 
 	memset(r, 0, sizeof(*r));
-	r->count[TABBY_PLAYED_SAMPLES] = tabby_song_bank_count(tabby_song_sequence_bank(p->seq));
-	r->count[TABBY_PLAYED_INSTRUMENTS] = tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq));
+	r->count[TABBY_PLAYED_SAMPLES] = samples;
+	r->count[TABBY_PLAYED_INSTRUMENTS] = instruments;
 	for (k = 0; k < 2; k++) {
 		const size_t bytes = ((size_t)r->count[k] + 7) / 8 + !r->count[k];
 
@@ -176,8 +176,16 @@ static int played_prepare(tabby_player *p, struct tabby_played *r)
 	return 0;
 }
 
-/* Puts that in place, keeping the bits of numbers that are still there */
-static void played_commit(tabby_player *p, const struct tabby_played *r)
+/* For the bank and instrument set bound now */
+static int played_prepare(tabby_player *p, struct tabby_played *r)
+{
+	return played_make(p, r, tabby_song_bank_count(tabby_song_sequence_bank(p->seq)),
+		tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq)));
+}
+
+/* Puts that in place, keeping the bits of numbers that are still there. r has the arrays
+ * it replaced afterwards, to free. */
+static void played_swap(tabby_player *p, struct tabby_played *r)
 {
 	struct tabby_played *d = &p->played;
 	uint32_t n;
@@ -185,17 +193,26 @@ static void played_commit(tabby_player *p, const struct tabby_played *r)
 
 	for (k = 0; k < 2; k++) {
 		if (r->bits[k]) {
-			if (d->bits[k]) {
-				memcpy(r->bits[k], d->bits[k], d->bytes[k]);
-				tabby_song_mem_free(&p->mem, d->bits[k], d->bytes[k]);
-			}
+			uint8_t *const old = d->bits[k];
+			const size_t bytes = d->bytes[k];
+
+			if (old)
+				memcpy(r->bits[k], old, bytes);
 			d->bits[k] = r->bits[k];
 			d->bytes[k] = r->bytes[k];
+			r->bits[k] = old;
+			r->bytes[k] = bytes;
 		}
 		for (n = r->count[k]; n < d->count[k]; n++)
 			d->bits[k][n >> 3] &= (uint8_t)~(1u << (n & 7));
 		d->count[k] = r->count[k];
 	}
+}
+
+static void played_commit(tabby_player *p, struct tabby_played *r)
+{
+	played_swap(p, r);
+	played_free(p, r);
 }
 
 /* Has the engine record the notes it starts, or stops it with on 0 */
@@ -337,6 +354,7 @@ static void edit_finish(struct tabby_song_user *u)
 {
 	tabby_player *p = player_of(u);
 
+	played_free(p, &p->edited_played);
 	if (p->it) {
 		it_player_edit_finish(p->it);
 		return;
@@ -348,33 +366,51 @@ static void edit_finish(struct tabby_song_user *u)
 static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_change *change)
 {
 	tabby_player *p = player_of(u);
+	/* a player can be on the edit's bank or instrument set with another sequence, and a
+	 * new identity alone changes nothing a player derives */
+	const int own = change->old == p->seq && (change->patterns || change->orders);
 
-	/* a new identity alone changes nothing a player derives */
-	if (!change->patterns && !change->orders)
-		return TABBY_SONG_OK;
-	/* it's on the edit's bank or instrument set with another sequence */
-	if (change->old != p->seq)
-		return TABBY_SONG_OK;
-	if (p->it)
-		return it_player_edit_prepare(p->it, change);
-	if (bass_player_edit_prepare(p->bass, change) != 0)
+	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq) && played_make(p, &p->edited_played,
+	    change->bank->now.count, tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq))) < 0)
 		return TABBY_SONG_ERR_NOMEM;
-	if (p->visits.bits && visits_alloc(p, &p->edited, bass_player_edit_orders(p->bass), bass_player_edit_rows) < 0) {
+	if (p->it)
+		return own ? it_player_edit_prepare(p->it, change) : TABBY_SONG_OK;
+	if (!own && !change->bank)
+		return TABBY_SONG_OK;
+	if (bass_player_edit_prepare(p->bass, change, own) != 0)
+		return TABBY_SONG_ERR_NOMEM;
+	if (own && p->visits.bits && visits_alloc(p, &p->edited, bass_player_edit_orders(p->bass), bass_player_edit_rows) < 0) {
 		bass_player_edit_finish(p->bass);
 		return TABBY_SONG_ERR_NOMEM;
 	}
 	return TABBY_SONG_OK;
 }
 
-static void edit_commit(struct tabby_song_user *u)
+static void edit_leave(struct tabby_song_user *u, const struct tabby_song_change *change)
 {
 	tabby_player *p = player_of(u);
 
+	if (!change->bank)
+		return;
+	if (p->it)
+		it_player_leave(p->it, change->bank);
+	else
+		bass_player_leave(p->bass, change->bank);
+}
+
+static void edit_commit(struct tabby_song_user *u, const struct tabby_song_change *change)
+{
+	tabby_player *p = player_of(u);
+
+	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq))
+		played_swap(p, &p->edited_played);
 	if (p->it) {
+		if (change->bank)
+			it_player_follow(p->it, change->bank);
 		it_player_edit_commit(p->it);
 		return;
 	}
-	bass_player_edit_commit(p->bass);
+	bass_player_edit_commit(p->bass, change);
 	if (p->visits.bits && p->edited.bits) {
 		const struct visits old = p->visits;
 
@@ -447,6 +483,7 @@ static int being_edited(const tabby_player *p)
 static void join(tabby_player *p, tabby_song_sequence *sequence)
 {
 	p->user.prepare = edit_prepare;
+	p->user.leave = edit_leave;
 	p->user.commit = edit_commit;
 	p->user.finish = edit_finish;
 	tabby_song_link_add(&sequence->users, &p->on_seq, &p->user);

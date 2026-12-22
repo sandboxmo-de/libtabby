@@ -61,7 +61,7 @@ static int read_sample_header(struct tabby_import *imp, struct tabby_song_sample
 	s->tuning = TABBY_TUNING_MOD;
 	s->mod_alt = TABBY_FINETUNE_MTM;
 	s->mod_finetune = b[0];
-	s->c5speed = (uint32_t)(8363.0 * pow(2.0, 16.0 * (double)(int8_t)b[0] / 1536.0));
+	s->c5speed = tabby_mod_c5speed(b[0], s->mod_alt);
 	s->volume = (uint16_t)(b[1] * 4);
 	s->raw_volume = b[1];
 	return theirs != (ours && cut > start);

@@ -205,6 +205,27 @@ struct tabby_song_sequence {
 	struct tabby_song_link *users;           /* the players on it */
 };
 
+/* What an edit does to one sample of a bank */
+enum {
+	TABBY_EDIT_CHANGED = 0x01,        /* anything a player reads; the rest says what */
+	TABBY_EDIT_DATA = 0x02,           /* the waveform */
+	TABBY_EDIT_LOOPS = 0x04,
+	TABBY_EDIT_GLOBAL_VOLUME = 0x08,
+	TABBY_EDIT_STOP = 0x10,           /* voices on it stop */
+};
+
+/* What an edit does to a bank. was and now have the bank's records before and after,
+ * from prepare to the end of the edit; nothing else in them counts. */
+struct tabby_bank_change {
+	tabby_song_bank *bank;
+	struct tabby_song_bank was, now;
+	const uint8_t *what;      /* TABBY_EDIT_* for each record of now */
+};
+/* What becomes of a voice that plays frame of sample n: 1 when it goes on. It stops when
+ * the sample or its waveform has gone, or is replaced by one that's shorter and has no
+ * loop for it, or when the host asked for that. released: past its sustain loop. */
+int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t frame, int released);
+
 /* What an edit replaces, for the players that have to follow it. old is the
  * sequence as it still is, now what the commit makes of it. */
 struct tabby_song_change {
@@ -213,6 +234,7 @@ struct tabby_song_change {
 	int patterns;             /* any pattern was staged */
 	int orders;               /* the order list was staged */
 	int position;             /* TABBY_KEEP_ORDER_NUMBER or TABBY_FOLLOW_MUSIC */
+	const struct tabby_bank_change *bank;   /* or NULL when no sample changes */
 };
 
 /* A player or a preview pool, for the edits of what it plays */
@@ -220,8 +242,11 @@ struct tabby_song_user {
 	/* Derives everything the change touches, without the lock and without
 	 * touching playback. 0 or TABBY_SONG_ERR_NOMEM with nothing left. */
 	int (*prepare)(struct tabby_song_user *u, const struct tabby_song_change *change);
+	/* Under the lock, in the commit, while the assets are still as they were: stops the
+	 * voices that can't go on */
+	void (*leave)(struct tabby_song_user *u, const struct tabby_song_change *change);
 	/* Swaps it in, under the lock; can't fail and doesn't allocate */
-	void (*commit)(struct tabby_song_user *u);
+	void (*commit)(struct tabby_song_user *u, const struct tabby_song_change *change);
 	/* Frees what prepare made, or after a commit what it replaced */
 	void (*finish)(struct tabby_song_user *u);
 	/* while an edit goes over the users of its three assets, which can be there more
@@ -432,6 +457,8 @@ void tabby_xm_fix_envelopes(struct tabby_song_instrument *ins);
 void tabby_xm_autovib(const uint8_t raw[4], int vib[4]);
 /* BASS's channel count for a MOD tag, 0 for one it doesn't accept */
 uint32_t tabby_mod_bass_tag(const uint8_t *tag);
+/* The C5 speed of a MOD sample's finetune byte, by the usual rule or the alternative one */
+uint32_t tabby_mod_c5speed(uint8_t fine, int alt);
 /* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
  * tag at 1080 and the song length byte at 950 */
 int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned byte950);
@@ -707,6 +734,8 @@ struct tabby_bass_kind {
 	int source;              /* TABBY_SONG_FORMAT_* */
 	int made_from;           /* MO3: what the file was made from */
 };
+/* How many sample records a player on such a song has for a bank, when it had had */
+uint32_t tabby_bass_sample_count(const struct tabby_bass_kind *k, const tabby_song_bank *bank, uint32_t had);
 /* How far the IT rules' notes are above BASS's in it */
 int tabby_bass_note_shift(const struct tabby_bass_kind *k);
 /* An IT-form cell as the player reads it in such a song */

@@ -1814,10 +1814,23 @@ void bass_player_assets(const struct bass_player *bp, struct tabby_player_assets
 }
 
 /* ------------------------------------------------------------------------ */
-/* Edits (SPEC-edit 2.3, 2.4, 3.3) */
+/* Edits (SPEC-edit 2.3, 2.4, 3.3, 7.2) */
+
+/* One set of records for an edited bank: the player's own, or those from before its
+ * last rebind. After the commit they're the ones that were replaced. */
+struct bass_edit_records {
+	int on;
+	struct bass_records r;          /* bank and ins aren't used; instruments NULL when they stay */
+	uint8_t *made;                  /* 1 for each of the new samples whose window is its own */
+	size_t made_bytes;
+	int nmade;                      /* the new samples */
+};
 
 struct bass_edit {
+	int own;                        /* the song's patterns or orders changed */
 	struct bass_song_update song;   /* after the commit, what was replaced */
+	struct bass_edit_records records[2];
+	int done;                       /* committed */
 	int orders;                     /* the order list was edited */
 	int follow;                     /* the position moves with the music */
 	int map[256];                   /* the new number of each old order, or -1 */
@@ -1866,23 +1879,240 @@ static void nowhere(struct bass_player *bp)
 	bp->nhist = 0;
 }
 
-int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_change *change)
+/* The records of set i as they are */
+static void get_records(const struct bass_player *bp, int i, struct bass_records *r)
+{
+	if (i) {
+		*r = bp->rec_old;
+		return;
+	}
+	memset(r, 0, sizeof(*r));
+	r->bank = bp->rec_bank;
+	r->ins = bp->rec_ins;
+	r->instruments = bp->bs->instruments;
+	r->ninstruments = bp->bs->ninstruments;
+	r->instruments_bytes = bp->bs->instruments_bytes;
+	r->samples = bp->bs->samples;
+	r->nsamples = bp->bs->nsamples;
+	r->samples_bytes = bp->bs->samples_bytes;
+	r->smp = bp->smp;
+	r->nsmp = bp->nsmp;
+	r->smp_bytes = bp->smp_bytes;
+}
+
+static void put_records(struct bass_player *bp, int i, const struct bass_records *r)
+{
+	if (i) {
+		tabby_song_bank *bank = bp->rec_old.bank;
+		tabby_song_instruments *ins = bp->rec_old.ins;
+
+		bp->rec_old = *r;
+		bp->rec_old.bank = bank;
+		bp->rec_old.ins = ins;
+		return;
+	}
+	bp->bs->instruments = r->instruments;
+	bp->bs->ninstruments = r->ninstruments;
+	bp->bs->instruments_bytes = r->instruments_bytes;
+	bp->bs->samples = r->samples;
+	bp->bs->nsamples = r->nsamples;
+	bp->bs->samples_bytes = r->samples_bytes;
+	bp->smp = r->smp;
+	bp->nsmp = r->nsmp;
+	bp->smp_bytes = r->smp_bytes;
+}
+
+/* Derives set i again for the edited bank. What the edit doesn't touch is copied, and
+ * the samples' windows with it. */
+static int records_prepare(struct bass_player *bp, int i, const struct tabby_bank_change *c)
+{
+	struct bass_edit_records *er = &bp->edit->records[i];
+	const int ruleset = bp->en.b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20;
+	struct bass_records old, *r = &er->r;
+	struct tabby_bass_kind kind;
+	int n;
+
+	get_records(bp, i, &old);
+	if (old.bank != c->bank || !old.smp)
+		return 0;
+	read_kind(bp, &kind);
+	er->on = 1;
+	r->nsmp = (int)c->now.count;
+	r->smp_bytes = ((size_t)r->nsmp + 1) * sizeof(*r->smp);
+	r->smp = tabby_song_mem_zalloc(bp->mem, r->smp_bytes);
+	er->made_bytes = (size_t)r->nsmp + 1;
+	er->made = tabby_song_mem_zalloc(bp->mem, er->made_bytes);
+	r->nsamples = (int)tabby_bass_sample_count(&kind, &c->now, (uint32_t)old.nsamples);
+	r->samples_bytes = ((size_t)r->nsamples + 1) * sizeof(*r->samples);
+	r->samples = tabby_song_mem_zalloc(bp->mem, r->samples_bytes);
+	if (!r->smp || !er->made || !r->samples)
+		return -1;
+	er->nmade = r->nsmp;
+	for (n = 1; n <= r->nsmp; n++) {
+		const struct tabby_edge_bass *edge;
+		struct bass_smp *s = &r->smp[n];
+
+		if (n <= old.nsmp && !(c->what[n - 1] & (TABBY_EDIT_DATA | TABBY_EDIT_LOOPS))) {
+			*s = old.smp[n];
+			continue;
+		}
+		er->made[n] = 1;
+		edge = tabby_song_edge_bass(&c->now, (uint32_t)n);
+		if (!edge || !bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->en.flags, edge->ov, edge->count))
+			continue;
+		s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
+		if (!s->win)
+			return -1;
+		bass_smp_window(s, bp->en.b, edge->ov, edge->count);
+	}
+	for (n = 1; n <= r->nsamples; n++) {
+		struct tabby_bass_sample info;
+
+		if (n <= old.nsamples && (n > r->nsmp || !(c->what[n - 1] & TABBY_EDIT_CHANGED))) {
+			r->samples[n] = old.samples[n];
+		} else if (n <= r->nsmp) {
+			tabby_bass_sample_record(&kind, ruleset, &c->now.samples[n - 1], &info);
+			bass_copy_sample(&info, &r->samples[n]);
+		}
+	}
+	/* an instrument's map leaves out the samples past the count */
+	if (r->nsamples == old.nsamples)
+		return 0;
+	r->ninstruments = old.ninstruments;
+	r->instruments_bytes = old.instruments_bytes;
+	r->instruments = tabby_song_mem_zalloc(bp->mem, r->instruments_bytes);
+	if (!r->instruments)
+		return -1;
+	for (n = 1; n <= r->ninstruments; n++) {
+		struct tabby_bass_instrument ins;
+
+		if (tabby_bass_instrument_record(&kind, old.ins, (uint32_t)n, (uint32_t)r->nsamples, &ins))
+			bass_copy_instrument(&ins, &r->instruments[n]);
+	}
+	return 0;
+}
+
+/* Frees the new records, or after the commit the old ones, but for the windows the
+ * others have */
+static void records_free(struct bass_player *bp, struct bass_edit_records *er, int done)
+{
+	struct bass_records *r = &er->r;
+	int n;
+
+	for (n = 1; r->smp && er->made && n <= r->nsmp; n++)
+		if (r->smp[n].win && (done ? n > er->nmade || er->made[n] : er->made[n]))
+			tabby_song_mem_free(bp->mem, r->smp[n].win, r->smp[n].win_bytes);
+	if (r->smp)
+		tabby_song_mem_free(bp->mem, r->smp, r->smp_bytes);
+	if (r->samples)
+		tabby_song_mem_free(bp->mem, r->samples, r->samples_bytes);
+	if (r->instruments)
+		tabby_song_mem_free(bp->mem, r->instruments, r->instruments_bytes);
+	if (er->made)
+		tabby_song_mem_free(bp->mem, er->made, er->made_bytes);
+	memset(er, 0, sizeof(*er));
+}
+
+static struct bass_chan *any_voice(struct bass_player *bp, int c)
+{
+	return c < 64 ? &bp->ch[c] : &bp->bg[c - 64];
+}
+
+void bass_player_leave(struct bass_player *bp, const struct tabby_bank_change *change)
+{
+	struct bass_records old;
+	int i, c;
+
+	for (i = 0; i < 2; i++) {
+		const struct bass_edit_records *er = &bp->edit->records[i];
+
+		if (!er->on)
+			continue;
+		get_records(bp, i, &old);
+		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+			struct bass_chan *ch = any_voice(bp, c);
+			int n;
+
+			if (!in_block(ch->v.smp, old.smp, old.smp_bytes))
+				continue;
+			n = (int)(ch->v.smp - old.smp);
+			if (n <= er->r.nsmp && er->r.smp[n].data
+			    && (!ch->v.on || tabby_voice_goes_on(change, (uint32_t)n, (int32_t)ch->v.pos, !ch->keyon)))
+				continue;
+			if (ch->v.on)
+				bass_voice_stop(&bp->en, ch, 1);
+			ch->v.smp = NULL;
+		}
+	}
+}
+
+/* Puts the new records in, and moves every voice and channel over to them */
+static void records_commit(struct bass_player *bp, int i, const struct tabby_bank_change *change)
+{
+	struct bass_edit_records *er = &bp->edit->records[i];
+	struct bass_records old, *r = &er->r;
+	int c;
+
+	get_records(bp, i, &old);
+	if (!r->instruments) {
+		/* the old ones stay */
+		r->instruments = old.instruments;
+		r->ninstruments = old.ninstruments;
+		r->instruments_bytes = old.instruments_bytes;
+	}
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = any_voice(bp, c);
+		int what = 0, stereo = 0, gvol = 0, n;
+
+		if (in_block(ch->v.smp, old.smp, old.smp_bytes)) {
+			n = (int)(ch->v.smp - old.smp);
+			what = change->what[n - 1];
+			stereo = ch->v.smp->stereo;
+			ch->v.smp = &r->smp[n];
+		}
+		if (in_block(ch->si, old.samples, old.samples_bytes)) {
+			n = (int)(ch->si - old.samples);
+			gvol = ch->si->global_volume;
+			ch->si = n <= r->nsamples ? &r->samples[n] : NULL;
+		}
+		if (in_block(ch->ip, old.instruments, old.instruments_bytes))
+			ch->ip = r->instruments + (ch->ip - old.instruments);
+		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes))
+			ch->voice_ip = r->instruments + (ch->voice_ip - old.instruments);
+		if (ch->v.on && what)
+			bass_voice_follow(&bp->en, ch, what, gvol, stereo);
+	}
+	put_records(bp, i, r);
+	/* what was replaced, for the end of the edit */
+	if (old.instruments == r->instruments)
+		old.instruments = NULL;
+	*r = old;
+}
+
+int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_change *change, int own)
 {
 	struct bass_edit *ed = tabby_song_mem_zalloc(bp->mem, sizeof(*ed));
 	struct pair pair;
 
 	if (!ed)
 		return TABBY_SONG_ERR_NOMEM;
-	if (bass_song_update_build(&ed->song, bp->bs, change->now, bp->ruleset, change->changed, bp->mem) != 0) {
-		tabby_song_mem_free(bp->mem, ed, sizeof(*ed));
+	bp->edit = ed;
+	if (change->bank && (records_prepare(bp, 0, change->bank) < 0 || records_prepare(bp, 1, change->bank) < 0)) {
+		bass_player_edit_finish(bp);
 		return TABBY_SONG_ERR_NOMEM;
 	}
+	if (!own)
+		return TABBY_SONG_OK;
+	if (bass_song_update_build(&ed->song, bp->bs, change->now, bp->ruleset, change->changed, bp->mem) != 0) {
+		bass_player_edit_finish(bp);
+		return TABBY_SONG_ERR_NOMEM;
+	}
+	ed->own = 1;
 	ed->orders = change->orders;
 	ed->follow = change->orders && change->position == TABBY_FOLLOW_MUSIC;
 	pair.old = bp->bs;
 	pair.now = &ed->song;
 	tabby_match_orders((uint32_t)bp->bs->norders, (uint32_t)ed->song.m.order_count, alike, &pair, ed->map);
-	bp->edit = ed;
 	return TABBY_SONG_OK;
 }
 
@@ -1923,12 +2153,20 @@ static void follow_music(struct bass_player *bp)
 		bp->hist[i].order = moved(bp, bp->hist[i].order);
 }
 
-void bass_player_edit_commit(struct bass_player *bp)
+void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_change *change)
 {
 	struct bass_edit *ed = bp->edit;
 	const int extra = is_extra(&bp->bs->model, bp->pattern);
+	int i;
 
 	if (!ed)
+		return;
+	for (i = 0; i < 2; i++)
+		if (ed->records[i].on)
+			records_commit(bp, i, change->bank);
+	ed->done = 1;
+	take_song(bp);
+	if (!ed->own)
 		return;
 	if (ed->follow)
 		follow_music(bp);
@@ -1952,8 +2190,12 @@ void bass_player_edit_commit(struct bass_player *bp)
 
 void bass_player_edit_finish(struct bass_player *bp)
 {
+	int i;
+
 	if (!bp->edit)
 		return;
+	for (i = 0; i < 2; i++)
+		records_free(bp, &bp->edit->records[i], bp->edit->done);
 	bass_song_update_free(&bp->edit->song, bp->mem);
 	tabby_song_mem_free(bp->mem, bp->edit, sizeof(*bp->edit));
 	bp->edit = NULL;

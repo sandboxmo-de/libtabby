@@ -381,6 +381,36 @@ static void join(tabby_preview *v, int s)
 	(void)s;
 }
 
+static void leave(tabby_preview *v, const struct tabby_bank_change *c)
+{
+	struct it_pool *po = pool_of(v);
+	int s;
+
+	for (s = 0; s < v->count; s++)
+		if (v->slots[s].state == PREVIEW_PLAYING)
+			it_voice_leave(&po->en, &po->v[s], c, 0);
+}
+
+static void follow(tabby_preview *v, const struct tabby_bank_change *c)
+{
+	struct it_pool *po = pool_of(v);
+	int s, r;
+
+	for (r = 0; r < v->count; r++) {
+		const struct preview_record *rec = &v->recs[r];
+
+		if (rec->bank == c->bank && rec->smp <= c->now.count && c->what[rec->smp - 1])
+			tabby_song_edge_it_fill(&c->now.samples[rec->smp - 1], &po->edges[r],
+				po->blocks + (size_t)r * TABBY_EDGE_IT_BYTES);
+	}
+	for (s = 0; s < v->count; s++)
+		if (v->slots[s].state == PREVIEW_PLAYING) {
+			/* the mode the voice's instrument volume is worked out in */
+			enter(v, s);
+			it_voice_follow(&po->en, &po->v[s], c);
+		}
+}
+
 static size_t render(tabby_preview *v, void *out, size_t frames, int format)
 {
 	struct it_pool *po = pool_of(v);
@@ -430,5 +460,5 @@ static void snapshot(const tabby_preview *v, int s, struct tabby_player_voice *o
 }
 
 const struct preview_rules tabby_preview_it = {
-	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render, snapshot,
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, leave, follow, render, snapshot,
 };

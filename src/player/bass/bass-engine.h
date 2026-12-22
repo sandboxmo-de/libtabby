@@ -324,6 +324,10 @@ static inline int bass_full_fade(const struct bass_engine *en)
 	return is_it(en) || is_s3m(en) ? 32767 : 32500;
 }
 
+/* An edit of samples (SPEC-edit 7.2), for a sounding voice: what TABBY_EDIT_* says has
+ * changed in the sample it's on, once v.smp and si have the new records. gvol is the
+ * sample's global volume before, and stereo whether its data was. */
+void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int gvol, int stereo);
 /* Ends a voice's note as TABBY_NOTE_* says */
 void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
 

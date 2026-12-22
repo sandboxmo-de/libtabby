@@ -763,6 +763,100 @@ static void activate_sustain_loop(struct it_voice *v, const struct tabby_song_sa
 	activate_loop(v, S->sustain_start, S->sustain_end, (S->flags & TABBY_SAMPLE_SUS_PINGPONG) != 0);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Edited samples (SPEC-edit 7.2) */
+
+/* Whether a voice plays a sample of the bank. One that has ended keeps its number. */
+static int plays_on(const struct it_engine *en, const struct it_voice *v, const struct tabby_bank_change *c)
+{
+	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == c->bank;
+}
+
+void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c, int muted)
+{
+	int k;
+
+	if (!plays_on(en, v, c)
+	    || tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
+		return;
+	for (k = 0; k < 2; k++) {
+		if (!muted)
+			en->dry[k] = (int32_t)((uint32_t)en->dry[k] + (uint32_t)v->tail[k]);
+		v->cur[k] = v->tgt[k] = v->step[k] = v->tail[k] = 0;
+	}
+	v->pos = 0;
+	v->plen = 0;
+	v->rampn = 0;
+	v->has_data = 0;
+	v->flags &= ~IT_F_BACKWARDS;
+}
+
+/* The loop a sounding voice should be in: the sustain loop until it's released, then the
+ * other one, if the sample has them */
+static void follow_loop(struct it_voice *v, const struct tabby_song_sample *S)
+{
+	const int turning = (v->flags & IT_F_PINGPONG) != 0;
+	const int64_t mag = v->inc < 0 ? -v->inc : v->inc;
+	int64_t frame = v->pos >> 32, length;
+
+	v->flags &= ~(IT_F_LOOP | IT_F_PINGPONG | IT_F_SUSTAIN | IT_F_SUS_PINGPONG);
+	if (S->flags & TABBY_SAMPLE_SUSTAIN)
+		v->flags |= IT_F_SUSTAIN;
+	if (S->flags & TABBY_SAMPLE_SUS_PINGPONG)
+		v->flags |= IT_F_SUS_PINGPONG;
+	v->plen = S->length;
+	v->loop_start = 0;
+	v->loop_end = S->length;
+	v->wrapped = 0;
+	if ((v->flags & IT_F_SUSTAIN) && !(v->flags & IT_F_KEYOFF))
+		activate_sustain_loop(v, S);
+	else if (S->flags & TABBY_SAMPLE_LOOP)
+		activate_sample_loop(v, S);
+	if ((v->flags & IT_F_BACKWARDS) && turning && !(v->flags & IT_F_PINGPONG)) {
+		v->flags &= ~IT_F_BACKWARDS;
+		v->inc = mag;
+	}
+	if (!(v->flags & IT_F_LOOP))
+		return;
+	length = (int64_t)v->loop_end - v->loop_start;
+	/* the bound check goes back by one loop at most */
+	if (frame - v->loop_start >= 2 * length)
+		v->pos = ((v->loop_start + (frame - v->loop_start) % length) << 32) | (v->pos & 0xFFFFFFFF);
+	/* as the voice update has it (voice 1.2) */
+	if ((mag >> 32) + 1 >= length)
+		v->flags &= ~IT_F_LOOP;
+}
+
+void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c)
+{
+	const struct tabby_song_sample *S;
+	const struct tabby_song_instrument *I;
+	int what;
+
+	if (!plays_on(en, v, c) || v->smp > c->now.count)
+		return;
+	S = &c->now.samples[v->smp - 1];
+	what = c->what[v->smp - 1];
+	if (what & TABBY_EDIT_DATA) {
+		const int stereo = (S->flags & TABBY_SAMPLE_STEREO) != 0;
+
+		if (stereo && !(v->flags & IT_F_STEREO)) {
+			v->hist[1][0] = v->hist[0][0];
+			v->hist[1][1] = v->hist[0][1];
+		}
+		v->flags = (v->flags & ~(IT_F_16BIT | IT_F_STEREO)) | (stereo ? IT_F_STEREO : 0)
+			| (S->flags & TABBY_SAMPLE_16BIT ? IT_F_16BIT : 0);
+	}
+	if (what & TABBY_EDIT_LOOPS)
+		follow_loop(v, S);
+	else if ((what & TABBY_EDIT_DATA) && v->plen == c->was.samples[v->smp - 1].length)
+		v->plen = S->length;     /* it plays to the end of the data */
+	if (what & TABBY_EDIT_GLOBAL_VOLUME) {
+		I = insmode(en) ? it_voice_instrument(en, v) : NULL;
+		v->ivol = I ? (S->global_volume * I->global_volume) >> 7 : S->global_volume;
+	}
+}
+
 /* An instrument's initial cutoff and resonance, each used when its top bit
  * is set */
 static void initial_filter(struct it_voice *v, const struct tabby_song_instrument *I)

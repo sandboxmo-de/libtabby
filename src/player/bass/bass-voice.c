@@ -502,9 +502,39 @@ static void note_pass(struct bass_engine *en, struct bass_chan *ch, int vol, int
 	}
 }
 
+void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int gvol, int stereo)
+{
+	struct bass_voice *v = &ch->v;
+	const int turning = v->lmode == 2;
+
+	if ((what & TABBY_EDIT_DATA) && v->smp->stereo && !stereo) {
+		/* only the left side has a filter history yet */
+		v->fy1[1] = v->fy1[0];
+		v->fy2[1] = v->fy2[0];
+	}
+	if (what & TABBY_EDIT_LOOPS) {
+		voice_set_loop(ch);
+		if (v->step < 0 && turning && v->lmode != 2) {
+			v->step = -v->step;
+			v->frac = 32767 - v->frac;
+		}
+		/* the mixer goes back by a loop at a time, and turns around once */
+		if (v->lmode && v->pos >= v->lend && v->pos - v->lend >= v->lend - v->lstart)
+			v->pos = v->lstart + (v->pos - v->lstart) % (v->lend - v->lstart);
+	}
+	if ((what & TABBY_EDIT_GLOBAL_VOLUME) && ch->si) {
+		const int now = ch->si->global_volume, by = it_ins_mode(en) && ch->ip ? ch->ip->global_volume : 128;
+		const int was = gvol * by >> 7;
+
+		/* a random volume keeps its share */
+		ch->sgv = was ? ch->sgv * (now * by >> 7) / was : now * by >> 7;
+	}
+}
+
 static int play_note_number(const struct bass_engine *en, const struct bass_chan *ch, int n)
 {
-	if (is_xm(en) && ch->si)
+	/* a MOD's or MTM's own samples have none */
+	if ((is_xm(en) || is_mod(en) || is_mtm(en)) && ch->si)
 		n += ch->si->relnote;
 	return n;
 }
