@@ -163,7 +163,7 @@ static int read_sample_headers(struct mod *m)
 		struct tabby_song_sample *s = &imp->bank->samples[i];
 		uint8_t name[22], fine = 0, vol = 0;
 		uint32_t len, rs, rl, r;
-		size_t n, k;
+		size_t n;
 
 		if (tabby_rd_read(rd, name, 22) != 22 || read_be16(rd, &len) != 0)
 			return -1;
@@ -174,10 +174,7 @@ static int read_sample_headers(struct mod *m)
 		for (n = 0; n < 22 && name[n]; n++)
 			;
 		tabby_song_to_utf8(name, n, TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
-		s->name_blank = 1;
-		for (k = 0; k < 22; k++)
-			if (name[k] != 0 && name[k] != ' ')
-				s->name_blank = 0;
+		s->name_blank = tabby_song_name_blank(name, 22);
 		s->length = len * 2;
 		s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 		s->raw_volume = vol;
@@ -516,12 +513,7 @@ static int import(struct tabby_import *imp, int untagged)
 	/* song values (6.1) and the facts */
 	q->settings.flags = TABBY_SONG_OLD_EFFECTS | TABBY_SONG_COMPAT_GXX;
 	q->settings.pan_separation = 64;
-	/* MOD has no header fields for these, so the raw values repeat the
-	 * stored ones (SPEC-song 7.1) */
-	q->settings.raw_speed = (uint16_t)q->settings.speed;
-	q->settings.raw_tempo = (uint16_t)q->settings.tempo;
-	q->settings.raw_global_volume = (uint16_t)q->settings.global_volume;
-	q->settings.raw_mixing_volume = (uint8_t)q->settings.mixing_volume;
+	tabby_import_repeat_raw(q);
 	memcpy(q->facts, m->tag, 4);
 	q->facts_len = 4;
 

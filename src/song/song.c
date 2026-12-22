@@ -946,6 +946,16 @@ int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n,
 	return 0;
 }
 
+void tabby_import_repeat_raw(tabby_song_sequence *q)
+{
+	struct tabby_song_settings *st = &q->settings;
+
+	st->raw_speed = st->speed;
+	st->raw_tempo = st->tempo;
+	st->raw_global_volume = st->global_volume;
+	st->raw_mixing_volume = st->mixing_volume;
+}
+
 /* ------------------------------------------------------------------------ */
 /* The import call */
 
@@ -1201,10 +1211,7 @@ int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_s
 	/* the header fields BASS reads, as an IT file with these settings has them */
 	st = &imp.q->settings;
 	st->flags = TABBY_SONG_LINEAR;
-	st->raw_speed = st->speed;
-	st->raw_tempo = st->tempo;
-	st->raw_global_volume = st->global_volume;
-	st->raw_mixing_volume = st->mixing_volume;
+	tabby_import_repeat_raw(imp.q);
 	for (i = 0; i < TABBY_SONG_CHANNELS; i++)
 		imp.q->channels[i].raw_pan = 32;
 	tabby_song_instruments_bind(imp.ins, imp.bank);

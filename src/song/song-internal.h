@@ -272,6 +272,9 @@ uint32_t tabby_song_instrument_count_rule(const tabby_song_instruments *s);
  * message set, 0x0D and 0x0A become LF. */
 size_t tabby_song_to_utf8(const uint8_t *src, size_t n, int codepage, int message, char *out,
 	size_t outsize);
+/* The blank-name test of SPEC-song 16 on a name field of n bytes: 1 when
+ * its first 25 (or all, if it's shorter) are NULs and spaces */
+uint8_t tabby_song_name_blank(const uint8_t *name, size_t n);
 /* The code point a byte maps to */
 uint32_t tabby_song_codepoint(uint8_t b, int codepage);
 
@@ -325,6 +328,11 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 	uint32_t width);
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
+
+/* For a format without header fields of its own for them: the raw speed,
+ * tempo, global volume and mixing volume repeat the stored ones
+ * (SPEC-song 7.1) */
+void tabby_import_repeat_raw(tabby_song_sequence *q);
 
 /* The shared sample reader (SPEC-song 8.5) */
 enum { TABBY_SR_MONO = 0, TABBY_SR_STEREO_INTERLEAVED, TABBY_SR_STEREO_SPLIT };
