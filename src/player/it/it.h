@@ -236,6 +236,7 @@ struct it_engine {
 	 * speed, tempo and global volume the cells set; NULL when a cell has no
 	 * song to act on */
 	struct it_player *song;
+	struct tabby_played *played;   /* where notes are recorded as they start, or NULL */
 	const struct it_live *live;    /* the note from outside whose cell runs, or NULL */
 	/* A pool of voices on several songs' samples (it-preview.c). Every note has
 	 * a voice of its own, so an old note becomes a background voice where it is.
@@ -297,7 +298,7 @@ struct it_player {
 	/* transport (SPEC-edit 5) */
 	int mode;                  /* TABBY_MODE_* */
 	int steered;               /* the walk to the next order asks steer() first */
-	int loop_pattern;          /* pattern mode: the host's number for the pattern */
+	int loop_pattern;          /* the host's number for the pattern that loops or plays one row */
 	int passes;                /* and how many more times it repeats, -1 for ever */
 	int entering;              /* the next order step is a seek's or play row's own */
 	int queued;                /* the next order, or -1 */
@@ -323,7 +324,8 @@ struct it_player {
 	struct it_record rec;
 	int ended;
 	int in_render;             /* the row-start hook checks the record */
-	int reported_order, reported_row;
+	int reported_order, reported_row, reported_pattern;
+	int peak;                  /* the most voices in the mix list since a seek or stop */
 	uint64_t delivered;
 	uint64_t section_offset;
 	int rendered_since;
@@ -441,6 +443,14 @@ uint32_t it_own_pattern(const struct it_player *ip, int pattern);
  * has nothing to play. */
 int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id);
 void it_player_note_off(struct it_player *ip, uint32_t id, int how);
+/* it-snapshot.c: live state (SPEC-edit 9). channel is the voice's own, or for a
+ * background voice the one it came from. */
+void it_voice_snapshot(const struct it_engine *en, const struct it_voice *v, int channel, int background,
+	struct tabby_player_voice *out);
+int it_player_snapshot(const struct it_player *ip, struct tabby_player_snapshot *s, struct tabby_player_voice *voices,
+	int max);
+/* Records the notes that sound now as played */
+void it_player_mark_sounding(struct it_player *ip);
 /* Frames until the next tick starts, or 0 when no song plays */
 uint32_t it_player_next_tick(const struct it_player *ip);
 /* Whether anything steers the order walk */

@@ -698,4 +698,6 @@ void it_voice_pass(struct it_player *ip)
 			break;
 		it_voice_updated(v);
 	}
+	if (ip->nmix > ip->peak)
+		ip->peak = ip->nmix;
 }

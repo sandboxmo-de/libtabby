@@ -861,6 +861,8 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 	ip->reported_order = (int)map_order(&m, (uint32_t)ip->reported_order);
 	if (ip->queued >= 0)
 		ip->queued = (int)map_order(&m, (uint32_t)ip->queued);
+	ip->reported_pattern = ip->reported_order < 0 ? ip->loop_pattern : (int)ip->cur_pattern;
+	ip->peak = 0;
 	it_update_steered(ip);
 	return TABBY_PLAYER_OK;
 }

@@ -27,6 +27,7 @@ struct preview_slot {
 	int lane;                  /* the lane it's the latest note of; -1 once it's in the background */
 	int rec;                   /* the record it plays from */
 	uint32_t id;
+	int note;                  /* as the cell has it */
 	uint32_t wait;             /* frames until it starts */
 	uint32_t left;             /* frames left in its tick */
 	uint32_t flags;            /* the format flags it has with no song */
@@ -80,6 +81,7 @@ struct preview_rules {
 	/* a slot that waits, when frames past the last delivered one are mixed */
 	void (*join)(tabby_preview *v, int s);
 	size_t (*render)(tabby_preview *v, void *out, size_t frames, int format);
+	void (*snapshot)(const tabby_preview *v, int s, struct tabby_player_voice *out);
 };
 extern const struct preview_rules tabby_preview_it, tabby_preview_bass;
 

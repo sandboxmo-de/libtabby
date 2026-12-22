@@ -105,8 +105,9 @@ struct bass_player {
 	/* the rows' start frames, for the reported position */
 	uint64_t delivered;
 	uint64_t seek_base;     /* delivered at the last seek */
-	struct { uint64_t frame; int order, row; } hist[4];
+	struct { uint64_t frame; int order, row, pattern; } hist[4];
 	int nhist;
+	int peak;               /* the most voices at a tick since a seek or stop */
 
 	/* what the last tick did, for events and the play-through seek */
 	int row_started, wrapped;
@@ -420,6 +421,7 @@ static void record_row(struct bass_player *bp)
 	bp->hist[bp->nhist].frame = bp->delivered;
 	bp->hist[bp->nhist].order = bp->mode == TABBY_MODE_SONG ? bp->order : -1;
 	bp->hist[bp->nhist].row = bp->row;
+	bp->hist[bp->nhist].pattern = bp->pattern;
 	bp->nhist++;
 	bp->row_started = 1;
 }
@@ -803,8 +805,10 @@ static void run_tick(struct bass_player *bp)
 	}
 	for (c = 0; c < bp->chan_top; c++)
 		bass_period_limits(&bp->en, &bp->ch[c]);
+	bp->en.sounding = 0;
 	for (c = 0; c < voice_count(bp); c++)
 		bass_voice_tick(&bp->en, voice_at(bp, c));
+	bp->peak = MAX(bp->peak, bp->en.sounding);
 	while (bp->en.bg_top && !bp->bg[bp->en.bg_top - 1].v.on)
 		bp->en.bg_top--;
 
@@ -1017,6 +1021,7 @@ static void full_reset(struct bass_player *bp)
 	bp->end_after_row = 0;
 	bp->live_set = 0;
 	bp->live_channels = 0;
+	bp->peak = 0;
 	memset(bp->bg, 0, sizeof(bp->bg));
 	for (c = 0; c < 64; c++)
 		bass_chan_init(&bp->en, &bp->ch[c], c, bs->chn_vol[c], bs->chn_pan[c]);
@@ -1114,12 +1119,13 @@ static int position_ok(const struct bass_player *bp, int order, int row)
 }
 
 /* the reported position is the target from now on */
-static void history_at(struct bass_player *bp, int order, int row)
+static void history_at(struct bass_player *bp, int order, int row, int pattern)
 {
 	bp->nhist = 1;
 	bp->hist[0].frame = bp->delivered;
 	bp->hist[0].order = order;
 	bp->hist[0].row = row;
+	bp->hist[0].pattern = pattern;
 }
 
 /* What keep and cut do, apart from where to */
@@ -1145,6 +1151,7 @@ static void leave_tick(struct bass_player *bp, int cut)
 	bp->tick = bp->en.speed;
 	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->seek_base = bp->delivered;
+	bp->peak = 0;
 }
 
 int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
@@ -1162,7 +1169,7 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 	/* 2.x reports the target at once; 1.8 the row of the last frame
 	 * delivered, until the target's frames come */
 	if (bp->ruleset != TABBY_SONG_RULES_BASS18)
-		history_at(bp, order, row);
+		history_at(bp, order, row, bp->bs->orders[order]);
 	return 0;
 }
 
@@ -1232,7 +1239,7 @@ int bass_player_loop_pattern(struct bass_player *bp, int pattern, int row, int m
 		bp->jump_pending = 8 | 2;
 		bp->order = -1;
 		if (bp->ruleset != TABBY_SONG_RULES_BASS18)
-			history_at(bp, -1, row);
+			history_at(bp, -1, row, pattern);
 	}
 	bp->fresh = 0;
 	return 0;
@@ -1451,7 +1458,8 @@ void bass_player_advance(struct bass_player *bp, int *call_left, int call)
 void bass_player_seek_done(struct bass_player *bp)
 {
 	bp->seek_base = bp->delivered;
-	history_at(bp, bp->order, bp->row);
+	history_at(bp, bp->order, bp->row, bp->pattern);
+	bp->peak = 0;
 }
 
 int bass_player_loops(const struct bass_player *bp)
@@ -1491,17 +1499,109 @@ void bass_player_set_loops(struct bass_player *bp, int count)
 	bp->loops = count;
 }
 
-void bass_player_position(const struct bass_player *bp, int *order, int *row)
+/* Whether p points into a block of records */
+static int in_block(const void *p, const void *block, size_t bytes)
+{
+	return p && block && (uintptr_t)p >= (uintptr_t)block && (uintptr_t)p < (uintptr_t)block + bytes;
+}
+
+/* The history entry the last frame delivered is in, or -1 */
+static int heard(const struct bass_player *bp)
 {
 	int i;
-	*order = 0;
-	*row = 0;
-	for (i = bp->nhist - 1; i >= 0; i--) {
-		if (bp->hist[i].frame < bp->delivered || i == 0) {
-			*order = bp->hist[i].order;
-			*row = bp->hist[i].row;
-			return;
+
+	for (i = bp->nhist - 1; i > 0 && bp->hist[i].frame >= bp->delivered; i--)
+		;
+	return i;
+}
+
+void bass_player_position(const struct bass_player *bp, int *order, int *row)
+{
+	const int i = heard(bp);
+
+	*order = i < 0 ? 0 : bp->hist[i].order;
+	*row = i < 0 ? 0 : bp->hist[i].row;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Live state (SPEC-edit 9) */
+
+/* A voice's sample and instrument numbers, in the records from the current
+ * bindings or, after a rebind, the ones before them */
+static void voice_records(const struct bass_player *bp, const struct bass_chan *ch, struct tabby_player_voice *out)
+{
+	const struct bass_records *old = &bp->rec_old;
+
+	if (in_block(ch->v.smp, bp->smp, bp->smp_bytes)) {
+		out->sample = (uint32_t)(ch->v.smp - bp->smp);
+		out->bank = bp->rec_bank;
+	} else if (in_block(ch->v.smp, old->smp, old->smp_bytes)) {
+		out->sample = (uint32_t)(ch->v.smp - old->smp);
+		out->bank = old->bank;
+	}
+	if (in_block(ch->voice_ip, bp->bs->instruments, bp->bs->instruments_bytes)) {
+		out->instrument = (uint32_t)(ch->voice_ip - bp->bs->instruments);
+		out->instruments = bp->rec_ins;
+	} else if (in_block(ch->voice_ip, old->instruments, old->instruments_bytes)) {
+		out->instrument = (uint32_t)(ch->voice_ip - old->instruments);
+		out->instruments = old->ins;
+	}
+}
+
+int bass_player_snapshot(const struct bass_player *bp, struct tabby_player_snapshot *s, struct tabby_player_voice *voices,
+	int max)
+{
+	static const int modes[] = { TABBY_PLAYER_SONG, TABBY_PLAYER_PATTERN, TABBY_PLAYER_IDLE, TABBY_PLAYER_IDLE };
+	const int i = heard(bp), first = bp->bs->norders ? bp->bs->orders[0] : 0;
+	struct tabby_bass_kind kind;
+	int c, n = 0;
+
+	read_kind(bp, &kind);
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		const struct bass_chan *ch = c < 64 ? &bp->ch[c] : &bp->bg[c - 64];
+
+		if (!ch->v.on)
+			continue;
+		if (n < max) {
+			struct tabby_player_voice *out = &voices[n];
+
+			bass_voice_snapshot(&bp->en, ch, out);
+			out->note = CLAMP(ch->last_note + 1 + tabby_bass_note_shift(&kind), 1, 120);
+			voice_records(bp, ch, out);
+			bass_voice_level(ch, tabby_song_bank_sample(out->bank, out->sample), out);
 		}
+		n++;
+	}
+	s->mode = bp->ended ? TABBY_PLAYER_ENDED : modes[bp->mode];
+	s->pattern = i >= 0 ? bp->hist[i].pattern : first < bp->bs->npatterns ? first : 0;
+	s->tick = bp->mode == TABBY_MODE_IDLE || bp->tick < bp->en.speed + bp->extra_ticks ? bp->tick : 0;
+	s->speed = bp->en.speed;
+	s->tempo = bp->en.tempo;
+	s->global_volume = CLAMP(is_it(&bp->en) ? bp->en.gvol : 2 * bp->en.gvol, 0, 128);
+	s->peak_voices = bp->peak;
+	s->next_order = bp->queued;
+	s->order_locked = bp->locked;
+	return n;
+}
+
+void bass_player_set_played(struct bass_player *bp, struct tabby_played *played)
+{
+	bp->en.played = played;
+}
+
+void bass_player_mark_sounding(struct bass_player *bp)
+{
+	int c;
+
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		const struct bass_chan *ch = c < 64 ? &bp->ch[c] : &bp->bg[c - 64];
+		struct tabby_player_voice v = { 0 };
+
+		if (!ch->v.on)
+			continue;
+		voice_records(bp, ch, &v);
+		tabby_played_mark(bp->en.played, TABBY_PLAYED_SAMPLES, v.sample);
+		tabby_played_mark(bp->en.played, TABBY_PLAYED_INSTRUMENTS, v.instrument);
 	}
 }
 
@@ -1562,11 +1662,6 @@ void bass_player_set_amplify(struct bass_player *bp, int amp)
 {
 	bp->amp = CLAMP(amp, 0, 100);
 	compute_gain(bp);
-}
-
-static int in_block(const void *p, const void *block, size_t bytes)
-{
-	return p && block && (uintptr_t)p >= (uintptr_t)block && (uintptr_t)p < (uintptr_t)block + bytes;
 }
 
 /* Frees the retired records. Voices still reading them stop first, and

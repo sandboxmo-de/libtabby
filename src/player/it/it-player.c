@@ -425,6 +425,8 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	ip->cur_order = 0;
 	ip->cur_row = 0;
 	ip->reported_order = ip->reported_row = 0;
+	ip->reported_pattern = order_entry(ip, 0) < 240 ? (int)order_entry(ip, 0) : 0;
+	ip->peak = 0;
 	ip->on_row = NULL;
 	*err = 0;
 	return ip;
@@ -703,6 +705,7 @@ static void finish(struct it_player *ip, uint64_t D, int was_ended)
 			rec_visit(ip, st.order, st.row, st.hash, 1);
 	}
 	setup_declick(ip, was_ended);
+	ip->peak = ip->nmix;
 	ip->section_offset = D;
 	ip->delivered = 0;
 }
@@ -825,6 +828,7 @@ static void enter(struct it_player *ip, int mode, uint32_t next_order, int row)
 	ip->jumped = 0;
 	it_update_steered(ip);
 	it_record_clear(&ip->rec);
+	ip->peak = 0;
 	ip->ended = 0;
 	ip->stopped = 0;
 }
@@ -914,6 +918,7 @@ int it_player_play_row(struct it_player *ip, int pattern, int row)
 	if (ip->ended)
 		silence(ip);
 	enter(ip, TABBY_MODE_ROW, ip->cur_order, 0);
+	ip->loop_pattern = pattern;
 	ip->cur_pattern = it_own_pattern(ip, pattern);
 	ip->cur_row = (uint32_t)row;
 	return TABBY_PLAYER_OK;
@@ -1003,6 +1008,8 @@ static void add_to_mix(struct it_player *ip, int idx)
 	for (k = ip->nmix++; k > i; k--)
 		ip->mixlist[k] = ip->mixlist[k - 1];
 	ip->mixlist[i] = (uint16_t)idx;
+	if (ip->nmix > ip->peak)
+		ip->peak = ip->nmix;
 }
 
 int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id)

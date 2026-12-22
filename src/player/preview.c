@@ -505,6 +505,7 @@ int tabby_preview_note_on(tabby_preview *v, const struct tabby_note *in, uint32_
 	slot->lane = lane;
 	slot->rec = r;
 	slot->id = v->last_id;
+	slot->note = n.cell.note;
 	slot->insmode = p.insmode && p.ins;
 	if (n.start == TABBY_NOTE_NEXT_TICK && v->player)
 		slot->wait = tabby_player_next_tick(v->player);
@@ -539,6 +540,29 @@ int tabby_preview_note_off(tabby_preview *v, uint32_t id, int how)
 	}
 	sweep(v);
 	return TABBY_PLAYER_OK;
+}
+
+int tabby_preview_snapshot(const tabby_preview *v, struct tabby_player_voice *voices, int max_voices)
+{
+	int s, back, n = 0;
+
+	if (!v || max_voices < 0 || (max_voices && !voices))
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	/* the lanes' latest notes, then the ones behind them */
+	for (back = 0; back < 2; back++)
+		for (s = 0; s < v->count; s++) {
+			const struct preview_slot *p = &v->slots[s];
+
+			if (p->state != PREVIEW_PLAYING || (p->lane < 0) != back || !v->rules->sounds(v, s))
+				continue;
+			if (n < max_voices) {
+				v->rules->snapshot(v, s, &voices[n]);
+				voices[n].note = p->note;
+				voices[n].id = p->id;
+			}
+			n++;
+		}
+	return n;
 }
 
 /* ------------------------------------------------------------------------ */
