@@ -47,7 +47,7 @@ static void copy_envelope(const struct tabby_bass_envelope *in, struct bass_env 
 	}
 }
 
-static void copy_instrument(const struct tabby_bass_instrument *in, struct bass_instrument *out)
+void bass_copy_instrument(const struct tabby_bass_instrument *in, struct bass_instrument *out)
 {
 	int i;
 
@@ -76,7 +76,7 @@ static void copy_instrument(const struct tabby_bass_instrument *in, struct bass_
 	out->mute = (uint8_t)in->mute;
 }
 
-static void copy_sample(const struct tabby_bass_sample *in, struct bass_sample_info *out)
+void bass_copy_sample(const struct tabby_bass_sample *in, struct bass_sample_info *out)
 {
 	out->tune = (uint32_t)in->tune;
 	out->relnote = (int8_t)in->relnote;
@@ -158,9 +158,9 @@ int bass_song_build(struct bass_song *bs, const tabby_song_sequence *q, int rule
 	}
 	bs->seq = q;
 	for (i = 0; i < m->instrument_count; i++)
-		copy_instrument(&m->instruments[i], &bs->instruments[i + 1]);
+		bass_copy_instrument(&m->instruments[i], &bs->instruments[i + 1]);
 	for (i = 0; i < m->sample_count; i++)
-		copy_sample(&m->samples[i], &bs->samples[i + 1]);
+		bass_copy_sample(&m->samples[i], &bs->samples[i + 1]);
 	return 0;
 }
 

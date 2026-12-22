@@ -151,6 +151,12 @@ struct bass_live {
 	int end;                /* 1 + TABBY_NOTE_* when it was ended before it started, or 0 */
 };
 
+/* Where a pool's record came from */
+struct bass_source {
+	const void *set, *bank;
+	int ins, smp;
+};
+
 struct bass_engine {
 	uint32_t b;             /* BASS_B_* */
 	unsigned rate;
@@ -177,6 +183,10 @@ struct bass_engine {
 	int nbg;
 	int bg_top;             /* one more than the last one in use */
 	const struct bass_live *live;   /* the note from outside whose cell runs, or NULL */
+	/* A pool of voices on several songs' samples (bass-preview.c). Every note
+	 * has a voice of its own, so an old note becomes a background voice where it
+	 * is. src has the source of each record, NULL for a player. */
+	const struct bass_source *src;
 	uint32_t rng;
 
 	/* mixer */
@@ -214,6 +224,8 @@ static inline int32_t bass_smp_raw(const struct bass_smp *s, int c, uint32_t i)
 /* The gain law: x, and the shift and multiplier the mix uses */
 void bass_gain_law(uint32_t b, uint32_t flags, int amp, int level, int nch, int *x, int *shift, int *multiplier);
 void bass_build_pantab(uint8_t pantab[256], int sep);
+/* A channel as it is at the start; pan can be BASS_PAN_SURROUND */
+void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num, int vol, int pan);
 /* Gives a channel a row's cell, with its note delay worked out */
 void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell);
 void bass_voice_stop(struct bass_engine *en, struct bass_chan *ch, int fade);
@@ -279,6 +291,9 @@ static inline void bass_voice_tick(struct bass_engine *en, struct bass_chan *ch)
  * now; run runs the cell for a tick; step moves its row on a tick, and at the
  * end stops it, which leaves the channel an empty cell. */
 int bass_live_sample(const struct bass_engine *en, const struct bass_live *lv);
+/* The new note action of ch, when its channel's next note has a voice of its
+ * own. A note that goes on is a background voice then; one that doesn't is off. */
+void bass_live_replace(struct bass_engine *en, struct bass_chan *ch);
 void bass_live_begin(struct bass_chan *ch, struct bass_live *lv);
 void bass_live_run(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
 void bass_live_step(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);

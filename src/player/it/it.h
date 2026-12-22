@@ -237,7 +237,13 @@ struct it_engine {
 	 * song to act on */
 	struct it_player *song;
 	const struct it_live *live;    /* the note from outside whose cell runs, or NULL */
-	/* told when a background voice takes over a channel's; NULL for a player */
+	/* A pool of voices on several songs' samples (it-preview.c). Every note has
+	 * a voice of its own, so an old note becomes a background voice where it is.
+	 * edges are the values around each record's sample, one per entry of recs.
+	 * moved is told when a voice is copied. */
+	int pool;
+	const struct tabby_edge_it *edges;
+	void *user;
 	void (*moved)(struct it_engine *en, const struct it_voice *from, struct it_voice *to);
 
 	/* options */
@@ -362,11 +368,16 @@ void it_seek_midi_flush(struct it_player *ip);
  * it_live_step() moves its row on a tick, and at the end stops it, which leaves
  * the channel an empty cell. it_live_update() is the voice update on the row's own clock. */
 int it_live_sample(const struct it_engine *en, const struct it_live *lv);
+/* The new note action of v, whose channel's next note is lv's: for a pool,
+ * where the two have voices of their own. v is no longer in front when it goes on. */
+void it_live_replace(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv);
 void it_live_begin(struct it_engine *en, struct it_voice *v, struct it_live *lv, uint32_t speed);
 void it_live_run(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv, int32_t row);
 void it_live_step(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
 void it_live_stop(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
 int it_live_update(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv);
+/* A background voice for ch to move to, or -1: a free one, or the quietest */
+int it_free_voice(struct it_engine *en, const struct it_voice *ch);
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
  * background voice */
 void it_end_note(struct it_engine *en, struct it_voice *v, int c, int how);
@@ -430,8 +441,14 @@ uint32_t it_own_pattern(const struct it_player *ip, int pattern);
  * has nothing to play. */
 int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id);
 void it_player_note_off(struct it_player *ip, uint32_t id, int how);
+/* Frames until the next tick starts, or 0 when no song plays */
+uint32_t it_player_next_tick(const struct it_player *ip);
 /* Whether anything steers the order walk */
 void it_update_steered(struct it_player *ip);
+
+/* The frames render mixes at a time, and where it starts counting them again */
+#define IT_PIECE 512
+#define IT_SUBCALL 16384
 
 /* 1 + the last order entry that isn't 255 */
 uint32_t it_order_count(const uint8_t orders[256]);

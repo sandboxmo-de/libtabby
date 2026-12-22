@@ -193,7 +193,9 @@ struct bass_row {
 	struct tabby_bass_cell cells[64];
 };
 
-/* a cell as the derivation gives it, as the player keeps it */
+/* a cell, sample or instrument as the derivation gives it, as the player keeps it */
+void bass_copy_sample(const struct tabby_bass_sample *in, struct bass_sample_info *out);
+void bass_copy_instrument(const struct tabby_bass_instrument *in, struct bass_instrument *out);
 void bass_copy_cell(const struct tabby_bass_cell *c, struct bass_cell *out);
 /* the cell at a row and channel of a pattern, empty outside the pattern */
 void bass_song_cell(const struct bass_song *bs, struct bass_row *last, int pattern, int row, int channel,
@@ -347,6 +349,16 @@ void bass_player_set_live(struct bass_player *bp, int what, int value);
  * the argument error; *id is 0 when it has nothing to play. */
 int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint32_t *id);
 void bass_player_note_off(struct bass_player *bp, uint32_t id, int how);
+
+/* What a preview pool takes from the player it follows (SPEC-edit 6.3): the
+ * engine's song values and gain, with the song's initial global volume, and how
+ * the song reads a cell */
+struct bass_engine;
+void bass_player_lend(const struct bass_player *bp, struct bass_engine *en, struct tabby_bass_kind *kind);
+int bass_player_insmode(const struct bass_player *bp);
+uint32_t bass_player_next_tick(const struct bass_player *bp);
+/* The pitch tables the behavior flags ask for */
+void bass_pitch_tables(struct bass_engine *en);
 
 /* Channel bit masks; they take effect at the next render call */
 void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo);

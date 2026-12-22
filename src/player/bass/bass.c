@@ -1017,29 +1017,9 @@ static void full_reset(struct bass_player *bp)
 	bp->end_after_row = 0;
 	bp->live_set = 0;
 	bp->live_channels = 0;
-	memset(bp->ch, 0, sizeof(bp->ch));
 	memset(bp->bg, 0, sizeof(bp->bg));
-	for (c = 0; c < 64; c++) {
-		struct bass_chan *ch = &bp->ch[c];
-		ch->num = c;
-		ch->master = -1;
-		ch->chvol = bs->chn_vol[c];
-		if (bs->chn_pan[c] == BASS_PAN_SURROUND) {
-			ch->pan = 128;
-			ch->surround = 1;
-		} else {
-			ch->pan = bs->chn_pan[c];
-		}
-		ch->chpan = ch->pan;
-		/* BASS's note 0 on a fresh channel: C-0, which for S3M is four
-		 * octaves below the C that plays at the C4speed (our note 60) */
-		ch->last_note = is_s3m(&bp->en) ? 12 : 0;
-		ch->start_note = ch->last_note;
-		ch->cutoff = 127;
-		ch->e6x_order = -1;
-		ch->delay = 0;
-		ch->keyoff_tick = -1;
-	}
+	for (c = 0; c < 64; c++)
+		bass_chan_init(&bp->en, &bp->ch[c], c, bs->chn_vol[c], bs->chn_pan[c]);
 	for (c = 0; c < MAX_BG_VOICES; c++)
 		bp->bg[c].master = -1;
 }
@@ -1298,6 +1278,8 @@ static int sounding(const struct bass_player *bp)
 	return 0;
 }
 
+static void read_kind(const struct bass_player *bp, struct tabby_bass_kind *kind);
+
 /* Whether the song has a sample or instrument. The player's own records can be
  * fewer: the derivation leaves out empty ones at the end. */
 static int known(const struct bass_player *bp, int n, int sample)
@@ -1320,9 +1302,7 @@ int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint
 	int plays;
 
 	memset(&lv, 0, sizeof(lv));
-	kind.flags = bp->bs->flags;
-	kind.source = bp->bs->model.source;
-	kind.made_from = bp->seq->profile.made_from;
+	read_kind(bp, &kind);
 	tabby_bass_note_cell(&kind, &n->cell, &cell);
 	bass_copy_cell(&cell, &lv.cell);
 	lv.sample = n->sample > 0xFFFF ? 0x10000 : (int)n->sample;
@@ -1399,6 +1379,44 @@ void bass_player_note_off(struct bass_player *bp, uint32_t id, int how)
 		if (ch->v.on && (id ? ch->id == id : ch->id != 0))
 			bass_end_note(&bp->en, ch, how);
 	}
+}
+
+/* ------------------------------------------------------------------------ */
+/* For a preview pool */
+
+static void read_kind(const struct bass_player *bp, struct tabby_bass_kind *kind)
+{
+	kind->flags = bp->bs->flags;
+	kind->source = bp->bs->model.source;
+	kind->made_from = bp->seq->profile.made_from;
+}
+
+void bass_player_lend(const struct bass_player *bp, struct bass_engine *en, struct tabby_bass_kind *kind)
+{
+	en->b = bp->en.b;
+	en->flags = bp->en.flags;
+	en->separation = bp->en.separation;
+	en->sfx_macro = bp->en.sfx_macro;
+	en->zxx_macro = bp->en.zxx_macro;
+	en->speed = bp->en.speed ? bp->en.speed : 6;
+	en->tempo = bp->en.tempo ? bp->en.tempo : 125;
+	en->gvol = bp->bs->global_volume;
+	en->shift = bp->en.shift;
+	en->multiplier = bp->en.multiplier;
+	en->lin_table = bp->en.lin_table;
+	en->pow_bits = bp->en.pow_bits;
+	read_kind(bp, kind);
+}
+
+int bass_player_insmode(const struct bass_player *bp)
+{
+	return ins_mode(&bp->en);
+}
+
+uint32_t bass_player_next_tick(const struct bass_player *bp)
+{
+	return bp->ended || bp->mode == TABBY_MODE_IDLE || bp->tick_left <= 0 ? 0
+		: (uint32_t)(bp->tick_left + bp->en.pending);
 }
 
 void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)
@@ -1504,6 +1522,14 @@ const uint8_t *bass_player_orders(const struct bass_player *bp, int *count)
 	return bp ? bp->bs->orders : NULL;
 }
 
+void bass_pitch_tables(struct bass_engine *en)
+{
+	const int x1 = (en->b & BASS_B_PITCH_1X) != 0;
+
+	en->lin_table = x1 ? bass_lin_table_1x : bass_lin_table;
+	en->pow_bits = x1 ? bass_pow_bits_1x : bass_pow_bits;
+}
+
 /* what the behaviour flags fix outside the play loop: the pitch tables,
  * the IT tunings with linear slides, the piece size and the gain */
 static void apply_flags(struct bass_player *bp)
@@ -1512,8 +1538,7 @@ static void apply_flags(struct bass_player *bp)
 	int i;
 
 	take_song(bp);
-	bp->en.lin_table = x1 ? bass_lin_table_1x : bass_lin_table;
-	bp->en.pow_bits = x1 ? bass_pow_bits_1x : bass_pow_bits;
+	bass_pitch_tables(&bp->en);
 	if (bp->seq->profile.format == TABBY_SONG_FORMAT_IT && (bp->bs->flags & BASS_FMT_LINEAR)) {
 		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
 			const uint32_t c5s = tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed;

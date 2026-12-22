@@ -521,10 +521,11 @@ static void move_to_background(struct bass_engine *en, struct bass_chan *ch, int
 	int i;
 
 	for (i = 0; i < en->nbg; i++) {
-		struct bass_chan *b = &en->bg[i];
-		if (b->v.on || b->front)
+		struct bass_chan *b = en->src ? ch : &en->bg[i];
+		if (b != ch && b->v.on)
 			continue;
-		*b = *ch;
+		if (b != ch)
+			*b = *ch;
 		b->front = 0;
 		en->bg_top = MAX(en->bg_top, i + 1);
 		b->ip = ch->voice_ip;
@@ -545,6 +546,8 @@ static void move_to_background(struct bass_engine *en, struct bass_chan *ch, int
 		} else if (action == 3) {
 			b->fading = 1;
 		}
+		if (b == ch)
+			return;
 		ch->v.on = 0;
 		ch->v.cur[0] = ch->v.cur[1] = 0;
 		return;
@@ -575,6 +578,22 @@ static void old_note_action(struct bass_engine *en, struct bass_chan *ch, int gx
 		ch->v.on = 0;
 		ch->v.cur[0] = ch->v.cur[1] = 0;
 	}
+}
+
+/* Whether a background voice plays the instrument, or the sample, that note
+ * ch->ins, or record smpnum, names. A pool can have a record twice. */
+static int same_ins(const struct bass_engine *en, const struct bass_chan *b, const struct bass_chan *ch)
+{
+	if (!en->src)
+		return b->ip == &en->instruments[ch->ins];
+	return b->ip && en->src[b->ins].set == en->src[ch->ins].set && en->src[b->ins].ins == en->src[ch->ins].ins;
+}
+
+static int same_smp(const struct bass_engine *en, const struct bass_chan *b, int smpnum)
+{
+	if (!en->src)
+		return b->smpnum == smpnum;
+	return en->src[b->smpnum].bank == en->src[smpnum].bank && en->src[b->smpnum].smp == en->src[smpnum].smp;
 }
 
 static void start_voice(struct bass_engine *en, struct bass_chan *ch, int smpnum, uint32_t offset)
@@ -630,11 +649,11 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 		for (i = 0; i < en->bg_top; i++) {
 			struct bass_chan *b = &en->bg[i];
 			int dup = 0;
-			if (!b->v.on || b->master != ch->num || b->ip != nip)
+			if (!b->v.on || b->master != ch->num || !same_ins(en, b, ch))
 				continue;
 			switch (nip->dct) {
 			case 1: dup = b->last_note == n; break;
-			case 2: dup = b->smpnum == smpnum; break;
+			case 2: dup = same_smp(en, b, smpnum); break;
 			case 3: dup = 1; break;
 			}
 			if (!dup)
@@ -2067,6 +2086,28 @@ int bass_live_sample(const struct bass_engine *en, const struct bass_live *lv)
 	return s > 0 && s <= en->nsmp && s <= en->nsamples && en->smp[s].data;
 }
 
+void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num, int vol, int pan)
+{
+	memset(ch, 0, sizeof(*ch));
+	ch->num = num;
+	ch->master = -1;
+	ch->chvol = vol;
+	if (pan == BASS_PAN_SURROUND) {
+		ch->pan = 128;
+		ch->surround = 1;
+	} else {
+		ch->pan = pan;
+	}
+	ch->chpan = ch->pan;
+	/* BASS's note 0 on a fresh channel: C-0, which for S3M is four
+	 * octaves below the C that plays at the C4speed (our note 60) */
+	ch->last_note = is_s3m(en) ? 12 : 0;
+	ch->start_note = ch->last_note;
+	ch->cutoff = 127;
+	ch->e6x_order = -1;
+	ch->keyoff_tick = -1;
+}
+
 void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell)
 {
 	ch->cell = *cell;
@@ -2075,6 +2116,15 @@ void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell)
 	if (ch->delay < 0)
 		ch->delay = 0;
 	ch->keyoff_tick = -1;
+}
+
+void bass_live_replace(struct bass_engine *en, struct bass_chan *ch)
+{
+	ch->row_vol = ch->vol;
+	ch->row_pan = ch->pan;
+	old_note_action(en, ch, 0);
+	if (ch->front)
+		ch->v.on = 0;
 }
 
 void bass_live_begin(struct bass_chan *ch, struct bass_live *lv)

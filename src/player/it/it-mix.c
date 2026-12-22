@@ -349,7 +349,8 @@ static uint32_t plan_run(const struct it_voice *v, const struct tabby_edge_it *E
 static void mix_voice(struct it_engine *en, struct it_voice *v, int32_t *buf, uint32_t n, int muted, int mixing)
 {
 	const struct tabby_song_sample *S = it_voice_sample(en, v);
-	const struct tabby_edge_it *E = tabby_song_edge_it(en->recs[v->smp_rec].bank, v->smp);
+	const struct tabby_edge_it *E = en->pool ? &en->edges[v->smp_rec]
+		: tabby_song_edge_it(en->recs[v->smp_rec].bank, v->smp);
 	uint32_t done = 0;
 
 	while (done < n) {

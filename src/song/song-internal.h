@@ -104,6 +104,7 @@ struct tabby_song_bank {
 	unsigned edges;                       /* TABBY_EDGES_* */
 	struct tabby_edge_it *edge_it;        /* count records, or NULL */
 	struct tabby_edge_bass *edge_bass;
+	tabby_song_bank *next_dead;           /* on a preview pool's list of what it frees next */
 };
 
 struct tabby_song_instruments {
@@ -117,6 +118,7 @@ struct tabby_song_instruments {
 	uint8_t *mo3_records;
 	struct tabby_song_instrument **ins;   /* count pointers; NULL for absent */
 	tabby_song_bank *bank;
+	tabby_song_instruments *next_dead;    /* as in the bank */
 };
 
 struct tabby_song_pattern {

@@ -846,8 +846,7 @@ static void note_cut(struct it_voice *v)
 /* ------------------------------------------------------------------------ */
 /* NNA (control 9.5) */
 
-/* A background voice to put ch in, or -1 */
-static int free_voice(struct it_engine *en, const struct it_voice *ch)
+int it_free_voice(struct it_engine *en, const struct it_voice *ch)
 {
 	uint32_t best_score = 64u * 65536u;
 	int32_t best_env = 0xFFFFFF;
@@ -884,14 +883,15 @@ static int free_voice(struct it_engine *en, const struct it_voice *ch)
 
 static void copy_to_background(struct it_engine *en, struct it_voice *bg, const struct it_voice *ch, int c)
 {
-	*bg = *ch;
+	if (bg != ch)
+		*bg = *ch;
 	bg->flags &= ~(IT_F_VIBRATO | IT_F_TREMOLO | IT_F_PORTA);
 	bg->pbr_delta = 0;
 	bg->trem_delta = 0;
 	bg->owner = c + 1;
 	bg->rowcmd = IT_CMD_NONE;
 	bg->front = 0;
-	if (en->moved)
+	if (bg != ch && en->moved)
 		en->moved(en, ch, bg);
 }
 
@@ -899,12 +899,12 @@ static void copy_to_background(struct it_engine *en, struct it_voice *bg, const 
  * bank. A player's always count as such, an older binding's included. */
 static int same_set(const struct it_engine *en, const struct it_voice *w)
 {
-	return !en->moved || en->recs[w->ins_rec].insset == en->recs[en->rec].insset;
+	return !en->pool || en->recs[w->ins_rec].insset == en->recs[en->rec].insset;
 }
 
 static int same_bank(const struct it_engine *en, const struct it_voice *w)
 {
-	return !en->moved || en->recs[w->smp_rec].bank == en->recs[en->rec].bank;
+	return !en->pool || en->recs[w->smp_rec].bank == en->recs[en->rec].bank;
 }
 
 /* The old note of v, channel c's voice, as note n of instrument ins starts */
@@ -917,7 +917,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 	if (force || !insmode(en)) {
 		if (!v->plen || (v->flags & IT_F_MUTED) || (!v->cur[0] && !v->cur[1]))
 			return;
-		vi = free_voice(en, v);
+		vi = en->pool && !force ? (int)(v - en->v) : it_free_voice(en, v);
 		if (en->last_moved == (int)(v - en->v))
 			en->last_moved = vi;
 		if (vi < 0)
@@ -925,6 +925,8 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 		copy_to_background(en, &en->v[vi], v, c);
 		en->v[vi].fade = 0;
 		en->v[vi].flags |= IT_F_NOTEFADE | IT_F_FASTRAMP;
+		if (v == &en->v[vi])
+			return;
 		v->plen = 0;
 		v->pos = 0;
 		v->tail[0] = v->tail[1] = 0;
@@ -1006,7 +1008,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 		return;
 	en->last_moved = -1;
 	if (v->inc && v->plen) {
-		vi = free_voice(en, v);
+		vi = en->pool ? (int)(v - en->v) : it_free_voice(en, v);
 		if (v->ins == Rno && Rno)
 			en->last_moved = vi;
 		if (vi >= 0) {
@@ -1031,6 +1033,8 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 				b->fade = 0;
 				b->flags |= IT_F_NOTEFADE | IT_F_FASTRAMP;
 			}
+			if (v == b)
+				return;
 			v->plen = 0;
 			v->pos = 0;
 			v->tail[0] = v->tail[1] = 0;
@@ -2425,6 +2429,13 @@ int it_live_sample(const struct it_engine *en, const struct it_live *lv)
 		return 1;
 	S = valid_sample(en, s) ? it_sample(en, s) : NULL;
 	return S && S->data && S->length;
+}
+
+void it_live_replace(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv)
+{
+	en->live = lv;
+	nna(en, v, c, lv->cell.instrument, lv->cell.note, 0);
+	en->live = NULL;
 }
 
 void it_live_begin(struct it_engine *en, struct it_voice *v, struct it_live *lv, uint32_t speed)

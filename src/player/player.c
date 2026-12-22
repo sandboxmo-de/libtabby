@@ -43,6 +43,7 @@ struct tabby_player {
 	struct tabby_player_options opt;
 	struct bass_player *bass;
 	struct it_player *it;
+	struct tabby_player_follower *followers;   /* preview pools */
 	uint64_t mute, solo;
 	struct visits visits;
 	struct visits edited;      /* an open edit's, or after its commit the one it replaced */
@@ -429,6 +430,9 @@ void tabby_player_destroy(tabby_player *p)
 
 	if (!p)
 		return;
+	/* each takes itself off the list */
+	while (p->followers)
+		p->followers->gone(p->followers);
 	tabby_song_remove_user(p->seq, &p->user);
 	visits_free(p, &p->visits);
 	visits_free(p, &p->edited);
@@ -760,6 +764,41 @@ const uint8_t *tabby_player_orders(const tabby_player *p, int *count)
 size_t tabby_player_bytes(const tabby_player *p)
 {
 	return p ? p->mem.bytes : 0;
+}
+
+void tabby_player_view(const tabby_player *p, struct tabby_player_view *view)
+{
+	view->sequence = p->seq;
+	view->it = p->it;
+	view->bass = p->bass;
+	view->ruleset = p->ruleset;
+	view->channels = p->opt.channels;
+	view->rate = p->opt.rate;
+	view->insmode = p->it ? (p->it->en.song_flags & TABBY_SONG_INSTRUMENTS) != 0 : bass_player_insmode(p->bass);
+}
+
+uint32_t tabby_player_next_tick(const tabby_player *p)
+{
+	return p->it ? it_player_next_tick(p->it) : bass_player_next_tick(p->bass);
+}
+
+void tabby_player_follow(const tabby_player *cp, struct tabby_player_follower *f)
+{
+	tabby_player *p = (tabby_player *)cp;
+
+	f->next = p->followers;
+	p->followers = f;
+}
+
+void tabby_player_unfollow(const tabby_player *cp, struct tabby_player_follower *f)
+{
+	struct tabby_player_follower **at = &((tabby_player *)cp)->followers;
+
+	while (*at && *at != f)
+		at = &(*at)->next;
+	if (*at)
+		*at = f->next;
+	f->next = NULL;
 }
 
 struct it_player *tabby_player_it_of(tabby_player *p)

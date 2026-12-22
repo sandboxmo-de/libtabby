@@ -20,7 +20,7 @@ Read them before opening anything outside this repository.
 
 | Path | What's there |
 |---|---|
-| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers), `edit.h` (changing a song while it plays), `player.h` (the IT-rules and BASS-rules players) |
+| `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers), `edit.h` (changing a song while it plays), `player.h` (the IT-rules and BASS-rules players, with transport and recorded notes for a tracker), `preview.h` (trying samples and instruments out beside a song) |
 | `ports/` | code tied to one platform, a folder each; `ports/wii/` is the software AX voice renderer and its generated polyphase table, built on every platform as part of the library |
 | `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the IT, XM, S3M and MOD importers and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
 | `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from the changes to stb_vorbis in `PATCHES.md`, which include floor type 0 for files from early encoders |
@@ -55,6 +55,9 @@ make check-song-asan   # the song tests under AddressSanitizer and UndefinedBeha
 make check-player-asan # the player tests under AddressSanitizer and UndefinedBehaviorSanitizer
 make check-it-player-asan # the same for the IT-rules player's tests
 make check-edit-asan   # the same for the edit tests
+make check-live-asan   # the same for transport, recorded notes and previews
+make check-live-tsan   # notes and transport beside a rendering thread, under ThreadSanitizer
+make bench-live        # a preview pool's memory and what its render calls cost
 make check-edit-tsan   # edits beside rendering threads, under ThreadSanitizer
 ```
 

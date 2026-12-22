@@ -1,0 +1,514 @@
+/* SPDX-License-Identifier: MIT
+ * Copyright (c) 2026 Sandbox Mode
+ *
+ * Part of libtabby, under the MIT license. The full text is in LICENSE.
+ */
+
+/* The preview pool under the BASS rules (SPEC-edit 6): an engine whose voices
+ * each play a note on ticks of its own. BASS reads its own forms of samples and
+ * instruments, which a player derives for the whole song. Here each record in
+ * use has one of each, under the number of the record plus one. */
+
+#include "bass-engine.h"
+#include "player/preview-internal.h"
+
+struct bass_pool {
+	struct bass_engine en;
+	struct bass_chan *ch;
+	struct bass_live *live;
+	/* 1-based, one per record */
+	struct bass_instrument *instruments;
+	struct bass_sample_info *samples;
+	struct bass_smp *smp;
+	struct bass_source *src;
+	uint8_t *windows;          /* BASS_WINDOW_BYTES for each */
+	struct tabby_bass_kind kind;   /* a followed song's */
+	int gvol;                  /* and its global volume */
+	int span_left;             /* mono: what's left of the current BASS read */
+	/* the macros when no player lends its own */
+	uint8_t sfx_macro[16];
+	uint8_t zxx_macro[128][2];
+};
+
+static struct bass_pool *pool_of(const tabby_preview *v)
+{
+	return (struct bass_pool *)v->rule;
+}
+
+/* How BASS reads a sample's note with no song around it: as in a song of the
+ * sample's format, with the defaults its files have */
+static void format_kind(const struct tabby_song_sample *s, struct tabby_bass_kind *k)
+{
+	const int format = s->origin == TABBY_SONG_FORMAT_MO3 ? s->made_from : s->origin;
+
+	k->source = s->origin == TABBY_SONG_FORMAT_NONE ? TABBY_SONG_FORMAT_IT : s->origin;
+	k->made_from = s->made_from;
+	switch (format) {
+	case TABBY_SONG_FORMAT_XM:
+		k->flags = BASS_FMT_LINEAR;
+		break;
+	case TABBY_SONG_FORMAT_S3M:
+		k->flags = BASS_FMT_S3M | BASS_FMT_NOTXM;
+		break;
+	case TABBY_SONG_FORMAT_MOD:
+	case TABBY_SONG_FORMAT_MTM:
+		k->flags = BASS_FMT_MOD | BASS_FMT_NOTXM;
+		break;
+	default:
+		k->flags = BASS_FMT_IT | BASS_FMT_NOTXM | BASS_FMT_GXXSHARES | BASS_FMT_ITNEW;
+		/* an MO3 sample's tuning word is the C5 speed itself without linear slides */
+		if (s->origin != TABBY_SONG_FORMAT_MO3 || s->mo3_word != s->c5speed)
+			k->flags |= BASS_FMT_LINEAR;
+		break;
+	}
+}
+
+/* The rules a slot plays by */
+static void enter(tabby_preview *v, int s)
+{
+	struct bass_pool *po = pool_of(v);
+	const struct preview_slot *p = &v->slots[s];
+	uint32_t flags = v->lent ? po->kind.flags : p->flags;
+
+	/* XM's rules always have instruments; a sample alone is played as one that
+	 * has none (struct bass_live) */
+	if (flags & BASS_FMT_NOTXM)
+		flags = p->insmode ? flags | BASS_FMT_INSTRUMENTS : flags & ~(uint32_t)BASS_FMT_INSTRUMENTS;
+	po->en.flags = flags;
+	po->en.gvol = v->lent ? po->gvol : flags & BASS_FMT_IT ? 128 : 64;
+}
+
+static void lend(tabby_preview *v)
+{
+	struct bass_pool *po = pool_of(v);
+	struct tabby_player_view view;
+
+	tabby_player_view(v->player, &view);
+	bass_player_lend(view.bass, &po->en, &po->kind);
+	po->gvol = po->en.gvol;
+	bass_set_piece(&po->en);
+}
+
+static void keep(tabby_preview *v)
+{
+	struct bass_pool *po = pool_of(v);
+
+	memmove(po->sfx_macro, po->en.sfx_macro, sizeof(po->sfx_macro));
+	memmove(po->zxx_macro, po->en.zxx_macro, sizeof(po->zxx_macro));
+	po->en.sfx_macro = po->sfx_macro;
+	po->en.zxx_macro = (const uint8_t (*)[2])po->zxx_macro;
+}
+
+/* With no song: an empty one's mixing volume, 48, and four channels */
+static void own_gain(tabby_preview *v, const struct tabby_preview_options *o)
+{
+	struct bass_engine *en = &pool_of(v)->en;
+	int x;
+
+	en->b = o->flags;
+	bass_pitch_tables(en);
+	bass_gain_law(en->b, BASS_FMT_IT | BASS_FMT_NOTXM, CLAMP(o->amplify, 0, 100), tabby_bass_level(48), 4, &x,
+		&en->shift, &en->multiplier);
+}
+
+static int acc_values(unsigned rate)
+{
+	return (int)(rate >> 6) * 4 + 4;
+}
+
+static void set_channels(struct bass_engine *en, int channels)
+{
+	en->chans = channels;
+	en->acc_frames = en->acc_values / channels;
+	bass_set_piece(en);
+}
+
+static void destroy(tabby_preview *v)
+{
+	struct bass_pool *po = pool_of(v);
+	const size_t n = (size_t)v->count;
+	struct tabby_song_mem *m = &v->mem;
+
+	if (!po)
+		return;
+	tabby_song_mem_free(m, po->ch, sizeof(*po->ch) * n);
+	tabby_song_mem_free(m, po->live, sizeof(*po->live) * n);
+	tabby_song_mem_free(m, po->instruments, sizeof(*po->instruments) * (n + 1));
+	tabby_song_mem_free(m, po->samples, sizeof(*po->samples) * (n + 1));
+	tabby_song_mem_free(m, po->smp, sizeof(*po->smp) * (n + 1));
+	tabby_song_mem_free(m, po->src, sizeof(*po->src) * (n + 1));
+	tabby_song_mem_free(m, po->windows, (size_t)BASS_WINDOW_BYTES * n);
+	tabby_song_mem_free(m, po->en.acc, sizeof(int32_t) * (size_t)po->en.acc_values);
+	tabby_song_mem_free(m, po, sizeof(*po));
+	v->rule = NULL;
+}
+
+static int create(tabby_preview *v)
+{
+	const size_t n = (size_t)v->count;
+	struct tabby_song_mem *m = &v->mem;
+	struct bass_pool *po = (struct bass_pool *)tabby_song_mem_zalloc(m, sizeof(*po));
+	struct bass_engine *en;
+	int i;
+
+	v->rule = po;
+	if (!po)
+		return TABBY_PLAYER_ERR_NOMEM;
+	en = &po->en;
+	po->ch = (struct bass_chan *)tabby_song_mem_zalloc(m, sizeof(*po->ch) * n);
+	po->live = (struct bass_live *)tabby_song_mem_zalloc(m, sizeof(*po->live) * n);
+	po->instruments = (struct bass_instrument *)tabby_song_mem_zalloc(m, sizeof(*po->instruments) * (n + 1));
+	po->samples = (struct bass_sample_info *)tabby_song_mem_zalloc(m, sizeof(*po->samples) * (n + 1));
+	po->smp = (struct bass_smp *)tabby_song_mem_zalloc(m, sizeof(*po->smp) * (n + 1));
+	po->src = (struct bass_source *)tabby_song_mem_zalloc(m, sizeof(*po->src) * (n + 1));
+	po->windows = (uint8_t *)tabby_song_mem_zalloc(m, (size_t)BASS_WINDOW_BYTES * n);
+	en->acc_values = acc_values(v->opt.rate);
+	en->acc = (int32_t *)tabby_song_mem_zalloc(m, sizeof(int32_t) * (size_t)en->acc_values);
+	if (!po->ch || !po->live || !po->instruments || !po->samples || !po->smp || !po->src || !po->windows || !en->acc)
+		return TABBY_PLAYER_ERR_NOMEM;
+	en->rate = v->opt.rate;
+	en->instruments = po->instruments;
+	en->samples = po->samples;
+	en->smp = po->smp;
+	en->src = po->src;
+	en->ninstruments = en->nsamples = en->nsmp = v->count;
+	en->bg = po->ch;
+	en->nbg = en->bg_top = v->count;
+	en->rng = v->opt.seed;
+	bass_build_pantab(en->pantab, 50);
+	/* an empty song's values */
+	en->separation = 128;
+	en->speed = 6;
+	en->tempo = 125;
+	/* IT's macros as BASS has them: SF0 is the cutoff, Z80 to Z8F the resonance */
+	memset(po->sfx_macro, 0xFF, sizeof(po->sfx_macro));
+	po->sfx_macro[0] = 0;
+	for (i = 0; i < 128; i++) {
+		po->zxx_macro[i][0] = i < 16 ? 1 : 0xFF;
+		po->zxx_macro[i][1] = (uint8_t)(i < 16 ? i * 8 : 0);
+	}
+	en->sfx_macro = po->sfx_macro;
+	en->zxx_macro = (const uint8_t (*)[2])po->zxx_macro;
+	own_gain(v, &v->opt);
+	set_channels(en, v->opt.channels);
+	return TABBY_PLAYER_OK;
+}
+
+static int options(tabby_preview *v, const struct tabby_preview_options *o)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_engine *en = &po->en;
+	int s;
+
+	if (o->rate != en->rate) {
+		const int values = acc_values(o->rate);
+		int32_t *acc = (int32_t *)tabby_song_mem_zalloc(&v->mem, sizeof(int32_t) * (size_t)values);
+
+		if (!acc)
+			return TABBY_PLAYER_ERR_NOMEM;
+		tabby_song_mem_free(&v->mem, en->acc, sizeof(int32_t) * (size_t)en->acc_values);
+		en->acc = acc;
+		en->acc_values = values;
+		en->rate = o->rate;
+	} else if (o->channels != en->chans) {
+		memset(en->acc, 0, sizeof(int32_t) * (size_t)en->acc_values);
+	}
+	if (o->rate != v->opt.rate || o->channels != en->chans) {
+		/* the voices go without leaving anything */
+		for (s = 0; s < v->count; s++)
+			po->ch[s].v.on = 0;
+		en->pending = po->span_left = en->acc_used = 0;
+	}
+	if (o->seed != v->opt.seed)
+		en->rng = o->seed;
+	/* a song's gain and flags stay while the pool has them */
+	if (!v->lent)
+		own_gain(v, o);
+	set_channels(en, o->channels);
+	return TABBY_PLAYER_OK;
+}
+
+/* BASS reads the stored records, which can name another sample than the
+ * instrument the importers made */
+static uint32_t mapped(const tabby_preview *v, const struct preview_note *n)
+{
+	const uint32_t count = tabby_song_bank_count(n->bank);
+	const struct tabby_song_instrument *I = tabby_song_instruments_get(n->insset, n->ins);
+	const uint32_t s = I ? I->sample_map[n->n->cell.note - 1] : 0;
+	struct tabby_bass_kind kind = pool_of(v)->kind;
+	struct tabby_bass_instrument ins;
+	struct tabby_bass_cell cell;
+
+	if (!count)
+		return 0;
+	if (!v->lent)
+		format_kind(&n->bank->samples[s >= 1 && s <= count ? s - 1 : 0], &kind);
+	tabby_bass_note_cell(&kind, &n->n->cell, &cell);
+	if (cell.note < 1 || cell.note > 120 || !tabby_bass_instrument_record(&kind, n->insset, n->ins, count, &ins))
+		return 0;
+	return ins.sample_map[cell.note - 1];
+}
+
+static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_engine *en = &po->en;
+	struct preview_slot *p = &v->slots[s];
+	const struct tabby_song_sample *ss = &n->bank->samples[n->smp - 1];
+	const int num = r + 1;
+	struct bass_live *lv = &po->live[s];
+	struct tabby_edge_override ov[TABBY_EDGE_BASS_MAX];
+	struct tabby_bass_kind kind = po->kind;
+	struct tabby_bass_sample info;
+	struct tabby_bass_instrument ins;
+	struct tabby_bass_cell cell;
+	struct tabby_song_cell in = n->n->cell;
+	struct bass_smp *smp = &po->smp[num];
+	uint32_t count;
+
+	if (!v->lent)
+		format_kind(ss, &kind);
+	p->flags = kind.flags;
+	p->insmode = n->ins != 0;
+	enter(v, s);
+
+	po->src[num].set = n->insset;
+	po->src[num].bank = n->bank;
+	po->src[num].ins = (int)n->ins;
+	po->src[num].smp = (int)n->smp;
+	tabby_bass_sample_record(&kind, en->b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20, ss,
+		&info);
+	bass_copy_sample(&info, &po->samples[num]);
+	/* an AdLib sample has none and doesn't play, whatever the record held before */
+	memset(smp, 0, sizeof(*smp));
+	count = tabby_song_sample_has_edges(ss) ? tabby_song_edge_bass_list(ss, ov) : 0;
+	if (count && bass_smp_setup(smp, ss, en->b, en->flags, ov, count)) {
+		smp->win = (int16_t *)(void *)(po->windows + (size_t)r * BASS_WINDOW_BYTES);
+		bass_smp_window(smp, en->b, ov, count);
+	}
+
+	/* BASS doesn't read a transpose in a MOD song, so the note has it */
+	if ((kind.flags & BASS_FMT_MOD) && info.relnote) {
+		const int note = in.note + info.relnote;
+
+		in.note = (uint16_t)CLAMP(note, TABBY_NOTE_FIRST, TABBY_NOTE_LAST);
+	}
+	tabby_bass_note_cell(&kind, &in, &cell);
+	memset(lv, 0, sizeof(*lv));
+	bass_copy_cell(&cell, &lv->cell);
+	lv->cell.instr = (uint16_t)num;
+	lv->id = p->id;
+	lv->direct = !n->ins;
+	if (n->ins) {
+		tabby_bass_instrument_record(&kind, n->insset, n->ins, tabby_song_bank_count(n->bank), &ins);
+		bass_copy_instrument(&ins, &po->instruments[num]);
+		lv->sample = num;
+	}
+	bass_chan_init(en, &po->ch[s], p->lane, 64, 128);
+	po->ch[s].front = 1;
+}
+
+static void run(tabby_preview *v, int s)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_chan *ch = &po->ch[s];
+
+	if (v->slots[s].lane >= 0) {
+		bass_live_run(&po->en, ch, &po->live[s]);
+		bass_period_limits(&po->en, ch);
+	}
+	bass_voice_tick(&po->en, ch);
+}
+
+static void start(tabby_preview *v, int s, int old)
+{
+	struct bass_pool *po = pool_of(v);
+
+	if (old >= 0) {
+		enter(v, old);
+		bass_live_replace(&po->en, &po->ch[old]);
+		if (!po->ch[old].front)
+			v->slots[old].lane = -1;
+	}
+	enter(v, s);
+	bass_live_begin(&po->ch[s], &po->live[s]);
+	run(v, s);
+}
+
+static void tick(tabby_preview *v, int s)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_chan *ch = &po->ch[s];
+	struct bass_live *lv = &po->live[s];
+	struct preview_slot *p = &v->slots[s];
+	const int silent = ch->vv_zero;
+
+	enter(v, s);
+	bass_tick_begin(ch);
+	if (p->lane >= 0) {
+		bass_live_step(&po->en, ch, lv);
+		if (lv->state == BASS_LIVE_NONE) {
+			/* empty rows follow, as they would in a song */
+			memset(&lv->cell, 0, sizeof(lv->cell));
+			p->row_over = 1;
+			bass_live_begin(ch, lv);
+		}
+	}
+	run(v, s);
+	/* A released voice at volume 0 has nothing left to bring it back. BASS lets
+	 * it run on in a song. */
+	if (silent && ch->vv_zero && p->released && (p->lane < 0 || p->row_over) && (!ch->vol || (ch->fading && !ch->fade)))
+		ch->v.on = 0;
+}
+
+static uint32_t tick_frames(const tabby_preview *v)
+{
+	const struct bass_engine *en = &pool_of(v)->en;
+	const int n = (int)(en->rate * 125 / ((unsigned)en->tempo * 50));
+
+	return n > 0 ? (uint32_t)n : 1;
+}
+
+static int sounds(const tabby_preview *v, int s)
+{
+	return pool_of(v)->ch[s].v.on;
+}
+
+static void off(tabby_preview *v, int s)
+{
+	struct bass_pool *po = pool_of(v);
+
+	bass_voice_stop(&po->en, &po->ch[s], 1);
+	po->ch[s].front = 0;
+}
+
+static int end(tabby_preview *v, int s, int how)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_chan *ch = &po->ch[s];
+	struct bass_live *lv = &po->live[s];
+	const struct preview_slot *p = &v->slots[s];
+
+	if (p->state == PREVIEW_WAITING || (p->lane >= 0 && !p->row_over && !lv->sounded)) {
+		lv->end = how + 1;
+		return 0;
+	}
+	enter(v, s);
+	if (ch->v.on)
+		bass_end_note(&po->en, ch, how);
+	if (how == TABBY_NOTE_STOP && p->lane >= 0) {
+		/* nothing in the cell may start it again */
+		memset(&lv->cell, 0, sizeof(lv->cell));
+		bass_live_begin(ch, lv);
+	}
+	return 1;
+}
+
+/* BASS drops an old note that finds no voice */
+static int steal(tabby_preview *v, int old)
+{
+	(void)v;
+	return old;
+}
+
+/* Mono: frames past the ones delivered are mixed already. A note that starts
+ * among them is mixed into them here; its clocks count from their end. */
+static void join(tabby_preview *v, int s)
+{
+	struct bass_pool *po = pool_of(v);
+	struct preview_slot *p = &v->slots[s];
+	int at = (int)p->wait;
+
+	if (at >= po->en.pending) {
+		p->wait -= (uint32_t)po->en.pending;
+		return;
+	}
+	tabby_preview_start(v, s);
+	while (at < po->en.pending && p->state == PREVIEW_PLAYING) {
+		const int n = MIN((int)p->left, po->en.pending - at);
+
+		if (po->ch[s].v.on) {
+			bass_mix_voice(&po->en, &po->ch[s].v, po->en.acc + at * po->en.chans, n);
+			po->en.acc_used = MAX(po->en.acc_used, at + n);
+		}
+		at += n;
+		p->left -= (uint32_t)n;
+		if (!p->left)
+			tabby_preview_tick(v, s);
+	}
+}
+
+static void mix(tabby_preview *v, int n)
+{
+	struct bass_pool *po = pool_of(v);
+	int s;
+
+	for (s = 0; s < v->count; s++)
+		if (v->slots[s].state == PREVIEW_PLAYING)
+			bass_mix_chan(&po->en, &po->ch[s], n);
+	tabby_preview_advance(v, (uint32_t)n);
+}
+
+/* As the player's render_mono (SPEC-player-bass 6.6) */
+static void render_mono(tabby_preview *v, void *out, size_t frames, int format)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_engine *en = &po->en;
+	const int span = frames >= 4 ? (int)MIN(frames, (size_t)0x40000000) & ~1 : 2;
+	size_t done = 0;
+
+	while (done < frames) {
+		int p, k;
+
+		if (en->pending) {
+			k = (int)MIN((size_t)en->pending, frames - done);
+			bass_convert(en, out, done, k, format);
+			en->pending -= k;
+			done += (size_t)k;
+			continue;
+		}
+		if (po->span_left <= 0)
+			po->span_left = span;
+		p = (int)tabby_preview_due(v, (uint32_t)MIN(po->span_left, en->piece));
+		mix(v, p);
+		po->span_left -= p;
+		k = (int)MIN((size_t)p, frames - done);
+		bass_convert(en, out, done, k, format);
+		en->pending = p - k;
+		done += (size_t)k;
+	}
+}
+
+static size_t render(tabby_preview *v, void *out, size_t frames, int format)
+{
+	struct bass_pool *po = pool_of(v);
+	struct bass_engine *en = &po->en;
+	size_t done = 0;
+	int s;
+
+	if (en->chans == 1)
+		render_mono(v, out, frames, format);
+	else
+		while (done < frames) {
+			int n = (int)tabby_preview_due(v, (uint32_t)MIN(frames - done, (size_t)0x40000000));
+
+			/* pieces start again at each tick, as a player's do */
+			while (n > 0) {
+				const int p = MIN(n, en->piece);
+
+				mix(v, p);
+				bass_convert(en, out, done, p, format);
+				done += (size_t)p;
+				n -= p;
+			}
+		}
+	/* fades can be mixed ahead of the last frame delivered */
+	v->busy = en->acc_used > 0;
+	for (s = 0; s < v->count; s++)
+		v->busy |= v->slots[s].state != PREVIEW_FREE;
+	return frames;
+}
+
+const struct preview_rules tabby_preview_bass = {
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, render,
+};

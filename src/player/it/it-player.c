@@ -19,8 +19,6 @@
 #define EMPTY_HASH 0xCBF29CE484222325ull
 #define ROW_BUDGET (1L << 22)
 #define LOOP_ROWS_MAX 32768
-#define SUBCALL 16384
-#define PIECE 512
 
 /* ------------------------------------------------------------------------ */
 /* Orders as the record counts them (seek 1) */
@@ -583,7 +581,7 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 	it_midi_post_pending(&ip->en);
 	ip->on_row = render_row;
 	while (done < frames && !ended) {
-		const size_t sub = frames - done < SUBCALL ? frames - done : SUBCALL;
+		const size_t sub = frames - done < IT_SUBCALL ? frames - done : IT_SUBCALL;
 		size_t s = 0;
 
 		while (s < sub) {
@@ -604,8 +602,8 @@ size_t it_player_render(struct it_player *ip, void *out, size_t frames, int form
 					ip->hook(ip->hook_user, ip, 0);
 			}
 			n = ip->frames_left;
-			if (n > PIECE)
-				n = PIECE;
+			if (n > IT_PIECE)
+				n = IT_PIECE;
 			if (n > sub - s)
 				n = (uint32_t)(sub - s);
 			it_mix_piece(&ip->en, ip->mixlist, ip->nmix, ip->work, n);
@@ -673,7 +671,7 @@ static void setup_declick(struct it_player *ip, int was_ended)
 static void advance_tick(struct it_player *ip, uint32_t len)
 {
 	while (len > 0) {
-		const uint32_t n = len < PIECE ? len : PIECE;
+		const uint32_t n = len < IT_PIECE ? len : IT_PIECE;
 
 		it_advance_piece(&ip->en, ip->mixlist, ip->nmix, n);
 		len -= n;
@@ -683,7 +681,7 @@ static void advance_tick(struct it_player *ip, uint32_t len)
 static void mix_tick(struct it_player *ip, uint32_t len)
 {
 	while (len > 0) {
-		const uint32_t n = len < PIECE ? len : PIECE;
+		const uint32_t n = len < IT_PIECE ? len : IT_PIECE;
 
 		it_mix_piece(&ip->en, ip->mixlist, ip->nmix, ip->work, n);
 		len -= n;
@@ -1096,6 +1094,11 @@ void it_player_note_off(struct it_player *ip, uint32_t id, int how)
 			it_end_note(&ip->en, v, i < IT_CHANNELS ? i : -1, how);
 	}
 	ip->en.midi.posting = IT_POST_NONE;
+}
+
+uint32_t it_player_next_tick(const struct it_player *ip)
+{
+	return ip->ended || ip->mode == TABBY_MODE_IDLE ? 0 : ip->frames_left;
 }
 
 /* ------------------------------------------------------------------------ */

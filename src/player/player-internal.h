@@ -48,9 +48,33 @@ int tabby_note_read(const struct tabby_note *in, struct tabby_note *n);
 void tabby_match_orders(uint32_t old_count, uint32_t new_count,
 	int (*alike)(const void *ctx, uint32_t old_order, uint32_t new_order), const void *ctx, int *map);
 
-/* The IT-rules player behind a common player, or NULL; for the test tools */
 struct it_player;
+struct bass_player;
 struct tabby_player;
+
+/* What a preview pool reads of the player it follows */
+struct tabby_player_view {
+	const tabby_song_sequence *sequence;
+	const struct it_player *it;       /* one of the two is NULL */
+	const struct bass_player *bass;
+	int ruleset, channels;
+	unsigned rate;
+	int insmode;                      /* the song's cells name instruments */
+};
+void tabby_player_view(const struct tabby_player *p, struct tabby_player_view *view);
+/* Frames until the player's next tick starts, or 0 when no song plays */
+uint32_t tabby_player_next_tick(const struct tabby_player *p);
+
+/* Something that has to know when a player goes. The control thread keeps the
+ * list; nothing else in the player reads it. */
+struct tabby_player_follower {
+	struct tabby_player_follower *next;
+	void (*gone)(struct tabby_player_follower *f);
+};
+void tabby_player_follow(const struct tabby_player *p, struct tabby_player_follower *f);
+void tabby_player_unfollow(const struct tabby_player *p, struct tabby_player_follower *f);
+
+/* The IT-rules player behind a common player, or NULL; for the test tools */
 struct it_player *tabby_player_it_of(struct tabby_player *p);
 
 #endif

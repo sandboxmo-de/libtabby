@@ -39,16 +39,17 @@ SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
-	src/player/it/it-state.c src/player/it/it-edit.c
+	src/player/it/it-state.c src/player/it/it-edit.c src/player/it/it-preview.c src/player/bass/bass-preview.c \
+	src/player/preview.c
 SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
 GEOM_OBJS = src/player/geom-f64_exp.o src/player/geom-f64_trig.o
 OBJS = $(SRCS:.c=.o) $(GEOM_OBJS)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
-	include/tabby/song.h include/tabby/edit.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
+	include/tabby/song.h include/tabby/edit.h include/tabby/player.h include/tabby/preview.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
 	src/stream/stream-internal.h src/song/song-internal.h src/tabby-internal.h src/tabby-atomic.h \
-	src/player/bass/bass.h src/player/bass/bass-engine.h src/player/bass/bass-port.h src/player/player-internal.h \
+	src/player/bass/bass.h src/player/bass/bass-engine.h src/player/bass/bass-port.h src/player/player-internal.h src/player/preview-internal.h \
 	src/player/it/it.h
 
 all: libtabby.a
@@ -69,7 +70,7 @@ src/decode/decode-vorbis.o: src/bundled/stb_vorbis/stb_vorbis.c
 src/sfx/sfx.o: src/sfx/sfx-tables.h
 src/sfx/sfx-bass.o: src/sfx/sfx-bass-tables.h
 src/song/text.o: src/song/codepage-tables.h
-src/player/player.o src/player/bass/bass.o src/player/bass/bass-voice.o src/player/bass/bass-mix.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
+src/player/player.o src/player/preview.o src/player/it/it-preview.o src/player/bass/bass-preview.o src/player/bass/bass.o src/player/bass/bass-voice.o src/player/bass/bass-mix.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/it/it-mix.o: src/player/it/it-interp.h
@@ -379,14 +380,25 @@ check-edit-tsan: $(TESTDIR)/edit-test-tsan
 		$(wildcard tests/player/vectors/*.xm) $(wildcard tests/song/vectors/mod/m02*.mod) \
 		$(wildcard tests/song/vectors/s3m/s1*.s3m)
 
-# Transport (tabby/player.h) with every player: the rows of each mode, a looped pattern against
-# orders of it, rows played one by one against the song, and saved states
-LIVE_CASES = transport loop rows states record notes note-fuzz
+# Transport, recorded notes and the preview pool (tabby/player.h, tabby/preview.h) with every
+# player: the rows of each mode, a looped pattern against orders of it, rows played one by one
+# against the song, saved states, notes and previews against a song that holds only that cell, a
+# song with previews beside it against the song alone, random calls, and renders on another thread
+LIVE_CASES = transport loop rows states record notes note-fuzz preview beside pool oom pool-fuzz
 $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tests/player/live-test.c libtabby.a -lm
+	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/live-test.c libtabby.a -lm
+
+# Fewer files for the threads: each plays for a while
+LIVE_THREAD_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/player/vectors/*.xm) \
+	$(wildcard tests/song/vectors/mod/m02*.mod) $(wildcard tests/song/vectors/s3m/s1*.s3m)
 
 check-live: $(TESTDIR)/live-test
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test $$c $(PLAYER_FILES) || exit 1; done
+	$(TESTDIR)/live-test threads $(LIVE_THREAD_FILES)
+
+# Memory of a pool and what its render calls cost
+bench-live: $(TESTDIR)/live-test
+	$(TESTDIR)/live-test bench $(firstword $(wildcard tests/player/vectors/p16-stereo.it))
 
 $(TESTDIR)/live-test-asan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc $(SAN_CFLAGS) -Wno-unused-function -o $@ \
@@ -394,6 +406,13 @@ $(TESTDIR)/live-test-asan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTD
 
 check-live-asan: $(TESTDIR)/live-test-asan
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test-asan $$c $(PLAYER_FILES) || exit 1; done
+
+$(TESTDIR)/live-test-tsan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
+		tests/player/live-test.c $(SRCS) $(GEOM_SRCS) -lm
+
+check-live-tsan: $(TESTDIR)/live-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan threads $(LIVE_THREAD_FILES)
 
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
@@ -447,5 +466,5 @@ clean:
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
-	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan \
+	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan bench-live \
 	check-reach
