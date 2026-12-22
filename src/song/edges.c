@@ -258,7 +258,9 @@ int tabby_song_edges_make(tabby_song_bank *b, unsigned which)
 
 const struct tabby_edge_it *tabby_song_edge_it(const tabby_song_bank *b, uint32_t n)
 {
-	if (!b || !(b->edges & TABBY_EDGES_IT) || n < 1 || n > b->count)
+	/* render reads this while another rule set's records may be made, so it
+	 * looks at the table and not at the flags */
+	if (!b || !b->edge_it || n < 1 || n > b->count)
 		return NULL;
 	if (!tabby_song_sample_has_edges(&b->samples[n - 1]))
 		return NULL;
@@ -267,7 +269,7 @@ const struct tabby_edge_it *tabby_song_edge_it(const tabby_song_bank *b, uint32_
 
 const struct tabby_edge_bass *tabby_song_edge_bass(const tabby_song_bank *b, uint32_t n)
 {
-	if (!b || !(b->edges & TABBY_EDGES_BASS) || n < 1 || n > b->count)
+	if (!b || !b->edge_bass || n < 1 || n > b->count)
 		return NULL;
 	if (!tabby_song_sample_has_edges(&b->samples[n - 1]))
 		return NULL;

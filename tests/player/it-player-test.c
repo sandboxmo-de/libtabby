@@ -14,6 +14,7 @@
  *   it-player-test mute FILE...          a muted channel keeps running
  *   it-player-test rebind FILE...        a rebind to equal assets, the old ones released
  *   it-player-test empty-envelope        a volume envelope with no nodes
+ *   it-player-test gaussian              the Gaussian kernel's worked values
  *   it-player-test options FILE...       option errors and changes between renders
  *   it-player-test states FILE...        saved states: exactness and refusals
  *   it-player-test edits FILE...         states loaded into edited songs
@@ -170,6 +171,7 @@ static void render_lines(int n, char **files, FILE *out)
 		{ TABBY_INTERP_NEAREST, 2, 997, "nearest" },
 		{ TABBY_INTERP_CUBIC, 2, 512, "cubic" },
 		{ TABBY_INTERP_POLYPHASE, 2, 512, "polyphase" },
+		{ TABBY_INTERP_GAUSSIAN, 2, 512, "gaussian" },
 	};
 	int i;
 	size_t k;
@@ -651,6 +653,75 @@ static void empty_envelope(int n, char **files)
 	}
 }
 
+/* The worked values of SPEC-player-it-mixer 3.2.3, through the mixer: one
+ * frame of one voice at volume 1, placed so that it reads the four points */
+static void gaussian(int n, char **files)
+{
+	static const struct {
+		uint32_t f;
+		int bits16;
+		int16_t x[4];
+		int32_t v;
+	} worked[] = {
+		{ 0x00000000u, 1, { 1000, -2000, 3000, -4000 }, -809 },
+		{ 0x80000000u, 1, { 1000, -2000, 3000, -4000 }, 453 },
+		{ 0xFFFFFFFFu, 1, { 1000, -2000, 3000, -4000 }, 1218 },
+		{ 0x40000000u, 1, { 32767, 32767, 32767, 32767 }, 32639 },
+		{ 0x40000000u, 1, { -32768, -32768, -32768, -32768 }, -32640 },
+		{ 0x80000000u, 0, { 10, -20, 30, -40 }, 1160 },
+	};
+	struct tabby_player_options po;
+	size_t i, k;
+
+	(void)n;
+	(void)files;
+	for (i = 0; i < sizeof(worked) / sizeof(worked[0]); i++) {
+		uint8_t m[1024];
+		const size_t size = empty_envelope_module(m, 0);
+		struct tabby_song_options so;
+		struct tabby_song song;
+		struct tabby_song_sample *S;
+		tabby_player *p = NULL;
+		struct it_player *ip;
+		struct it_voice *v;
+		int32_t work[2];
+
+		/* any module with a sample will do; its points are replaced */
+		tabby_song_options_default(&so);
+		so.ruleset = TABBY_SONG_RULES_IT;
+		CHECK(tabby_song_import(m, size, &so, &song) == TABBY_SONG_OK, "gaussian: import");
+		if (bad)
+			return;
+		defaults(&po);
+		po.interpolation = TABBY_INTERP_GAUSSIAN;
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "gaussian: create");
+		S = &song.bank->samples[0];
+		S->flags = worked[i].bits16 ? TABBY_SAMPLE_16BIT : 0;
+		S->length = 16;               /* within the 64 bytes there are */
+		for (k = 0; k < 4; k++) {
+			if (worked[i].bits16)
+				((int16_t *)S->data)[k + 4] = worked[i].x[k];
+			else
+				((int8_t *)S->data)[k + 4] = (int8_t)worked[i].x[k];
+		}
+		ip = tabby_player_it_of(p);
+		v = &ip->v[0];
+		v->smp = 1;
+		v->has_data = 1;
+		v->plen = 16;
+		v->pos = ((int64_t)5 << 32) | worked[i].f;
+		v->inc = (int64_t)1 << 32;
+		v->cur[0] = v->cur[1] = 1;
+		ip->mixlist[0] = 0;
+		ip->nmix = 1;
+		it_mix_piece(ip, work, 1);
+		CHECK(work[0] == worked[i].v && work[1] == worked[i].v, "gaussian: value %lu is %d, not %d", (unsigned long)i,
+			(int)work[0], (int)worked[i].v);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+}
+
 static void options(int n, char **files)
 {
 	struct tabby_player_options po, base;
@@ -677,14 +748,12 @@ static void options(int n, char **files)
 	REFUSED(po.loops = -2);
 	REFUSED(po.interpolation = 5);
 	REFUSED(po.interpolation = -1);
-	/* its table isn't in the library yet */
-	REFUSED(po.interpolation = TABBY_INTERP_GAUSSIAN);
 #undef REFUSED
 	CHECK(tabby_player_create(&p, song.sequence, &base) == TABBY_PLAYER_OK, "create");
 	for (i = 0; i < 200 && p; i++) {
 		po = base;
 		po.rate = 8000 + 611 * (unsigned)i;
-		po.interpolation = i % 4;
+		po.interpolation = i % 5;
 		po.ramping = i & 1;
 		po.surround = (i >> 1) & 1;
 		po.ignore_backward_jumps = (i >> 2) & 1;
@@ -960,7 +1029,7 @@ static void edits(int n, char **files)
 
 		/* another song identity, and none */
 		OPEN();
-		tabby_song_sequence_set_identity(song.sequence, 12);
+		song.sequence->settings.identity = 12;
 		CHECK(LOAD() == TABBY_PLAYER_ERR_STATE, "%s: another identity", files[i]);
 		CLOSE();
 
@@ -1147,7 +1216,7 @@ static void exercise(tabby_player *p, const struct tabby_player_options *base, s
 			break;
 		case 2:
 			po.rate = 4000 + draw() % 188000;
-			po.interpolation = (int)(draw() % 4);
+			po.interpolation = (int)(draw() % 5);
 			po.ramping = (int)(draw() & 1);
 			tabby_player_set_options(p, &po);
 			break;
@@ -1195,7 +1264,7 @@ static int fuzz_run(const char *name, const uint8_t *data, size_t size, int vari
 	defaults(&po);
 	po.channels = (variant & 1) ? 1 : 2;
 	po.loops = (variant & 2) ? -1 : 0;
-	po.interpolation = (variant >> 2) & 3;
+	po.interpolation = variant % 5;
 	po.ignore_backward_jumps = (variant >> 4) & 1;
 	po.midi_events = 1;
 	po.events = ring;
@@ -1295,6 +1364,7 @@ int main(int argc, char **argv)
 		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
+		{ "gaussian", gaussian },
 	};
 	size_t i;
 

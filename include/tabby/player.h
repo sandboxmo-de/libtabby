@@ -12,10 +12,11 @@
  * tabby_player_create() (and in tabby_player_set_options() for a new rate);
  * render, seek, position, mute and solo never allocate.
  *
- * Threads: create, destroy, rebind, refresh, set_options, seek, mute, solo
- * and render on players that share an asset must not overlap. A host that
- * mixes on an audio thread makes these calls under the lock its callback
- * holds. */
+ * Threads: render may run on an audio thread; every other call belongs to one
+ * control thread. A host that mixes on an audio thread makes the calls on a
+ * player, and tabby_edit_commit(), under the lock its callback holds.
+ * Creating a player doesn't need the lock, and different players may render on
+ * different threads even when they share assets. */
 
 #ifndef TABBY_PLAYER_H_
 #define TABBY_PLAYER_H_
@@ -40,6 +41,7 @@ enum {
 	TABBY_PLAYER_ERR_CONTENT = -6,     /* the rule set can't play this content */
 	TABBY_PLAYER_ERR_POSITION = -7,    /* a seek target outside the song */
 	TABBY_PLAYER_ERR_STATE = -8,       /* a saved state that's damaged or doesn't fit this player */
+	TABBY_PLAYER_ERR_BUSY = -9,        /* an edit (tabby/edit.h) is open on the song */
 	/* not an error: a play-through seek whose row playing from the start
 	 * never reaches, so the player started there as the reset mode does */
 	TABBY_PLAYER_SEEK_UNREACHED = 1,
@@ -68,7 +70,7 @@ enum {
 	TABBY_INTERP_LINEAR,
 	TABBY_INTERP_CUBIC,
 	TABBY_INTERP_POLYPHASE,
-	TABBY_INTERP_GAUSSIAN,
+	TABBY_INTERP_GAUSSIAN,     /* the PlayStation's */
 };
 
 /* playthrough's default: on for the IT rules, off for BASS */
@@ -145,7 +147,8 @@ void tabby_player_position(const tabby_player *p, struct tabby_player_position *
 int tabby_player_ended(const tabby_player *p);
 
 /* The frames the song plays from its start until it first loops or ends,
- * at the player's current rate; 0 when the rule set has no definition */
+ * at the player's current rate; 0 when the rule set has no definition, or
+ * once an edit has changed the way the song goes */
 uint64_t tabby_player_duration(const tabby_player *p);
 
 /* Saves the play state into buf when it has room and returns the state's
@@ -160,7 +163,8 @@ size_t tabby_player_save_state(const tabby_player *p, void *buf, size_t size);
  * any error nothing changes. */
 int tabby_player_load_state(tabby_player *p, const void *buf, size_t size);
 
-/* The order list as the rule set plays it */
+/* The order list as the rule set plays it. The pointer is good until the
+ * next edit's commit. */
 const uint8_t *tabby_player_orders(const tabby_player *p, int *count);
 
 /* Bytes the player holds through its allocator */
@@ -181,12 +185,6 @@ int tabby_player_solo(tabby_player *p, int channel, int on);
  * an instrument set and a bank (TABBY_PLAYER_ERR_ARGUMENT otherwise). On
  * any error the player keeps what it had. */
 int tabby_player_rebind(tabby_player *p);
-
-/* After a pattern of the sequence was replaced (a live edit): rebuilds what
- * the player derived from it. The BASS rule sets convert each row as they
- * read it, so for them this only forgets the row they converted last. The IT
- * rules return TABBY_PLAYER_ERR_UNSUPPORTED until patterns can be replaced. */
-int tabby_player_refresh(tabby_player *p, uint32_t pattern);
 
 #ifdef __cplusplus
 }

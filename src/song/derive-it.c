@@ -8,8 +8,8 @@
  * form of the cells, the IT-rules order list and the restart rewrite of
  * 14.3. The module API's counts (SPEC-song 15) are computed on this form.
  * IT content needs no conversion; the other formats convert here, each by
- * its importer spec. The player itself doesn't exist yet; the counts and the
- * structural dump use this. */
+ * its importer spec. An edit updates the form a pattern at a time
+ * (SPEC-edit 2.3). */
 
 #include <math.h>
 #include <string.h>
@@ -400,10 +400,24 @@ void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *
 }
 
 /* ------------------------------------------------------------------------ */
-/* IT cells: the stored cell, renamed */
+/* IT cells, and cells in the IT form: the stored cell, renamed */
+
+/* The commands the IT-rules form has and IT has no letter for, with the XM
+ * types that store them in the IT form */
+static const struct { uint8_t itr; uint16_t stored; } it_form_volume[] = {
+	{ TABBY_ITR_VOL_VIBRATO_SPEED, TABBY_CMD_XM_VIBRATO_SPEED },
+	{ TABBY_ITR_VOL_PAN_SLIDE_LEFT, TABBY_CMD_XM_PAN_SLIDE_LEFT },
+	{ TABBY_ITR_VOL_PAN_SLIDE_RIGHT, TABBY_CMD_XM_PAN_SLIDE_RIGHT },
+}, it_form_effect[] = {
+	{ TABBY_ITR_FX_SET_VOLUME, TABBY_CMD_XM_EFFECT(12) },
+	{ TABBY_ITR_FX_KEY_OFF, TABBY_CMD_XM_EFFECT(20) },
+	{ TABBY_ITR_FX_ENV_POS, TABBY_CMD_XM_EFFECT(21) },
+};
 
 static void it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
 {
+	int i;
+
 	out->note = in->note;
 	out->instrument = in->instrument;
 	out->vt = in->type[0] >= TABBY_CMD_IT_VOLUME && in->type[0] <= TABBY_CMD_IT_VIBRATO_DEPTH
@@ -412,6 +426,34 @@ static void it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out
 	out->ft = in->type[1] >= TABBY_CMD_IT_A && in->type[1] <= TABBY_CMD_IT_Z
 		? (uint8_t)(TABBY_ITR_FX_A + (in->type[1] - TABBY_CMD_IT_A)) : 0;
 	out->fp = in->param[1];
+	for (i = 0; i < 3; i++) {
+		if (in->type[0] == it_form_volume[i].stored)
+			out->vt = it_form_volume[i].itr;
+		if (in->type[1] == it_form_effect[i].stored)
+			out->ft = it_form_effect[i].itr;
+	}
+}
+
+void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out)
+{
+	int i;
+
+	memset(out, 0, sizeof(*out));
+	/* the IT rules play the ignored note as a fade */
+	out->note = in->note == TABBY_NOTE_IGNORED ? TABBY_NOTE_FADE : in->note;
+	out->instrument = in->instrument;
+	if (in->vt <= TABBY_ITR_VOL_VIBRATO_DEPTH)
+		out->type[0] = in->vt;
+	if (in->ft >= TABBY_ITR_FX_A && in->ft <= TABBY_ITR_FX_Z)
+		out->type[1] = (uint16_t)(TABBY_CMD_IT_A + (in->ft - TABBY_ITR_FX_A));
+	for (i = 0; i < 3; i++) {
+		if (in->vt == it_form_volume[i].itr)
+			out->type[0] = it_form_volume[i].stored;
+		if (in->ft == it_form_effect[i].itr)
+			out->type[1] = it_form_effect[i].stored;
+	}
+	out->param[0] = in->vp;
+	out->param[1] = in->fp;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -982,65 +1024,58 @@ static void mo3_entry_cell(const uint8_t *cmds, unsigned declared, unsigned whol
 	}
 }
 
-/* Fills the derived patterns from the tracks (8.4) */
-static int mo3_patterns(const tabby_song_sequence *q, struct tabby_itr_song *s)
+/* Fills one derived pattern from its tracks (8.4) */
+static int mo3_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	struct tabby_itr_pattern *dp)
 {
 	const int type = q->profile.made_from;
 	const struct tabby_mo3_tracks *t = &q->tracks;
 	const uint32_t width = t->width;
-	uint32_t p;
+	const int32_t rows = q->patterns[p].rows;
+	uint32_t c;
 
-	for (p = 0; p < q->pattern_slots; p++) {
-		const int32_t rows = q->patterns[p].rows;
-		struct tabby_itr_pattern *dp;
-		uint32_t c;
+	dp->rows = rows;
+	if (!t->block || width == 0 || rows == 0)
+		return 0;
+	dp->cells = (struct tabby_itr_cell *)tabby_song_mem_zalloc(s->mem, sizeof(*dp->cells) * (size_t)rows * width);
+	if (!dp->cells)
+		return -1;
+	dp->width = width;
+	for (c = 0; c < width; c++) {
+		const uint32_t tn = t->map[(size_t)p * width + c];
+		const uint8_t *d;
+		uint32_t len, pos = 0, r = 0;
 
-		if (rows < 0)
+		if (tn >= t->count)
 			continue;
-		if (p >= 240) {
-			s->mo3_patterns++;
-			continue;
-		}
-		dp = &s->pat[p];
-		dp->rows = rows;
-		if (!t->block || width == 0 || rows == 0)
-			continue;
-		dp->cells = (struct tabby_itr_cell *)tabby_song_mem_zalloc(s->mem,
-			sizeof(*dp->cells) * (size_t)rows * width);
-		if (!dp->cells)
-			return -1;
-		dp->width = width;
-		for (c = 0; c < width; c++) {
-			const uint32_t tn = t->map[(size_t)p * width + c];
-			const uint8_t *d;
-			uint32_t len, pos = 0, r = 0;
+		d = t->data + t->start[tn];
+		len = t->start[tn + 1] - t->start[tn];
+		while (pos < len && d[pos] != 0 && r < (uint32_t)rows) {
+			const unsigned n = d[pos] >> 4, k = d[pos] & 15;
+			const uint32_t left = len - pos - 1;
+			const unsigned whole = left / 2 < k ? left / 2 : k;
 
-			if (tn >= t->count)
-				continue;
-			d = t->data + t->start[tn];
-			len = t->start[tn + 1] - t->start[tn];
-			while (pos < len && d[pos] != 0 && r < (uint32_t)rows) {
-				const unsigned n = d[pos] >> 4, k = d[pos] & 15;
-				const uint32_t left = len - pos - 1;
-				const unsigned whole = left / 2 < k ? left / 2 : k;
+			if (n > 0) {
+				struct tabby_itr_cell cell;
+				uint32_t i;
 
-				if (n > 0) {
-					struct tabby_itr_cell cell;
-					uint32_t i;
-
-					mo3_entry_cell(d + pos + 1, k, whole, type, s, &cell);
-					for (i = 0; i < n && r + i < (uint32_t)rows; i++)
-						dp->cells[(size_t)(r + i) * width + c] = cell;
-					r += n;
-				}
-				pos += 1 + 2 * k;
+				mo3_entry_cell(d + pos + 1, k, whole, type, s, &cell);
+				for (i = 0; i < n && r + i < (uint32_t)rows; i++)
+					dp->cells[(size_t)(r + i) * width + c] = cell;
+				r += n;
 			}
+			pos += 1 + 2 * k;
 		}
 	}
 	return 0;
 }
 
 /* ------------------------------------------------------------------------ */
+
+static size_t itr_bytes(const struct tabby_itr_pattern *pat)
+{
+	return sizeof(*pat->cells) * (size_t)(pat->rows > 0 ? pat->rows : 0) * pat->width;
+}
 
 void tabby_itr_free(struct tabby_itr_song *s)
 {
@@ -1049,9 +1084,7 @@ void tabby_itr_free(struct tabby_itr_song *s)
 	if (!s->mem)
 		return;
 	for (p = 0; p < 240; p++)
-		tabby_song_mem_free(s->mem, s->pat[p].cells,
-			sizeof(*s->pat[p].cells) * (size_t)(s->pat[p].rows > 0 ? s->pat[p].rows : 0)
-			* s->pat[p].width);
+		tabby_song_mem_free(s->mem, s->pat[p].cells, itr_bytes(&s->pat[p]));
 	memset(s, 0, sizeof(*s));
 }
 
@@ -1084,7 +1117,7 @@ static int widen(struct tabby_itr_song *s, uint32_t p)
 }
 
 /* The restart rewrite (SPEC-song 14.3) */
-static int restart_rewrite(struct tabby_itr_song *s, uint32_t R)
+static int restart_rewrite(struct tabby_itr_song *s, const tabby_song_sequence *q, uint32_t R)
 {
 	uint32_t i, last = 0, visited = 0, highest = 0, p, named = 0, n;
 	struct tabby_itr_pattern *pat;
@@ -1097,8 +1130,10 @@ static int restart_rewrite(struct tabby_itr_song *s, uint32_t R)
 			highest = s->orders[i];
 	}
 	p = s->orders[last];
-	if (p >= 240 || s->pat[p].rows <= 0)
+	/* a pattern in the IT form was edited, and says itself where it goes */
+	if (p >= 240 || s->pat[p].rows <= 0 || q->patterns[p].form == TABBY_FORM_IT)
 		return 0;
+	s->final_order = (int)last;
 	for (i = 0; i < visited; i++)
 		if (s->orders[i] == p)
 			named++;
@@ -1125,6 +1160,7 @@ static int restart_rewrite(struct tabby_itr_song *s, uint32_t R)
 			memcpy(dst->cells, src->cells, bytes);
 		}
 		s->orders[last] = (uint8_t)n;
+		s->copy_of = (int)p;
 		p = n;
 	}
 	pat = &s->pat[p];
@@ -1156,24 +1192,21 @@ static int restart_rewrite(struct tabby_itr_song *s, uint32_t R)
 			t = &pat->cells[(size_t)r * pat->width + target];
 			t->ft = FX('B');
 			t->fp = (uint8_t)(R & 0xFF);
+			s->jump_pattern = (int)p;
 		}
 	}
 	return 0;
 }
 
-int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s)
+/* The order list as the IT rules play it, before the restart rewrite */
+static void derive_orders(const tabby_song_sequence *q, uint8_t orders[256])
 {
 	const int format = q->profile.format;
-	const unsigned gus = tabby_s3m_gus(q);
-	uint32_t p, i;
+	uint32_t i;
 
-	memset(s, 0, sizeof(*s));
-	s->mem = mem;
-	for (p = 0; p < 240; p++)
-		s->pat[p].rows = -1;
-
-	/* orders */
-	memcpy(s->orders, q->orders, 256);
+	memcpy(orders, q->orders, 256);
+	if (q->orders_form == TABBY_FORM_IT)
+		return;
 	if (format == TABBY_SONG_FORMAT_MO3) {
 		/* SPEC-load-mo3 4 */
 		const int from = q->profile.made_from;
@@ -1182,84 +1215,205 @@ int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, s
 
 		for (i = 0; i < 256; i++)
 			if (i >= q->order_length)
-				s->orders[i] = 255;
-			else if (s->orders[i] >= 240 && !(markers && s->orders[i] >= 254))
-				s->orders[i] = 254;
-		if (mo3_patterns(q, s) != 0) {
-			tabby_itr_free(s);
-			return TABBY_SONG_ERR_NOMEM;
-		}
-		if ((from == TABBY_SONG_FORMAT_XM || from == TABBY_SONG_FORMAT_MOD || from == TABBY_SONG_FORMAT_MTM)
-		    && q->settings.restart != 0 && restart_rewrite(s, q->settings.restart) != 0) {
-			tabby_itr_free(s);
-			return TABBY_SONG_ERR_NOMEM;
-		}
-		return TABBY_SONG_OK;
-	}
-	if (format == TABBY_SONG_FORMAT_XM) {
+				orders[i] = 255;
+			else if (orders[i] >= 240 && !(markers && orders[i] >= 254))
+				orders[i] = 254;
+	} else if (format == TABBY_SONG_FORMAT_XM) {
 		for (i = 0; i < 256; i++)
 			if (i >= q->order_length)
-				s->orders[i] = 255;
-			else if (s->orders[i] >= 240)
-				s->orders[i] = 254;
+				orders[i] = 255;
+			else if (orders[i] >= 240)
+				orders[i] = 254;
 	} else if (format == TABBY_SONG_FORMAT_MOD) {
 		/* SPEC-load-mod 6.2: skip markers over 0..127, then 255 from the
 		 * stored length on */
 		for (i = 0; i < 128; i++)
-			if (s->orders[i] >= 240)
-				s->orders[i] = 254;
+			if (orders[i] >= 240)
+				orders[i] = 254;
 		for (i = q->order_length; i < 256; i++)
-			s->orders[i] = 255;
+			orders[i] = 255;
 	}
+}
 
-	/* cells */
-	for (p = 0; p < 240 && p < q->pattern_slots; p++) {
-		const struct tabby_song_pattern *sp = &q->patterns[p];
-		struct tabby_itr_pattern *dp = &s->pat[p];
-		size_t k, n;
+/* The restart order the rewrite runs with, 0 for no rewrite */
+static uint32_t rewrite_order(const tabby_song_sequence *q)
+{
+	const uint32_t R = q->settings.restart;
 
-		if (sp->rows < 0)
-			continue;
-		dp->rows = sp->rows;
-		if (!sp->cells || sp->width == 0 || sp->rows == 0)
-			continue;
-		n = (size_t)sp->rows * sp->width;
-		dp->cells = (struct tabby_itr_cell *)tabby_song_mem_alloc(mem, sizeof(*dp->cells) * n);
-		if (!dp->cells) {
-			tabby_itr_free(s);
-			return TABBY_SONG_ERR_NOMEM;
-		}
-		dp->width = sp->width;
-		for (k = 0; k < n; k++) {
-			if (format == TABBY_SONG_FORMAT_XM)
-				tabby_itr_xm_cell(&sp->cells[k], &dp->cells[k], &s->dropped);
-			else if (format == TABBY_SONG_FORMAT_MOD)
-				tabby_itr_mod_cell(&sp->cells[k], &dp->cells[k]);
-			else if (format == TABBY_SONG_FORMAT_S3M)
-				tabby_itr_s3m_cell(&sp->cells[k], q->channels[k % sp->width].setting, gus,
-					&dp->cells[k]);
-			else
-				it_cell(&sp->cells[k], &dp->cells[k]);
-		}
-	}
-
-	/* restart */
-	if (format == TABBY_SONG_FORMAT_XM && q->settings.restart != 0
-	    && restart_rewrite(s, q->settings.restart) != 0) {
-		tabby_itr_free(s);
-		return TABBY_SONG_ERR_NOMEM;
-	}
-	if (format == TABBY_SONG_FORMAT_MOD) {
+	switch (q->profile.format) {
+	case TABBY_SONG_FORMAT_XM:
+		return R;
+	case TABBY_SONG_FORMAT_MOD: {
 		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest pattern of
 		 * 3.2, which the importer keeps as the pattern count H + 1 */
 		const uint32_t h = q->settings.raw_pattern_count ? q->settings.raw_pattern_count - 1u : 0;
-		if (q->settings.restart != 0 && q->settings.restart < h
-		    && restart_rewrite(s, q->settings.restart) != 0) {
-			tabby_itr_free(s);
-			return TABBY_SONG_ERR_NOMEM;
+
+		return R < h ? R : 0;
+	}
+	case TABBY_SONG_FORMAT_MO3: {
+		const int from = q->profile.made_from;
+
+		return from == TABBY_SONG_FORMAT_XM || from == TABBY_SONG_FORMAT_MOD || from == TABBY_SONG_FORMAT_MTM
+			? R : 0;
+	}
+	}
+	return 0;
+}
+
+/* One pattern's cells into dp, from the stored form; absent when the
+ * sequence doesn't have it. s takes the memory and the counts. */
+static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	struct tabby_itr_pattern *dp)
+{
+	const int format = q->profile.format;
+	const unsigned gus = format == TABBY_SONG_FORMAT_S3M ? tabby_s3m_gus(q) : 0;
+	const struct tabby_song_pattern *sp;
+	size_t k, n;
+
+	dp->rows = -1;
+	dp->width = 0;
+	dp->cells = NULL;
+	if (p >= q->pattern_slots || q->patterns[p].rows < 0)
+		return 0;
+	sp = &q->patterns[p];
+	if (format == TABBY_SONG_FORMAT_MO3 && !sp->edited)
+		return mo3_pattern(q, s, p, dp);
+	dp->rows = sp->rows;
+	if (!sp->cells || sp->width == 0 || sp->rows == 0)
+		return 0;
+	n = (size_t)sp->rows * sp->width;
+	dp->cells = (struct tabby_itr_cell *)tabby_song_mem_alloc(s->mem, sizeof(*dp->cells) * n);
+	if (!dp->cells)
+		return -1;
+	dp->width = sp->width;
+	for (k = 0; k < n; k++) {
+		const struct tabby_song_cell *in = &sp->cells[k];
+		struct tabby_itr_cell *out = &dp->cells[k];
+
+		if (sp->form == TABBY_FORM_IT) {
+			it_cell(in, out);
+			continue;
+		}
+		switch (format) {
+		case TABBY_SONG_FORMAT_XM:
+			tabby_itr_xm_cell(in, out, &s->dropped);
+			break;
+		case TABBY_SONG_FORMAT_MOD:
+			tabby_itr_mod_cell(in, out);
+			break;
+		case TABBY_SONG_FORMAT_S3M:
+			tabby_itr_s3m_cell(in, q->channels[k % sp->width].setting, gus, out);
+			break;
+		case TABBY_SONG_FORMAT_MO3: {
+			uint8_t cmds[12];
+			const unsigned count = tabby_mo3_commands(in, q->profile.made_from, cmds);
+
+			mo3_entry_cell(cmds, count, count, q->profile.made_from, s, out);
+			break;
+		}
+		default:
+			it_cell(in, out);
+			break;
 		}
 	}
+	return 0;
+}
+
+static void itr_init(struct tabby_itr_song *s, struct tabby_song_mem *mem)
+{
+	uint32_t p;
+
+	memset(s, 0, sizeof(*s));
+	s->mem = mem;
+	s->jump_pattern = s->copy_of = s->final_order = -1;
+	for (p = 0; p < 240; p++)
+		s->pat[p].rows = -1;
+}
+
+int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct tabby_song_mem *mem,
+	struct tabby_itr_pattern *out)
+{
+	struct tabby_itr_song s;
+
+	memset(&s, 0, sizeof(s));
+	s.mem = mem;
+	return derive_pattern(q, &s, p, out) != 0 ? TABBY_SONG_ERR_NOMEM : TABBY_SONG_OK;
+}
+
+void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern *pat)
+{
+	tabby_song_mem_free(mem, pat->cells, itr_bytes(pat));
+	pat->cells = NULL;
+}
+
+int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s)
+{
+	const uint32_t R = rewrite_order(q);
+	uint32_t p;
+
+	itr_init(s, mem);
+	derive_orders(q, s->orders);
+	for (p = 0; p < 240; p++)
+		if (derive_pattern(q, s, p, &s->pat[p]) != 0)
+			goto nomem;
+	for (; q->profile.format == TABBY_SONG_FORMAT_MO3 && p < q->pattern_slots; p++)
+		s->mo3_patterns += q->patterns[p].rows >= 0;
+	if (R && restart_rewrite(s, q, R) != 0)
+		goto nomem;
 	return TABBY_SONG_OK;
+nomem:
+	tabby_itr_free(s);
+	return TABBY_SONG_ERR_NOMEM;
+}
+
+void tabby_itr_free_patterns(struct tabby_itr_song *s, const uint8_t own[30])
+{
+	uint32_t p;
+
+	for (p = 0; p < 240; p++)
+		if ((own[p >> 3] >> (p & 7)) & 1) {
+			tabby_song_mem_free(s->mem, s->pat[p].cells, itr_bytes(&s->pat[p]));
+			s->pat[p].cells = NULL;
+		}
+}
+
+int tabby_itr_update(const struct tabby_itr_song *old, const tabby_song_sequence *now, const uint8_t *changed,
+	struct tabby_song_mem *mem, struct tabby_itr_song *s, uint8_t made[30])
+{
+	const uint32_t R = rewrite_order(now);
+	uint32_t p, last = 0;
+
+	itr_init(s, mem);
+	memset(made, 0, 30);
+	derive_orders(now, s->orders);
+	/* The rewrite changes the pattern the song ends in. That one, and the one
+	 * it changed before, are derived again; a copy made before goes. */
+	while (last < 255 && s->orders[last] < 240 && s->orders[last + 1] < 240)
+		last++;
+	for (p = 0; p < 240; p++) {
+		if (!tabby_changed(changed, p) && (int)p != old->jump_pattern && !(R && p == s->orders[last])) {
+			s->pat[p] = old->pat[p];
+			continue;
+		}
+		made[p >> 3] |= (uint8_t)(1u << (p & 7));
+		if (derive_pattern(now, s, p, &s->pat[p]) != 0)
+			goto nomem;
+	}
+	if (R) {
+		/* a copy goes into a slot nothing had, so s owns it whatever it is */
+		const int e = restart_rewrite(s, now, R);
+
+		if (s->copy_of >= 0) {
+			p = s->orders[s->final_order];
+			made[p >> 3] |= (uint8_t)(1u << (p & 7));
+		}
+		if (e != 0)
+			goto nomem;
+	}
+	return TABBY_SONG_OK;
+nomem:
+	tabby_itr_free_patterns(s, made);
+	return TABBY_SONG_ERR_NOMEM;
 }
 
 static int pattern_empty(const struct tabby_itr_pattern *pat)

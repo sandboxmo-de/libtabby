@@ -588,24 +588,28 @@ static uint32_t saved_rows(const struct match *m, uint32_t o)
 	return m->row_at[o + 1] - m->row_at[o];
 }
 
-static int alike(const struct it_player *ip, const struct match *m, uint32_t saved, uint32_t loading)
+struct sides {
+	const struct it_player *ip;
+	const struct match *m;
+};
+
+static int alike(const void *ctx, uint32_t saved, uint32_t loading)
 {
-	return m->entry[saved] == ip->itr.orders[loading] && saved_rows(m, saved) == rows_of(ip, loading);
+	const struct sides *s = (const struct sides *)ctx;
+
+	return s->m->entry[saved] == s->ip->itr.orders[loading]
+		&& saved_rows(s->m, saved) == rows_of(s->ip, loading);
 }
 
 /* Pairs the saved orders with the loading song's by their common prefix and
  * suffix (seek 5.8) */
 static void match_orders(const struct it_player *ip, struct match *m)
 {
-	const uint32_t M = m->orders, N = ip->rec.orders, least = M < N ? M : N;
-	uint32_t a = 0, b = 0, o;
+	struct sides s;
 
-	while (a < least && alike(ip, m, a, a))
-		a++;
-	while (b < least - a && alike(ip, m, M - 1 - b, N - 1 - b))
-		b++;
-	for (o = 0; o < M; o++)
-		m->map[o] = o < a ? (int)o : o >= M - b ? (int)(o + N - M) : NO_ORDER;
+	s.ip = ip;
+	s.m = m;
+	tabby_match_orders(m->orders, ip->rec.orders, alike, &s, m->map);
 }
 
 static uint32_t map_order(const struct match *m, uint32_t o)

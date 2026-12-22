@@ -123,11 +123,16 @@ static unsigned order_at(const struct it_player *ip, uint32_t o)
 	return o < 256 ? ip->itr.orders[o] : 255;
 }
 
+uint32_t it_song_rows(const struct tabby_itr_song *s, uint32_t pattern)
+{
+	if (pattern < 240 && s->pat[pattern].rows >= 1)
+		return (uint32_t)s->pat[pattern].rows;
+	return 64;
+}
+
 uint32_t it_pattern_rows(const struct it_player *ip, uint32_t pattern)
 {
-	if (pattern < 240 && ip->itr.pat[pattern].rows >= 1)
-		return (uint32_t)ip->itr.pat[pattern].rows;
-	return 64;
+	return it_song_rows(&ip->itr, pattern);
 }
 
 static void cell_at(const struct it_player *ip, uint32_t pattern, uint32_t row, int ch, struct tabby_itr_cell *out)

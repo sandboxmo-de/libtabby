@@ -181,6 +181,8 @@ struct bass_player {
 	/* the records voices may still read after a rebind (rec_old), and the
 	 * current ones' bank and instrument set */
 	struct bass_records rec_old;
+	struct bass_edit *edit; /* what an open edit has derived, or NULL */
+	int gain_nch;           /* the channel count the gain is for */
 	tabby_song_bank *rec_bank;
 	tabby_song_instruments *rec_ins;
 
@@ -196,6 +198,7 @@ struct bass_player {
 	int order, row, next_order, next_row;
 	int jump_pending;
 	int pattern;
+	int in_pattern;         /* a row of pattern has started since the last reset */
 	int tick, rep, reps;    /* tick in the row, repetition of the row (SEx), repetitions */
 	int extra_ticks;
 	int speed, tempo, gvol;
@@ -204,6 +207,10 @@ struct bass_player {
 	int break_flag;
 	int break_row;          /* XM: the row the next order starts at after an E6x loop */
 	int end_after_row;      /* MOD/XM: an E6x ends the song after this row */
+	/* nothing has played since a reset to this position, so an edit can
+	 * still change where it starts */
+	int fresh, start_order, start_row;
+	struct bass_row last_row;
 	uint32_t rng;
 
 	struct bass_chan ch[64];
@@ -306,11 +313,13 @@ static int edge_window(struct bass_player *bp, struct bass_smp *s, const struct 
 		}
 	}
 	s->win_from = from;
-	s->win_bytes = (size_t)(len - from + 1) * nchan * sizeof(int16_t);
+	/* a voice turned backwards at the sample's very end reads one frame past
+	 * the one after the sample, which is silent */
+	s->win_bytes = (size_t)(len - from + 2) * nchan * sizeof(int16_t);
 	s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
 	if (!s->win)
 		return -1;
-	for (f = from; f <= len; f++)
+	for (f = from; f <= len + 1; f++)
 		for (c = 0; c < nchan; c++)
 			s->win[(size_t)(f - from) * nchan + c] = (int16_t)(f < len ? smp_raw(s, c, f) : 0);
 	for (o = 0; o < edge->count; o++) {
@@ -491,7 +500,7 @@ static int32_t to_i32(double x)
  * of -44, and no plugin factor */
 static void compute_gain_1x(struct bass_player *bp)
 {
-	const int n = MAX(bp->bs->nch, 6);
+	const int n = MAX(bp->gain_nch, 6);
 	int x, m;
 
 	x = (int)(20.0 * m_ln(n) + (double)bp->amp + (double)bp->bs->level - 64.0 + 20.0);
@@ -507,7 +516,7 @@ static void compute_gain(struct bass_player *bp)
 {
 	const struct bass_song *bs = bp->bs;
 	const int plugins = (bs->flags & BASS_FMT_PLUGINS) != 0;
-	const int n3 = MAX(bs->nch, 0) + 3;
+	const int n3 = MAX(bp->gain_nch, 0) + 3;
 	int x, m;
 
 	if (bp->b & BASS_B_GAIN_1X) {
@@ -525,6 +534,14 @@ static void compute_gain(struct bass_player *bp)
 	bp->gain_x = x;
 	bp->shift = x / 20;
 	bp->multiplier = m / n3;
+}
+
+/* Works the gain out from the song as it is now. An edit that changes the
+ * channel count leaves a playing song's level alone until this runs. */
+static void take_gain(struct bass_player *bp)
+{
+	bp->gain_nch = bp->bs->nch;
+	compute_gain(bp);
 }
 
 static void build_pantab(struct bass_player *bp, int sep)
@@ -634,7 +651,9 @@ static void env_slope(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->node;
 	if (n + 1 < env->nodes && env->x[n + 1] > env->x[n])
-		e->slope = (int32_t)(((int32_t)env->y[n + 1] - env->y[n]) * 65536 / ((int32_t)env->x[n + 1] - env->x[n]));
+		/* BASS's 32-bit product, which wraps for a step of 32768 or more */
+		e->slope = (int32_t)((uint32_t)((int32_t)env->y[n + 1] - env->y[n]) << 16)
+			/ ((int32_t)env->x[n + 1] - env->x[n]);
 	else
 		e->slope = 0;
 }
@@ -2386,16 +2405,18 @@ static void channel_row_cell(struct bass_player *bp, struct bass_chan *ch, const
 static int order_playable(const struct bass_player *bp, int o)
 {
 	const int p = bp->bs->orders[o];
+	if (p >= 254 && bp->bs->model.it_orders)
+		return 0; /* a marker, whatever the format */
 	return p < bp->bs->npatterns && bp->bs->rows[p] != 0;
 }
 
 /* the next playable order from o, or -1 at the end of the song */
 static int find_order(const struct bass_player *bp, int o)
 {
-	const int it_s3m = is_it(bp) || is_s3m(bp);
+	const int end_mark = is_it(bp) || is_s3m(bp) || bp->bs->model.it_orders;
 	for (; o < bp->bs->norders; o++) {
 		const int p = bp->bs->orders[o];
-		if (p == 255 && it_s3m)
+		if (p == 255 && end_mark)
 			return -1;
 		if (order_playable(bp, o))
 			return o;
@@ -2403,9 +2424,9 @@ static int find_order(const struct bass_player *bp, int o)
 	return -1;
 }
 
-static void cell_at(const struct bass_player *bp, int c, struct bass_cell *out)
+static void cell_at(struct bass_player *bp, int c, struct bass_cell *out)
 {
-	bass_song_cell(bp->bs, bp->pattern, bp->row, c, out);
+	bass_song_cell(bp->bs, &bp->last_row, bp->pattern, bp->row, c, out);
 }
 
 /* the cell's note delay, or -1 for none */
@@ -2608,10 +2629,18 @@ static int back_jump(const struct bass_player *bp, int o, int r)
 	return (bp->jump_pending & (1 | 2)) && (o < bp->order || (o == bp->order && r < bp->row));
 }
 
+/* Whether the next row, in order o, belongs to the pattern that's playing:
+ * the row below, or a pattern loop's start. An edit can have given the order
+ * another pattern, which then waits until the order is played again. */
+static int stays_in_pattern(const struct bass_player *bp, int o)
+{
+	return bp->in_pattern && o == bp->order && !(bp->jump_pending & ~4);
+}
+
 /* moves to the next row; returns 0 at the end of the song */
 static int next_row(struct bass_player *bp)
 {
-	int o, r, at_break_row = 0;
+	int o, r, at_break_row = 0, stays;
 
 	if (bp->end_after_row && !bp->loops) {
 		bp->ended = 1;
@@ -2629,6 +2658,7 @@ static int next_row(struct bass_player *bp)
 			r = 0;
 		}
 	}
+	stays = stays_in_pattern(bp, o);
 	if ((bp->b & BASS_B_STOPBACK) && back_jump(bp, o, r)) {
 		/* without loops left the row holding the jump was the last one;
 		 * otherwise the jump is taken, using up a loop */
@@ -2670,7 +2700,9 @@ static int next_row(struct bass_player *bp)
 		o = f;
 	}
 	bp->order = o;
-	bp->pattern = bp->bs->orders[o];
+	if (!stays)
+		bp->pattern = bp->bs->orders[o];
+	bp->in_pattern = 1;
 	if (r >= bp->bs->rows[bp->pattern])
 		r = 0;
 	bp->row = r;
@@ -2679,7 +2711,7 @@ static int next_row(struct bass_player *bp)
 
 /* Whether the row after this one holds an XM F00. BASS reads the next row
  * as the last tick of the current one starts, so F00 acts a tick early. */
-static int next_row_stops(const struct bass_player *bp)
+static int next_row_stops(struct bass_player *bp)
 {
 	int o = bp->order, r = bp->row + 1, p, c, i;
 
@@ -2690,15 +2722,19 @@ static int next_row_stops(const struct bass_player *bp)
 		o++;
 		r = 0;
 	}
-	o = find_order(bp, o);
-	if (o < 0)
-		return 0;
-	p = bp->bs->orders[o];
+	if (stays_in_pattern(bp, o)) {
+		p = bp->pattern;
+	} else {
+		o = find_order(bp, o);
+		if (o < 0)
+			return 0;
+		p = bp->bs->orders[o];
+	}
 	if (r >= bp->bs->rows[p])
 		r = 0;
 	for (c = 0; c < bp->bs->channels; c++) {
 		struct bass_cell cell;
-		bass_song_cell(bp->bs, p, r, c, &cell);
+		bass_song_cell(bp->bs, &bp->last_row, p, r, c, &cell);
 		for (i = 0; i < cell.ncmd; i++)
 			if (cell.cmd[i][0] == BC_XMSPEED && cell.cmd[i][1] == 0)
 				return 1;
@@ -2711,6 +2747,7 @@ static void run_tick(struct bass_player *bp)
 	int c, i;
 	const int nchan = MIN(bp->bs->channels, 64);
 
+	bp->fresh = 0;
 	/* ramps stop where they are; voices that were silent start from 0 */
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
@@ -3438,6 +3475,7 @@ static void full_reset(struct bass_player *bp)
 	bp->rep = bp->reps = bp->extra_ticks = 0;
 	bp->ended = 0;
 	bp->jump_pending = 0;
+	bp->in_pattern = 0;
 	bp->break_row = 0;
 	bp->end_after_row = 0;
 	memset(bp->ch, 0, sizeof(bp->ch));
@@ -3506,6 +3544,19 @@ int bass_player_play(struct bass_player *bp, int order, int row)
 	return 0;
 }
 
+int bass_player_start(struct bass_player *bp, int order, int row)
+{
+	const int e = bass_player_play(bp, order, row);
+
+	if (e < 0)
+		return e;
+	bp->fresh = 1;
+	bp->start_order = order;
+	bp->start_row = row;
+	take_gain(bp);
+	return 0;
+}
+
 /* BASS_ChannelSetPosition's validation (SPEC-player-bass 6.7): the order
  * must be in the list, name a pattern (not --- or +++), and the row must be
  * in that pattern */
@@ -3536,7 +3587,7 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 		return -1;
 	/* after the end, and with POSRESET to (0, 0), BASS does a full reset */
 	if (bp->ended || (cut && !order && !row))
-		return bass_player_play(bp, order, row);
+		return bass_player_start(bp, order, row);
 	if (cut) {
 		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
@@ -3624,12 +3675,6 @@ void bass_player_set_events(struct bass_player *bp, tabby_event_ring *ring, int 
 {
 	bp->events = ring;
 	bp->row_events = rows;
-}
-
-void bass_player_refresh(struct bass_player *bp)
-{
-	bp->bs->cached_pattern = -1;
-	bp->bs->cached_row = -1;
 }
 
 void bass_player_set_loops(struct bass_player *bp, int count)
@@ -3795,8 +3840,139 @@ int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q)
 	bp->rec_bank = bank;
 	bp->rec_ins = ins;
 	bp->bank = bank;
+	bp->gain_nch = bs->nch;
 	apply_flags(bp);
 	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Edits (SPEC-edit 2.3, 2.4, 3.3) */
+
+struct bass_edit {
+	struct bass_song_update song;   /* after the commit, what was replaced */
+	int orders;                     /* the order list was edited */
+	int follow;                     /* the position moves with the music */
+	int map[256];                   /* the new number of each old order, or -1 */
+};
+
+struct pair {
+	const struct bass_song *old;
+	const struct bass_song_update *now;
+};
+
+/* An XM order naming a pattern the song doesn't have plays the empty pattern
+ * past the last one, whose number changes with the pattern count */
+static int is_extra(const struct tabby_bass_song *m, int pattern)
+{
+	return m->source == TABBY_SONG_FORMAT_XM && pattern == (int)m->pattern_count - 1;
+}
+
+static int alike(const void *ctx, uint32_t old, uint32_t now)
+{
+	const struct pair *p = (const struct pair *)ctx;
+	const int a = p->old->orders[old], b = p->now->m.orders[now];
+
+	return (a == b || (is_extra(&p->old->model, a) && is_extra(&p->now->m, b)))
+		&& (a < 256 ? p->old->rows[a] : 0) == (b < 256 ? p->now->rows[b] : 0);
+}
+
+/* The state a player has when it's made on a song with nothing to play */
+static void nowhere(struct bass_player *bp)
+{
+	memset(bp->ch, 0, sizeof(bp->ch));
+	memset(bp->bg, 0, sizeof(bp->bg));
+	bp->order = bp->row = bp->next_order = bp->next_row = 0;
+	bp->jump_pending = 0;
+	bp->pattern = bp->in_pattern = 0;
+	bp->tick = bp->speed = bp->tempo = bp->gvol = 0;
+	bp->nhist = 0;
+}
+
+int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_change *change)
+{
+	struct bass_edit *ed = tabby_song_mem_zalloc(bp->mem, sizeof(*ed));
+	struct pair pair;
+
+	if (!ed)
+		return TABBY_SONG_ERR_NOMEM;
+	if (bass_song_update_build(&ed->song, bp->bs, change->now, bp->ruleset, change->changed, bp->mem) != 0) {
+		tabby_song_mem_free(bp->mem, ed, sizeof(*ed));
+		return TABBY_SONG_ERR_NOMEM;
+	}
+	ed->orders = change->orders;
+	ed->follow = change->orders && change->position == TABBY_FOLLOW_MUSIC;
+	pair.old = bp->bs;
+	pair.now = &ed->song;
+	tabby_match_orders((uint32_t)bp->bs->norders, (uint32_t)ed->song.m.order_count, alike, &pair, ed->map);
+	bp->edit = ed;
+	return TABBY_SONG_OK;
+}
+
+int bass_player_edit_orders(const struct bass_player *bp)
+{
+	return bp->edit->song.m.order_count;
+}
+
+int bass_player_edit_rows(const struct bass_player *bp, int order)
+{
+	const struct bass_song_update *u = &bp->edit->song;
+	const int pat = u->m.orders[order];
+
+	return pat < (int)u->m.pattern_count ? u->rows[pat] : 0;
+}
+
+static int moved(const struct bass_player *bp, int order)
+{
+	return order >= 0 && order < bp->bs->norders && bp->edit->map[order] >= 0 ? bp->edit->map[order] : order;
+}
+
+/* Every order number playback holds, for the orders as they were */
+static void follow_music(struct bass_player *bp)
+{
+	const int from = bp->order;
+	int i;
+
+	bp->order = moved(bp, from);
+	if (bp->jump_pending & (1 | 8))
+		bp->next_order = moved(bp, bp->next_order);
+	else if (bp->jump_pending)
+		bp->next_order += bp->order - from;     /* a break or a pattern loop counts from the order */
+	bp->start_order = moved(bp, bp->start_order);
+	for (i = 0; i < 64; i++)
+		bp->ch[i].e6x_order = moved(bp, bp->ch[i].e6x_order);
+	for (i = 0; i < bp->nhist; i++)
+		bp->hist[i].order = moved(bp, bp->hist[i].order);
+}
+
+void bass_player_edit_commit(struct bass_player *bp)
+{
+	struct bass_edit *ed = bp->edit;
+	const int extra = is_extra(&bp->bs->model, bp->pattern);
+
+	if (!ed)
+		return;
+	if (ed->follow)
+		follow_music(bp);
+	bass_song_update_swap(&ed->song, bp->bs);
+	bp->last_row.valid = 0;
+	/* the pattern the song didn't have may be there now */
+	if (extra)
+		bp->pattern = ed->orders ? bp->bs->npatterns - 1 : bp->bs->orders[bp->order];
+	/* a player that hasn't played anything yet starts on the new song */
+	if (bp->fresh) {
+		if (bass_player_play(bp, bp->start_order, bp->start_row) < 0)
+			nowhere(bp);
+		take_gain(bp);
+	}
+}
+
+void bass_player_edit_finish(struct bass_player *bp)
+{
+	if (!bp->edit)
+		return;
+	bass_song_update_free(&bp->edit->song, bp->mem);
+	tabby_song_mem_free(bp->mem, bp->edit, sizeof(*bp->edit));
+	bp->edit = NULL;
 }
 
 struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
@@ -3847,8 +4023,10 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 		tabby_song_bank_retain(bp->rec_bank);
 	if (bp->rec_ins)
 		tabby_song_instruments_retain(bp->rec_ins);
+	bp->gain_nch = bp->bs->nch;
 	apply_flags(bp);
-	bass_player_play(bp, 0, 0);
+	bass_player_start(bp, 0, 0);
+	bp->fresh = 1;
 	return bp;
 }
 
@@ -3872,6 +4050,7 @@ void bass_player_destroy(struct bass_player *bp)
 	if (!bp)
 		return;
 	mem = bp->mem;
+	bass_player_edit_finish(bp);
 	free_old_records(bp);
 	free_samples(bp, bp->smp, bp->nsmp, bp->smp_bytes);
 	bass_song_release(&bp->song, mem);

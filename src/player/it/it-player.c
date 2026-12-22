@@ -25,6 +25,16 @@
 /* ------------------------------------------------------------------------ */
 /* Orders as the record counts them (seek 1) */
 
+uint32_t it_order_count(const uint8_t orders[256])
+{
+	uint32_t o, count = 0;
+
+	for (o = 0; o < 256; o++)
+		if (orders[o] != 255)
+			count = o + 1;
+	return count;
+}
+
 static unsigned order_entry(const struct it_player *ip, uint32_t o)
 {
 	return o < 256 ? ip->itr.orders[o] : 255;
@@ -40,7 +50,7 @@ static uint32_t order_rows(const struct it_player *ip, uint32_t o)
 /* ------------------------------------------------------------------------ */
 /* The row-visit record (seek 3) */
 
-static void rec_clear(struct it_record *r)
+void it_record_clear(struct it_record *r)
 {
 	if (r->bits)
 		memset(r->bits, 0, (r->total + 7) / 8);
@@ -185,7 +195,7 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 	long budget = ROW_BUDGET;
 	int start = 0, found = 0;
 
-	rec_clear(&ip->rec);
+	it_record_clear(&ip->rec);
 	ip->on_row = search_row;
 	ip->on_row_user = &s;
 	ip->flow_only = 1;
@@ -260,7 +270,7 @@ static void count_duration(struct it_player *ip, uint64_t *ticks)
 
 	memset(ticks, 0, sizeof(uint64_t) * 256);
 	memset(&d, 0, sizeof(d));
-	rec_clear(&ip->rec);
+	it_record_clear(&ip->rec);
 	ip->on_row = duration_row;
 	ip->on_row_user = &d;
 	ip->flow_only = 1;
@@ -279,7 +289,7 @@ static void count_duration(struct it_player *ip, uint64_t *ticks)
 	ip->flow_only = 0;
 	ip->on_row = NULL;
 	ip->on_row_user = NULL;
-	rec_clear(&ip->rec);
+	it_record_clear(&ip->rec);
 }
 
 uint64_t it_duration(const struct it_player *ip)
@@ -287,6 +297,9 @@ uint64_t it_duration(const struct it_player *ip)
 	const uint64_t *ticks = ip->dur_ticks[ip->ignore_back ? 1 : 0];
 	uint64_t sum = 0;
 	int t;
+
+	if (ip->dur_unknown)
+		return 0;
 
 	for (t = 0; t < 256; t++)
 		if (ticks[t])
@@ -299,7 +312,7 @@ uint64_t it_duration(const struct it_player *ip)
 
 static int read_options(struct it_player *ip, const struct tabby_player_options *o)
 {
-	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_POLYPHASE)
+	if (o->interpolation < TABBY_INTERP_NEAREST || o->interpolation > TABBY_INTERP_GAUSSIAN)
 		return -1;
 	ip->interp = o->interpolation;
 	ip->ramping = o->ramping != 0;
@@ -331,6 +344,7 @@ void it_player_destroy(struct it_player *ip)
 	if (!ip)
 		return;
 	mem = ip->mem;
+	it_player_edit_finish(ip);
 	if (ip->rec.bits)
 		tabby_song_mem_free(mem, ip->rec.bits, (ip->rec.total + 7) / 8 + 1);
 	if (ip->rec.row_at)
@@ -380,10 +394,7 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	ip->itr_made = 1;
 
 	/* the order count and the record's bits (seek 1, 3.5) */
-	ip->order_count = 0;
-	for (o2 = 0; o2 < 256; o2++)
-		if (ip->itr.orders[o2] != 255)
-			ip->order_count = o2 + 1;
+	ip->order_count = it_order_count(ip->itr.orders);
 	ip->rec.orders = ip->order_count;
 	ip->rec.row_at = tabby_song_mem_alloc(mem, sizeof(uint32_t) * (ip->order_count + 1));
 	if (!ip->rec.row_at)
@@ -436,7 +447,7 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	ip->rec.room = 256;
 	ip->ignore_back = o->ignore_backward_jumps != 0;
 
-	rec_clear(&ip->rec);
+	it_record_clear(&ip->rec);
 	it_restart(ip, 0, 0);
 	ip->cur_order = 0;
 	ip->cur_row = 0;
@@ -481,7 +492,7 @@ static int render_row(struct it_player *ip, struct it_step *st)
 			return IT_ROW_STOP;
 		if (ip->loops > 0)
 			ip->loops--;
-		rec_clear(&ip->rec);
+		it_record_clear(&ip->rec);
 		rec_visit(ip, st->order, st->row, st->hash, 0);
 		post(ip, TABBY_EVENT_SONG_WRAP, st->order, st->row, ip->ev_frame);
 	}
@@ -761,7 +772,7 @@ int it_player_seek_reset(struct it_player *ip, int order, int row)
 	if (skip < 0)
 		return skip;
 	it_seek_midi_flush(ip);
-	rec_clear(&ip->rec);
+	it_record_clear(&ip->rec);
 	it_restart(ip, (uint32_t)order, (uint32_t)row);
 	finish(ip, 0, was_ended);
 	return TABBY_PLAYER_OK;
@@ -807,7 +818,7 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 	ip->next_order = (uint32_t)order - 1;
 	ip->next_row = 0xFFFEu;
 	ip->break_row = (uint32_t)row;
-	rec_clear(&ip->rec);
+	it_record_clear(&ip->rec);
 	ip->ended = 0;
 	ip->stopped = 0;
 	ip->delivered = 0;
@@ -817,7 +828,7 @@ int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 }
 
 /* ------------------------------------------------------------------------ */
-/* Rebind and refresh */
+/* Rebind */
 
 int it_player_rebind(struct it_player *ip)
 {
@@ -838,11 +849,4 @@ int it_player_rebind(struct it_player *ip)
 	tabby_song_instruments_release(gone.insset);
 	tabby_song_bank_release(gone.bank);
 	return TABBY_PLAYER_OK;
-}
-
-int it_player_refresh(struct it_player *ip, uint32_t pattern)
-{
-	(void)ip;
-	(void)pattern;
-	return TABBY_PLAYER_ERR_UNSUPPORTED;
 }

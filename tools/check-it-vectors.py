@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Checks the IT-rules player against the tick-dump, render, jump and MIDI vectors
+"""Checks the IT-rules player against the tick-dump, render, jump, MIDI and Gaussian vectors
 (TESTPLAN-players 8).
 
     check-it-vectors.py TOOL VECTORS_DIR MODULES_DIR [--only CASE,...] [--kinds start,middle,...]
                         [-j N] [-v]
 
 TOOL is build/it-tick-dump. VECTORS_DIR holds VECTORS.tsv, JUMP-VECTORS.tsv and
-MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. Kinds: start, middle,
-render (512 and 16384 frames per call, plus the other sizes listed), jump, midi.
+MIDI-VECTORS.tsv; MODULES_DIR the synthetic modules' files/ folder. DUMP-IGNORE.tsv in
+the folder above that names dump fields to leave out. Kinds: start, middle, render (512 and
+16384 frames per call, plus the other sizes listed), jump, midi, gaussian (the renders again
+with Gaussian interpolation, from GAUSSIAN-VECTORS.tsv).
 Prints one line per check and a count per kind."""
 
 import argparse
@@ -16,6 +18,7 @@ import concurrent.futures
 import gzip
 import hashlib
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -76,7 +79,25 @@ def first_diff(got, want):
     return None
 
 
-def dump_check(tool, vdir, mdir, case, kind, expected, ticks):
+def ignored_fields(mdir):
+    """The dump fields DUMP-IGNORE.tsv, next to the modules' folder, leaves out per case. The
+    reference reads memory it doesn't own there."""
+    path = os.path.join(mdir, '..', 'DUMP-IGNORE.tsv')
+    out = {}
+    if os.path.exists(path):
+        for row in read_tsv(path):
+            if row['field'] != 'env.vol':
+                sys.exit('DUMP-IGNORE.tsv names a field this script does not know: ' + row['field'])
+            out.setdefault(row['case_id'], set()).add(row['field'])
+    return out
+
+
+def without_envelope_position(text):
+    """The dump with the first of each voice's three env values blanked"""
+    return re.sub(r'(?m)^(v .*? env )-?\d+ ', r'\1* ', text)
+
+
+def dump_check(tool, vdir, mdir, case, kind, expected, ticks, ignore=()):
     with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
         out = os.path.join(work, 'd.txt')
         cmd = [tool, '--dump', out, '--ticks', str(ticks)]
@@ -90,6 +111,8 @@ def dump_check(tool, vdir, mdir, case, kind, expected, ticks):
     name = '%s.%s%s.txt.gz' % (case, kind, '.expected' if expected else '')
     with gzip.open(os.path.join(vdir, 'dumps', name), 'rt') as f:
         want = f.read()
+    if 'env.vol' in ignore:
+        got, want = without_envelope_position(got), without_envelope_position(want)
     if got == want:
         return True, ''
     return False, first_diff(got, want) or 'differs'
@@ -133,7 +156,7 @@ def main():
     ap.add_argument('vectors')
     ap.add_argument('modules')
     ap.add_argument('--only')
-    ap.add_argument('--kinds', default='start,middle,render,jump,midi')
+    ap.add_argument('--kinds', default='start,middle,render,jump,midi,gaussian')
     ap.add_argument('-j', type=int, default=2)
     ap.add_argument('-v', action='store_true')
     a = ap.parse_args()
@@ -141,6 +164,7 @@ def main():
     only = set(a.only.split(',')) if a.only else None
 
     jobs = []
+    ignore = ignored_fields(a.modules)
     for row in read_tsv(os.path.join(a.vectors, 'VECTORS.tsv')):
         case = row['case_id']
         if only and case not in only:
@@ -149,11 +173,11 @@ def main():
         if 'start' in kinds:
             jobs.append(('start', case, lambda c=case, e=expected, t=row['start_ticks']:
                          dump_check(a.tool, a.vectors, a.modules, c, 'start', e and os.path.exists(
-                             os.path.join(a.vectors, 'dumps', c + '.start.expected.txt.gz')), 3000)))
+                             os.path.join(a.vectors, 'dumps', c + '.start.expected.txt.gz')), 3000, ignore.get(c, ()))))
         if 'middle' in kinds and row['middle_sha256'] != '-':
             jobs.append(('middle', case, lambda c=case, e=expected:
                          dump_check(a.tool, a.vectors, a.modules, c, 'middle', e and os.path.exists(
-                             os.path.join(a.vectors, 'dumps', c + '.middle.expected.txt.gz')), 500)))
+                             os.path.join(a.vectors, 'dumps', c + '.middle.expected.txt.gz')), 500, ignore.get(c, ()))))
         if 'render' in kinds:
             for n, col in ((512, 'render512'), (16384, 'render16384')):
                 if row[col] != '-':
@@ -184,6 +208,18 @@ def main():
                         h = hashlib.sha256(f.read()).hexdigest()
                 return h == w, ''
             jobs.append(('midi', case, midi))
+
+    if 'gaussian' in kinds and os.path.exists(os.path.join(a.vectors, 'GAUSSIAN-VECTORS.tsv')):
+        for row in read_tsv(os.path.join(a.vectors, 'GAUSSIAN-VECTORS.tsv')):
+            case = row['case_id']
+            if only and case not in only:
+                continue
+            sizes = [(512, row['render512']), (16384, row['render16384'])]
+            if row['render_other'] != '-':
+                sizes += [(int(n), w) for n, w in (i.split('=', 1) for i in row['render_other'].split(','))]
+            for n, w in sizes:
+                jobs.append(('gaussian%d' % n, case, lambda c=case, n=n, w=w:
+                             render_check(a.tool, a.modules, c, n, w, ['--interp', '4'])))
 
     counts = {}
     with concurrent.futures.ThreadPoolExecutor(a.j) as ex:

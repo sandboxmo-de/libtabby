@@ -911,7 +911,6 @@ static int rebind(int nfiles, char **files)
 			}
 			tabby_song_sequence_bind(song.sequence, NULL, NULL);
 			bad += tabby_player_rebind(a) != TABBY_PLAYER_ERR_ARGUMENT;
-			bad += tabby_player_refresh(a, 0) != TABBY_PLAYER_OK;
 			tabby_player_destroy(a);
 			tabby_player_destroy(b);
 			tabby_song_release(&song);

@@ -370,15 +370,15 @@ int play_args_parse(int argc, char **argv, struct play_args *a, char *err, size_
 	if (!a->out)
 		return fail(err, errlen, "no output file (-o)");
 	if (a->interpolation && strcmp(a->interpolation, "linear")) {
-		static const char *const names[] = { "nearest", "linear", "cubic", "polyphase" };
+		static const char *const names[] = { "nearest", "linear", "cubic", "polyphase", "gaussian" };
 		int k;
 
 		if (a->ruleset != TABBY_SONG_RULES_IT)
 			return fail(err, errlen, "interpolation %s isn't available: the BASS rule sets "
 				"interpolate linearly", a->interpolation);
-		for (k = 0; k < 4 && strcmp(a->interpolation, names[k]); k++)
+		for (k = 0; k < 5 && strcmp(a->interpolation, names[k]); k++)
 			;
-		if (k == 4)
+		if (k == 5)
 			return fail(err, errlen, "no interpolation called %s", a->interpolation);
 		a->interp = k;
 	}

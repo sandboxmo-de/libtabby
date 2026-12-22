@@ -156,7 +156,8 @@ int main(void)
 	CHECK(parse("-o O --module-api=1:x I", &a, err) < 0);
 	CHECK(parse("-o O --behaviour bass20 -i cubic I", &a, err) < 0 && strstr(err, "cubic"));
 	CHECK(parse("-o O -i cubic I", &a, err) == 0 && a.interp == TABBY_INTERP_CUBIC);
-	CHECK(parse("-o O -i gaussian I", &a, err) < 0 && strstr(err, "gaussian"));
+	CHECK(parse("-o O -i gaussian I", &a, err) == 0 && a.interp == TABBY_INTERP_GAUSSIAN);
+	CHECK(parse("-o O -i sinc I", &a, err) < 0 && strstr(err, "sinc"));
 	CHECK(parse("-o O I --chunk", &a, err) < 0 && strstr(err, "needs a value"));
 	CHECK(parse("-o", &a, err) < 0);
 

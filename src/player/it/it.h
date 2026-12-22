@@ -8,7 +8,7 @@
  * it. The sequencer (rows, ticks, effects, notes, NNA, macros) is in
  * it-control.c, the per-tick voice update in it-voice.c, the mixer in
  * it-mix.c, position, seeking and the row-visit record in it-player.c, and
- * saved states in it-state.c. Section numbers in comments are the specs':
+ * saved states in it-state.c, and edits in it-edit.c. Section numbers in comments are the specs':
  * SPEC-player-it-control (control), -voice, -mixer and -seek. */
 
 #ifndef TABBY_PLAYER_IT_H_
@@ -253,6 +253,8 @@ struct it_player {
 	it_row_fn on_row;
 	void *on_row_user;
 	int rec_alloc_ok, rec_nomem;  /* the create-time search may grow the loop list */
+	struct it_edit *edit;         /* what an open edit has derived, or NULL */
+	int dur_unknown;              /* an edit changed the flow since create */
 	uint64_t dur_ticks[2][256];   /* the duration's ticks per tempo, per ignore_back */
 	int32_t last_raw[2];          /* the mixer's last frame, a >> 11 */
 
@@ -269,6 +271,8 @@ void it_restart(struct it_player *ip, uint32_t order, uint32_t row);
 int it_tick(struct it_player *ip, struct it_step *st);
 uint32_t it_tick_length(unsigned rate, uint32_t tempo);
 uint32_t it_draw(struct it_player *ip);
+/* The rows a pattern plays: 64 when it's missing */
+uint32_t it_song_rows(const struct tabby_itr_song *s, uint32_t pattern);
 uint32_t it_pattern_rows(const struct it_player *ip, uint32_t pattern);
 void it_seek_midi_flush(struct it_player *ip);
 /* Zxx again inside the voice update (voice 3.3 step 3) */
@@ -305,8 +309,15 @@ int it_player_seek_reset(struct it_player *ip, int order, int row);
 int it_player_seek_jump(struct it_player *ip, int order, int row, int cut);
 uint64_t it_duration(const struct it_player *ip);
 int it_player_rebind(struct it_player *ip);
-int it_player_refresh(struct it_player *ip, uint32_t pattern);
 
+/* 1 + the last order entry that isn't 255 */
+uint32_t it_order_count(const uint8_t orders[256]);
+void it_record_clear(struct it_record *r);
+
+/* it-edit.c: SPEC-edit 2.3 and 2.4 */
+int it_player_edit_prepare(struct it_player *ip, const struct tabby_song_change *change);
+void it_player_edit_commit(struct it_player *ip);
+void it_player_edit_finish(struct it_player *ip);
 
 /* it-state.c */
 size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size);
