@@ -100,6 +100,7 @@ struct tabby_song_bank {
 	uint32_t refs;
 	struct tabby_song_mem mem;
 	struct tabby_song_link *users;        /* the players and pools with voices on it */
+	uint32_t bound;                       /* the sequences and instrument sets bound to it */
 	int format, codepage;
 	int structure_only;                   /* imported without sample data on purpose */
 	struct tabby_edit *edit;              /* the edit open on it, or NULL */
@@ -220,8 +221,40 @@ struct tabby_bank_change {
 	tabby_song_bank *bank;
 	struct tabby_song_bank was, now;
 	const uint8_t *what;      /* TABBY_EDIT_* for each record of now */
+	/* the number each old sample has now, 0 for one that has gone; NULL when none moved */
+	const uint32_t *moved;
+	const uint32_t *from;     /* the other way, for from_count new ones */
+	uint32_t from_count;
+	int renumbered;           /* the sequence's cells and the instruments' maps were given the new
+	                             numbers too */
 };
-/* What becomes of a voice that plays frame of sample n: 1 when it goes on. It stops when
+/* The number old sample n has now. Numbers past the old count stay what they are. */
+static inline uint32_t tabby_moved(const uint32_t *moved, uint32_t count, uint32_t n)
+{
+	return moved && n >= 1 && n <= count ? moved[n - 1] : n;
+}
+static inline uint32_t tabby_new_number(const struct tabby_bank_change *c, uint32_t n)
+{
+	return tabby_moved(c->moved, c->was.count, n);
+}
+/* The number new sample n had, or 0 for a new one */
+static inline uint32_t tabby_old_number(const struct tabby_bank_change *c, uint32_t n)
+{
+	if (c->moved)
+		return n <= c->from_count ? c->from[n - 1] : 0;
+	return n <= c->was.count ? n : 0;
+}
+
+/* The same for an instrument set */
+struct tabby_set_change {
+	tabby_song_instruments *insset;
+	struct tabby_song_instruments was, now;
+};
+/* What an instrument's edited says: its sample map, or anything else, isn't what the
+ * file had */
+enum { TABBY_EDITED_MAP = 1 };
+
+/* What becomes of a voice that played frame of what was sample n: 1 when it goes on. It stops when
  * the sample or its waveform has gone, or is replaced by one that's shorter and has no
  * loop for it, or when the host asked for that. released: past its sustain loop. */
 int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t frame, int released);
@@ -235,6 +268,7 @@ struct tabby_song_change {
 	int orders;               /* the order list was staged */
 	int position;             /* TABBY_KEEP_ORDER_NUMBER or TABBY_FOLLOW_MUSIC */
 	const struct tabby_bank_change *bank;   /* or NULL when no sample changes */
+	const struct tabby_set_change *set;     /* or NULL when no instrument does */
 };
 
 /* A player or a preview pool, for the edits of what it plays */

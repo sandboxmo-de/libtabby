@@ -262,6 +262,14 @@ static void bank_destroy(tabby_song_bank *b)
 	m.a.free(m.a.user, b, sizeof(*b));
 }
 
+/* Gives back the reference of a sequence or instrument set bound to it */
+static void unbind(tabby_song_bank *b)
+{
+	if (b)
+		b->bound--;
+	tabby_song_bank_release(b);
+}
+
 static void instruments_destroy(tabby_song_instruments *s)
 {
 	struct tabby_song_mem m = s->mem;
@@ -279,7 +287,7 @@ static void instruments_destroy(tabby_song_instruments *s)
 		tabby_song_mem_free(&m, s->ins, sizeof(*s->ins) * s->count);
 	}
 	m.a.free(m.a.user, s, sizeof(*s));
-	tabby_song_bank_release(bank);
+	unbind(bank);
 }
 
 static void sequence_destroy(tabby_song_sequence *q)
@@ -306,7 +314,7 @@ static void sequence_destroy(tabby_song_sequence *q)
 	tabby_song_mem_free(&m, q->omitted, sizeof(*q->omitted) * q->omitted_cap);
 	m.a.free(m.a.user, q, sizeof(*q));
 	tabby_song_instruments_release(ins);
-	tabby_song_bank_release(bank);
+	unbind(bank);
 }
 
 void tabby_song_bank_retain(tabby_song_bank *b)
@@ -364,7 +372,9 @@ void tabby_song_instruments_bind(tabby_song_instruments *s, tabby_song_bank *ban
 	old = s->bank;
 	tabby_song_bank_retain(bank);
 	s->bank = bank;
-	tabby_song_bank_release(old);
+	if (bank)
+		bank->bound++;
+	unbind(old);
 }
 
 void tabby_song_sequence_bind(tabby_song_sequence *q, tabby_song_instruments *ins,
@@ -381,8 +391,10 @@ void tabby_song_sequence_bind(tabby_song_sequence *q, tabby_song_instruments *in
 	tabby_song_bank_retain(bank);
 	q->ins = ins;
 	q->bank = bank;
+	if (bank)
+		bank->bound++;
 	tabby_song_instruments_release(oldi);
-	tabby_song_bank_release(oldb);
+	unbind(oldb);
 }
 
 tabby_song_bank *tabby_song_instruments_bank(const tabby_song_instruments *s)

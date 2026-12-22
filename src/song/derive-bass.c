@@ -1165,7 +1165,10 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 	/* reached without its header: everything else stays 0 */
 	if (in->xm_reach != TABBY_SONG_XM_HEADER)
 		return;
-	for (n = 0; n < 96; n++)
+	/* the model's map is for the IT rules' notes, an octave up */
+	for (n = 0; n < 96 && in->edited; n++)
+		o->sample_map[n] = in->sample_map[n + 12];
+	for (n = 0; n < 96 && !in->edited; n++)
 		o->sample_map[n] = in->xm_keymap[n] < in->sample_count
 			? (uint16_t)(in->first_sample + in->xm_keymap[n]) : 0;
 	for (e = 0; e < 2; e++) {
@@ -1594,6 +1597,12 @@ static int unpacked(int format, int made_from)
 	return format == TABBY_SONG_FORMAT_MTM ? TABBY_SONG_FORMAT_MOD : format;
 }
 
+static int bass_loads(int format)
+{
+	return format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT
+		&& format != TABBY_SONG_FORMAT_ULT;
+}
+
 /* An edited sample's, from its fields. What the player's pitch reads goes by the song's
  * flags. A tuning in that form is exact, and any other is the nearest BASS can play. */
 static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const struct tabby_song_sample *s,
@@ -1603,8 +1612,10 @@ static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const st
 	const int mtm = !linear && plays_mtm(k), mod = mtm || (!xm && !linear && (k->flags & TABBY_BF_MOD));
 
 	it_sample(s, linear, ruleset, o);
-	/* an MTM's own volumes can be above 64 */
-	o->vol = mtm && s->origin == TABBY_SONG_FORMAT_MTM ? s->raw_volume : imin(s->raw_volume, 64);
+	/* A MOD's or MTM's own volume byte can be past 64. One from a format BASS doesn't load
+	 * isn't in its units. */
+	if (bass_loads(s->origin))
+		o->vol = mod ? s->raw_volume : imin(s->raw_volume, 64);
 	if (s->tuning == TABBY_TUNING_MO3 && k->source == TABBY_SONG_FORMAT_MO3) {
 		o->tune = (int32_t)(k->flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM) ? s->mo3_word : s->mo3_word & 0xF8u);
 		o->relnote = s->mo3_transpose;

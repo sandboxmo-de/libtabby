@@ -497,11 +497,13 @@ static void leave(tabby_preview *v, const struct tabby_bank_change *c)
 	for (s = 0; s < v->count; s++) {
 		struct bass_chan *ch = &po->ch[s];
 		const struct preview_record *rec = &v->recs[v->slots[s].rec];
+		uint32_t n;
 
 		if (v->slots[s].state != PREVIEW_PLAYING || rec->bank != c->bank || !ch->v.on)
 			continue;
 		enter(v, s);
-		if ((rec->smp <= c->now.count && (c->now.samples[rec->smp - 1].flags & TABBY_SAMPLE_ADLIB))
+		n = tabby_new_number(c, rec->smp);
+		if ((n >= 1 && n <= c->now.count && (c->now.samples[n - 1].flags & TABBY_SAMPLE_ADLIB))
 		    || !tabby_voice_goes_on(c, rec->smp, (int32_t)ch->v.pos, !ch->keyon))
 			bass_voice_stop(&po->en, ch, 1);
 	}
@@ -530,11 +532,18 @@ static void follow(tabby_preview *v, const struct tabby_bank_change *c)
 	int s, r;
 
 	for (r = 0; r < v->count; r++) {
-		const struct preview_record *rec = &v->recs[r];
+		struct preview_record *rec = &v->recs[r];
 		const int gvol = po->samples[r + 1].global_volume, stereo = po->smp[r + 1].stereo;
 		struct tabby_bass_sample info;
 
-		if (rec->bank != c->bank || rec->smp > c->now.count || !c->what[rec->smp - 1])
+		if (rec->bank != c->bank)
+			continue;
+		rec->smp = tabby_new_number(c, rec->smp);
+		po->src[r + 1].smp = (int)rec->smp;
+		/* a note that waits plays nothing when its sample has gone */
+		if (rec->smp < 1)
+			memset(&po->smp[r + 1], 0, sizeof(po->smp[r + 1]));
+		if (rec->smp < 1 || rec->smp > c->now.count || !c->what[rec->smp - 1])
 			continue;
 		if (!v->lent)
 			new_units(v, r, &c->now.samples[rec->smp - 1]);

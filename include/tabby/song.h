@@ -652,6 +652,7 @@ struct tabby_song_instrument {
 	char name[TABBY_SONG_TEXT_MAX];
 	char filename[TABBY_SONG_TEXT_MAX];
 	uint8_t name_blank;        /* as for samples */
+	uint8_t edited;            /* not 0 once an edit has changed it, as for samples */
 };
 
 /* MO3 keeps each instrument's 826-byte record as stored, in sample mode

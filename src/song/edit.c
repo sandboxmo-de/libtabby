@@ -71,6 +71,7 @@ int tabby_edit_begin(tabby_edit **out, tabby_song_sequence *q)
 	e->q = q;
 	e->ins = q->ins;
 	e->bank = q->bank;
+	e->bank_count = q->bank->count;
 	tabby_song_sequence_retain(q);
 	tabby_song_instruments_retain(e->ins);
 	tabby_song_bank_retain(e->bank);
@@ -89,6 +90,7 @@ static void drop_build(tabby_edit *e)
 	if (!e->now)
 		return;
 	tabby_edit_bank_drop(e);
+	tabby_edit_set_drop(e);
 	for (u = gather(e); u; u = u->chain)
 		u->finish(u);
 	for (s = e->staged; s; s = s->next) {
@@ -547,6 +549,8 @@ int tabby_edit_prepare(tabby_edit *e)
 		error = build_table(e);
 	if (error == TABBY_SONG_OK)
 		error = tabby_edit_bank_build(e);
+	if (error == TABBY_SONG_OK)
+		error = tabby_edit_set_build(e);
 	if (error == TABBY_SONG_OK) {
 		if (e->orders_staged) {
 			memcpy(e->now->orders, e->orders, sizeof(e->now->orders));
@@ -566,6 +570,7 @@ int tabby_edit_prepare(tabby_edit *e)
 		change->orders = e->orders_staged;
 		change->position = e->position;
 		change->bank = e->bank_build ? &e->bank_build->change : NULL;
+		change->set = e->set_build ? &e->set_build->change : NULL;
 		for (u = gather(e); u && error == TABBY_SONG_OK; u = u->chain)
 			error = u->prepare(u, change);
 	}
@@ -596,6 +601,7 @@ int tabby_edit_commit(tabby_edit *e)
 	for (u = gather(e); u; u = u->chain)
 		u->leave(u, &e->change);
 	tabby_edit_bank_swap(e);
+	tabby_edit_set_swap(e);
 	patterns = q->patterns;
 	slots = q->pattern_slots;
 	q->patterns = now->patterns;

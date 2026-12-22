@@ -49,6 +49,11 @@ struct tabby_bank_build {
 	uint32_t old_count, count;
 };
 
+struct tabby_set_build {
+	struct tabby_set_change change;
+	uint8_t *mine;                  /* per record: 1 when each table has one of its own */
+};
+
 struct tabby_edit {
 	struct tabby_song_mem mem;      /* the edit's own memory */
 	tabby_song_sequence *q;
@@ -65,11 +70,17 @@ struct tabby_edit {
 	int identity_staged;
 	uint64_t identity;
 	struct tabby_staged_sample *samples;
+	/* a move of samples: from, as the call gave it, and what it makes of each old number */
+	int move_staged, fix_references;
+	uint32_t *from, from_count;
+	uint32_t *moved;                /* bank_count + 1 entries */
+	uint32_t bank_count;            /* the samples there were when the edit began */
 	/* prepare: the sequence as it will be. The patterns nothing touched share
 	 * their cells with the one that's playing. After a commit it holds the
 	 * pattern table that was replaced. */
 	tabby_song_sequence *now;
 	struct tabby_bank_build *bank_build;    /* NULL when no sample changes */
+	struct tabby_set_build *set_build;      /* NULL when no instrument does */
 	struct tabby_song_change change;
 };
 
@@ -83,5 +94,10 @@ int tabby_edit_bank_build(tabby_edit *e);
 void tabby_edit_bank_swap(tabby_edit *e);
 void tabby_edit_bank_drop(tabby_edit *e);
 void tabby_edit_samples_end(tabby_edit *e);
+
+/* edit-instruments.c, the same for the instrument set */
+int tabby_edit_set_build(tabby_edit *e);
+void tabby_edit_set_swap(tabby_edit *e);
+void tabby_edit_set_drop(tabby_edit *e);
 
 #endif

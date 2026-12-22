@@ -153,8 +153,8 @@ static void played_free(tabby_player *p, struct tabby_played *r)
 }
 
 /* Gets what p's record needs for so many samples and instruments: the counts, and new
- * arrays only where p's have no room */
-static int played_make(tabby_player *p, struct tabby_played *r, uint32_t samples, uint32_t instruments)
+ * arrays only where p's have no room, or for the samples when anew is set */
+static int played_make(tabby_player *p, struct tabby_played *r, uint32_t samples, uint32_t instruments, int anew)
 {
 	int k;
 
@@ -164,7 +164,7 @@ static int played_make(tabby_player *p, struct tabby_played *r, uint32_t samples
 	for (k = 0; k < 2; k++) {
 		const size_t bytes = ((size_t)r->count[k] + 7) / 8 + !r->count[k];
 
-		if (p->played.bits[k] && bytes <= p->played.bytes[k])
+		if (p->played.bits[k] && bytes <= p->played.bytes[k] && !(anew && k == TABBY_PLAYED_SAMPLES))
 			continue;
 		r->bits[k] = tabby_song_mem_zalloc(&p->mem, bytes);
 		r->bytes[k] = bytes;
@@ -180,7 +180,7 @@ static int played_make(tabby_player *p, struct tabby_played *r, uint32_t samples
 static int played_prepare(tabby_player *p, struct tabby_played *r)
 {
 	return played_make(p, r, tabby_song_bank_count(tabby_song_sequence_bank(p->seq)),
-		tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq)));
+		tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq)), 0);
 }
 
 /* Puts that in place, keeping the bits of numbers that are still there. r has the arrays
@@ -207,6 +207,22 @@ static void played_swap(tabby_player *p, struct tabby_played *r)
 			d->bits[k][n >> 3] &= (uint8_t)~(1u << (n & 7));
 		d->count[k] = r->count[k];
 	}
+}
+
+/* The same when samples have moved, and their bits with them */
+static void played_move(tabby_player *p, struct tabby_played *r, const struct tabby_bank_change *c)
+{
+	const struct tabby_played old = p->played;
+	uint32_t n;
+
+	p->played.bits[TABBY_PLAYED_SAMPLES] = r->bits[TABBY_PLAYED_SAMPLES];
+	p->played.bytes[TABBY_PLAYED_SAMPLES] = r->bytes[TABBY_PLAYED_SAMPLES];
+	p->played.count[TABBY_PLAYED_SAMPLES] = r->count[TABBY_PLAYED_SAMPLES];
+	for (n = 1; n <= old.count[TABBY_PLAYED_SAMPLES]; n++)
+		if ((old.bits[TABBY_PLAYED_SAMPLES][(n - 1) >> 3] >> ((n - 1) & 7)) & 1)
+			tabby_played_mark(&p->played, TABBY_PLAYED_SAMPLES, tabby_new_number(c, n));
+	r->bits[TABBY_PLAYED_SAMPLES] = old.bits[TABBY_PLAYED_SAMPLES];
+	r->bytes[TABBY_PLAYED_SAMPLES] = old.bytes[TABBY_PLAYED_SAMPLES];
 }
 
 static void played_commit(tabby_player *p, struct tabby_played *r)
@@ -371,7 +387,8 @@ static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_chang
 	const int own = change->old == p->seq && (change->patterns || change->orders);
 
 	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq) && played_make(p, &p->edited_played,
-	    change->bank->now.count, tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq))) < 0)
+	    change->bank->now.count, tabby_song_instruments_count(tabby_song_sequence_instruments(p->seq)),
+	    change->bank->moved != NULL) < 0)
 		return TABBY_SONG_ERR_NOMEM;
 	if (p->it)
 		return own ? it_player_edit_prepare(p->it, change) : TABBY_SONG_OK;
@@ -402,11 +419,15 @@ static void edit_commit(struct tabby_song_user *u, const struct tabby_song_chang
 {
 	tabby_player *p = player_of(u);
 
-	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq))
-		played_swap(p, &p->edited_played);
+	if (change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq)) {
+		if (change->bank->moved)
+			played_move(p, &p->edited_played, change->bank);
+		else
+			played_swap(p, &p->edited_played);
+	}
 	if (p->it) {
 		if (change->bank)
-			it_player_follow(p->it, change->bank);
+			it_player_follow(p->it, change->bank, change->old == p->seq);
 		it_player_edit_commit(p->it);
 		return;
 	}

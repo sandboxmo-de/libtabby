@@ -147,6 +147,21 @@ struct tabby_song_sample *tabby_edit_sample(tabby_edit *e, uint32_t n);
 enum { TABBY_DATA_16BIT = 0x1, TABBY_DATA_STEREO = 0x2, TABBY_DATA_STOP_VOICES = 0x4 };
 void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags);
 
+/* Moves samples: from[i] is the number of the one that goes into slot i + 1, or 0 for an
+ * empty slot, and count is the bank's new count. Inserting, deleting, swapping and
+ * copying are all this one call. A number given twice makes a copy; one left out is gone.
+ *
+ * With fix_references, the instruments' sample maps, and the cells of a song in sample
+ * mode, get the new numbers: 0 for a sample that's gone, and the lowest for one that's
+ * copied. A number past the old count stays. Prepare refuses a number a cell can't hold
+ * (past 255), and a move while another sequence or instrument set is bound to the bank,
+ * since only this sequence's references are known.
+ *
+ * Voices follow their sample to its new number, and stop when it's gone. The call comes
+ * once in an edit, before any other that uses sample numbers, which then takes the new
+ * ones. In a sample-mode song that includes patterns, with fix_references. */
+int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references);
+
 /* Sets the song identity saved states are matched on, for a new song or a
  * copy that goes its own way */
 int tabby_edit_identity(tabby_edit *e, uint64_t identity);

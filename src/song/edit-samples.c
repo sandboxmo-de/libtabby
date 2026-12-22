@@ -4,7 +4,7 @@
  * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
-/* Edits of a bank (SPEC-edit 7, 8.3): sample records and waveforms */
+/* Edits of a bank (SPEC-edit 7, 8.3): sample records, waveforms and moves */
 
 #include <math.h>
 #include <string.h>
@@ -37,9 +37,18 @@ static void new_record(const tabby_edit *e, struct tabby_song_sample *s)
 	s->xm_reached = 1;
 }
 
+/* The old number of what's in slot n, after the move if there is one, or 0 */
+static uint32_t source(const tabby_edit *e, uint32_t n)
+{
+	if (e->move_staged)
+		return n <= e->from_count && e->from ? e->from[n - 1] : 0;
+	return n <= e->bank->count ? n : 0;
+}
+
 static struct tabby_staged_sample *stage(tabby_edit *e, uint32_t n)
 {
 	struct tabby_staged_sample *s;
+	uint32_t from;
 
 	if (!e || e->state != TABBY_EDIT_OPEN)
 		return NULL;
@@ -56,8 +65,9 @@ static struct tabby_staged_sample *stage(tabby_edit *e, uint32_t n)
 		return NULL;
 	}
 	s->n = n;
-	if (n <= e->bank->count)
-		s->was = e->bank->samples[n - 1];
+	from = source(e, n);
+	if (from)
+		s->was = e->bank->samples[from - 1];
 	else
 		new_record(e, &s->was);
 	s->rec = s->was;
@@ -101,8 +111,71 @@ void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_
 	return s->data;
 }
 
+/* Gives the cells of a sample-mode song the new numbers */
+static int renumber_cells(tabby_edit *e)
+{
+	const tabby_song_sequence *q = e->q;
+	uint32_t p, r, c;
+
+	for (p = 0; p < q->pattern_slots; p++) {
+		const int32_t rows = tabby_song_pattern_rows(q, p);
+		struct tabby_song_cell *grid = NULL;
+
+		for (r = 0; r < (uint32_t)(rows > 0 ? rows : 0); r++)
+			for (c = 0; c < 64; c++) {
+				struct tabby_song_cell cell;
+				uint32_t to;
+
+				tabby_song_cell_get(q, p, r, c, &cell);
+				to = tabby_moved(e->moved, e->bank->count, cell.instrument);
+				if (to == cell.instrument)
+					continue;
+				if (!grid && !(grid = tabby_edit_pattern(e, p, 0, tabby_song_pattern_form(q, p))))
+					return e->error;
+				/* past what a cell can say, prepare refuses it */
+				grid[(size_t)r * 64 + c].instrument = (uint16_t)to;
+			}
+	}
+	return TABBY_SONG_OK;
+}
+
+int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references)
+{
+	uint32_t i;
+
+	if (!e)
+		return TABBY_SONG_ERR_ARGUMENT;
+	if (e->state != TABBY_EDIT_OPEN)
+		return TABBY_SONG_ERR_BUSY;
+	if ((!from && count) || count > MAX_SAMPLES || e->move_staged || e->samples || (fix_references && e->staged))
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
+	for (i = 0; i < count; i++)
+		if (from[i] > e->bank->count)
+			return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
+	e->from = (uint32_t *)tabby_song_mem_zalloc(&e->mem, sizeof(*e->from) * (count + 1u));
+	e->moved = (uint32_t *)tabby_song_mem_zalloc(&e->mem, sizeof(*e->moved) * (e->bank_count + 1u));
+	e->from_count = count;
+	e->move_staged = 1;
+	e->fix_references = fix_references != 0;
+	if (!e->from || !e->moved)
+		return tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
+	for (i = 0; i < count; i++) {
+		e->from[i] = from[i];
+		/* one that's copied keeps its lowest number */
+		if (from[i] && !e->moved[from[i] - 1])
+			e->moved[from[i] - 1] = i + 1;
+	}
+	if (fix_references && !(e->q->settings.flags & TABBY_SONG_INSTRUMENTS))
+		return renumber_cells(e);
+	return TABBY_SONG_OK;
+}
+
 void tabby_edit_samples_end(tabby_edit *e)
 {
+	if (e->from)
+		tabby_song_mem_free(&e->mem, e->from, sizeof(*e->from) * (e->from_count + 1u));
+	if (e->moved)
+		tabby_song_mem_free(&e->mem, e->moved, sizeof(*e->moved) * (e->bank_count + 1u));
 	while (e->samples) {
 		struct tabby_staged_sample *s = e->samples;
 
@@ -292,24 +365,69 @@ static void free_tables(tabby_song_bank *b, struct tabby_song_bank *t)
 	free_table(b, t->edge_bass, t->count, sizeof(*t->edge_bass));
 }
 
+/* Frees parts the edit made for new record i, which something else takes the place of */
+static void drop_mine(tabby_song_bank *b, struct tabby_bank_build *bb, uint32_t i, int parts)
+{
+	free_parts(b, &bb->change.now, i, bb->mine[i] & parts);
+	bb->mine[i] &= (uint8_t)~parts;
+}
+
+/* New record i from what's in the old slot from. The first slot that names it has its
+ * memory, and a copy gets its own. */
+static int carry(tabby_edit *e, struct tabby_bank_build *bb, uint32_t i, uint32_t from)
+{
+	tabby_song_bank *b = e->bank;
+	struct tabby_song_bank *now = &bb->change.now;
+	const struct tabby_song_sample *s = &b->samples[from - 1];
+	void *data;
+
+	now->samples[i] = *s;
+	now->data_size[i] = b->data_size[from - 1];
+	/* the BASS rules read a MOD's finetunes and volumes from its header, slot by slot */
+	if (from != i + 1 && b->format == TABBY_SONG_FORMAT_MOD)
+		now->samples[i].edited = 1;
+	if (!bb->kept[from - 1]) {
+		if (now->edge_it)
+			now->edge_it[i] = b->edge_it[from - 1];
+		if (now->edge_bass)
+			now->edge_bass[i] = b->edge_bass[from - 1];
+		bb->kept[from - 1] = KEEP_ALL;
+		return TABBY_SONG_OK;
+	}
+	bb->what[i] = TABBY_EDIT_CHANGED | TABBY_EDIT_DATA;
+	if (!s->data)
+		return TABBY_SONG_OK;
+	now->samples[i].data = NULL;
+	data = tabby_song_mem_alloc(&b->mem, now->data_size[i]);
+	if (!data)
+		return TABBY_SONG_ERR_NOMEM;
+	memcpy(data, s->data, now->data_size[i]);
+	now->samples[i].data = data;
+	bb->mine[i] = KEEP_DATA;
+	return make_edges(b, bb, i);
+}
+
 /* One staged sample into the new table */
 static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct tabby_staged_sample *st)
 {
 	tabby_song_bank *b = e->bank;
 	struct tabby_song_bank *now = &bb->change.now;
-	const uint32_t i = st->n - 1;
-	const int had = i < bb->old_count;
+	const uint32_t i = st->n - 1, from = source(e, st->n);
+	const int had = from != 0;
+	uint8_t none = 0, *const kept = had && !(bb->what[i] & TABBY_EDIT_DATA) ? &bb->kept[from - 1] : &none;
 	struct tabby_song_sample s;
 	int error = tidy(st, &s), adlib, what = 0;
 
 	if (error != TABBY_SONG_OK)
 		return error;
-	s.data = st->was.data;
+	/* a copied slot has data of its own already */
+	s.data = now->samples[i].data;
 	s.length = st->was.length;
 	adlib = (s.flags & TABBY_SAMPLE_ADLIB) != 0;
 	if (st->data_staged || adlib != ((st->was.flags & TABBY_SAMPLE_ADLIB) != 0)) {
 		/* the FM synthesizer's voices play a point of their own */
 		what |= TABBY_EDIT_DATA;
+		drop_mine(b, bb, i, KEEP_DATA);
 		if (st->data_flags & TABBY_DATA_STOP_VOICES)
 			what |= TABBY_EDIT_STOP;
 		s.flags &= ~FORMAT_FLAGS;
@@ -330,8 +448,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 			s.data = st->data;
 			now->data_size[i] = st->data_bytes;
 		}
-		if (had)
-			bb->kept[i] &= (uint8_t)~KEEP_DATA;
+		*kept &= (uint8_t)~KEEP_DATA;
 	}
 	/* a record without data keeps the loop its header had */
 	if (s.data)
@@ -347,10 +464,10 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		s.edited = 1;
 	}
 	now->samples[i] = s;
-	bb->what[i] = (uint8_t)what;
+	bb->what[i] |= (uint8_t)what;
 	if (what & (TABBY_EDIT_DATA | TABBY_EDIT_LOOPS)) {
-		if (had)
-			bb->kept[i] &= (uint8_t)~(KEEP_IT | KEEP_BASS);
+		drop_mine(b, bb, i, KEEP_IT | KEEP_BASS);
+		*kept &= (uint8_t)~(KEEP_IT | KEEP_BASS);
 		return make_edges(b, bb, i);
 	}
 	return TABBY_SONG_OK;
@@ -365,13 +482,17 @@ int tabby_edit_bank_build(tabby_edit *e)
 	uint32_t i;
 	int error = TABBY_SONG_OK;
 
-	if (!e->samples)
+	if (!e->samples && !e->move_staged)
 		return TABBY_SONG_OK;
+	/* others' references would go wrong unseen */
+	if (e->move_staged && b->bound != (uint32_t)(e->q->bank == b) + (uint32_t)(e->ins->bank == b))
+		return TABBY_SONG_ERR_ARGUMENT;
 	bb = (struct tabby_bank_build *)tabby_song_mem_zalloc(&e->mem, sizeof(*bb));
 	if (!bb)
 		return TABBY_SONG_ERR_NOMEM;
 	e->bank_build = bb;
-	bb->old_count = bb->count = b->count;
+	bb->old_count = b->count;
+	bb->count = e->move_staged ? e->from_count : b->count;
 	for (st = e->samples; st; st = st->next)
 		if (st->n > bb->count)
 			bb->count = st->n;
@@ -394,15 +515,15 @@ int tabby_edit_bank_build(tabby_edit *e)
 	    || !bb->what || !bb->mine || !bb->kept)
 		return TABBY_SONG_ERR_NOMEM;
 	bb->change.what = bb->what;
-	for (i = 0; i < bb->count; i++) {
-		if (i < bb->old_count) {
-			now->samples[i] = b->samples[i];
-			now->data_size[i] = b->data_size[i];
-			if (now->edge_it)
-				now->edge_it[i] = b->edge_it[i];
-			if (now->edge_bass)
-				now->edge_bass[i] = b->edge_bass[i];
-			bb->kept[i] = KEEP_ALL;
+	bb->change.moved = e->moved;
+	bb->change.from = e->from;
+	bb->change.from_count = e->from_count;
+	bb->change.renumbered = e->fix_references;
+	for (i = 0; i < bb->count && error == TABBY_SONG_OK; i++) {
+		const uint32_t from = source(e, i + 1);
+
+		if (from) {
+			error = carry(e, bb, i, from);
 		} else {
 			new_record(e, &now->samples[i]);
 			bb->what[i] = TABBY_EDIT_CHANGED;
@@ -418,6 +539,7 @@ int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t f
 	const struct tabby_song_sample *s;
 	int what;
 
+	n = tabby_new_number(c, n);
 	if (n < 1 || n > c->now.count)
 		return 0;
 	s = &c->now.samples[n - 1];

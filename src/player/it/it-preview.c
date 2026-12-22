@@ -396,10 +396,22 @@ static void follow(tabby_preview *v, const struct tabby_bank_change *c)
 	struct it_pool *po = pool_of(v);
 	int s, r;
 
-	for (r = 0; r < v->count; r++) {
-		const struct preview_record *rec = &v->recs[r];
+	for (s = 0; s < v->count; s++) {
+		struct it_live *lv = &po->live[s];
 
-		if (rec->bank == c->bank && rec->smp <= c->now.count && c->what[rec->smp - 1])
+		if (v->slots[s].state == PREVIEW_FREE || v->recs[v->slots[s].rec].bank != c->bank)
+			continue;
+		lv->sample = tabby_new_number(c, lv->sample);
+		if (lv->direct)
+			lv->cell.instrument = (uint16_t)tabby_new_number(c, lv->cell.instrument);
+	}
+	for (r = 0; r < v->count; r++) {
+		struct preview_record *rec = &v->recs[r];
+
+		if (rec->bank != c->bank)
+			continue;
+		rec->smp = tabby_new_number(c, rec->smp);
+		if (rec->smp >= 1 && rec->smp <= c->now.count && c->what[rec->smp - 1])
 			tabby_song_edge_it_fill(&c->now.samples[rec->smp - 1], &po->edges[r],
 				po->blocks + (size_t)r * TABBY_EDGE_IT_BYTES);
 	}

@@ -831,9 +831,14 @@ void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struc
 {
 	const struct tabby_song_sample *S;
 	const struct tabby_song_instrument *I;
+	const int plays = plays_on(en, v, c);
+	const uint32_t was = v->smp;
 	int what;
 
-	if (!plays_on(en, v, c) || v->smp > c->now.count)
+	/* a channel keeps its last sample's number when it's silent too */
+	if (en->recs[v->smp_rec].bank == c->bank)
+		v->smp = tabby_new_number(c, v->smp);
+	if (!plays || v->smp < 1 || v->smp > c->now.count)
 		return;
 	S = &c->now.samples[v->smp - 1];
 	what = c->what[v->smp - 1];
@@ -849,7 +854,7 @@ void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struc
 	}
 	if (what & TABBY_EDIT_LOOPS)
 		follow_loop(v, S);
-	else if ((what & TABBY_EDIT_DATA) && v->plen == c->was.samples[v->smp - 1].length)
+	else if ((what & TABBY_EDIT_DATA) && v->plen == c->was.samples[was - 1].length)
 		v->plen = S->length;     /* it plays to the end of the data */
 	if (what & TABBY_EDIT_GLOBAL_VOLUME) {
 		I = insmode(en) ? it_voice_instrument(en, v) : NULL;

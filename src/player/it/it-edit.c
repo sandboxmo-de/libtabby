@@ -244,11 +244,27 @@ void it_player_leave(struct it_player *ip, const struct tabby_bank_change *c)
 	}
 }
 
-void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c)
+void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own)
 {
+	/* in sample mode the channels' instrument numbers are samples */
+	const int numbers = own && c->moved && c->renumbered && !(ip->en.song_flags & TABBY_SONG_INSTRUMENTS);
 	int i;
 
-	for (i = 0; i < IT_VOICES; i++)
-		it_voice_follow(&ip->en, &ip->v[i], c);
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		it_voice_follow(&ip->en, v, c);
+		if (i >= IT_CHANNELS || !own || !c->moved)
+			continue;
+		if (numbers) {
+			if (v->lastins > 0)
+				v->lastins = (int)tabby_new_number(c, (uint32_t)v->lastins);
+			v->pins = (int)tabby_new_number(c, (uint32_t)v->pins);
+			v->r_ins = (int)tabby_new_number(c, (uint32_t)v->r_ins);
+		}
+		if (numbers || ip->live[i].direct)
+			ip->live[i].cell.instrument = (uint16_t)tabby_new_number(c, ip->live[i].cell.instrument);
+		ip->live[i].sample = tabby_new_number(c, ip->live[i].sample);
+	}
 	ip->en.nsamples = tabby_song_bank_count(ip->recs[0].bank);
 }
