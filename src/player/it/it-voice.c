@@ -477,6 +477,13 @@ static int64_t ratio_step(int64_t f, uint32_t t)
 	return (f * (int64_t)t) / 65536;
 }
 
+/* A step's result, before the next one takes it: a frequency keeps its low 32 bits, which
+ * can make it negative, and a period stops at 2^31 - 1 (control 3.1.1 item 9) */
+static int64_t in_range(int64_t f, int hz)
+{
+	return hz ? low32(f) : cap31(f);
+}
+
 static inline TABBY_ALWAYS_INLINE void pitch_chain(struct it_engine *en, int c, struct it_voice *v, const struct tabby_song_instrument *I)
 {
 	const int hz = hertz(en);
@@ -498,6 +505,7 @@ static inline TABBY_ALWAYS_INLINE void pitch_chain(struct it_engine *en, int c, 
 				const int64_t R = it_coarse_up[16 * a];
 				f = (f * 65536 + R / 2) / R;
 			}
+			f = in_range(f, hz);
 		}
 	}
 	if (c >= 0 && en->t.first && v->r_ft == TABBY_ITR_FX_Z)
@@ -512,7 +520,7 @@ static inline TABBY_ALWAYS_INLINE void pitch_chain(struct it_engine *en, int c, 
 			const int a = e < 0 ? (-e < 255 ? -e : 255) : (e < 255 ? e : 255);
 			const int down = hz ? e < 0 : e >= 0;
 
-			f = ratio_step(f, down ? it_coarse_down[a] : it_coarse_up[a]);
+			f = in_range(ratio_step(f, down ? it_coarse_down[a] : it_coarse_up[a]), hz);
 		}
 	}
 	if (v->flags & IT_F_VIBRATO) {
@@ -557,7 +565,7 @@ static inline TABBY_ALWAYS_INLINE void pitch_chain(struct it_engine *en, int c, 
 				ratio = dn ? it_fine_down[L] : it_fine_up[L];
 			else
 				ratio = dn ? it_coarse_down[L / 4 < 255 ? L / 4 : 255] : it_coarse_up[L / 4 < 255 ? L / 4 : 255];
-			f = f - (ratio_step(f, ratio) - f);
+			f = in_range(f - (ratio_step(f, ratio) - f), hz);
 		}
 	}
 	if (v->flags & IT_F_NEWNOTE)

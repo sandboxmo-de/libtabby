@@ -2423,6 +2423,110 @@ static void tracker_compat(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Pitches past 2^31 - 1 in the voice update (SPEC-player-it-voice 3.3, control 3.1.1 items 9
+ * and 10). Each step's result has to be back in range before the next one. */
+
+static void held_cell(struct tabby_song_cell *cells)
+{
+	cells[0].note = 61;
+	cells[0].instrument = 1;
+}
+
+/* A frequency's low 32 bits as a signed number, without a cast that depends on the compiler */
+static int64_t wrapped(int64_t x)
+{
+	const int64_t u = x & 0xFFFFFFFF;
+
+	return u > 2147483647 ? u - ((int64_t)1 << 32) : u;
+}
+
+static void pitch_range(int n, char **files)
+{
+	static int32_t buf[2 * ROW];
+	static const struct {
+		int hertz, envelope;       /* the envelope's value, 0..64 */
+		int arpeggio, vibrato, autovib, backward;
+		int32_t pitch;
+	} runs[] = {
+		{ 1, 64, 0, 0, 0, 1, 1000000000 },      /* 2 510 757 446 wraps below 0 */
+		{ 1, 64, 0, 0, 0, 0, 2000000000 },      /* 5 021 514 892 wraps past it */
+		{ 1, 64, 1, 0, 0, 1, 2000000000 },
+		{ 1, 64, 0, 1, 0, 1, 1000000000 },
+		{ 1, 32, 0, 0, 1, 1, 2140000000 },
+		{ 0, 0, 0, 0, 0, 0, 1000000000 },
+		{ 0, 0, 0, 1, 0, 0, 1000000000 },
+		{ 0, 0, 0, 1, 1, 0, 2147483647 },
+		{ 0, 0, 1, 1, 1, 0, 2147483647 },
+	};
+	size_t i;
+
+	(void)n;
+	(void)files;
+	for (i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
+		const int down = runs[i].envelope == 0;
+		struct tabby_song song;
+		struct tabby_song_envelope *E;
+		struct it_voice *v;
+		tabby_player *p;
+		tabby_edit *e;
+		int64_t f = runs[i].pitch, inc;
+
+		if (!compat_song(&song, 0, TABBY_COMPAT_ALL & ~(runs[i].hertz ? 0ul : 1ul << TABBY_COMPAT_PERIODS_ARE_HERTZ),
+			held_cell))
+			return;
+		tabby_edit_begin(&e, song.sequence);
+		E = &tabby_edit_instrument(e, 1)->env[TABBY_ENV_PITCH];
+		E->nodes = 2;
+		E->ticks[0] = 0;
+		E->ticks[1] = 200;
+		E->values[0] = E->values[1] = (uint8_t)runs[i].envelope;
+		tabby_edit_instrument(e, 1)->flags |= TABBY_INS_ENV_ON << (4 * TABBY_ENV_PITCH);
+		if (runs[i].autovib) {
+			struct tabby_song_sample *s = tabby_edit_sample(e, 1);
+
+			s->vib_depth = 100;
+			s->vib_speed = 64;
+			s->vib_rate = 255;
+			s->vib_type = 2;       /* the square, 64 at first */
+		}
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "run %d: the edit", (int)i);
+		p = compat_player(&song, 0);
+		tabby_player_render(p, buf, 1000, TABBY_PLAYER_S32);
+		v = &tabby_player_it_of(p)->v[0];
+		/* tick 2 of the row, with these as the cell and the sample would leave them */
+		v->freq = runs[i].pitch;
+		v->avib_pos = 0;
+		v->avib_depth = 100 << 8;
+		v->rowcmd = runs[i].arpeggio ? IT_CMD_ARPEGGIO : IT_CMD_NONE;
+		v->m_j = 0xCC;
+		if (runs[i].vibrato) {
+			v->flags |= IT_F_VIBRATO;
+			v->vib_type = 0;
+			v->vib_pos = 0;        /* the sine's 0: the slide leaves what it's given */
+			v->vib_depth = 60;
+		}
+		if (runs[i].hertz) {
+			if (runs[i].arpeggio)
+				f = wrapped(f * 131072 / 65536);
+			if (runs[i].envelope == 64)
+				f = wrapped(f * 164545 / 65536);
+			if (runs[i].autovib)
+				f = wrapped(f - (f * 59880 / 65536 - f));
+			inc = f * ((int64_t)1 << 32) / 48000;
+			CHECK((f < 0) == runs[i].backward, "run %d: the pitch is %ld", (int)i, (long)f);
+		} else {
+			/* far past 2^24 - 1, which is as long as a period gets: 8363 x 1712 x 16 / that is 13 */
+			inc = ((int64_t)13 << 28) / 48000;
+		}
+		it_voice_update(&tabby_player_it_of(p)->en, v, 0);
+		CHECK(v->inc == inc, "run %d, envelope %s: increment %lld, not %lld", (int)i, down ? "down" : "up", (long long)v->inc,
+			(long long)inc);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
 /* An idle player's ticks (SPEC-player-it-control 6.5): none starts a row */
 
 static int idle_ticks, idle_first;
@@ -3043,7 +3147,8 @@ int main(int argc, char **argv)
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
-		{ "restored-pan", restored_pan }, { "tracker-compat", tracker_compat }, { "idle", idle },
+		{ "restored-pan", restored_pan }, { "tracker-compat", tracker_compat },
+		{ "pitch-range", pitch_range }, { "idle", idle },
 		{ "tracker-key", tracker_key }, { "rebind-numbers", rebind_numbers },
 		{ "snapshot-units", snapshot_units }, { "key-midi", key_midi },
 	};
