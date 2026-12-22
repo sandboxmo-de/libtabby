@@ -338,7 +338,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # options, saved states (exactness, refusals, edited songs), the out-of-memory sweep and
 # damaged songs and states
 IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
-	tracker-mute mute-mark voice-limit past-count
+	tracker-mute mute-mark voice-limit past-count idle
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/it-player-test.c tools/dump/sha256.c \
 		libtabby.a -lm

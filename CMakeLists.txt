@@ -355,7 +355,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME it-player-renders COMMAND tabby-it-player-test renders
 			${PROJECT_SOURCE_DIR}/tests/player/it-renders.txt ${TABBY_IT_RENDER_FILES})
 		foreach(c forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
-				tracker-mute mute-mark voice-limit past-count)
+				tracker-mute mute-mark voice-limit past-count idle)
 			add_test(NAME it-player-${c} COMMAND tabby-it-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()

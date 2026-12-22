@@ -2105,6 +2105,52 @@ static void past_count(int n, char **files)
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* An idle player's ticks (SPEC-player-it-control 6.5): none starts a row */
+
+static int idle_ticks, idle_first;
+
+static void see_idle(void *user, const struct it_player *ip, int ended)
+{
+	(void)user;
+	(void)ended;
+	if (ip->mode != TABBY_MODE_IDLE)
+		return;
+	idle_ticks++;
+	idle_first += ip->en.t.first || ip->en.t.row_pass;
+}
+
+static void idle(int n, char **files)
+{
+	static int16_t buf[2 * 44100];
+	int i, k;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_player_options po;
+		struct it_player *ip;
+		tabby_player *p;
+
+		defaults(&po);
+		p = player_for(files[i], &po);
+		if (!p)
+			continue;
+		ip = tabby_player_it_of(p);
+		ip->hook = see_idle;
+		tabby_player_render(p, buf, 5000, TABBY_PLAYER_S16);
+		tabby_player_stop(p);
+		tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
+		tabby_player_play_row(p, 0, 0);
+		/* a slow song's row takes a while */
+		for (k = 0; k < 60 && ip->mode != TABBY_MODE_IDLE; k++)
+			tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
+		tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
+		CHECK(!idle_first && ip->mode == TABBY_MODE_IDLE, "%s: %d idle ticks start a row", files[i], idle_first);
+		idle_first = 0;
+		tabby_player_destroy(p);
+	}
+	CHECK(idle_ticks > 0, "nothing tested");
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
@@ -2112,7 +2158,7 @@ int main(int argc, char **argv)
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
-		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
+		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count }, { "idle", idle },
 	};
 	size_t i;
 

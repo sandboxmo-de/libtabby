@@ -2341,10 +2341,10 @@ static uint64_t loop_hash(const struct it_player *ip)
 	return h;
 }
 
-/* A channel's cell of the row that's starting; idle, the row is empty */
+/* A channel's cell of the row that's starting */
 static void row_cell(const struct it_player *ip, int c, struct tabby_itr_cell *cell)
 {
-	cell_at(ip, ip->mode == TABBY_MODE_IDLE ? 255 : ip->cur_pattern, ip->cur_row, c, cell);
+	cell_at(ip, ip->cur_pattern, ip->cur_row, c, cell);
 }
 
 /* Control 7; every channel on every row, so it belongs in the loop */
@@ -2614,15 +2614,9 @@ static int new_row(struct it_player *ip, struct it_step *st)
 
 	ip->repeats = 0;
 	ip->entering = 0;
-	if (ip->mode == TABBY_MODE_ROW) {
-		if (!entering)
-			ip->mode = TABBY_MODE_IDLE;
-	} else if (ip->mode != TABBY_MODE_IDLE && walk(ip, st, entering) < 0) {
+	if (ip->mode != TABBY_MODE_ROW && walk(ip, st, entering) < 0)
 		return -1;
-	}
 	ip->jumped = 0;
-	if (ip->mode == TABBY_MODE_IDLE)
-		return 0;
 	st->row_started = 1;
 	st->order = ip->mode == TABBY_MODE_SONG ? (int)ip->cur_order : -1;
 	st->row = (int)ip->cur_row;
@@ -2635,8 +2629,42 @@ static int new_row(struct it_player *ip, struct it_step *st)
 	return ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP ? -1 : 0;
 }
 
+/* The end of a row while idle, or of a row played alone (control 6.5): the count
+ * starts again and the row slots go, but no row starts, so this is a later tick like
+ * the others. 0 when the player isn't idle. */
+static int idle_row(struct it_player *ip)
+{
+	int c;
+
+	if (ip->mode == TABBY_MODE_ROW && !ip->entering)
+		ip->mode = TABBY_MODE_IDLE;
+	if (ip->mode != TABBY_MODE_IDLE)
+		return 0;
+	if (ip->next_speed) {
+		ip->en.t.speed = ip->next_speed;
+		ip->next_speed = 0;
+	}
+	ip->entering = 0;
+	ip->jumped = 0;
+	ip->repeats = 0;
+	ip->en.t.extra = 0;
+	ip->en.t.remain = ip->en.t.speed;
+	ip->start_count = 0;
+	for (c = 0; c < IT_CHANNELS; c++) {
+		struct it_voice *v = &ip->v[c];
+
+		if (is_live(ip, c))
+			continue;
+		v->r_note = v->r_ins = v->r_vt = v->r_vp = v->r_ft = v->r_fp = 0;
+		v->rowcmd = IT_CMD_NONE;
+		ip->mt[c].have_cell = 0;
+	}
+	return 1;
+}
+
 int it_tick(struct it_player *ip, struct it_step *st)
 {
+	int idle;
 	int c;
 
 	memset(st, 0, sizeof(*st));
@@ -2644,7 +2672,8 @@ int it_tick(struct it_player *ip, struct it_step *st)
 	ip->en.t.first = 0;
 	ip->en.t.row_pass = 0;
 	ip->en.t.remain--;
-	if (ip->en.t.remain == 0) {
+	idle = ip->en.t.remain == 0 && idle_row(ip);
+	if (!idle && ip->en.t.remain == 0) {
 		if (ip->next_speed) {
 			ip->en.t.speed = ip->next_speed;
 			ip->next_speed = 0;
@@ -2690,7 +2719,7 @@ int it_tick(struct it_player *ip, struct it_step *st)
 				if (!is_live(ip, c))
 					midi_out(&ip->en, &ip->v[c], c, NULL, (int32_t)ip->cur_row);
 		}
-		if (ip->en.t.speed + ip->en.t.extra && ip->en.t.remain % (ip->en.t.speed + ip->en.t.extra) == 0)
+		if (!idle && ip->en.t.speed + ip->en.t.extra && ip->en.t.remain % (ip->en.t.speed + ip->en.t.extra) == 0)
 			ip->en.t.first = 1;
 		if (ip->live_set)
 			live_tick(ip);

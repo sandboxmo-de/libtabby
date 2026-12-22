@@ -885,10 +885,10 @@ void it_player_stop(struct it_player *ip)
 	ip->nmix = 0;
 	it_reset_voices(ip);
 	song_values(ip);
-	ip->en.pgvol = 0;
 	ip->en.last_moved = -1;
 	ip->en.t.extra = 0;
 	ip->locked = 0;
+	ip->cur_row = 0;
 	enter(ip, TABBY_MODE_IDLE, ip->cur_order, 0);
 }
 
