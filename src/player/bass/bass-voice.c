@@ -585,7 +585,7 @@ static void old_note_action(struct bass_engine *en, struct bass_chan *ch, int gx
 static int same_ins(const struct bass_engine *en, const struct bass_chan *b, const struct bass_chan *ch)
 {
 	if (!en->src)
-		return b->ip == &en->instruments[ch->ins];
+		return b->ip && b->voice_ins == ch->ins;
 	return b->ip && en->src[b->ins].set == en->src[ch->ins].set && en->src[b->ins].ins == en->src[ch->ins].ins;
 }
 
@@ -746,6 +746,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 	}
 	start_voice(en, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
+	ch->voice_ins = ch->ins;
 	if (en->played && ch->v.on) {
 		tabby_played_mark(en->played, TABBY_PLAYED_SAMPLES, (uint32_t)smpnum);
 		tabby_played_mark(en->played, TABBY_PLAYED_INSTRUMENTS, ch->ip ? (uint32_t)ch->ins : 0);

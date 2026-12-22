@@ -2384,6 +2384,101 @@ static void tracker_key(int n, char **files)
 	key_after_end();
 }
 
+/* ------------------------------------------------------------------------ */
+/* A rebind with a note sounding: the same number is still the same sample and
+ * instrument, whatever the new records hold */
+
+enum { SAME, OTHER_VOLUME, OTHER_LOOP, OTHER_WAVEFORM };
+
+/* The module with a check for duplicates in its instrument, and one of the changes */
+static int rebind_song(const struct past *c, int ruleset, int change, struct tabby_song *song)
+{
+	uint8_t m[1024];
+	const size_t size = past_module(m, c);
+	uint8_t *s = m + (m[198] | m[199] << 8);
+	struct tabby_song_options so;
+	struct tabby_song_instrument *I;
+
+	if (change == OTHER_VOLUME)
+		s[19] = 20;
+	else if (change == OTHER_LOOP)
+		w16(s + 52, 32);
+	else if (change == OTHER_WAVEFORM)
+		memset(m + (s[72] | s[73] << 8), 30, 64);
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	if (tabby_song_import(m, size, &so, song) != TABBY_SONG_OK)
+		return -1;
+	if (c->instruments) {
+		I = (struct tabby_song_instrument *)song->instruments->ins[0];
+		I->dct = 3;           /* by instrument, and cut */
+		I->dca = 0;
+	}
+	return 0;
+}
+
+static void rebind_numbers(int n, char **files)
+{
+	static const int rulesets[] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+	static int32_t a[2 * 6 * ROW], b[2 * 6 * ROW];
+	int r, instruments, note, change;
+
+	(void)n;
+	(void)files;
+	for (r = 0; r < 3; r++)
+		for (instruments = 0; instruments < 2; instruments++)
+			for (note = 0; note < 2; note++)
+				for (change = SAME; change <= OTHER_WAVEFORM; change++) {
+					/* row 8 has the number, alone or with a note */
+					const struct past c = { instruments, 0, 1, 1, note ? 60 : -1, 1 };
+					struct tabby_player_options po;
+					struct tabby_song song, still, other;
+					tabby_player *p = NULL, *q = NULL;
+					int same;
+
+					defaults(&po);
+					po.rate = 48000;
+					po.ruleset = rulesets[r];
+					if (rebind_song(&c, po.ruleset, SAME, &song) || rebind_song(&c, po.ruleset, SAME, &still)
+					    || rebind_song(&c, po.ruleset, change, &other)
+					    || tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK
+					    || tabby_player_create(&q, still.sequence, &po) != TABBY_PLAYER_OK) {
+						CHECK(0, "rebind numbers: rules %d", r);
+						return;
+					}
+					tabby_player_render(p, a, 4 * ROW, TABBY_PLAYER_S32);
+					tabby_player_render(q, b, 4 * ROW, TABBY_PLAYER_S32);
+					tabby_song_sequence_bind(song.sequence, other.instruments, other.bank);
+					CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "rebind numbers: rebind");
+					tabby_player_render(p, a, 4 * ROW, TABBY_PLAYER_S32);
+					tabby_player_render(q, b, 4 * ROW, TABBY_PLAYER_S32);
+					CHECK(!memcmp(a, b, 4 * ROW * 8), "rules %d, change %d: the note goes on", r, change);
+					tabby_player_render(p, a, 6 * ROW, TABBY_PLAYER_S32);
+					tabby_player_render(q, b, 6 * ROW, TABBY_PLAYER_S32);
+					same = !memcmp(a, b, sizeof(a));
+					if (change == SAME)
+						CHECK(same, "rules %d, instruments %d, note %d: an equal bank changes the song", r, instruments,
+							note);
+					else if (note)
+						CHECK(change == OTHER_LOOP || !same, "rules %d, instruments %d: a new note doesn't take change %d", r,
+							instruments, change);
+					else if (r == 0) {
+						/* the number alone: the note carries on in its old data and loop, at
+						 * the new default volume */
+						const struct it_voice *v = &tabby_player_it_of(p)->v[0], *w = &tabby_player_it_of(q)->v[0];
+
+						CHECK(v->pos == w->pos && v->plen == w->plen && v->has_data
+							&& (v->vol == w->vol) == (change != OTHER_VOLUME) && same == (change != OTHER_VOLUME),
+							"instruments %d, change %d: the number alone starts the sample", instruments, change);
+					}
+					tabby_player_destroy(p);
+					tabby_player_destroy(q);
+					tabby_song_release(&song);
+					tabby_song_release(&still);
+					tabby_song_release(&other);
+				}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
@@ -2392,7 +2487,7 @@ int main(int argc, char **argv)
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count }, { "idle", idle },
-		{ "tracker-key", tracker_key },
+		{ "tracker-key", tracker_key }, { "rebind-numbers", rebind_numbers },
 	};
 	size_t i;
 

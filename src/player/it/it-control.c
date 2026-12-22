@@ -920,6 +920,14 @@ static int same_bank(const struct it_engine *en, const struct it_voice *w)
 	return !en->pool || en->recs[w->smp_rec].bank == en->recs[en->rec].bank;
 }
 
+/* Whether a record is the one new notes take theirs from, for a voice whose number is
+ * the same. A player's records are the same slots before and after a rebind; a
+ * pool's can be of different songs. */
+static int same_record(const struct it_engine *en, int rec)
+{
+	return !en->pool || rec == en->rec;
+}
+
 /* The old note of v, channel c's voice, as note n of instrument ins starts */
 static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n, int force)
 {
@@ -1121,7 +1129,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	S = s ? it_sample(en, s) : NULL;
 	if (from_cell && S)
 		v->vol = S->volume;
-	changed = (I ? i : 0) != v->ins || v->ins_rec != en->rec || !v->has_data;
+	changed = (I ? i : 0) != v->ins || !same_record(en, v->ins_rec) || !v->has_data;
 	v->ins = I ? i : 0;
 	v->ins_rec = en->rec;
 	v->pins = 0;
@@ -1165,7 +1173,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 		return;
 	}
 	had_keyoff = (v->flags & IT_F_KEYOFF) != 0;
-	if (s == v->smp && (retained || v->smp_rec == en->rec) && v->has_data && v->plen) {
+	if (s == v->smp && (retained || same_record(en, v->smp_rec)) && v->has_data && v->plen) {
 		if (porta && changed && I && compat(en, TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO))
 			v->flags &= ~(IT_F_KEYOFF | IT_F_NOTEFADE);
 		if (changed)
