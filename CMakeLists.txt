@@ -113,46 +113,27 @@ if(TABBY_SONG)
 		src/song/derive-it.c src/song/edit.c)
 endif()
 
-# The BASS player's ln, sin and powers of two come from geom's dtab module (geom 0.5.0 or later,
+# The BASS player's ln, sin and powers of two come from geom's f64 module (geom 1.0.0,
 # github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to libtabby.
-# TABBY_MATH=tables reads geom's tables; libm calls the platform's C library instead, as a
-# comparison mode. TABBY_GEOM_EXTENDED adds the extended tables for MO3's wider envelope
-# inputs; builds for small targets turn it off.
-set(TABBY_MATH "tables" CACHE STRING "Where the BASS player's ln, sin and powers of two come from: tables or libm")
-if(NINTENDO_WII)
-	set(TABBY_GEOM_EXTENDED_DEFAULT OFF)
-else()
-	set(TABBY_GEOM_EXTENDED_DEFAULT ON)
-endif()
-option(TABBY_GEOM_EXTENDED "Build geom's extended dtab tables into the player" ${TABBY_GEOM_EXTENDED_DEFAULT})
-set(GEOM_DIR "" CACHE PATH "geom's source folder (0.5.0 or later); empty means a geom folder next to libtabby")
+# GEOM_F64_REVISION names the module's results, bit for bit, so another revision is refused.
+set(GEOM_DIR "" CACHE PATH "geom's source folder (1.0.0); empty means a geom folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
 	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-model.c
 		src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c
 		src/player/it/it-player.c src/player/it/it-state.c
 		src/player/it/it-edit.c)
-	if(NOT TABBY_MATH STREQUAL "tables" AND NOT TABBY_MATH STREQUAL "libm")
-		message(FATAL_ERROR "tabby: TABBY_MATH is tables or libm, not ${TABBY_MATH}")
-	endif()
 	set(TABBY_GEOM_DIR "${GEOM_DIR}")
 	if(NOT TABBY_GEOM_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../geom")
 		get_filename_component(TABBY_GEOM_DIR "${PROJECT_SOURCE_DIR}/../geom" ABSOLUTE)
 	endif()
-	if(NOT EXISTS "${TABBY_GEOM_DIR}/include/geom/dtab/dtab.h")
-		message(FATAL_ERROR "tabby: the player needs geom 0.5.0 or later: set GEOM_DIR, or put geom next to libtabby")
+	if(NOT EXISTS "${TABBY_GEOM_DIR}/include/geom/f64/f64.h")
+		message(FATAL_ERROR "tabby: the player needs geom 1.0.0: set GEOM_DIR, or put geom next to libtabby")
 	endif()
-	file(STRINGS "${TABBY_GEOM_DIR}/include/geom/dtab/dtab.h" TABBY_GEOM_OR_LIBM REGEX "_or_libm")
-	if(NOT TABBY_GEOM_OR_LIBM)
-		message(FATAL_ERROR "tabby: ${TABBY_GEOM_DIR} is older than geom 0.5.0, which has the _or_libm functions")
+	file(STRINGS "${TABBY_GEOM_DIR}/include/geom/f64/f64.h" TABBY_GEOM_REVISION REGEX "^#define GEOM_F64_REVISION 2$")
+	if(NOT TABBY_GEOM_REVISION)
+		message(FATAL_ERROR "tabby: ${TABBY_GEOM_DIR} isn't geom 1.0.0 (its f64 module isn't revision 2)")
 	endif()
-	list(APPEND TABBY_SOURCES ${TABBY_GEOM_DIR}/src/dtab/dtab.c)
-	set(TABBY_GEOM_DEFINITIONS GEOM_DTAB=1)
-	if(TABBY_GEOM_EXTENDED)
-		list(APPEND TABBY_GEOM_DEFINITIONS GEOM_DTAB_EXTENDED=1)
-	endif()
-	if(TABBY_MATH STREQUAL "libm")
-		list(APPEND TABBY_GEOM_DEFINITIONS GEOM_DTAB_LIBM=1)
-	endif()
+	list(APPEND TABBY_SOURCES ${TABBY_GEOM_DIR}/src/f64/f64_exp.c ${TABBY_GEOM_DIR}/src/f64/f64_trig.c)
 endif()
 
 if(TABBY_DECODER_NAMES)
@@ -179,7 +160,6 @@ target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
 if(TABBY_SONG AND TABBY_PLAYER)
 	target_include_directories(tabby PRIVATE ${TABBY_GEOM_DIR}/include)
-	target_compile_definitions(tabby PRIVATE ${TABBY_GEOM_DEFINITIONS})
 endif()
 # A player's events go on the effects pool's event ring; without the pool
 # there's no ring, and asking for events is an argument error.
@@ -334,7 +314,6 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_executable(tabby-player-test tests/player/player-test.c tools/dump/sha256.c)
 		set_target_properties(tabby-player-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-player-test PRIVATE src tools/dump ${TABBY_GEOM_DIR}/include)
-		target_compile_definitions(tabby-player-test PRIVATE ${TABBY_GEOM_DEFINITIONS})
 		add_test(NAME player-math COMMAND tabby-player-test math)
 		add_test(NAME player-stopback COMMAND tabby-player-test stopback ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-delay-repeat COMMAND tabby-player-test delay-repeat ${PROJECT_SOURCE_DIR}/tests/player/vectors)

@@ -18,7 +18,7 @@
  *   player-test events FILE...      row, wrap and end events
  *   player-test mute FILE...        mute and solo keep the channels running
  *   player-test rebind FILE...      rebinding to equal assets changes nothing
- *   player-test math                geom's tables against libtabby's pins
+ *   player-test math                geom's ln, sin and exp2 against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test delay-repeat DIR    a delayed note under a pattern delay
  *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
@@ -42,7 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "geom/dtab/dtab.h"
+#include "geom/f64/f64.h"
 #include "player/bass/bass.h"
 #include "tabby/asset.h"
 #include "tabby/player.h"
@@ -929,67 +929,68 @@ static int rebind(int nfiles, char **files)
 	return bad != 0;
 }
 
-/* The sha256 of each of geom's dtab tables the player reads, over its
- * entries as little-endian doubles (SPEC-player-bass 10.5, question 5):
- * the ten core tables, then the extended ones of geom 0.5.0. */
-static const char *const math_pins[GEOM_DTAB_TABLE_ALL] = {
-	"545e4f5659bb05e679e910a6b8b3066dca3033a9582a0827d83d37f9370eb358", /* ln */
-	"d28921a0d996503b7f39c7335067b6698f805c8ddef090fbc2eb96edee7f6f65", /* sin */
-	"4f0aa5e5aa5633879fd4af144fb55a52a6f638c7f7bd05b3b3a684a70ece0250", /* arp */
-	"bc0f42e71d6bba5016f4f87543378c7ead06b50d7c37448e7774a0c607209ba8", /* penv */
-	"620864c4074f622e81ba634693893b9347f94d375823d4d18ccafce2cb811691", /* res_c1 */
-	"d4e39ffe04f29f02ef6593fc90a11d6835445d6873ac37b2c5237ca0450dda82", /* res_c */
-	"ff9392e4d6af4926ce2bbf2bd52af53e585070e49fa28a8c5758d9441c25a4e9", /* cut_c2 */
-	"1e9422051a410a02dbbf7e3527517f72db598bcd4bebf23b06b2a6773fa23dbe", /* cut_c3 */
-	"e3abc7238beb0cbecb917298140508bfd68627e070c6da01705baa3310c43183", /* cut_24 */
-	"1b281ddccb3c873d9104b0e1fc9099b1681957e1b7b4ddfe602a4e06905e1c48", /* cut_120 */
-	"739e0059616c8498ad3e4e1ee3d75e1a02a8297a639da436cfdeba041b10a23c", /* penv_lo */
-	"73de29b95e719e0597ab1f7a1d84b8b8b3f2b1ec79e1c8b6710f1177d412936c", /* penv_hi */
-	"889966b5be7ee122be63a9478211ac974bdade3ad98fa7dcc57832cd56c7c2ee", /* cut_c2_ext */
-	"d9d1beb8aa7e5e031dd0eb37ab21fbeb8bffc697a1826509700f70116de92508", /* cut_c3_ext */
-	"20e06485762862a481caf08804aff1228cd07d0d0988dfb7690d0c599debea0d", /* cut_24_ext */
-	"d60fb75d213287bfd22db585f35182a8d0f0e54068aecc166c6a7e2bb312bc3d", /* cut_120_ext */
+/* The sha256 of the values the player can ask geom for, as little-endian
+ * doubles, one run of integer inputs at a time (SPEC-player-bass 10.5) */
+static double v_ln(int n) { return geom_f64_log((double)n); }
+static double v_sin(int i) { return geom_f64_sin(i * 0.024736950028266088); }
+static double v_arp(int k) { return geom_f64_exp2(-k / 12.0); }
+static double v_penv(int pe) { return geom_f64_exp2(-(double)(pe - 1024) / 768.0); }
+static double v_res_c1(int r) { return geom_f64_exp2((double)r * (double)-0.031143074855208397f); }
+static double v_res_c(int r) { return geom_f64_exp2(-(double)r * 0.031143076087580063); }
+static double v_cut_c2(int x) { return geom_f64_exp2((double)x * (double)-0.0416666679084301f); }
+static double v_cut_c3(int x) { return geom_f64_exp2((double)x * (double)-0.05000000074505806f); }
+static double v_cut_24(int x) { return geom_f64_exp2(-(double)x / 24.0); }
+static double v_cut_120(int x) { return geom_f64_exp2(-(double)x / 120.0); }
+
+static const struct { const char *name; double (*fn)(int); int first, last; const char *sha256; } math_pins[] = {
+	{ "ln", v_ln, 1, 67, "545e4f5659bb05e679e910a6b8b3066dca3033a9582a0827d83d37f9370eb358" },
+	{ "sin", v_sin, 0, 127, "d28921a0d996503b7f39c7335067b6698f805c8ddef090fbc2eb96edee7f6f65" },
+	{ "arp", v_arp, 0, 15, "4f0aa5e5aa5633879fd4af144fb55a52a6f638c7f7bd05b3b3a684a70ece0250" },
+	{ "penv", v_penv, 0, 2048, "bc0f42e71d6bba5016f4f87543378c7ead06b50d7c37448e7774a0c607209ba8" },
+	{ "res_c1", v_res_c1, 0, 127, "620864c4074f622e81ba634693893b9347f94d375823d4d18ccafce2cb811691" },
+	{ "res_c", v_res_c, 0, 127, "d4e39ffe04f29f02ef6593fc90a11d6835445d6873ac37b2c5237ca0450dda82" },
+	{ "cut_c2", v_cut_c2, 0, 127, "ff9392e4d6af4926ce2bbf2bd52af53e585070e49fa28a8c5758d9441c25a4e9" },
+	{ "cut_c3", v_cut_c3, 0, 127, "1e9422051a410a02dbbf7e3527517f72db598bcd4bebf23b06b2a6773fa23dbe" },
+	{ "cut_24", v_cut_24, 0, 127, "e3abc7238beb0cbecb917298140508bfd68627e070c6da01705baa3310c43183" },
+	{ "cut_120", v_cut_120, 0, 127, "1b281ddccb3c873d9104b0e1fc9099b1681957e1b7b4ddfe602a4e06905e1c48" },
+	/* what only MO3 envelope values outside IT's range reach */
+	{ "penv below", v_penv, -22783, -1, "739e0059616c8498ad3e4e1ee3d75e1a02a8297a639da436cfdeba041b10a23c" },
+	{ "penv above", v_penv, 2049, 24832, "73de29b95e719e0597ab1f7a1d84b8b8b3f2b1ec79e1c8b6710f1177d412936c" },
+	{ "cut_c2 above", v_cut_c2, 128, 2047, "889966b5be7ee122be63a9478211ac974bdade3ad98fa7dcc57832cd56c7c2ee" },
+	{ "cut_c3 above", v_cut_c3, 128, 2047, "d9d1beb8aa7e5e031dd0eb37ab21fbeb8bffc697a1826509700f70116de92508" },
+	{ "cut_24 above", v_cut_24, 128, 2047, "20e06485762862a481caf08804aff1228cd07d0d0988dfb7690d0c599debea0d" },
+	{ "cut_120 above", v_cut_120, 128, 2047, "d60fb75d213287bfd22db585f35182a8d0f0e54068aecc166c6a7e2bb312bc3d" },
 };
 
 static int math(void)
 {
-	int id, bad = 0, checked = 0;
+	const int runs = (int)(sizeof(math_pins) / sizeof(math_pins[0]));
+	int id, i, b, bad = 0, values = 0;
 
-	for (id = 0; id < GEOM_DTAB_TABLE_ALL; id++) {
-		const GeomDtabTable *t = geom_dtab_table(id);
+	for (id = 0; id < runs; id++) {
 		struct sha256 h;
 		char hex[65];
-		int i, b;
 
-		if (!t) {
-			/* the extended tables are left out of builds for small targets */
-			if (id < GEOM_DTAB_TABLE_COUNT || geom_dtab_extended()) {
-				fprintf(stderr, "FAIL math: geom has no table %d\n", id);
-				bad++;
-			}
-			continue;
-		}
 		sha256_init(&h);
-		for (i = 0; i < t->count; i++) {
+		for (i = math_pins[id].first; i <= math_pins[id].last; i++) {
 			union { double d; uint64_t u; } v;
 			unsigned char le[8];
-			v.d = t->values[i];
+
+			v.d = math_pins[id].fn(i);
 			for (b = 0; b < 8; b++)
 				le[b] = (unsigned char)(v.u >> (8 * b));
 			sha256_update(&h, le, 8);
+			values++;
 		}
 		sha256_hex(&h, hex);
-		if (strcmp(hex, math_pins[id]) || strcmp(t->sha256, math_pins[id])) {
-			fprintf(stderr, "FAIL math: table %s hashes to %s\n", t->name, hex);
+		if (strcmp(hex, math_pins[id].sha256)) {
+			fprintf(stderr, "FAIL math: %s hashes to %s\n", math_pins[id].name, hex);
 			bad++;
 		}
-		checked++;
 	}
-	if (bad)
-		return 1;
-	printf("ok   player math: %d of geom's tables match their pins (%s, %s)\n", checked,
-		geom_dtab_libm() ? "libm" : "tables", geom_dtab_extended() ? "extended" : "core only");
-	return 0;
+	if (!bad)
+		printf("ok   player math: %d values from geom %s match their pins\n", values, "f64");
+	return bad != 0;
 }
 
 /* A player for one of the jump-back vectors with the preset's flags plus

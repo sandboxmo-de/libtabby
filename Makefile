@@ -10,32 +10,19 @@ CFLAGS ?= -O2
 # A project header that sets the build masks (see include/tabby/config.h).
 TABBY_CONFIG ?=
 
-# The BASS player's ln, sin and powers of two come from geom's dtab module (geom 0.5.0 or
-# later, github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to this
-# one. TABBY_MATH=tables (the default) reads geom's tables; TABBY_MATH=libm calls the platform's
-# C library instead, as a comparison mode. GEOM_DTAB_EXTENDED=1 (the desktop default) adds the
-# extended tables for MO3's wider envelope inputs; builds for small targets set it to 0.
-TABBY_MATH ?= tables
+# The BASS player's ln, sin and powers of two come from geom's f64 module (geom 1.0.0,
+# github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to this one.
+# GEOM_F64_REVISION names the module's results, bit for bit, so another revision is refused.
 GEOM_DIR ?= $(firstword $(wildcard ../geom))
-GEOM_DTAB_EXTENDED ?= 1
 ifeq ($(GEOM_DIR),)
-$(error libtabby's player needs geom 0.5.0 or later: set GEOM_DIR, or put geom next to libtabby)
+$(error libtabby's player needs geom 1.0.0: set GEOM_DIR, or put geom next to libtabby)
 endif
-ifeq ($(wildcard $(GEOM_DIR)/include/geom/dtab/dtab.h),)
-$(error GEOM_DIR=$(GEOM_DIR) has no include/geom/dtab/dtab.h)
+ifeq ($(shell grep -c '^.define GEOM_F64_REVISION 2$$' $(GEOM_DIR)/include/geom/f64/f64.h 2>/dev/null),1)
+else
+$(error GEOM_DIR=$(GEOM_DIR) isn't geom 1.0.0 (its f64 module isn't revision 2))
 endif
-ifeq ($(shell grep -c _or_libm $(GEOM_DIR)/include/geom/dtab/dtab.h),0)
-$(error GEOM_DIR=$(GEOM_DIR) is older than geom 0.5.0, which has the _or_libm functions)
-endif
-GEOM_CFLAGS = -I$(GEOM_DIR)/include -DGEOM_DTAB=1
-ifeq ($(GEOM_DTAB_EXTENDED),1)
-GEOM_CFLAGS += -DGEOM_DTAB_EXTENDED=1
-endif
-ifeq ($(TABBY_MATH),libm)
-GEOM_CFLAGS += -DGEOM_DTAB_LIBM=1
-else ifneq ($(TABBY_MATH),tables)
-$(error TABBY_MATH is tables or libm, not $(TABBY_MATH))
-endif
+GEOM_CFLAGS = -I$(GEOM_DIR)/include
+GEOM_SRCS = $(GEOM_DIR)/src/f64/f64_exp.c $(GEOM_DIR)/src/f64/f64_trig.c
 
 TABBY_CFLAGS = -std=c99 -Wall -Wextra -pedantic -ffp-contract=off -Iinclude
 ifneq ($(TABBY_CONFIG),)
@@ -54,8 +41,8 @@ PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-mo
 	src/player/it/it-state.c src/player/it/it-edit.c
 SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
-GEOM_OBJ = src/player/geom-dtab.o
-OBJS = $(SRCS:.c=.o) $(GEOM_OBJ)
+GEOM_OBJS = src/player/geom-f64_exp.o src/player/geom-f64_trig.o
+OBJS = $(SRCS:.c=.o) $(GEOM_OBJS)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/edit.h include/tabby/player.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
@@ -88,12 +75,12 @@ src/player/it/it-mix.o: src/player/it/it-interp.h
 src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
 src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
 
-# geom's dtab module, compiled into libtabby.a with the settings above. build/geom-config
-# changes when they do, so a new setting rebuilds what depends on it.
+# geom's f64 module, compiled into libtabby.a. build/geom-config holds the folder it came from, so
+# a new GEOM_DIR rebuilds what depends on it.
 build/geom-config: FORCE
 	@mkdir -p build
 	@echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" | cmp -s - $@ || echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" > $@
-$(GEOM_OBJ): $(GEOM_DIR)/src/dtab/dtab.c $(GEOM_DIR)/include/geom/dtab/dtab.h build/geom-config
+src/player/geom-%.o: $(GEOM_DIR)/src/f64/%.c $(wildcard $(GEOM_DIR)/src/f64/*.h) $(GEOM_DIR)/include/geom/f64/f64.h build/geom-config
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -c -o $@ $<
 FORCE:
 
@@ -357,7 +344,7 @@ check-it-player: $(TESTDIR)/it-player-test
 
 $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
-		tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+		tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_SRCS) -lm
 
 check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
@@ -375,14 +362,14 @@ check-edit: $(TESTDIR)/edit-test
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
-		tests/player/edit-test.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+		tests/player/edit-test.c $(SRCS) $(GEOM_SRCS) -lm
 
 check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) || exit 1; done
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
-		tests/player/edit-test.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+		tests/player/edit-test.c $(SRCS) $(GEOM_SRCS) -lm
 
 # Only a few files: making a player takes minutes on some of the others this way
 check-edit-tsan: $(TESTDIR)/edit-test-tsan
@@ -394,7 +381,7 @@ check-edit-tsan: $(TESTDIR)/edit-test-tsan
 # for the time it takes.
 $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
-		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_DIR)/src/dtab/dtab.c -lm
+		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_SRCS) -lm
 
 check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan math
