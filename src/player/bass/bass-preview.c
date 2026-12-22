@@ -43,6 +43,10 @@ static void format_kind(const struct tabby_song_sample *s, struct tabby_bass_kin
 
 	k->source = s->origin == TABBY_SONG_FORMAT_NONE ? TABBY_SONG_FORMAT_IT : s->origin;
 	k->made_from = s->made_from;
+	if (s->origin == TABBY_SONG_FORMAT_MTM) {
+		k->flags = BASS_FMT_NOTXM;
+		return;
+	}
 	switch (format) {
 	case TABBY_SONG_FORMAT_XM:
 		k->flags = BASS_FMT_LINEAR;
@@ -68,7 +72,7 @@ static void enter(tabby_preview *v, int s)
 {
 	struct bass_pool *po = pool_of(v);
 	const struct preview_slot *p = &v->slots[s];
-	uint32_t flags = v->lent ? po->kind.flags : p->flags;
+	uint32_t flags = v->lent ? bass_engine_flags(po->kind.flags, po->kind.source) : p->flags;
 
 	/* XM's rules always have instruments; a sample alone is played as one that
 	 * has none (struct bass_live) */
@@ -268,7 +272,7 @@ static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 
 	if (!v->lent)
 		format_kind(ss, &kind);
-	p->flags = kind.flags;
+	p->flags = bass_engine_flags(kind.flags, kind.source);
 	p->insmode = n->ins != 0;
 	enter(v, s);
 
@@ -287,8 +291,8 @@ static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 		bass_smp_window(smp, en->b, ov, count);
 	}
 
-	/* BASS doesn't read a transpose in a MOD song, so the note has it */
-	if ((kind.flags & BASS_FMT_MOD) && info.relnote) {
+	/* BASS doesn't read a transpose in a MOD or MTM song, so the note has it */
+	if ((kind.flags & BASS_FMT_MOD || kind.source == TABBY_SONG_FORMAT_MTM) && info.relnote) {
 		const int note = in.note + info.relnote;
 
 		in.note = (uint16_t)CLAMP(note, TABBY_NOTE_FIRST, TABBY_NOTE_LAST);

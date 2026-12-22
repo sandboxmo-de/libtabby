@@ -17,6 +17,15 @@
 
 #define RAMP_FRAMES(rate) ((rate) / 200)
 
+/* A bit of the engine's flags that BASS's format word doesn't have: an MTM
+ * file, which BASS plays by rules of its own (SPEC-load-mtm 8.2). An MO3 made
+ * from one has the same word and doesn't get it. */
+#define BASS_FMT_MTM 0x80000000u
+static inline uint32_t bass_engine_flags(uint32_t flags, int source)
+{
+	return source == TABBY_SONG_FORMAT_MTM ? flags | BASS_FMT_MTM : flags;
+}
+
 struct bass_smp {
 	const void *data;       /* the bank's points, interleaved when stereo */
 	int bits8;              /* 8-bit points, read times 256 */
@@ -94,7 +103,7 @@ struct bass_chan {
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
-	int vib_store;          /* 1.x IT: the offset of the last vibrato tick that computed one */
+	int vib_store;          /* 1.x IT and MTM: the offset of the last vibrato tick that computed one */
 	int vc_vib;             /* XM volume column vibrato offset still applied */
 	int av_pos, av_acc, av_sweep; /* autovibrato */
 	int av_on;              /* IT: the channel runs its sample's autovibrato */
@@ -114,6 +123,8 @@ struct bass_chan {
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
+	int has_sample;         /* MTM: the last note start found its sample, still sounding or not */
+	int trem_set;           /* MTM: a tremolo's volume holds until something sets the volume */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;
@@ -169,7 +180,7 @@ struct bass_engine {
 	int ninstruments, nsamples, nsmp;
 
 	/* the song's values */
-	uint32_t flags;         /* BASS_FMT_* */
+	uint32_t flags;         /* BASS_FMT_*, BASS_FMT_MTM included */
 	int separation;
 	const uint8_t *sfx_macro;       /* 16 */
 	const uint8_t (*zxx_macro)[2];  /* 128 */
@@ -210,6 +221,7 @@ static inline int is_xm(const struct bass_engine *en) { return !(en->flags & BAS
 static inline int is_it(const struct bass_engine *en) { return (en->flags & BASS_FMT_IT) != 0; }
 static inline int is_s3m(const struct bass_engine *en) { return (en->flags & BASS_FMT_S3M) != 0; }
 static inline int is_mod(const struct bass_engine *en) { return (en->flags & BASS_FMT_MOD) != 0; }
+static inline int is_mtm(const struct bass_engine *en) { return (en->flags & BASS_FMT_MTM) != 0; }
 static inline int ins_mode(const struct bass_engine *en)
 {
 	return is_xm(en) || (en->flags & BASS_FMT_INSTRUMENTS);

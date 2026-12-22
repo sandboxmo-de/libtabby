@@ -634,6 +634,7 @@ struct tabby_bass_song {
 	uint32_t past_rows;
 	uint32_t *rows;          /* rows_count entries, 0 where an order's pattern is skipped */
 	uint32_t rows_count;     /* at least pattern_count and 256 */
+	int end_marker;          /* MTM on 1.x: an order entry of 255 ends the song, and isn't only skipped */
 	int it_orders;           /* the order list is in the IT form: 254 and 255 are markers */
 	/* IT and S3M: per pattern slot, the channels the used-channel scan finds */
 	struct tabby_bass_scan {

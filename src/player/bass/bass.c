@@ -214,7 +214,7 @@ static int order_playable(const struct bass_player *bp, int o)
 /* the next playable order from o, or -1 at the end of the song */
 static int find_order(const struct bass_player *bp, int o)
 {
-	const int end_mark = is_it(&bp->en) || is_s3m(&bp->en) || bp->bs->model.it_orders;
+	const int end_mark = is_it(&bp->en) || is_s3m(&bp->en) || bp->bs->model.it_orders || bp->bs->model.end_marker;
 	for (; o < bp->bs->norders; o++) {
 		const int p = bp->bs->orders[o];
 		if (p == 255 && end_mark)
@@ -526,7 +526,8 @@ static int steer(struct bass_player *bp)
 	return first_row(bp);
 }
 
-/* moves to the next row; returns 0 at the end of the song */
+/* moves to the next row; returns 0 at the end of the song, and in an MTM
+ * that has nothing to play and loops for ever */
 static int next_row(struct bass_player *bp)
 {
 	int o, r, at_break_row = 0, same;
@@ -595,7 +596,7 @@ static int next_row(struct bass_player *bp)
 			if (f < 0)
 				f = find_order(bp, 0);
 			if (f < 0) {
-				bp->ended = 1;
+				bp->ended = !is_mtm(&bp->en) || bp->loops >= 0;
 				return 0;
 			}
 			bp->wrapped = 1;
@@ -614,11 +615,26 @@ static int next_row(struct bass_player *bp)
 	return 1;
 }
 
+/* Whether a row holds an F00 */
+static int row_stops(struct bass_player *bp, int p, int r)
+{
+	int c, i;
+
+	for (c = 0; c < bp->bs->channels; c++) {
+		struct bass_cell cell;
+		bass_song_cell(bp->bs, &bp->last_row, p, r, c, &cell);
+		for (i = 0; i < cell.ncmd; i++)
+			if (cell.cmd[i][0] == BC_XMSPEED && cell.cmd[i][1] == 0)
+				return 1;
+	}
+	return 0;
+}
+
 /* Whether the row after this one holds an XM F00. BASS reads the next row
  * as the last tick of the current one starts, so F00 acts a tick early. */
 static int next_row_stops(struct bass_player *bp)
 {
-	int o = bp->order, r = bp->row + 1, p, c, i;
+	int o = bp->order, r = bp->row + 1, p;
 
 	if (bp->steered && stays(bp)) {
 		p = bp->pattern;
@@ -651,14 +667,7 @@ static int next_row_stops(struct bass_player *bp)
 	if (r >= bp->bs->rows[p])
 		r = 0;
 found:
-	for (c = 0; c < bp->bs->channels; c++) {
-		struct bass_cell cell;
-		bass_song_cell(bp->bs, &bp->last_row, p, r, c, &cell);
-		for (i = 0; i < cell.ncmd; i++)
-			if (cell.cmd[i][0] == BC_XMSPEED && cell.cmd[i][1] == 0)
-				return 1;
-	}
-	return 0;
+	return row_stops(bp, p, r);
 }
 
 /* Gives the engine the song's values and records as they are now */
@@ -667,7 +676,7 @@ static void take_song(struct bass_player *bp)
 	struct bass_engine *en = &bp->en;
 	const struct bass_song *bs = bp->bs;
 
-	en->flags = bs->flags;
+	en->flags = bass_engine_flags(bs->flags, bs->model.source);
 	en->separation = bs->separation;
 	en->sfx_macro = bs->sfx_macro;
 	en->zxx_macro = (const uint8_t (*)[2])bs->zxx_macro;
@@ -726,6 +735,22 @@ static void live_tick(struct bass_player *bp)
 
 static void start_pattern(struct bass_player *bp, int row);
 
+static int tick_frames(const struct bass_player *bp, int tempo)
+{
+	return tempo ? (int)(bp->en.rate * 125 / (tempo * 50)) : 0;
+}
+
+/* A tick of an MTM that has no order to play and loops for ever */
+static void silent_tick(struct bass_player *bp)
+{
+	int c;
+
+	for (c = 0; c < voice_count(bp); c++)
+		voice_at(bp, c)->v.on = 0;
+	bp->tick = bp->en.speed;
+	bp->tick_left = MAX(tick_frames(bp, bp->en.tempo), 1);
+}
+
 /* XM's F00 with a repeat left: the song, or the pattern that loops, starts
  * again from a full reset, and this tick goes silent. Without one the looped
  * pattern ends. */
@@ -752,7 +777,7 @@ static void speed_zero(struct bass_player *bp)
 	}
 	bp->delivered = delivered;
 	bp->seek_base = base;
-	bp->tick_left = tempo ? (int)(bp->en.rate * 125 / (tempo * 50)) : 0;
+	bp->tick_left = tick_frames(bp, tempo);
 }
 
 static void run_tick(struct bass_player *bp)
@@ -767,7 +792,7 @@ static void run_tick(struct bass_player *bp)
 
 	/* the next tick, or the next row */
 	bp->tick++;
-	if (is_xm(&bp->en) && !(bp->bs->flags & BASS_FMT_VBLANK) && (bp->loops || bp->mode == TABBY_MODE_PATTERN)
+	if ((is_xm(&bp->en) || is_mtm(&bp->en)) && !(bp->bs->flags & BASS_FMT_VBLANK) && (bp->loops || bp->mode == TABBY_MODE_PATTERN)
 	    && bp->mode <= TABBY_MODE_PATTERN
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps && next_row_stops(bp)) {
 		speed_zero(bp);
@@ -782,8 +807,20 @@ static void run_tick(struct bass_player *bp)
 			bp->en.reps = 0;
 			bp->extra_ticks = 0;
 			if (bp->mode <= TABBY_MODE_PATTERN) {
-				if (!next_row(bp))
+				if (!next_row(bp)) {
+					if (!bp->ended)
+						silent_tick(bp);
 					return;
+				}
+				/* an MTM row with an F00 never plays. This is the first row
+				 * of the song, or one with no repeat left. */
+				if (is_mtm(&bp->en) && row_stops(bp, bp->pattern, bp->row)) {
+					if (bp->loops || bp->locked || bp->mode == TABBY_MODE_PATTERN)
+						speed_zero(bp);
+					else
+						bp->ended = 1;
+					return;
+				}
 			} else if (!bp->entering) {
 				bp->mode = TABBY_MODE_IDLE;
 			}
@@ -814,7 +851,7 @@ static void run_tick(struct bass_player *bp)
 
 	/* a tempo of 0 gives a quotient of 0, as the reference build's integer
 	 * division does on arm64 */
-	bp->tick_left = bp->en.tempo ? (int)(bp->en.rate * 125 / (bp->en.tempo * 50)) : 0;
+	bp->tick_left = tick_frames(bp, bp->en.tempo);
 	if (bp->tick_left < 1)
 		bp->tick_left = 1;
 }
@@ -1036,7 +1073,8 @@ int bass_player_resolve(const struct bass_player *bp, int *order, int *row)
 	if (f < 0 || f >= bp->bs->norders || r < 0)
 		return -1;
 	if (!order_playable(bp, f)) {
-		if (bp->bs->orders[f] == 255)
+		/* 2.0 skips an MTM's 255 like any order that names no pattern */
+		if (bp->bs->orders[f] == 255 && !is_mtm(&bp->en))
 			return -1;
 		f = find_order(bp, f);
 		if (f < 0)
@@ -1305,7 +1343,9 @@ int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint
 	struct tabby_bass_cell cell;
 	struct bass_live lv;
 	struct bass_chan *ch = &bp->ch[n->channel];
-	const int over = bp->ended || !bp->en.tempo;    /* or there's nothing to play */
+	/* or there's nothing to play: see nowhere() */
+	const int over = bp->ended || !bp->en.tempo
+		|| (bp->mode == TABBY_MODE_SONG && bp->order < 0 && !bp->jump_pending);
 	int plays;
 
 	memset(&lv, 0, sizeof(lv));
@@ -1683,8 +1723,10 @@ static void free_old_records(struct bass_player *bp)
 			ch->ip = NULL;
 		if (old_vip)
 			ch->voice_ip = NULL;
-		if (old_si)
+		if (old_si) {
 			ch->si = NULL;
+			ch->has_sample = 0;
+		}
 		if (old_smp || old_vip || old_si) {
 			ch->v.on = 0;
 			ch->v.cur[0] = ch->v.cur[1] = 0;
@@ -1792,6 +1834,15 @@ static int alike(const void *ctx, uint32_t old, uint32_t now)
 static void nowhere(struct bass_player *bp)
 {
 	set_mode(bp, TABBY_MODE_SONG);
+	if (is_mtm(&bp->en)) {
+		/* the first tick looks for an order, and ends the song or, when it
+		 * loops for ever, plays silence */
+		full_reset(bp);
+		mixer_reset(bp);
+		bp->pattern = bp->order = -1;
+		bp->nhist = 0;
+		return;
+	}
 	memset(bp->ch, 0, sizeof(bp->ch));
 	memset(bp->bg, 0, sizeof(bp->bg));
 	bp->order = bp->row = bp->next_order = bp->next_row = 0;
@@ -1948,7 +1999,8 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 		tabby_song_instruments_retain(bp->rec_ins);
 	bp->gain_nch = bp->bs->nch;
 	apply_flags(bp);
-	bass_player_start(bp, 0, 0);
+	if (bass_player_start(bp, 0, 0) < 0 && is_mtm(&bp->en))
+		nowhere(bp);
 	bp->fresh = 1;
 	return bp;
 }

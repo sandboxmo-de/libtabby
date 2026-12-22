@@ -37,6 +37,8 @@ int bass_smp_setup(struct bass_smp *s, const struct tabby_song_sample *ss, uint3
 	/* 1.x gives an IT sample of exactly 2 frames length 0 */
 	if ((b & BASS_B_EFFECTS_1X) && (flags & BASS_FMT_IT) && ss->length == 2)
 		return 0;
+	if ((flags & BASS_FMT_MTM) && ss->length == 2)
+		return 0;
 	s->length = ss->length;
 	s->stereo = (ss->flags & TABBY_SAMPLE_STEREO) != 0;
 	s->data = ss->data;
