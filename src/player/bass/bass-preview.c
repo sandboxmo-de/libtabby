@@ -82,12 +82,42 @@ static void enter(tabby_preview *v, int s)
 	po->en.gvol = v->lent ? po->gvol : flags & BASS_FMT_IT ? 128 : 64;
 }
 
+static void fill(tabby_preview *v, int r, const struct tabby_song_sample *ss, struct tabby_bass_sample *info);
+
+/* The song's pitch slides are of the other kind now, so the sounding voices, which hold their
+ * pitch in the old one's units, stop. The notes that wait get their sample's new tuning. */
+static void other_slides(tabby_preview *v, const struct tabby_bass_kind *kind)
+{
+	struct bass_pool *po = pool_of(v);
+	int s;
+
+	for (s = 0; s < v->count; s++) {
+		const struct preview_slot *p = &v->slots[s];
+		const struct preview_record *rec = &v->recs[p->rec];
+		struct tabby_bass_sample info;
+
+		if (p->state == PREVIEW_PLAYING && po->ch[s].v.on) {
+			enter(v, s);
+			bass_voice_stop(&po->en, &po->ch[s], 1);
+		} else if (p->state == PREVIEW_WAITING && rec->smp >= 1 && rec->smp <= tabby_song_bank_count(rec->bank)) {
+			po->kinds[p->rec].flags = kind->flags;
+			po->kinds[p->rec].turned = kind->turned;
+			fill(v, p->rec, &rec->bank->samples[rec->smp - 1], &info);
+		}
+	}
+}
+
 static void lend(tabby_preview *v)
 {
 	struct bass_pool *po = pool_of(v);
 	struct tabby_player_view view;
+	struct tabby_bass_kind kind;
 
 	tabby_player_view(v->player, &view);
+	bass_player_kind(view.bass, &kind);
+	if (kind.source == po->kind.source && kind.made_from == po->kind.made_from
+	    && ((kind.flags ^ po->kind.flags) & BASS_FMT_LINEAR))
+		other_slides(v, &kind);
 	bass_player_lend(view.bass, &po->en, &po->kind);
 	po->gvol = po->en.gvol;
 	bass_set_piece(&po->en);
