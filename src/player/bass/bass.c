@@ -675,10 +675,10 @@ found:
 	return row_stops(bp, p, r);
 }
 
-/* Gives the engine the song's values and records as they are now */
-/* The ones an edit changes from the next row on */
+/* The song's flags that an edit changes from the next row on */
 #define ROW_FLAGS ((uint32_t)BASS_FMT_GXXSHARES | BASS_FMT_ITNEW | BASS_FMT_EXTFILTER)
 
+/* Gives the engine the song's values and records as they are now */
 static void take_song(struct bass_player *bp)
 {
 	struct bass_engine *en = &bp->en;
@@ -1355,7 +1355,6 @@ static int sounding(const struct bass_player *bp)
 			return 1;
 	return 0;
 }
-
 
 /* Whether the song has a sample or instrument. The player's own records can be
  * fewer: the derivation leaves out empty ones at the end. */
