@@ -145,7 +145,8 @@ static uint32_t tune_word(const struct bass_chan *ch)
 
 static int note_period(const struct bass_engine *en, int n, const struct bass_chan *ch)
 {
-	const uint32_t t = tune_word(ch);
+	/* an XM channel that has started nothing has tune word 0 */
+	const uint32_t t = is_xm(en) && !ch->si ? 0 : tune_word(ch);
 	const uint32_t fl = en->flags;
 
 	if (n < 0)
@@ -627,7 +628,8 @@ void bass_voice_new_slides(const struct bass_engine *en, struct bass_chan *ch)
 {
 	if (!is_ft(en))
 		return;
-	ch->period = note_period(en, play_note_number(en, ch, ch->start_note), ch);
+	/* one that has started nothing has no pitch */
+	ch->period = ch->si ? note_period(en, play_note_number(en, ch, ch->start_note), ch) : 0;
 	ch->gliss_pos = ch->period;
 	ch->target = ch->slide_dir = 0;
 }
@@ -1435,6 +1437,18 @@ static void set_target(struct bass_chan *ch, int period)
 	ch->slide_dir = (period > ch->period) - (period < ch->period);
 }
 
+/* One step of a slide to the target, in the direction it has. A pitch that's past
+ * the target jumps onto it, and one that comes down to it turns the slide up. */
+static int slide_step(struct bass_chan *ch, int from, int speed)
+{
+	const int to = from + ch->slide_dir * speed;
+
+	if (ch->slide_dir < 0 ? to > ch->target : to <= ch->target)
+		return to;
+	ch->slide_dir = 1;
+	return ch->target;
+}
+
 static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int speed)
 {
 	if (!is_ft(en)) {
@@ -1447,17 +1461,12 @@ static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int spe
 	if (ch->glissando) {
 		/* glissando slides a position of its own */
 		if (ch->period != ch->target) {
-			ch->gliss_pos = toward(ch->gliss_pos, ch->target, speed);
+			ch->gliss_pos = slide_step(ch, ch->gliss_pos, speed);
 			ch->period = nearest_note(en, ch, ch->gliss_pos);
 		}
 		return;
 	}
-	/* a pitch that's past the target jumps onto it */
-	ch->period += ch->slide_dir * speed;
-	if (ch->slide_dir < 0 ? ch->period <= ch->target : ch->period > ch->target) {
-		ch->period = ch->target;
-		ch->slide_dir = 1;
-	}
+	ch->period = slide_step(ch, ch->period, speed);
 	/* a plain slide moves glissando's position only when it arrives */
 	if (ch->period == ch->target)
 		ch->gliss_pos = ch->period;
@@ -1864,21 +1873,19 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				ch->mem_i = p;
 			/* The volume switches on and off, each for one tick more than its
 			 * digit. A new parameter counts from the next switch. Tick 0 leaves
-			 * the state alone. */
+			 * the state alone and goes by it. */
 			if (moving) {
 				if (ch->tremor) {
 					ch->tremor--;
 				} else {
-					ch->tremor_open = !ch->tremor_open;
-					ch->tremor = ch->tremor_open ? ch->mem_i >> 4 : ch->mem_i & 15;
+					ch->tremor_state = ch->tremor_state == TREMOR_OPEN ? TREMOR_CLOSED : TREMOR_OPEN;
+					ch->tremor = ch->tremor_state == TREMOR_OPEN ? ch->mem_i >> 4 : ch->mem_i & 15;
 				}
 			}
 			/* the silence holds as a tremolo's volume does, and takes its place */
-			if (moving || ch->trem_set) {
-				ch->trem_set = !ch->tremor_open;
-				ch->trem_ofs = ch->trem_set ? -64 : 0;
-				ch->vol_set |= moving != 0;
-			}
+			ch->trem_set = ch->tremor_state == TREMOR_CLOSED;
+			ch->trem_ofs = ch->trem_set ? -64 : 0;
+			ch->vol_set |= moving != 0;
 			ch->short_ramp = 1;
 			break;
 		case BC_TREMOR: {
@@ -2215,7 +2222,7 @@ static void restart_tremolo(struct bass_chan *ch)
 static void restart_tremor(struct bass_chan *ch)
 {
 	ch->tremor = 0;
-	ch->tremor_open = 0;
+	ch->tremor_state = TREMOR_RESET;
 }
 
 /* The note and instrument of an XM, MOD or MTM cell (SPEC-player-bass 6.11 and
@@ -2255,6 +2262,10 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			slides = 1;
 	}
 	offset = (uint32_t)ch->mem_o * 256;
+	/* The effect column has the delay, so the slide is an XM's volume column's. It
+	 * doesn't hold a delayed note back. */
+	if (xm && late)
+		porta = 0;
 
 	if (c->instr) {
 		ch->ins = c->instr;
@@ -2300,8 +2311,11 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 					ch->id = en->live->id;
 				if (c->instr)
 					number_defaults(en, ch, n);
-				if (xm && (c->instr || late))
-					restart_instrument(en, ch, c->instr != 0);
+				if (xm && c->instr)
+					restart_instrument(en, ch, 1);
+			} else if (xm && !ch->si) {
+				/* the channel has started nothing: the slide waits for a note */
+				set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
 			}
 			return;
 		}
@@ -2361,6 +2375,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * envelope, so the key is down after all */
 		if (xm && late && has_vol_env(ch)) {
 			restart_instrument(en, ch, c->instr != 0);
+			ch->short_ramp = 1;
 			restart_tremolo(ch);
 			restart_tremor(ch);
 			volume_set(en, ch);

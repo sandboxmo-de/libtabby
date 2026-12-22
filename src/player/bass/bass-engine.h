@@ -64,6 +64,10 @@ struct env_state {
 	int ended;
 };
 
+/* An XM's tremor: the volume is on, or it's silent. An instrument number resets it: it
+ * isn't silent yet, and the next switch opens it. */
+enum { TREMOR_RESET, TREMOR_OPEN, TREMOR_CLOSED };
+
 struct bass_chan {
 	struct bass_voice v;
 	int num;                /* the channel's number */
@@ -136,7 +140,7 @@ struct bass_chan {
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;
-	int tremor_open;        /* XM: the volume is on, not silent. tremor counts down to the next switch. */
+	int tremor_state;       /* XM: TREMOR_*. tremor counts down to the next switch. */
 	int glissando;
 	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
 	int loop_row, loop_count;
