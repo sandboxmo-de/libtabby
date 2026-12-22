@@ -348,6 +348,31 @@ def mtm_rules():
         [(0, 0), (12, 64), (10, 0x10), (10, 1), (14, 0xB1), (14, 0xA1), (7, 0x22)]) for k in (0, 1)]))
     # 11: E8x
     add('pan', cells_at((0, (24, 2, 14, 0x80)), (4, (0, 0, 14, 0x8F)), (8, (0, 0, 8, 0x40)), (12, (0, 0, 14, 0x83))))
+    # 5: no target left by a note start, before and after a 3xx with a note
+    add('no-target', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 1, 8)), (3, (0, 0, 3, 4)), (5, (28, 0, 3, 4)), (8, (0, 0, 2, 9)), (10, (0, 0, 3, 6)),
+                           (13, (30, 2, 0, 0)), (14, (0, 0, 2, 8)), (15, (0, 0, 3, 8)), (17, (0, 0, 5, 1))))
+    # 6: a note past the end with no instrument, on a looped sample and on a short one, and the next note
+    add('offset-past', cells_at((0, (24, 1, 0, 0)), (2, (28, 0, 9, 12)), (4, (26, 0, 0, 0)), (6, (0, 2, 0, 0)), (8, (26, 0, 9, 1)), (10, (30, 0, 0, 0))),
+        cells_at((0, (24, 2, 8, 0x30)), (2, (28, 0, 9, 1)), (4, (26, 0, 0, 0)), (6, (26, 2, 9, 1)), (8, (26, 0, 0, 0)), (10, (26, 2, 0, 0))))
+    # 7 and 8: a waveform with bit 2 set keeps the positions and the offset over an instrument number
+    add('wave', cells_at((0, (24, 2, 14, 0x44)), *[(i, (24 + i // 3 if i % 3 == 0 else 0, 2 if i % 3 == 0 or i == 7 else 0, 4, 0x35)) for i in range(1, 12)],
+                      (12, (0, 0, 14, 0x41)), (13, (0, 0, 4, 0)), (14, (28, 2, 4, 0)), (15, (0, 0, 4, 0))),
+        cells_at((0, (24, 2, 14, 0x75)), *[(i, (24 if i % 3 == 0 else 0, 2 if i % 3 == 0 or i == 7 else 0, 7, 0x3A)) for i in range(1, 12)],
+                 (12, (0, 0, 14, 0x72)), (13, (0, 0, 7, 0)), (14, (28, 2, 7, 0)), (15, (0, 0, 7, 0))))
+    # 13: every E5x with a note, one without, slides after one, and one with nothing left of it
+    add('finetune', cells_at(*[(i, (24 + i, 2, 14, 0x50 | i)) for i in range(16)], (17, (0, 0, 14, 0x57)), (18, (30, 0, 3, 12)), (22, (24, 0, 0, 0)),
+                          (24, (24, 0, 14, 0x58)), (26, (28, 6, 3, 9))))
+    # 14: EDx without a note: before any, after one, after a slide's, with an instrument number, and on tick 0
+    add('delay', cells_at((0, (0, 0, 14, 0xD2)), (1, (0, 2, 14, 0xD1)), (3, (24, 2, 0, 0)), (5, (0, 0, 14, 0xD3)), (6, (31, 0, 3, 2)), (8, (0, 0, 14, 0xD0)),
+                       (10, (0, 6, 14, 0xD4)), (12, (0, 3, 14, 0xD1)), (14, (0, 0, 14, 0xD1)), (16, (0, 2, 14, 0xD0)), (18, (0, 0, 14, 0xD6)),
+                       (20, (28, 5, 14, 0xD5)), (22, (0, 0, 14, 0xDF))))
+    # 15: cuts, which take the whole tick when the player ramps
+    add('cut', cells_at(*[(2 * i + k, ((24, 2, 0, 0), (0, 0, 14, 0xC0 | x))[k]) for i, x in enumerate((0, 1, 3, 5, 6)) for k in (0, 1)], (12, (24, 2, 14, 0xC2)),
+                     (14, (0, 2, 0, 0)), (15, (0, 2, 14, 0xC0))))
+    # 16: glissando, what moves the pitch between its slides, and an E30
+    add('glissando', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 14, 0x31)), (2, (36, 0, 3, 7)), *[(i, (0, 0, 3, 0)) for i in range(3, 6)], (6, (0, 0, 1, 3)), (7, (0, 0, 3, 0)),
+                           (8, (0, 0, 0, 0x37)), (9, (0, 0, 5, 1)), (10, (0, 0, 14, 0x30)), (11, (20, 0, 3, 5)), (12, (0, 0, 14, 0x3F)), (13, (0, 0, 3, 0)),
+                           (14, (0, 0, 4, 0x44)), (15, (0, 0, 3, 0)), (16, (25, 6, 0, 0)), (17, (30, 0, 3, 2)), (18, (0, 0, 3, 0))))
     # 12, and the orders of 8.1: nothing to play, 255 in the list, a jump back
     note = [{0: (24, 2, 0, 0), 15: (0, 0, 13, 0)}]
     high = [{0: (36, 2, 0, 0), 15: (0, 0, 13, 0)}]

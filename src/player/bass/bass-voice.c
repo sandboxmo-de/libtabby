@@ -152,7 +152,7 @@ static float bits_float(uint32_t u)
 
 static int note_period(const struct bass_engine *en, int n, const struct bass_chan *ch)
 {
-	const uint32_t t = ch->si ? ch->si->tune : 8363;
+	const uint32_t t = ch->e5_tune ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
 	const uint32_t fl = en->flags;
 
 	if (n < 0)
@@ -693,7 +693,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 
 	ch->keyon = 1;
 	ch->fading = 0;
-	ch->fade = is_xm(en) || is_mod(en) ? 32500 : 32767;
+	ch->fade = is_it(en) || is_s3m(en) ? 32767 : 32500;
 	ch->nna = ch->ip ? ch->ip->nna : 0;
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
 	ch->vib_ofs = ch->arp_ofs = 0;
@@ -1166,10 +1166,30 @@ static int it_slide(struct bass_engine *en, int param, int tick)
 	return 0;
 }
 
-static void porta_to(struct bass_chan *ch, int speed)
+/* The period nearest to this one that a note has. Of two as near it's the
+ * lower note's. */
+static int nearest_note(const struct bass_engine *en, const struct bass_chan *ch, int period)
 {
+	int n, best = note_period(en, 0, ch);
+
+	for (n = 1; n < 120; n++) {
+		const int p = note_period(en, n, ch);
+
+		if (abs(p - period) < abs(best - period))
+			best = p;
+	}
+	return best;
+}
+
+static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int speed)
+{
+	/* only an MTM's slides have glissando */
+	const int gliss = is_mtm(en) && ch->glissando;
+
 	if (!ch->target || !speed)
 		return;
+	if (gliss && ch->gliss_exact)
+		ch->period = ch->gliss_exact;
 	if (ch->period < ch->target) {
 		ch->period += speed;
 		if (ch->period > ch->target)
@@ -1178,6 +1198,10 @@ static void porta_to(struct bass_chan *ch, int speed)
 		ch->period -= speed;
 		if (ch->period < ch->target)
 			ch->period = ch->target;
+	}
+	if (gliss) {
+		ch->gliss_exact = ch->period;
+		ch->period = ch->gliss_note = nearest_note(en, ch, ch->period);
 	}
 }
 
@@ -1348,7 +1372,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 						ch->mem_g = p;
 				}
 			} else {
-				porta_to(ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
+				porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
 			}
 			break;
 		case BC_VIBRATO:
@@ -1378,7 +1402,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			break;
 		case BC_TONEPORTAVOL:
 			if (tick)
-				porta_to(ch, 4 * ch->mem_g);
+				porta_to(en, ch, 4 * ch->mem_g);
 			goto xm_volslide;
 		case BC_VIBRATOVOL:
 			has_vib = 1;
@@ -1727,10 +1751,15 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			case 0xC:
 				if (tick == x) {
 					ch->vol = 0;
-					ch->short_ramp = 1;
+					/* an MTM's cut is a slide over the whole tick */
+					if (!mtm)
+						ch->short_ramp = 1;
 					drop_tremolo(en, ch);
 				}
 				break;
+			/* EFx does nothing. 1.8 plays it in a MOD or MTM as ProTracker's
+			 * invert loop, which rewrites the sample; that isn't done here,
+			 * since the player never writes to samples. */
 			}
 			break;
 		}
@@ -1859,8 +1888,9 @@ static void mtm_no_sample(struct bass_engine *en, struct bass_chan *ch, int with
 		ch->pan = ch->chpan = 128;
 }
 
-/* A 9xx without a note moves the playing sample. Past the end a loop goes on
- * as if it had played that far, and any other sample is over. */
+/* A 9xx that starts no note moves the playing sample and keeps the fraction of
+ * its position. Past the end a loop goes on as if it had played that far, and
+ * any other sample is over. */
 static void mtm_move(struct bass_chan *ch, uint32_t offset)
 {
 	struct bass_voice *v = &ch->v;
@@ -1873,19 +1903,26 @@ static void mtm_move(struct bass_chan *ch, uint32_t offset)
 		return;
 	}
 	v->pos = offset;
-	v->frac = 0;
 }
 
-/* The note and instrument of an MTM cell (SPEC-load-mtm 8.2, rules 3 to 8).
+/* The note and instrument of an MTM cell (SPEC-load-mtm 8.2, rules 3 to 8, 13
+ * and 14).
  * What decides is whether the channel's last note start found a sample, not
  * whether it still sounds. */
 static void mtm_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
 {
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, i;
-	uint32_t offset;
+	int porta = 0, has_offset = 0, n = c->note - 1, note, smpnum, i;
+	uint32_t offset, tune = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
+		const int extra = c->cmd[i][0] == BC_XMEXTRA ? c->cmd[i][1] : 0;
+
+		if (extra >> 4 == 5)
+			tune = (uint32_t)(((extra & 15) ^ 8) + 8) * 16;
+		/* a delay with no note in the cell plays the last one again */
+		if (extra >> 4 == 13 && !c->note)
+			n = ch->start_note;
 		if (c->cmd[i][0] == BC_TONEPORTA || c->cmd[i][0] == BC_TONEPORTAVOL)
 			porta = 1;
 		if (c->cmd[i][0] == BC_OFFSET) {
@@ -1898,36 +1935,50 @@ static void mtm_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 
 	if (c->instr) {
 		ch->ins = c->instr;
+		ch->ip = (ins_mode(en) && !direct(en) && c->instr <= en->ninstruments) ? &en->instruments[c->instr] : NULL;
 		if (c->note != BASS_NOTE_OFF)
 			ch->short_ramp = 1;
-		ch->vib_store = ch->vib_pos = 0;
-		ch->trem_pos = 0;
+		if (!(ch->vib_wave & 4))
+			ch->vib_store = ch->vib_pos = 0;
+		if (!(ch->trem_wave & 4))
+			ch->trem_pos = 0;
 		drop_tremolo(en, ch);
 	}
 
-	if (c->note && c->note <= 120) {
-		const int n = c->note - 1;
-
+	if (n >= 0 && n < 120) {
+		smpnum = map_note(en, ch->ins, n, &note);
 		if (ch->has_sample ? porta : !c->instr) {
 			/* a slide's target, or a note with nothing to play */
 			if (ch->has_sample) {
-				ch->target = note_period(en, n, ch);
+				ch->target = note_period(en, note, ch);
 				ch->last_note = n;
+				if (en->live)
+					ch->id = en->live->id;
 				if (c->instr)
 					ch->vol = ch->si->volume;
 			}
 			return;
 		}
-		si = sample_info(en, ch->ins);
+		si = sample_info(en, smpnum);
 		if (c->instr && si)
 			ch->vol = si->volume;
-		if (!si || ch->ins > en->nsmp || !en->smp[ch->ins].data
-		    || (has_offset && offset >= en->smp[ch->ins].length)) {
+		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data
+		    || (has_offset && offset >= en->smp[smpnum].length && c->instr)) {
 			mtm_no_sample(en, ch, c->instr != 0);
 			return;
 		}
+		if (has_offset && offset >= en->smp[smpnum].length) {
+			/* the old sound goes to the offset and fades from there */
+			if (ch->v.on)
+				mtm_move(ch, offset);
+			bass_voice_stop(en, ch, 1);
+			return;
+		}
+		ch->e5_tune = porta ? 0 : tune;
+		ch->gliss_exact = 0;
 		trigger_note(en, ch, n, c->instr != 0, has_offset ? offset : 0, has_offset, 0);
-		ch->target = ch->period;
+		/* a slide does nothing until it has had a note */
+		ch->target = 0;
 		ch->has_sample = 1;
 	} else if (c->note == BASS_NOTE_OFF) {
 		note_off(en, ch, c->instr != 0);
@@ -2212,6 +2263,10 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 	if (is_it(en))
 		it_autovibrato(en, ch);
 	channel_effects(en, ch, &ch->cell, et, first);
+	/* anything else that moves the pitch starts from the rounded period, and
+	 * so does the next slide */
+	if (ch->period != ch->gliss_note)
+		ch->gliss_exact = 0;
 }
 
 /* ------------------------------------------------------------------------ */

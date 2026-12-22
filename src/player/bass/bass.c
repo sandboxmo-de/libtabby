@@ -740,7 +740,7 @@ static int tick_frames(const struct bass_player *bp, int tempo)
 	return tempo ? (int)(bp->en.rate * 125 / (tempo * 50)) : 0;
 }
 
-/* A tick of an MTM that has no order to play and loops for ever */
+/* A tick of an MTM with no row to play */
 static void silent_tick(struct bass_player *bp)
 {
 	int c;
@@ -783,7 +783,7 @@ static void speed_zero(struct bass_player *bp)
 static void run_tick(struct bass_player *bp)
 {
 	int c;
-	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels);
+	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
 	bp->chan_top = MAX(bp->chan_top, nchan);
@@ -813,12 +813,18 @@ static void run_tick(struct bass_player *bp)
 					return;
 				}
 				/* an MTM row with an F00 never plays. This is the first row
-				 * of the song, or one with no repeat left. */
+				 * of the song, or one with no repeat left. The song ends
+				 * with the row before, or after a silent tick when there's
+				 * none. */
 				if (is_mtm(&bp->en) && row_stops(bp, bp->pattern, bp->row)) {
-					if (bp->loops || bp->locked || bp->mode == TABBY_MODE_PATTERN)
+					if (bp->loops || bp->locked || bp->mode == TABBY_MODE_PATTERN) {
 						speed_zero(bp);
-					else
+					} else if (fresh) {
+						silent_tick(bp);
+						bp->end_after_row = 1;
+					} else {
 						bp->ended = 1;
+					}
 					return;
 				}
 			} else if (!bp->entering) {
