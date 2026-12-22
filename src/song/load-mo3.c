@@ -814,38 +814,108 @@ static size_t frame_bytes(const struct tabby_song_sample *s)
 	return (size_t)((s->flags & TABBY_SAMPLE_16BIT) ? 2 : 1) * ((s->flags & TABBY_SAMPLE_STEREO) ? 2 : 1);
 }
 
-/* The lossless codecs (7.4) */
+/* The lossless codecs (7.4). A stream's bits go from each byte's top bit
+ * down. */
 struct lbits {
 	const uint8_t *d;
-	size_t len, pos;
-	unsigned reg;
+	size_t len;
+	size_t pos;        /* the next bit */
 };
 
-/* One control bit, or -1 once the stream is exhausted */
+/* One bit, or -1 once the stream is exhausted */
 static int lbit(struct lbits *b)
 {
-	b->reg <<= 1;
-	if ((b->reg & 0xFF) == 0) {
-		if (b->pos >= b->len) {
-			b->reg = 0;
-			return -1;
-		}
-		b->reg = (unsigned)b->d[b->pos++] * 2 + 1;
-	}
-	{
-		const int bit = (int)((b->reg >> 8) & 1);
+	int bit;
 
-		b->reg &= 0xFF;
-		return bit;
+	if ((b->pos >> 3) >= b->len)
+		return -1;
+	bit = (b->d[b->pos >> 3] >> (7 - (b->pos & 7))) & 1;
+	b->pos++;
+	return bit;
+}
+
+/* One value: groups of n bits, each followed by a bit that says whether
+ * another group comes, then h more bits (1 to 16). Past the end of the
+ * stream a read gives nothing and leaves the part it's in. */
+static uint32_t lvalue(struct lbits *b, unsigned n, unsigned h)
+{
+	uint32_t v = 0;
+	unsigned k;
+	int more;
+
+	/* nearly every value fits in the 25 bits or more that four bytes have
+	 * from the current bit on */
+	if ((b->pos >> 3) + 4 <= b->len) {
+		const uint8_t *p = b->d + (b->pos >> 3);
+		uint32_t w = (((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]) << (b->pos & 7);
+		unsigned left = 25;
+
+		do {
+			v = (v << n) | (w >> (32 - n));
+			w <<= n;
+			more = (w >> 31) != 0;
+			w <<= 1;
+			left -= n + 1;
+		} while (more && left > n);
+		if (!more && left >= h) {
+			b->pos += 25 - left + h;
+			return (v << h) | (w >> (32 - h));
+		}
+		v = 0;
 	}
+
+	/* a long value or the end of the stream, bit by bit */
+	do {
+		int bit = 0;
+
+		for (k = 0; k < n; k++) {
+			bit = lbit(b);
+			if (bit < 0)
+				break;
+			v = (v << 1) | (uint32_t)bit;
+		}
+		more = bit < 0 ? 0 : lbit(b);
+	} while (more > 0);
+	for (k = 0; k < h; k++) {
+		const int bit = lbit(b);
+
+		if (bit < 0)
+			break;
+		v = (v << 1) | (uint32_t)bit;
+	}
+	return v;
+}
+
+/* The place of v's top set bit, or 1 when v is below 4 */
+static unsigned top_bit(uint32_t v)
+{
+#ifdef __GNUC__
+	return v < 4 ? 1 : 31 - (unsigned)__builtin_clz(v);
+#else
+	unsigned c = 1;
+
+	while (v >> (c + 1))
+		c++;
+	return c;
+#endif
+}
+
+/* The low B bits of x as a signed number */
+static int32_t extend(uint32_t x, unsigned B)
+{
+	const uint32_t sign = (uint32_t)1 << (B - 1);
+
+	return (int32_t)((x & (2 * sign - 1)) ^ sign) - (int32_t)sign;
 }
 
 static void lossless(const uint8_t *d, size_t len, struct tabby_song_sample *s, void *out, int predict)
 {
 	const int sixteen = (s->flags & TABBY_SAMPLE_16BIT) != 0;
 	const unsigned channels = (s->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
+	const uint32_t length = s->length;
 	const unsigned B = sixteen ? 16 : 8;
 	const uint32_t mask = sixteen ? 0xFFFFu : 0xFFu;
+	const int32_t lo = sixteen ? INT16_MIN : INT8_MIN, hi = sixteen ? INT16_MAX : INT8_MAX;
 	struct lbits b;
 	unsigned h = sixteen ? 8 : 4, ch;
 	int32_t prev = 0, next = 0;
@@ -856,66 +926,23 @@ static void lossless(const uint8_t *d, size_t len, struct tabby_song_sample *s, 
 	for (ch = 0; ch < channels; ch++) {
 		uint32_t i;
 
-		for (i = 0; i < s->length; i++) {
-			uint32_t v = 0, c;
-			unsigned k;
+		for (i = 0; i < length; i++) {
+			uint32_t v = lvalue(&b, sixteen && h < 5 ? 2 : 1, h) & mask;
 			int sign;
 			int32_t point;
 
-			/* past the end of the stream a read gives 0 and leaves the loop it's in */
-			for (;;) {
-				int x, more;
-
-				x = lbit(&b);
-				if (x < 0)
-					break;
-				v = (v << 1) | (uint32_t)x;
-				if (sixteen && h < 5) {
-					x = lbit(&b);
-					if (x < 0)
-						break;
-					v = (v << 1) | (uint32_t)x;
-				}
-				more = lbit(&b);
-				if (more <= 0)
-					break;
-			}
-			for (k = 0; k < h; k++) {
-				const int x = lbit(&b);
-
-				if (x < 0)
-					break;
-				v = (v << 1) | (uint32_t)x;
-			}
-			v &= mask;
-			if (v < 4) {
-				c = 1;
-			} else {
-				c = 0;
-				while (c + 1 < B && (v >> (c + 1)))
-					c++;
-			}
-			h = (h + c) >> 1;
+			h = (h + top_bit(v)) >> 1;
 			sign = (int)(v & 1);
 			v >>= 1;
 			if (!sign)
 				v = ~v & mask;
-			if (!predict) {
-				point = (int32_t)((v + (uint32_t)prev) & mask);
-				if (point & (int32_t)(1u << (B - 1)))
-					point -= (int32_t)(mask + 1);
-				prev = point;
-			} else {
-				int32_t dv = (int32_t)v, nx;
-				const int32_t lo = -(int32_t)(1u << (B - 1)), hi = (int32_t)(1u << (B - 1)) - 1;
-
-				if (dv & (int32_t)(1u << (B - 1)))
-					dv -= (int32_t)(mask + 1);
-				point = (int32_t)((v + (uint32_t)next) & mask);
-				if (point & (int32_t)(1u << (B - 1)))
-					point -= (int32_t)(mask + 1);
-				nx = 2 * point + (dv >> 1) - prev;
-				next = nx < lo ? lo : nx > hi ? hi : nx;
+			/* next is what the next point is a difference from: this one, or a
+			 * prediction from it */
+			point = extend(v + (uint32_t)next, B);
+			next = point;
+			if (predict) {
+				next = 2 * point + (extend(v, B) >> 1) - prev;
+				next = next < lo ? lo : next > hi ? hi : next;
 				prev = point;
 			}
 			if (sixteen)

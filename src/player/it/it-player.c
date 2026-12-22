@@ -187,14 +187,18 @@ static int search_row(struct it_player *ip, struct it_step *st)
 }
 
 /* Runs sections from order 0 until the target comes up. 1 with the
- * section's order, its tick count and frames when it's found; 0 for no path. */
+ * section's order, its tick count and frames when it's found; 0 for no path.
+ * ticks, when not NULL, gets the ticks per tempo of the first section, which
+ * is the song from its start to its end or first loop. */
 static int search(struct it_player *ip, int order, int row, int skip, uint32_t *sec, uint32_t *n_out,
-	uint64_t *t_out)
+	uint64_t *t_out, uint64_t *ticks)
 {
 	struct search s;
 	long budget = ROW_BUDGET;
 	int start = 0, found = 0;
 
+	if (ticks)
+		memset(ticks, 0, sizeof(*ticks) * 256);
 	it_record_clear(&ip->rec);
 	ip->on_row = search_row;
 	ip->on_row_user = &s;
@@ -218,6 +222,8 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 				break;
 			n++;
 			t += ip->tick_len;
+			if (ticks)
+				ticks[ip->tempo & 255]++;
 			if (ip->cur_order != o || ip->cur_row != r) {
 				if (--budget == 0)
 					break;
@@ -232,6 +238,7 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 		}
 		if (budget == 0)
 			break;
+		ticks = NULL;
 		start = first_unplayed(ip);
 		if (start < 0)
 			break;
@@ -243,54 +250,8 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 }
 
 /* ------------------------------------------------------------------------ */
-/* Duration (seek 2.7): ticks counted per tempo, for each setting of
- * ignore_backward_jumps */
-
-struct dur {
-	int looped;
-};
-
-static int duration_row(struct it_player *ip, struct it_step *st)
-{
-	struct dur *d = (struct dur *)ip->on_row_user;
-	const int v = rec_visit(ip, st->order, st->row, st->hash, 1);
-
-	if ((v & VISIT_LOOP) || ip->rec.loop_rows > LOOP_ROWS_MAX) {
-		d->looped = 1;
-		return IT_ROW_STOP;
-	}
-	return IT_ROW_GO;
-}
-
-static void count_duration(struct it_player *ip, uint64_t *ticks)
-{
-	struct dur d;
-	struct it_step st;
-	long budget = ROW_BUDGET;
-
-	memset(ticks, 0, sizeof(uint64_t) * 256);
-	memset(&d, 0, sizeof(d));
-	it_record_clear(&ip->rec);
-	ip->on_row = duration_row;
-	ip->on_row_user = &d;
-	ip->flow_only = 1;
-	it_restart(ip, 0, 0);
-	for (;;) {
-		const uint32_t o = ip->cur_order, r = ip->cur_row;
-
-		if (it_tick(ip, &st))
-			break;
-		ticks[ip->tempo & 255]++;
-		if (ip->cur_order != o || ip->cur_row != r) {
-			if (--budget == 0)
-				break;
-		}
-	}
-	ip->flow_only = 0;
-	ip->on_row = NULL;
-	ip->on_row_user = NULL;
-	it_record_clear(&ip->rec);
-}
+/* Duration (seek 2.7), from the ticks per tempo the create-time search counts
+ * for each setting of ignore_backward_jumps */
 
 uint64_t it_duration(const struct it_player *ip)
 {
@@ -409,16 +370,22 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 	if (!ip->rec.bits)
 		goto fail;
 
-	/* the loop list's physical room from a search that reaches no target,
-	 * once per setting of ignore_backward_jumps */
+	/* the loop list's physical room, and the duration's ticks, from a search
+	 * that reaches no target, once per setting of ignore_backward_jumps. The
+	 * second goes like the first unless the first met a jump backward. */
 	ip->rec_alloc_ok = 1;
+	ip->jumped_back = 0;
 	for (pass = 0; pass < 2; pass++) {
 		uint32_t sec, n;
 		uint64_t t;
 
+		if (pass == 1 && !ip->jumped_back) {
+			memcpy(ip->dur_ticks[1], ip->dur_ticks[0], sizeof(ip->dur_ticks[1]));
+			break;
+		}
 		ip->ignore_back = pass;
 		ip->rec.room = 0xFFFFFFFFu;
-		search(ip, -1, 0, 0, &sec, &n, &t);
+		search(ip, -1, 0, 0, &sec, &n, &t, ip->dur_ticks[pass]);
 		if (ip->rec_nomem)
 			goto fail;
 		if (ip->rec.count > e_max)
@@ -437,12 +404,6 @@ struct it_player *it_player_create(const tabby_song_sequence *q, const struct ta
 			tabby_song_mem_free(mem, ip->rec.list, sizeof(*n) * ip->rec.phys);
 		ip->rec.list = n;
 		ip->rec.phys = need;
-	}
-	ip->rec.room = 256;
-
-	for (pass = 0; pass < 2; pass++) {
-		ip->ignore_back = pass;
-		count_duration(ip, ip->dur_ticks[pass]);
 	}
 	ip->rec.room = 256;
 	ip->ignore_back = o->ignore_backward_jumps != 0;
@@ -531,8 +492,11 @@ static void declick(struct it_player *ip, void *out, uint32_t n, int format)
 			}
 			ip->fade_left--;
 		}
-		if (!fading && f + 1 < n)
+		/* with no fade left only the last frame matters */
+		if (!fading && f + 1 < n) {
+			f = n - 2;
 			continue;
+		}
 		for (c = 0; c < ch; c++) {
 			const size_t i = (size_t)f * (size_t)ch + (size_t)c;
 			float last;
@@ -739,7 +703,7 @@ int it_player_seek_playthrough(struct it_player *ip, int order, int row)
 	if (skip < 0)
 		return skip;
 	it_seek_midi_flush(ip);
-	found = search(ip, order, row, skip, &sec, &n, &T);
+	found = search(ip, order, row, skip, &sec, &n, &T, NULL);
 	if (!found) {
 		it_restart(ip, (uint32_t)order, (uint32_t)row);
 		finish(ip, 0, was_ended);

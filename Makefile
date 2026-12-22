@@ -84,6 +84,7 @@ src/song/text.o: src/song/codepage-tables.h
 src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
+src/player/it/it-mix.o: src/player/it/it-interp.h
 src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
 src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
 
@@ -345,7 +346,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # The IT-rules player: its own earlier renders, the output forms, seeks, events, mute, rebinding,
 # options, saved states (exactness, refusals, edited songs), the out-of-memory sweep and
 # damaged songs and states
-IT_PLAYER_CASES = forms seeks events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
+IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/it-player-test.c tools/dump/sha256.c \
 		libtabby.a -lm

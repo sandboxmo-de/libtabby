@@ -214,6 +214,7 @@ void it_restart(struct it_player *ip, uint32_t order, uint32_t row)
 	ip->first = 0;
 	ip->loop_running = 0;
 	ip->start_count = 0;
+	ip->flow_count = 0;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1689,6 +1690,8 @@ static void effect(struct it_player *ip, int c)
 			ip->speed = ip->remain = (uint32_t)p;
 		break;
 	case FX('B'):
+		if (ip->next_order >= (uint32_t)p)
+			ip->jumped_back = 1;
 		if (!ip->ignore_back || ip->next_order < (uint32_t)p)
 			ip->next_order = (uint32_t)p - 1;
 		ip->next_row = NEXT_ORDER_MARKER;
@@ -1996,16 +1999,38 @@ static void effect(struct it_player *ip, int c)
 /* ------------------------------------------------------------------------ */
 /* The cell pass (control 8) */
 
+/* With kITEmptyNoteMapSlotIgnoreCell, whether the cell's instrument has no
+ * sample for its note, which drops the cell's effects */
+static int empty_slot(const struct it_player *ip, struct it_voice *v)
+{
+	const struct tabby_song_instrument *I;
+	const int n = v->r_note ? v->r_note : v->pnote;
+
+	if (!v->r_ins || !compat(ip, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL) || !insmode(ip))
+		return 0;
+	I = it_instrument(ip, (uint32_t)v->r_ins);
+	if (!I || midi_instrument(I) || !real_note(n) || I->sample_map[n - 1] != 0)
+		return 0;
+	v->pnote = n;
+	v->r_vt = 0;
+	v->r_ft = 0;
+	return 1;
+}
+
 static void cell_pass(struct it_player *ip)
 {
 	const int dps = compat(ip, TABBY_COMPAT_IT_DOUBLE_PORTAMENTO_SLIDES);
 	const int ftick = compat(ip, TABBY_COMPAT_IT_FIRST_TICK_HANDLING);
-	int c;
+	const int count = ip->flow_only ? ip->flow_count : IT_CHANNELS;
+	int c, i;
 
 	ip->loop_running = 0;
-	for (c = 0; c < IT_CHANNELS; c++) {
-		struct it_voice *v = &ip->v[c];
+	for (i = 0; i < count; i++) {
+		struct it_voice *v;
 		int porta, start, sdx = 0;
+
+		c = ip->flow_only ? ip->flow_list[i] : i;
+		v = &ip->v[c];
 
 		v->rowcmd = IT_CMD_NONE;
 		v->flags &= ~(IT_F_FASTRAMP | IT_F_NEWNOTE);
@@ -2015,17 +2040,8 @@ static void cell_pass(struct it_player *ip)
 		start = ip->first;
 		if (v->r_ins && start)
 			v->pins = v->r_ins;
-		if (compat(ip, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL) && insmode(ip) && v->r_ins) {
-			const struct tabby_song_instrument *I = it_instrument(ip, (uint32_t)v->r_ins);
-			const int n = v->r_note ? v->r_note : v->pnote;
-
-			if (I && !midi_instrument(I) && real_note(n) && I->sample_map[n - 1] == 0) {
-				v->pnote = n;
-				v->r_vt = 0;
-				v->r_ft = 0;
-				continue;
-			}
-		}
+		if (empty_slot(ip, v))
+			continue;
 		if (v->r_ft == FX('S')) {
 			if (v->r_fp)
 				v->m_s = v->r_fp;
@@ -2057,8 +2073,8 @@ static void cell_pass(struct it_player *ip)
 		if (v->pl_count)
 			ip->loop_running = 1;
 	}
-	for (c = 0; c < IT_CHANNELS; c++) {
-		const struct it_voice *v = &ip->v[c];
+	for (i = 0; i < count; i++) {
+		const struct it_voice *v = &ip->v[ip->flow_only ? ip->flow_list[i] : i];
 
 		if (v->r_ft == FX('C') && !ip->loop_running) {
 			ip->break_row = (uint32_t)v->r_fp;
@@ -2108,10 +2124,12 @@ static int walk(struct it_player *ip)
 
 static uint64_t loop_hash(const struct it_player *ip)
 {
+	const int count = ip->flow_only ? ip->flow_count : IT_CHANNELS;
 	uint64_t h = 0xCBF29CE484222325ull;
-	int c;
+	int c, i;
 
-	for (c = 0; c < IT_CHANNELS; c++) {
+	for (i = 0; i < count; i++) {
+		c = ip->flow_only ? ip->flow_list[i] : i;
 		if (ip->v[c].pl_count) {
 			h = (h ^ (uint64_t)c) * 0x100000001B3ull;
 			h = (h ^ (uint64_t)(ip->v[c].pl_count & 0xFF)) * 0x100000001B3ull;
@@ -2120,25 +2138,86 @@ static uint64_t loop_hash(const struct it_player *ip)
 	return h;
 }
 
-static void latch(struct it_player *ip, int c)
+static void latch(struct it_player *ip, int c, const struct tabby_itr_cell *cell)
 {
 	struct it_voice *v = &ip->v[c];
-	struct tabby_itr_cell cell;
 
-	cell_at(ip, ip->cur_pattern, ip->cur_row, c, &cell);
-	v->r_note = cell_note(cell.note);
-	v->r_ins = cell.instrument;
-	v->r_vt = cell.vt;
-	v->r_vp = cell.vp;
-	v->r_ft = cell.ft;
-	v->r_fp = cell.fp;
-	if (cell.instrument)
-		v->lastins = cell.instrument;
+	v->r_note = cell_note(cell->note);
+	v->r_ins = cell->instrument;
+	v->r_vt = cell->vt;
+	v->r_vp = cell->vp;
+	v->r_ft = cell->ft;
+	v->r_fp = cell->fp;
+	if (cell->instrument)
+		v->lastins = cell->instrument;
 	v->cur[0] = v->tgt[0];
 	v->cur[1] = v->tgt[1];
 	v->flags &= ~(IT_F_VIBRATO | IT_F_TREMOLO | IT_F_PORTA);
 	v->rowcmd = IT_CMD_NONE;
 	v->last_ivol = v->ivol;
+}
+
+/* Whether a cell's effect can change the order, the row, the speed or the
+ * tempo. Takes Sxx's memory, since the channel's ticks may be skipped. */
+static int flow_effect(struct it_voice *v, const struct tabby_itr_cell *cell)
+{
+	switch (cell->ft) {
+	case FX('A'):
+		return cell->fp != 0;
+	case FX('B'):
+	case FX('C'):
+	case FX('T'):
+		return 1;
+	case FX('S'):
+		if (cell->fp)
+			v->m_s = cell->fp;
+		return (v->m_s >> 4) == 0x6 || (v->m_s >> 4) == 0xB || (v->m_s >> 4) == 0xE;
+	default:
+		return 0;
+	}
+}
+
+/* Latches a row for a flow-only pass, and lists the channels its ticks have
+ * to look at: the ones with a flow effect and the ones inside a pattern loop.
+ * The rest can't change the flow, and the restart after the pass clears what
+ * they'd have left in their voices. */
+static void latch_flow(struct it_player *ip)
+{
+	static const struct tabby_itr_cell none = { 0, 0, 0, 0, 0, 0 };
+	const struct tabby_itr_pattern *p = ip->cur_pattern < 240 ? &ip->itr.pat[ip->cur_pattern] : NULL;
+	const int slots = insmode(ip) && compat(ip, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL);
+	const struct tabby_itr_cell *cells = NULL;
+	uint8_t looping[IT_CHANNELS];
+	int width = 0, loops = 0, next = 0, i, c;
+
+	for (i = 0; i < ip->flow_count; i++)
+		if (ip->v[ip->flow_list[i]].pl_count)
+			looping[loops++] = ip->flow_list[i];
+	ip->flow_count = 0;
+	if (p && p->rows >= 1 && p->cells && ip->cur_row < (uint32_t)p->rows) {
+		width = p->width < IT_CHANNELS ? (int)p->width : IT_CHANNELS;
+		cells = p->cells + (size_t)ip->cur_row * p->width;
+	}
+	for (c = 0; c < width; c++) {
+		const int loop = next < loops && looping[next] == c;
+
+		next += loop;
+		if (!loop) {
+			if (slots && cells[c].instrument) {
+				latch(ip, c, &cells[c]);
+				if (empty_slot(ip, &ip->v[c]))
+					continue;
+			}
+			if (!flow_effect(&ip->v[c], &cells[c]))
+				continue;
+		}
+		latch(ip, c, &cells[c]);
+		ip->flow_list[ip->flow_count++] = (uint8_t)c;
+	}
+	for (; next < loops; next++) {
+		latch(ip, looping[next], &none);
+		ip->flow_list[ip->flow_count++] = looping[next];
+	}
 }
 
 int it_tick(struct it_player *ip, struct it_step *st)
@@ -2182,14 +2261,15 @@ int it_tick(struct it_player *ip, struct it_step *st)
 		ip->pgvol = ip->gvol;
 		if (insmode(ip) && !ip->flow_only)
 			start_macro(ip);
-		for (c = 0; c < IT_CHANNELS; c++) {
-			if (insmode(ip) && !ip->flow_only) {
-				struct tabby_itr_cell cell;
+		if (ip->flow_only)
+			latch_flow(ip);
+		for (c = 0; c < IT_CHANNELS && !ip->flow_only; c++) {
+			struct tabby_itr_cell cell;
 
-				cell_at(ip, ip->cur_pattern, ip->cur_row, c, &cell);
+			cell_at(ip, ip->cur_pattern, ip->cur_row, c, &cell);
+			if (insmode(ip))
 				midi_out(ip, c, &cell);
-			}
-			latch(ip, c);
+			latch(ip, c, &cell);
 		}
 		cell_pass(ip);
 	} else {

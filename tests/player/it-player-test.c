@@ -349,6 +349,57 @@ static void seeks(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Durations: what create works out against the frames a render gives, with
+ * and without backward jumps. Create plays the song once when it meets no
+ * backward jump and twice otherwise, so both kinds of song have to come up. */
+
+#define DURATION_MAX (4000 * 120)
+
+static void durations(int n, char **files)
+{
+	int i, ignore, back = 0, straight = 0, differ = 0;
+
+	for (i = 0; i < n; i++) {
+		uint64_t want[2] = { 0, 0 };
+
+		for (ignore = 0; ignore < 2; ignore++) {
+			static float buf[2 * 4096];
+			struct tabby_player_options po;
+			tabby_player *p;
+			uint64_t got = 0;
+			size_t k;
+
+			defaults(&po);
+			po.rate = 4000;
+			po.loops = 0;
+			po.ignore_backward_jumps = ignore;
+			p = player_for(files[i], &po);
+			if (!p)
+				break;
+			want[ignore] = tabby_player_duration(p);
+			if (ignore == 0) {
+				if (tabby_player_it_of(p)->jumped_back)
+					back++;
+				else
+					straight++;
+			}
+			if (want[ignore] <= DURATION_MAX) {
+				do {
+					k = tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT);
+					got += k;
+				} while (k == 4096 && got <= want[ignore]);
+				CHECK(got == want[ignore], "%s: %lu frames play, the duration is %lu (ignore %d)", files[i],
+					(unsigned long)got, (unsigned long)want[ignore], ignore);
+			}
+			tabby_player_destroy(p);
+		}
+		differ += want[0] != want[1];
+	}
+	printf("     %d songs jump back, %d don't, %d durations change without the jumps\n", back, straight, differ);
+	CHECK(back && straight && differ, "durations: one kind of song never came up");
+}
+
+/* ------------------------------------------------------------------------ */
 /* Events */
 
 static void events(int n, char **files)
@@ -1364,7 +1415,7 @@ int main(int argc, char **argv)
 		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
-		{ "gaussian", gaussian },
+		{ "gaussian", gaussian }, { "durations", durations },
 	};
 	size_t i;
 
