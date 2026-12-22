@@ -72,6 +72,7 @@ int tabby_edit_begin(tabby_edit **out, tabby_song_sequence *q)
 	e->ins = q->ins;
 	e->bank = q->bank;
 	e->bank_count = q->bank->count;
+	e->ins_count = q->ins->count;
 	tabby_song_sequence_retain(q);
 	tabby_song_instruments_retain(e->ins);
 	tabby_song_bank_retain(e->bank);

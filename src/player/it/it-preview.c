@@ -430,6 +430,15 @@ static void follow(tabby_preview *v, const struct tabby_song_change *change)
 
 	if (change->bank)
 		follow_samples(v, change->bank);
+	for (s = 0; s < v->count && change->set; s++) {
+		struct it_live *lv = &po->live[s];
+		struct preview_record *rec = &v->recs[s];
+
+		if (rec->insset == change->set->insset)
+			rec->ins = tabby_new_instrument(change->set, rec->ins);
+		if (v->slots[s].state != PREVIEW_FREE && v->recs[v->slots[s].rec].insset == change->set->insset && !lv->direct)
+			lv->cell.instrument = (uint16_t)tabby_new_instrument(change->set, lv->cell.instrument);
+	}
 	for (s = 0; s < v->count && change->set; s++)
 		if (v->slots[s].state == PREVIEW_PLAYING) {
 			enter(v, s);

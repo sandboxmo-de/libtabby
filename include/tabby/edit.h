@@ -177,6 +177,11 @@ struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n);
 /* Takes an instrument out, and leaves its number empty. Its voices stop. */
 int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n);
 
+/* Moves instruments, as tabby_edit_map_samples does samples: the same rules hold for from,
+ * count, copies, the order of calls and other sequences on the instrument set. With
+ * fix_references the cells of a song in instrument mode get the new numbers. */
+int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references);
+
 /* Sets the song identity saved states are matched on, for a new song or a
  * copy that goes its own way */
 int tabby_edit_identity(tabby_edit *e, uint64_t identity);

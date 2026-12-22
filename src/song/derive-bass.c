@@ -395,6 +395,8 @@ static uint32_t grown(const tabby_song_instruments *set, uint32_t count)
 {
 	uint32_t n;
 
+	if (set && set->grown > count)
+		count = set->grown;
 	for (n = set ? set->count : 0; n > count; n--)
 		if (set->ins[n - 1] && (set->ins[n - 1]->edited & TABBY_EDITED_FIELDS))
 			return n;

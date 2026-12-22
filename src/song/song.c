@@ -313,6 +313,8 @@ static void sequence_destroy(tabby_song_sequence *q)
 	tabby_song_mem_free(&m, q->history, sizeof(*q->history) * q->history_count);
 	tabby_song_mem_free(&m, q->omitted, sizeof(*q->omitted) * q->omitted_cap);
 	m.a.free(m.a.user, q, sizeof(*q));
+	if (ins)
+		ins->bound--;
 	tabby_song_instruments_release(ins);
 	unbind(bank);
 }
@@ -393,6 +395,10 @@ void tabby_song_sequence_bind(tabby_song_sequence *q, tabby_song_instruments *in
 	q->bank = bank;
 	if (bank)
 		bank->bound++;
+	if (ins)
+		ins->bound++;
+	if (oldi)
+		oldi->bound--;
 	tabby_song_instruments_release(oldi);
 	unbind(oldb);
 }

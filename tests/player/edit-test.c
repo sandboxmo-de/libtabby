@@ -1988,6 +1988,183 @@ static void rebound(int ruleset, const char *r)
 	tabby_song_release(&next);
 }
 
+/* The instruments in another order, with the cells renumbered: the same song, from a player
+ * that's in the middle of it, a new one, and a pool */
+static unsigned long instrument_moves(int n, char **files)
+{
+	unsigned long songs = 0;
+	int i, k, m, j, round;
+
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song a, b;
+			tabby_player *pa = open_song(files[i], rules[k].ruleset, -1, &a), *pb;
+			tabby_preview *v[2] = { NULL, NULL };
+			struct tabby_preview_options vo;
+			uint32_t count, s, where = 1;
+
+			if (!pa)
+				continue;
+			pb = open_song(files[i], rules[k].ruleset, -1, &b);
+			count = tabby_song_instruments_count(b.instruments);
+			tabby_preview_options_default(&vo);
+			vo.ruleset = rules[k].ruleset;
+			vo.rate = 44100;
+			for (j = 0; j < 2; j++)
+				tabby_preview_create(&v[j], &vo);
+			for (m = 0, round = 0; m < 160 && count && count <= 200; m++) {
+				static float x[2][2 * 400];
+
+				if (m % 10 == 9 && tabby_song_instruments_get(a.instruments, 1))
+					for (j = 0; j < 2; j++) {
+						struct tabby_note note;
+
+						memset(&note, 0, sizeof(note));
+						note.size = sizeof(note);
+						note.channel = m / 10 % 3;
+						note.cell.note = (uint16_t)(50 + m % 30);
+						note.cell.instrument = (uint16_t)(j ? where : 1);
+						note.instruments = j ? b.instruments : a.instruments;
+						note.bank = j ? b.bank : a.bank;
+						tabby_preview_note_on(v[j], &note, NULL);
+					}
+				if (m % 20 == 9) {
+					uint32_t from[256], c = tabby_song_instruments_count(b.instruments);
+					tabby_edit *e;
+					int err;
+
+					switch (round++ % 4) {
+					case 0:
+						for (s = 0; s < c; s++)
+							from[s] = s ? s : c;
+						break;
+					case 1:
+						for (s = 0; s <= c; s++)
+							from[s] = s;
+						c++;
+						break;
+					case 2:
+						c--;
+						for (s = 0; s < c; s++)
+							from[s] = s + 2;
+						break;
+					default:
+						for (s = 0; s < c; s++)
+							from[s] = s + 1;
+						from[c++] = 1;
+						break;
+					}
+					tabby_edit_begin(&e, b.sequence);
+					tabby_edit_map_instruments(e, from, c, 1);
+					err = tabby_edit_apply(e, NULL, NULL, NULL);
+					CHECK(err == TABBY_SONG_OK, "%s: instrument move %d gave %d", files[i], round, err);
+					for (s = 0; s < c && from[s] != where; s++)
+						;
+					where = s + 1;
+				}
+				for (j = 0; j < 2; j++)
+					tabby_preview_render(v[j], x[j], 400, TABBY_PLAYER_FLOAT);
+				if (memcmp(x[0], x[1], sizeof(x[0])) != 0) {
+					CHECK(0, "%s %s: instrument move %d changes a pool in call %d", files[i], rules[k].name, round, m);
+					break;
+				}
+				if (!same_call(pa, pb, call_sizes[songs % CALL_SIZES])) {
+					CHECK(0, "%s %s: instrument move %d changes call %d", files[i], rules[k].name, round, m);
+					break;
+				}
+			}
+			songs += round > 0;
+			tabby_player_destroy(pa);
+			tabby_player_destroy(pb);
+			pa = player_on(&a, rules[k].ruleset, -1, NULL);
+			pb = player_on(&b, rules[k].ruleset, -1, NULL);
+			for (m = 0; round && pa && pb && m < 60 && !bad; m++)
+				if (!same_call(pa, pb, 1024)) {
+					CHECK(0, "%s %s: a new player on the moved instruments differs in call %d", files[i], rules[k].name, m);
+					break;
+				}
+			tabby_player_destroy(pa);
+			tabby_player_destroy(pb);
+			tabby_preview_destroy(v[0]);
+			tabby_preview_destroy(v[1]);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+	return songs;
+}
+
+/* Notes that name no instrument after a move, and what a deleted one leaves */
+static void instrument_numbers(int ruleset, const char *r)
+{
+	static const uint32_t from[] = { 0, 0, 1 }, none[] = { 0 };
+	struct tabby_song song[2], other;
+	struct tabby_player_voice v;
+	struct tabby_song_cell c;
+	tabby_player *p[2];
+	tabby_edit *e;
+	uint8_t bits = 0;
+	int j, m;
+
+	for (j = 0; j < 2; j++) {
+		struct tabby_song_cell *grid;
+
+		instrument_song(&song[j], ruleset);
+		tabby_edit_begin(&e, song[j].sequence);
+		/* the old note goes on, until the duplicate check finds it's the same instrument */
+		tabby_edit_instrument(e, 1)->nna = 1;
+		tabby_edit_instrument(e, 1)->dct = 3;
+		grid = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		grid[8 * 64].note = 65;
+		grid[16 * 64].note = 70;
+		grid[24 * 64].instrument = 1;
+		grid[32 * 64].note = 68;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "script");
+		p[j] = player_on(&song[j], ruleset, 0, NULL);
+	}
+	for (m = 0; m < 230; m++) {
+		if (m == 9) {
+			tabby_edit_begin(&e, song[1].sequence);
+			CHECK(tabby_edit_map_instruments(e, from, 3, 1) == TABBY_SONG_OK
+				&& tabby_edit_instrument(e, 3)->sample_map[60] == 1 && !tabby_edit_instrument(e, 1)->sample_map[60]
+				&& tabby_edit_map_instruments(e, from, 3, 1) == TABBY_SONG_ERR_ARGUMENT, "%s: staging after a move", r);
+			tabby_edit_end(e);
+			tabby_edit_begin(&e, song[1].sequence);
+			tabby_edit_map_instruments(e, from, 3, 1);
+			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: move", r);
+			tabby_song_cell_get(song[1].sequence, 0, 0, 0, &c);
+			tabby_player_played(p[1], TABBY_PLAYED_INSTRUMENTS, &bits, 1, 0);
+			CHECK(look(p[1], &v, 1) >= 1 && v.instrument == 3 && c.instrument == 3 && bits == 4,
+				"%s: voice on %u, cell %u, played %X", r, (unsigned)v.instrument, c.instrument, bits);
+		}
+		if (!same_call(p[0], p[1], 1024)) {
+			CHECK(0, "%s: an instrument move changes the script's call %d", r, m);
+			break;
+		}
+	}
+	/* another song on the set would keep its old numbers */
+	CHECK(tabby_song_create_empty(NULL, &other) == TABBY_SONG_OK, "other");
+	tabby_song_sequence_bind(other.sequence, song[1].instruments, other.bank);
+	tabby_edit_begin(&e, song[1].sequence);
+	tabby_edit_map_instruments(e, none, 1, 1);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_ERR_ARGUMENT, "%s: a move with another song on the set", r);
+	tabby_song_release(&other);
+	tabby_edit_begin(&e, song[1].sequence);
+	tabby_edit_map_instruments(e, none, 1, 1);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: delete", r);
+	tabby_song_cell_get(song[1].sequence, 0, 0, 0, &c);
+	CHECK(!look(p[1], &v, 1) && !c.instrument && silent_after(p[1], 4000), "%s: a deleted instrument", r);
+	/* and with none left at all */
+	voice_after(p[0], 1, &v);
+	tabby_edit_begin(&e, song[0].sequence);
+	tabby_edit_map_instruments(e, NULL, 0, 1);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && !tabby_song_instruments_count(song[0].instruments)
+		&& !look(p[0], &v, 1) && silent_after(p[0], 4000), "%s: no instruments left", r);
+	for (j = 0; j < 2; j++) {
+		tabby_player_destroy(p[j]);
+		tabby_song_release(&song[j]);
+	}
+}
+
 static void instruments(int n, char **files)
 {
 	unsigned long songs = 0, nudged = 0, differ = 0;
@@ -1998,6 +2175,7 @@ static void instruments(int n, char **files)
 		instrument_voices(rules[k].ruleset, rules[k].name);
 		instrument_pool(rules[k].ruleset, rules[k].name);
 		rebound(rules[k].ruleset, rules[k].name);
+		instrument_numbers(rules[k].ruleset, rules[k].name);
 	}
 	for (i = 0; i < n; i++)
 		mo3_removed(files[i]);
@@ -2056,6 +2234,9 @@ static void instruments(int n, char **files)
 			tabby_song_release(&a);
 			tabby_song_release(&b);
 		}
+	m = (int)instrument_moves(n, files);
+	if (!bad)
+		printf("     %d songs with their instruments moved\n", m);
 	if (!bad)
 		/* the importer's fix-ups of FT2 envelopes are in the fields and not in the stored form */
 		printf("     %lu songs; from its fields BASS has other records in %lu, and plays %lu differently\n", songs, differ,
@@ -2646,6 +2827,14 @@ static int busy_edit(tabby_edit **e, tabby_song_sequence *q)
 			from[s] = s;
 		from[count + 1] = count ? 1 : 0;
 		tabby_edit_map_samples(*e, from, count + 2, 1);
+		if (tabby_song_sequence_settings(q)->flags & TABBY_SONG_INSTRUMENTS) {
+			const uint32_t have = tabby_song_instruments_count(tabby_song_sequence_instruments(q));
+
+			for (s = 0; s <= have; s++)
+				from[s] = s;
+			from[have + 1] = have ? 1 : 0;
+			tabby_edit_map_instruments(*e, from, have + 2, 1);
+		}
 	}
 	for (p = 0; p < 2; p++) {
 		struct tabby_song_cell *c = with_moves ? tabby_edit_pattern(*e, p, 0, tabby_song_pattern_form(q, p))
@@ -2860,6 +3049,14 @@ static int random_edit(tabby_edit **out, tabby_song_sequence *q)
 	if (tabby_edit_begin(&e, q) != TABBY_SONG_OK)
 		return -1;
 	if (draw() % 5 == 0) {
+		uint32_t from[64];
+		const uint32_t have = tabby_song_instruments_count(tabby_song_sequence_instruments(q)), count = draw() % 64;
+		uint32_t s;
+
+		for (s = 0; s < count; s++)
+			from[s] = draw() % 4 ? s < have ? s + 1 : 0 : have ? draw() % (have + 1) : 0;
+		tabby_edit_map_instruments(e, from, count, (int)(draw() & 1));
+	} else if (draw() % 5 == 0) {
 		uint32_t from[64];
 		const uint32_t have = tabby_song_bank_count(tabby_song_sequence_bank(q)), count = draw() % 64;
 		uint32_t s;

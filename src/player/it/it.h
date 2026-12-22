@@ -508,7 +508,7 @@ void it_player_edit_finish(struct it_player *ip);
 void it_player_leave(struct it_player *ip, const struct tabby_song_change *change);
 /* own: the edit is of the player's sequence, whose cells may have new numbers too */
 void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own);
-void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c);
+void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c, int own);
 
 /* it-state.c */
 size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size);

@@ -89,6 +89,11 @@ struct tabby_edit {
 	tabby_song_sequence *now;
 	struct tabby_bank_build *bank_build;    /* NULL when no sample changes */
 	struct tabby_staged_instrument *instruments;
+	/* the same for a move of instruments */
+	int ins_move_staged, ins_fix_references;
+	uint32_t *ins_from, ins_from_count;
+	uint32_t *ins_moved;            /* ins_count + 1 entries */
+	uint32_t ins_count;
 	struct tabby_set_build *set_build;      /* NULL when no instrument does */
 	struct tabby_song_change change;
 };
@@ -100,6 +105,12 @@ int tabby_edit_fail(tabby_edit *e, int error);
  * bank, in the commit; drop frees it, or after a commit what it replaced; end frees
  * what's staged. */
 int tabby_edit_bank_build(tabby_edit *e);
+/* Gives the cells the numbers moved says for the first count of theirs */
+int tabby_edit_renumber_cells(tabby_edit *e, const uint32_t *moved, uint32_t count);
+/* A move's from, copied, and what it makes of each of the had old numbers. Returns an
+ * error code. */
+int tabby_edit_take_move(tabby_edit *e, const uint32_t *from, uint32_t count, uint32_t had, uint32_t **out_from,
+	uint32_t **out_moved);
 void tabby_edit_bank_swap(tabby_edit *e);
 void tabby_edit_bank_drop(tabby_edit *e);
 void tabby_edit_samples_end(tabby_edit *e);

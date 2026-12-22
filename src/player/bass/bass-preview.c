@@ -572,12 +572,14 @@ static void follow(tabby_preview *v, const struct tabby_song_change *change)
 	if (change->bank)
 		follow_samples(v, change->bank);
 	for (r = 0; r < v->count && change->set; r++) {
-		const struct preview_record *rec = &v->recs[r];
+		struct preview_record *rec = &v->recs[r];
 		const struct bass_instrument was = po->instruments[r + 1];
 		struct tabby_bass_instrument ins;
 
 		if (rec->insset != change->set->insset || !rec->ins)
 			continue;
+		rec->ins = tabby_new_instrument(change->set, rec->ins);
+		po->src[r + 1].ins = (int)rec->ins;
 		if (!tabby_bass_instrument_record(&po->kinds[r], rec->insset, rec->ins, tabby_song_bank_count(rec->bank), &ins))
 			memset(&ins, 0, sizeof(ins));
 		bass_copy_instrument(&ins, &po->instruments[r + 1]);

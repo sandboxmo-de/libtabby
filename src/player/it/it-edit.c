@@ -269,11 +269,23 @@ void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, i
 	ip->en.nsamples = tabby_song_bank_count(ip->recs[0].bank);
 }
 
-void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c)
+void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c, int own)
 {
+	const int numbers = own && c->moved && c->renumbered && (ip->en.song_flags & TABBY_SONG_INSTRUMENTS);
 	int i;
 
-	for (i = 0; i < IT_VOICES; i++)
-		it_voice_follow_instrument(&ip->en, &ip->v[i], c);
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		it_voice_follow_instrument(&ip->en, v, c);
+		if (i >= IT_CHANNELS || !numbers)
+			continue;
+		if (v->lastins > 0)
+			v->lastins = (int)tabby_new_instrument(c, (uint32_t)v->lastins);
+		v->pins = (int)tabby_new_instrument(c, (uint32_t)v->pins);
+		v->r_ins = (int)tabby_new_instrument(c, (uint32_t)v->r_ins);
+		if (!ip->live[i].direct)
+			ip->live[i].cell.instrument = (uint16_t)tabby_new_instrument(c, ip->live[i].cell.instrument);
+	}
 	ip->en.ninstruments = ip->recs[0].insset ? tabby_song_instruments_count(ip->recs[0].insset) : 0;
 }

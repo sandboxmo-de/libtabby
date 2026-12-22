@@ -912,12 +912,16 @@ void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const 
 	const int in_pan = compat(en, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION);
 	const struct tabby_song_instrument *was, *I;
 	const struct tabby_song_sample *S;
+	const uint32_t from = v->ins;
 	int k, pan;
 
-	if (!v->ins || v->ins > c->was.count || v->ins > c->now.count || en->recs[v->ins_rec].insset != c->insset
-	    || !v->has_data || !v->plen)
+	if (!from || en->recs[v->ins_rec].insset != c->insset)
 		return;
-	was = c->was.ins[v->ins - 1];
+	/* a channel keeps its last instrument's number when it's silent too */
+	v->ins = tabby_new_instrument(c, from);
+	if (from > c->was.count || !v->ins || v->ins > c->now.count || !v->has_data || !v->plen)
+		return;
+	was = c->was.ins[from - 1];
 	I = c->now.ins[v->ins - 1];
 	if (!was || !I || was == I)
 		return;

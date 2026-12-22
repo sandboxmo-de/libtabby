@@ -118,6 +118,8 @@ struct tabby_song_instruments {
 	uint32_t refs;
 	struct tabby_song_mem mem;
 	struct tabby_song_link *users;        /* as in the bank */
+	uint32_t bound;                       /* the sequences bound to it */
+	uint32_t grown;                       /* the count once edits raised it, or 0 */
 	int format, codepage;
 	struct tabby_edit *edit;              /* the edit open on it, or NULL */
 	uint32_t count;
@@ -249,11 +251,21 @@ static inline uint32_t tabby_old_number(const struct tabby_bank_change *c, uint3
 struct tabby_set_change {
 	tabby_song_instruments *insset;
 	struct tabby_song_instruments was, now;
+	const uint32_t *moved;    /* as in tabby_bank_change */
+	int renumbered;
 };
+static inline uint32_t tabby_new_instrument(const struct tabby_set_change *c, uint32_t n)
+{
+	return tabby_moved(c->moved, c->was.count, n);
+}
 /* Whether voices on what was instrument n have none now */
 static inline int tabby_instrument_gone(const struct tabby_set_change *c, uint32_t n)
 {
-	return n >= 1 && n <= c->was.count && c->was.ins[n - 1] && (n > c->now.count || !c->now.ins[n - 1]);
+	const uint32_t to = tabby_new_instrument(c, n);
+
+	if (n < 1 || n > c->was.count)
+		return 0;
+	return !to || (c->was.ins[n - 1] && (to > c->now.count || !c->now.ins[to - 1]));
 }
 /* What in an instrument isn't what the file had, so that the stored form of it doesn't
  * count: the sample map, the fadeout, and envelope e with TABBY_EDITED_ENVELOPE << e.

@@ -2080,6 +2080,12 @@ void bass_player_leave(struct bass_player *bp, const struct tabby_song_change *e
 	}
 }
 
+/* The number of what was instrument n of a set. One of none, 0, stays in place. */
+static uint32_t new_instrument(const struct tabby_set_change *c, const tabby_song_instruments *set, ptrdiff_t n)
+{
+	return c && c->insset == set ? tabby_new_instrument(c, (uint32_t)n) : (uint32_t)n;
+}
+
 /* Puts the new records in, and moves every voice and channel over to them */
 static void records_commit(struct bass_player *bp, int i, const struct tabby_song_change *edit)
 {
@@ -2136,14 +2142,16 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 		if (in_block(ch->ip, old.instruments, old.instruments_bytes)) {
 			const struct bass_instrument *from = ch->ip;
 
-			n = (int)(from - old.instruments);
-			ch->ip = n <= r->ninstruments ? &r->instruments[n] : NULL;
+			n = (int)new_instrument(edit->set, old.ins, from - old.instruments);
+			ch->ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
 			if (ch->v.on && ch->ip)
 				bass_voice_follow_instrument(&bp->en, ch, from);
 		}
 		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes)) {
-			n = (int)(ch->voice_ip - old.instruments);
-			ch->voice_ip = n <= r->ninstruments ? &r->instruments[n] : NULL;
+			n = (int)new_instrument(edit->set, old.ins, ch->voice_ip - old.instruments);
+			if (edit->set && edit->set->moved)
+				ch->voice_ins = n;
+			ch->voice_ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
 		}
 	}
 	put_records(bp, i, r);
@@ -2159,7 +2167,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 
 /* In a sample-mode song the channels' instrument numbers are samples, and so are those
  * of a note from outside that names one */
-static void follow_numbers(struct bass_player *bp, const struct tabby_bank_change *change)
+static void follow_samples(struct bass_player *bp, const struct tabby_bank_change *change)
 {
 	const int numbers = change->renumbered && !ins_mode(&bp->en);
 	int c;
@@ -2175,6 +2183,22 @@ static void follow_numbers(struct bass_player *bp, const struct tabby_bank_chang
 		if (numbers || lv->direct)
 			lv->cell.instr = (uint16_t)tabby_new_number(change, lv->cell.instr);
 		lv->sample = (int)tabby_new_number(change, (uint32_t)lv->sample);
+	}
+	bp->last_row.valid = 0;
+}
+
+static void follow_instruments(struct bass_player *bp, const struct tabby_set_change *change)
+{
+	int c;
+
+	for (c = 0; c < 64; c++) {
+		struct bass_chan *ch = &bp->ch[c];
+		struct bass_live *lv = &bp->live[c];
+
+		ch->ins = (int)tabby_new_instrument(change, (uint32_t)ch->ins);
+		ch->cell.instr = (uint16_t)tabby_new_instrument(change, ch->cell.instr);
+		if (!lv->direct)
+			lv->cell.instr = (uint16_t)tabby_new_instrument(change, lv->cell.instr);
 	}
 	bp->last_row.valid = 0;
 }
@@ -2255,7 +2279,9 @@ void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_cha
 		if (ed->records[i].samples || ed->records[i].instruments)
 			records_commit(bp, i, change);
 	if (change->bank && change->bank->moved && change->old == bp->seq)
-		follow_numbers(bp, change->bank);
+		follow_samples(bp, change->bank);
+	if (change->set && change->set->moved && change->set->renumbered && change->old == bp->seq && ins_mode(&bp->en))
+		follow_instruments(bp, change->set);
 	ed->done = 1;
 	take_song(bp);
 	if (!ed->own)

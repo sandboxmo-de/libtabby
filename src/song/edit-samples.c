@@ -111,8 +111,7 @@ void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_
 	return s->data;
 }
 
-/* Gives the cells of a sample-mode song the new numbers */
-static int renumber_cells(tabby_edit *e)
+int tabby_edit_renumber_cells(tabby_edit *e, const uint32_t *moved, uint32_t count)
 {
 	const tabby_song_sequence *q = e->q;
 	uint32_t p, r, c;
@@ -127,7 +126,7 @@ static int renumber_cells(tabby_edit *e)
 				uint32_t to;
 
 				tabby_song_cell_get(q, p, r, c, &cell);
-				to = tabby_moved(e->moved, e->bank->count, cell.instrument);
+				to = tabby_moved(moved, count, cell.instrument);
 				if (to == cell.instrument)
 					continue;
 				if (!grid && !(grid = tabby_edit_pattern(e, p, 0, tabby_song_pattern_form(q, p))))
@@ -139,9 +138,30 @@ static int renumber_cells(tabby_edit *e)
 	return TABBY_SONG_OK;
 }
 
-int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references)
+int tabby_edit_take_move(tabby_edit *e, const uint32_t *from, uint32_t count, uint32_t had, uint32_t **out_from,
+	uint32_t **out_moved)
 {
 	uint32_t i;
+
+	for (i = 0; i < count; i++)
+		if (from[i] > had)
+			return TABBY_SONG_ERR_ARGUMENT;
+	*out_from = (uint32_t *)tabby_song_mem_zalloc(&e->mem, sizeof(**out_from) * (count + 1u));
+	*out_moved = (uint32_t *)tabby_song_mem_zalloc(&e->mem, sizeof(**out_moved) * (had + 1u));
+	if (!*out_from || !*out_moved)
+		return TABBY_SONG_ERR_NOMEM;
+	for (i = 0; i < count; i++) {
+		(*out_from)[i] = from[i];
+		/* one that's copied keeps its lowest number */
+		if (from[i] && !(*out_moved)[from[i] - 1])
+			(*out_moved)[from[i] - 1] = i + 1;
+	}
+	return TABBY_SONG_OK;
+}
+
+int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references)
+{
+	int error;
 
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
@@ -150,24 +170,14 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
 	if ((!from && count) || count > MAX_SAMPLES || e->move_staged || e->samples
 	    || (fix_references && (e->staged || e->instruments)))
 		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
-	for (i = 0; i < count; i++)
-		if (from[i] > e->bank->count)
-			return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
-	e->from = (uint32_t *)tabby_song_mem_zalloc(&e->mem, sizeof(*e->from) * (count + 1u));
-	e->moved = (uint32_t *)tabby_song_mem_zalloc(&e->mem, sizeof(*e->moved) * (e->bank_count + 1u));
 	e->from_count = count;
 	e->move_staged = 1;
 	e->fix_references = fix_references != 0;
-	if (!e->from || !e->moved)
-		return tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
-	for (i = 0; i < count; i++) {
-		e->from[i] = from[i];
-		/* one that's copied keeps its lowest number */
-		if (from[i] && !e->moved[from[i] - 1])
-			e->moved[from[i] - 1] = i + 1;
-	}
+	error = tabby_edit_take_move(e, from, count, e->bank_count, &e->from, &e->moved);
+	if (error != TABBY_SONG_OK)
+		return tabby_edit_fail(e, error);
 	if (fix_references && !(e->q->settings.flags & TABBY_SONG_INSTRUMENTS))
-		return renumber_cells(e);
+		return tabby_edit_renumber_cells(e, e->moved, e->bank_count);
 	return TABBY_SONG_OK;
 }
 
