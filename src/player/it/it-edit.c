@@ -289,3 +289,57 @@ void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_c
 	}
 	ip->en.ninstruments = ip->recs[0].insset ? tabby_song_instruments_count(ip->recs[0].insset) : 0;
 }
+
+/* ------------------------------------------------------------------------ */
+/* Edited settings and channels (SPEC-edit 8.2) */
+
+/* Nothing has played since the start state was set, so the start values count */
+static void follow_fresh(struct it_player *ip, const struct tabby_settings_change *c)
+{
+	if (c->was.compat != c->now.compat && !ip->live_set)
+		it_reset_voices(ip);
+	if (c->was.global_volume != c->now.global_volume)
+		ip->en.gvol = c->now.global_volume;
+	if (c->was.speed != c->now.speed)
+		ip->en.t.speed = c->now.speed;
+	if (c->was.tempo != c->now.tempo)
+		ip->en.tempo = c->now.tempo;
+}
+
+void it_player_follow_settings(struct it_player *ip, const struct tabby_settings_change *c)
+{
+	const uint32_t changed = c->was.flags ^ c->now.flags, at_once = TABBY_SONG_INSTRUMENTS | TABBY_SONG_LINEAR;
+	int i;
+
+	for (i = 0; i < IT_VOICES && (changed & TABBY_SONG_INSTRUMENTS); i++) {
+		const int ch = i < IT_CHANNELS ? i : ip->v[i].owner - 1;
+
+		it_voice_silence(&ip->en, &ip->v[i], ch >= 0 && ((ip->en.muted >> ch) & 1));
+	}
+	ip->en.song_flags = (ip->en.song_flags & ~at_once) | (c->now.flags & at_once);
+	ip->row_settings = 1;
+	if (ip->fresh) {
+		it_row_settings(ip);
+		follow_fresh(ip, c);
+	}
+	for (i = 0; i < IT_CHANNELS; i++) {
+		const struct tabby_song_channel *was = &c->channels_were[i], *now = &c->channels[i];
+		struct it_voice *v = &ip->v[i];
+
+		if (was->pan != now->pan || ((was->flags ^ now->flags) & TABBY_CHANNEL_SURROUND)) {
+			v->pan = now->pan;
+			v->flags = now->flags & TABBY_CHANNEL_SURROUND ? v->flags | IT_F_SURROUND : v->flags & ~IT_F_SURROUND;
+			v->span = 0;
+		}
+		if (was->volume != now->volume)
+			v->cvol = now->volume;
+		if (!((was->flags ^ now->flags) & TABBY_CHANNEL_MUTED))
+			continue;
+		if (ip->tracker_mute)
+			it_player_mute(ip, i, (now->flags & TABBY_CHANNEL_MUTED) != 0);
+		else
+			it_mute_voices(ip, i, (now->flags & TABBY_CHANNEL_MUTED) != 0);
+	}
+	if (c->was.speed != c->now.speed || c->was.tempo != c->now.tempo)
+		ip->dur_unknown = 1;
+}

@@ -886,6 +886,7 @@ void it_player_stop(struct it_player *ip)
 	ip->nmix = 0;
 	it_reset_voices(ip);
 	song_values(ip);
+	ip->fresh = 1;
 	ip->en.last_moved = -1;
 	ip->en.t.extra = 0;
 	ip->locked = 0;
@@ -992,10 +993,22 @@ void it_player_set_live(struct it_player *ip, int what, int value)
 /* ------------------------------------------------------------------------ */
 /* Tracker mute (control 9.7) */
 
+/* Sets the muted flag of a channel's voices, the ended ones too: a muted one isn't free */
+void it_mute_voices(struct it_player *ip, int channel, int on)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		if (i == channel || (i >= IT_CHANNELS && v->owner == channel + 1))
+			v->flags = on ? v->flags | IT_F_MUTED : v->flags & ~IT_F_MUTED;
+	}
+}
+
 void it_player_mute(struct it_player *ip, int channel, int on)
 {
 	const uint64_t bit = (uint64_t)1 << channel;
-	int i;
 
 	if (on) {
 		ip->mutes |= bit;
@@ -1003,13 +1016,7 @@ void it_player_mute(struct it_player *ip, int channel, int on)
 		ip->mutes &= ~bit;
 		ip->remembered &= ~bit;
 	}
-	/* ended voices too: a muted one isn't free */
-	for (i = 0; i < IT_VOICES; i++) {
-		struct it_voice *v = &ip->v[i];
-
-		if (i == channel || (i >= IT_CHANNELS && v->owner == channel + 1))
-			v->flags = on ? v->flags | IT_F_MUTED : v->flags & ~IT_F_MUTED;
-	}
+	it_mute_voices(ip, channel, on);
 }
 
 void it_player_solo(struct it_player *ip, int channel, int on)

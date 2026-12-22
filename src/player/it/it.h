@@ -281,6 +281,9 @@ struct it_player {
 	int itr_made;
 	uint32_t order_count;
 	uint8_t macros[TABBY_SONG_MACROS * 32];
+	int row_settings;          /* an edit's effect flags, compatibility flags and macros wait for
+	                              the next row */
+	int fresh;                 /* no tick has run since the song's start state was set */
 
 	/* options */
 	int ignore_back;
@@ -366,6 +369,10 @@ struct it_player {
 
 /* it-control.c */
 void it_reset_voices(struct it_player *ip);
+/* Stops a voice, with the click its removal makes smoothed out unless it's muted */
+void it_voice_silence(struct it_engine *en, struct it_voice *v, int muted);
+/* Reads the settings that wait for a row */
+void it_row_settings(struct it_player *ip);
 void it_restart(struct it_player *ip, uint32_t order, uint32_t row);
 /* One tick (control 5.1) up to and including the voice update. Returns 1
  * when the song ended or the sequencer stopped at this tick. */
@@ -486,6 +493,7 @@ int it_player_snapshot(const struct it_player *ip, struct tabby_player_snapshot 
 /* Records the notes that sound now as played */
 void it_player_mark_sounding(struct it_player *ip);
 /* Tracker mute (control 9.7) */
+void it_mute_voices(struct it_player *ip, int channel, int on);
 void it_player_mute(struct it_player *ip, int channel, int on);
 void it_player_solo(struct it_player *ip, int channel, int on);
 /* Frames until the next tick starts, or 0 when no song plays */
@@ -509,6 +517,8 @@ void it_player_leave(struct it_player *ip, const struct tabby_song_change *chang
 /* own: the edit is of the player's sequence, whose cells may have new numbers too */
 void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own);
 void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c, int own);
+/* An edit of the settings and channels (SPEC-edit 8.2) */
+void it_player_follow_settings(struct it_player *ip, const struct tabby_settings_change *c);
 
 /* it-state.c */
 size_t it_player_save(const struct it_player *ip, uint64_t mute, uint64_t solo, void *buf, size_t size);

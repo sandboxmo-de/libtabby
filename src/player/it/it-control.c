@@ -223,8 +223,22 @@ void it_reset_voices(struct it_player *ip)
 	}
 }
 
+void it_row_settings(struct it_player *ip)
+{
+	const struct tabby_song_settings *s = &ip->q->settings;
+
+	/* an edited mono flag is only for players made after it */
+	ip->en.song_flags = (s->flags & ~TABBY_SONG_MONO) | (ip->en.song_flags & TABBY_SONG_MONO);
+	ip->en.compat = s->compat;
+	memcpy(ip->macros, ip->q->macros, sizeof(ip->macros));
+	ip->row_settings = 0;
+}
+
 void it_restart(struct it_player *ip, uint32_t order, uint32_t row)
 {
+	if (ip->row_settings)
+		it_row_settings(ip);
+	ip->fresh = 1;
 	it_reset_voices(ip);
 	ip->en.gvol = ip->q->settings.global_volume;
 	ip->en.t.speed = ip->q->settings.speed;
@@ -772,8 +786,7 @@ static int plays_on(const struct it_engine *en, const struct it_voice *v, const 
 	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == c->bank;
 }
 
-/* Stops a voice, with the click its removal makes smoothed out unless it's muted */
-static void silence(struct it_engine *en, struct it_voice *v, int muted)
+void it_voice_silence(struct it_engine *en, struct it_voice *v, int muted)
 {
 	int k;
 
@@ -794,10 +807,10 @@ void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby
 	const struct tabby_bank_change *c = change->bank;
 
 	if (c && plays_on(en, v, c) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
-		silence(en, v, muted);
+		it_voice_silence(en, v, muted);
 	else if (change->set && v->has_data && v->plen && en->recs[v->ins_rec].insset == change->set->insset
 	    && tabby_instrument_gone(change->set, v->ins))
-		silence(en, v, muted);
+		it_voice_silence(en, v, muted);
 }
 
 /* The loop a sounding voice should be in: the sustain loop until it's released, then the
@@ -2945,10 +2958,13 @@ int it_tick(struct it_player *ip, struct it_step *st)
 
 	memset(st, 0, sizeof(*st));
 	st->from = UINT32_MAX;
+	ip->fresh = 0;
 	ip->en.t.first = 0;
 	ip->en.t.row_pass = 0;
 	ip->en.t.remain--;
 	idle = ip->en.t.remain == 0 && idle_row(ip);
+	if (idle && ip->row_settings)
+		it_row_settings(ip);
 	if (!idle && ip->en.t.remain == 0) {
 		if (ip->next_speed) {
 			ip->en.t.speed = ip->next_speed;
@@ -2957,6 +2973,8 @@ int it_tick(struct it_player *ip, struct it_step *st)
 		ip->en.t.remain = ip->en.t.speed + ip->en.t.extra;
 		ip->repeats--;
 		if (ip->repeats <= 0) {
+			if (ip->row_settings)
+				it_row_settings(ip);
 			if (new_row(ip, st) < 0) {
 				st->stopped = !st->row_started;
 				ip->en.t.tick_len = 0;

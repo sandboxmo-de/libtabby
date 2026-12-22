@@ -375,7 +375,8 @@ static int edit_prepare(struct tabby_song_user *u, const struct tabby_song_chang
 	tabby_player *p = player_of(u);
 	/* a player can be on the edit's bank or instrument set with another sequence, and a
 	 * new identity alone changes nothing a player derives */
-	const int own = change->old == p->seq && (change->patterns || change->orders);
+	const int own = change->old == p->seq && (change->patterns || change->orders
+		|| (change->settings && change->settings->was.restart != change->settings->now.restart));
 
 	const int bank = change->bank && change->bank->bank == tabby_song_sequence_bank(p->seq);
 	const int set = change->set && change->set->insset == tabby_song_sequence_instruments(p->seq);
@@ -425,6 +426,8 @@ static void edit_commit(struct tabby_song_user *u, const struct tabby_song_chang
 		if (change->set)
 			it_player_follow_instruments(p->it, change->set, change->old == p->seq);
 		it_player_edit_commit(p->it);
+		if (change->settings && change->old == p->seq)
+			it_player_follow_settings(p->it, change->settings);
 		return;
 	}
 	bass_player_edit_commit(p->bass, change);
