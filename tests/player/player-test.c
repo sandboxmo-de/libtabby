@@ -24,6 +24,7 @@
  *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
  *   player-test tremor-note DIR     IT tremor across two notes
  *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
+ *   player-test loud-ramps DIR      ramps that go over the end of 32 bits
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
  *   player-test import-rules DIR    songs imported under one rule set and played under another
@@ -39,6 +40,7 @@
  * this repository. */
 
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1870,6 +1872,78 @@ static int s3m_effects(const char *dir)
 	return bad != 0;
 }
 
+/* p-s3m-pan with a global volume of vol in its header, 0 for its own */
+static tabby_player *loud_player(const char *dir, int vol, int ramps)
+{
+	struct tabby_player_options po;
+	struct tabby_song_options so;
+	struct tabby_song song;
+	char path[1024];
+	tabby_player *p = NULL;
+	size_t size;
+	uint8_t *d;
+
+	snprintf(path, sizeof(path), "%s/p-s3m-pan.s3m", dir);
+	d = read_file(path, &size);
+	if (!d)
+		return NULL;
+	if (vol)
+		d[48] = (uint8_t)vol;
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_BASS20;
+	if (tabby_song_import(d, size, &so, &song) == TABBY_SONG_OK) {
+		tabby_player_options_default(&po);
+		po.ruleset = so.ruleset;
+		po.rate = 44100;
+		if (!ramps)
+			po.flags = BASS_B_PRESET_20 & ~(uint32_t)(BASS_B_RAMP | BASS_B_RAMPS);
+		if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK)
+			p = NULL;
+		tabby_song_release(&song);
+	}
+	free(d);
+	return p;
+}
+
+/* A note louder than full, here from an S3M's global volume of 255, can have side volumes past
+ * 32 bits. They wrap, and a ramp to one goes over the end on the way. In the middle of each row
+ * the ramped player is where the one without ramps is. */
+static int loud_ramps(const char *dir)
+{
+	static float buf[3][2 * 5292];
+	tabby_player *p[3];
+	int i, row, side, wrapped = 0, bad = 0;
+
+	p[0] = loud_player(dir, 0, 0);
+	p[1] = loud_player(dir, 255, 0);
+	p[2] = loud_player(dir, 255, 1);
+	if (!p[0] || !p[1] || !p[2])
+		return 1;
+	for (row = 0; row < 20; row++) {
+		for (i = 0; i < 3; i++)
+			if (tabby_player_render(p[i], buf[i], 5292, TABBY_PLAYER_FLOAT) != 5292)
+				bad++;
+		for (side = 0; side < 2; side++) {
+			const float own = buf[0][5292 + side], want = buf[1][5292 + side], got = buf[2][5292 + side];
+
+			wrapped += own * want < 0;
+			if (fabsf(want - got) > 2.0f / 32768) {
+				fprintf(stderr, "FAIL loud ramps: row %d side %d is at %f, not %f\n", row, side, got, want);
+				bad++;
+			}
+		}
+	}
+	for (i = 0; i < 3; i++)
+		tabby_player_destroy(p[i]);
+	if (!wrapped) {
+		fprintf(stderr, "FAIL loud ramps: no side volume wraps\n");
+		bad++;
+	}
+	if (!bad)
+		printf("ok   player loud ramps\n");
+	return bad != 0;
+}
+
 /* SC0, from the retail renders of libtabby-specs'
  * traces/bass-blank-patterns.txt (2.0.0.22 and 1.8 alike), at speeds 1 and
  * 3: without a note it cuts at once, and a note with it sounds for one tick,
@@ -2101,6 +2175,8 @@ int main(int argc, char **argv)
 		return gslide_delay(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "tremor-note"))
 		return tremor_note(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "loud-ramps"))
+		return loud_ramps(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "s3m-effects"))
 		return s3m_effects(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "note-cut"))
@@ -2135,6 +2211,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

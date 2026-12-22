@@ -219,17 +219,6 @@ static int32_t freq_step(int freq, unsigned rate)
 /* ------------------------------------------------------------------------ */
 /* envelopes */
 
-/* BASS's 32-bit sum and difference: a damaged file's node values go past the range */
-static int32_t wrap_add(int32_t a, int32_t b)
-{
-	return (int32_t)((uint32_t)a + (uint32_t)b);
-}
-
-static int32_t wrap_sub(int32_t a, int32_t b)
-{
-	return (int32_t)((uint32_t)a - (uint32_t)b);
-}
-
 static void env_slope(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->node;

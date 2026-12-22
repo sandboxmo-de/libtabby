@@ -235,6 +235,18 @@ struct bass_engine {
 	uint64_t muted;         /* channels left out of the output */
 };
 
+/* BASS's 32-bit sum and difference, for what can go past the range: a damaged file's node values,
+ * and the side volumes of a note louder than full */
+static inline int32_t wrap_add(int32_t a, int32_t b)
+{
+	return (int32_t)((uint32_t)a + (uint32_t)b);
+}
+
+static inline int32_t wrap_sub(int32_t a, int32_t b)
+{
+	return (int32_t)((uint32_t)a - (uint32_t)b);
+}
+
 /* A double to int32_t, truncated, with values outside the range going to the
  * nearest end as the reference build's arm64 conversion does */
 static inline int32_t to_i32(double x)

@@ -180,7 +180,8 @@ static inline TABBY_ALWAYS_INLINE void plain_run(const struct bass_voice *v, int
 	const uint32_t step = (uint32_t)v->step;
 	const int32_t dl = v->inc[0], dr = v->inc[1];
 	uint32_t at = v->frac + (uint32_t)k * step;
-	int32_t L = v->cur[0] + k * dl, R = v->cur[1] + k * dr;
+	/* a ramp of a note louder than full can go over the end of 32 bits */
+	int32_t L = wrap_add(v->cur[0], k * dl), R = wrap_add(v->cur[1], k * dr);
 	int32_t vl = L >> 15, vr = surround ? surround_right(L, neg_first) : R >> 15;
 
 	if (group) {
@@ -214,8 +215,8 @@ static inline TABBY_ALWAYS_INLINE void plain_run(const struct bass_voice *v, int
 				vl = clamp16(vl);
 				vr = clamp16(vr);
 			}
-			L += dl;
-			R += dr;
+			L = wrap_add(L, dl);
+			R = wrap_add(R, dr);
 		}
 		acc_add(acc, k, mono, sl * vl, sr * vr);
 		at += step;
@@ -500,8 +501,8 @@ void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, 
 			v->frac = (uint32_t)(total - ip * 32768);
 		}
 		if (v->ramp_left > 0) {
-			v->cur[0] += cnt * v->inc[0];
-			v->cur[1] += cnt * v->inc[1];
+			v->cur[0] = wrap_add(v->cur[0], cnt * v->inc[0]);
+			v->cur[1] = wrap_add(v->cur[1], cnt * v->inc[1]);
 			v->ramp_left -= cnt;
 			if (!v->ramp_left)
 				v->inc[0] = v->inc[1] = 0;
