@@ -431,6 +431,20 @@ def xm_only():
     chans = [{0: (49, k, 0, 0, 0), 2: (OFF, k, 0, 0, 0), **{4 + 3 * i: (n, k if j else 0, v, e, p) for i, (n, j, v, e, p) in enumerate(again)}}
              for k in (1, 2)]
     out.append(('p-xm-ins-fade.xm', xm_module([chans[0], {**chans[1], **end}], ins)))
+    # a delayed note without a number, and a delayed key off, after a key off: with a volume envelope,
+    # without one, and with an instrument without one named before
+    ins = [xm_instrument(flat, (0, 64), 0, 64, 128, ([(0, 64), (8, 30), (90, 10)], 1, None), (pans, 2, None), (0, 0, 0, 0), 900),
+           xm_instrument(flat, (0, 64), 0, 64, 200, None, (ramp, 2, None), (0, 0, 0, 0), 900)]
+    late = [{0: (49, k, 0, 0, 0), 3: (OFF, k, 0, 0, 0), 5: (51, 0, 0, 14, 0xD2), 8: (OFF, 0, 0, 14, 0xD3), 11: (49, k, 0, 0, 0), 12: (0, 0, 0, 7, 0x4C),
+             13: (OFF, 0, 0, 14, 0xD1), 14: (0, 0, 0, 7, 0x4C), 16: (OFF, k, 0, 14, 0xD2), 19: (0, 3 - k, 0, 0, 0), 20: (52, 0, 0, 14, 0xD1), 23: (55, 0, 0xF1, 14, 0xD2),
+             26: (OFF, 0, 0, 14, 0xD0), 28: (49, 0, 0, 14, 0xD1)} for k in (1, 2)]
+    out.append(('p-xm-ins-delay.xm', xm_module([late[0], {**late[1], **end}], ins)))
+    # key offs under a held tremolo or tremor volume, with a number and without
+    held = [{} for _ in range(2)]
+    for k in (1, 2):
+        for i, (fx, p, num) in enumerate([(7, 0x3C, 0), (7, 0x3C, k), (29, 0x02, 0), (29, 0x02, k), (29, 0x31, k)]):
+            held[k - 1].update({6 * i: (49, k, 0x30, 0, 0), 6 * i + 1: (0, 0, 0, fx, p), 6 * i + 2: (OFF, num, 0, 0, 0), 6 * i + 4: (0, 0, 0, fx, p)})
+    out.append(('p-xm-keyoff-held.xm', xm_module([held[0], {**held[1], **end}], ins)))
     # tremor: a parameter that changes between two switches, the silence over empty rows and a note
     # without a number, what ends it, a number that starts the count again, and a held tremolo
     ins = [xm_instrument(flat, (0, 64), 0, 48, 128)]
@@ -472,7 +486,7 @@ def mtm_rules():
         if name != 'volume':
             out.append(('p-mod-%s.mod' % name, mod_song(song)))
             out.append(('p-xm-%s.xm' % name, xm_of_mtm(song, True)))
-        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando', 'glissando-back', 'glissando-arrive'):
+        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando', 'glissando-back', 'glissando-arrive', 'slide-direction'):
             out.append(('p-xma-%s.xm' % name, xm_of_mtm(song, False)))
     # 1: every finetune, at pitches in each octave
     add('tune', cells_at(*[(i, (1 + 4 * i, 7 + i, 0, 0)) for i in range(16)]), cells_at(*[(i, (63 - 4 * i, 22 - i, 0, 0)) for i in range(16)]))
@@ -540,6 +554,15 @@ def mtm_rules():
     # 16: a plain slide that arrives, which the next slide with glissando starts from
     add('glissando-arrive', cells_at((0, (24, 2, 14, 0x31)), (1, (31, 0, 3, 6)), (2, (0, 0, 14, 0x30)), (3, (36, 0, 3, 0xF0)), (4, (0, 0, 14, 0x31)),
                                   (5, (27, 0, 3, 4)), (6, (0, 0, 3, 0)), (7, (0, 0, 3, 0))))
+    # SPEC-player-bass 6.11, v: a slide row after a 1xx or 2xx went past the target, from both sides, after a slide down
+    # that arrived, and with a target at the pitch the channel has
+    add('slide-direction', cells_at((0, (24, 2, 0, 0)), (1, (28, 0, 3, 1)), (2, (0, 0, 1, 0x20)), (3, (0, 0, 3, 1)), (4, (0, 0, 2, 8)), (5, (0, 0, 3, 1)), (7, (0, 0, 1, 8)),
+                                 (8, (0, 0, 3, 1)), (10, (24, 2, 0, 0)), (11, (20, 0, 3, 1)), (12, (0, 0, 2, 0x30)), (13, (0, 0, 3, 1)), (14, (0, 0, 1, 8)), (15, (0, 0, 3, 1)),
+                                 (17, (24, 2, 0, 0)), (18, (24, 0, 3, 2)), (19, (0, 0, 2, 4)), (20, (0, 0, 3, 0)), (22, (28, 0, 3, 4)), (23, (26, 2, 0, 0)), (24, (0, 0, 3, 0))))
+    # SPEC-player-bass 6.11, w: delayed cells that start the tremolo again, with a note, without one, and with E7x's bit 2 set
+    wob = (0, 0, 7, 0x3C)
+    add('delay-tremolo', cells_at((0, (24, 2, 12, 40)), (1, wob), (2, (26, 0, 14, 0xD2)), (3, wob), (4, (0, 0, 14, 0xD3)), (5, wob), (6, (27, 0, 14, 0xD0)), (7, wob),
+                               (8, (0, 2, 14, 0xD1)), (9, wob), (10, (0, 0, 14, 0x74)), (11, wob), (12, (24, 0, 14, 0xD1)), (13, wob)))
     # 18: rows an EEx on the last channel repeats
     fx = [(3, 6), (4, 0x48), (5, 0x02), (6, 0x01), (7, 0x4A), (1, 2), (14, 0x92), (14, 0xD2), (14, 0xD0), (14, 0x90)]
     add('repeat', cells_at(*[(2 * i + k, ((24, 2, 12, 40), (31 if e == 3 else 0, 0, e, p))[k]) for i, (e, p) in enumerate(fx) for k in (0, 1)]),
