@@ -117,7 +117,9 @@ struct it_voice {
 	int lastins;
 	int rowcmd;
 	int32_t tail[2];
-	int owner;                 /* 1..64, 0 none */
+	int owner;                 /* 1 + the channel a background voice came from, 0 none */
+	uint32_t id;               /* the note call that started it, 0 for the song's notes */
+	int front;                 /* where all voices share one array: 1 + the channel it plays for */
 };
 
 /* What the module API wraps around the player (SPEC-player-it-seek 2, 3, 4) */
@@ -180,8 +182,23 @@ struct it_clock {
 	uint32_t tick_len;
 };
 
-/* What the engine does with the MIDI messages it posts */
-enum { IT_POST_NONE = 0, IT_POST_RING };
+/* A cell played from outside the song (SPEC-edit 6): it runs on a channel in
+ * place of the row's cell, for a row of its own */
+enum { IT_LIVE_NONE = 0, IT_LIVE_WAITING, IT_LIVE_RUNNING };
+struct it_live {
+	int state;                 /* IT_LIVE_* */
+	struct tabby_itr_cell cell;
+	struct it_clock t;
+	uint32_t id;
+	uint32_t sample;           /* the sample it plays whatever the cell says, or 0 */
+	int direct;                /* the cell's instrument is a sample number, whatever the mode */
+	int sounded;               /* the note has started */
+	int end;                   /* 1 + TABBY_NOTE_* when it was ended before it started, or 0 */
+};
+
+/* What the engine does with the MIDI messages it posts: nothing, into the
+ * ring, or kept for the next render call */
+enum { IT_POST_NONE = 0, IT_POST_RING, IT_POST_KEEP };
 
 /* MIDI tracking (control 11.4, 11.5) */
 struct it_midi {
@@ -219,6 +236,9 @@ struct it_engine {
 	 * speed, tempo and global volume the cells set; NULL when a cell has no
 	 * song to act on */
 	struct it_player *song;
+	const struct it_live *live;    /* the note from outside whose cell runs, or NULL */
+	/* told when a background voice takes over a channel's; NULL for a player */
+	void (*moved)(struct it_engine *en, const struct it_voice *from, struct it_voice *to);
 
 	/* options */
 	unsigned rate;
@@ -279,6 +299,12 @@ struct it_player {
 	int locked;                /* the order lock */
 	uint32_t next_speed;       /* set from outside, for the next row; 0 none */
 
+	/* recorded notes (SPEC-edit 6.8), with a bit in live_set for each channel
+	 * that has one */
+	uint64_t live_set;
+	struct it_live live[IT_CHANNELS];
+	uint32_t last_id;
+
 	struct it_voice v[IT_VOICES];
 	uint16_t mixlist[IT_VOICES];
 	int nmix;
@@ -329,6 +355,21 @@ uint32_t it_draw(struct it_engine *en);
 uint32_t it_song_rows(const struct tabby_itr_song *s, uint32_t pattern);
 uint32_t it_pattern_rows(const struct it_player *ip, uint32_t pattern);
 void it_seek_midi_flush(struct it_player *ip);
+/* A note from outside (SPEC-edit 6), for channel c and its voice v.
+ * it_live_sample() says whether a cell has something to play: 1, 0, or -1 for an
+ * instrument or sample that doesn't exist. it_live_begin() gives the channel
+ * the cell, with its row starting now; it_live_run() runs the cell for a tick;
+ * it_live_step() moves its row on a tick, and at the end stops it, which leaves
+ * the channel an empty cell. it_live_update() is the voice update on the row's own clock. */
+int it_live_sample(const struct it_engine *en, const struct it_live *lv);
+void it_live_begin(struct it_engine *en, struct it_voice *v, struct it_live *lv, uint32_t speed);
+void it_live_run(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv, int32_t row);
+void it_live_step(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
+void it_live_stop(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
+int it_live_update(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv);
+/* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
+ * background voice */
+void it_end_note(struct it_engine *en, struct it_voice *v, int c, int how);
 /* A voice as it is at the start, before its channel's settings (control 4) */
 void it_voice_init(const struct it_engine *en, struct it_voice *v);
 /* Zxx again inside the voice update (voice 3.3 step 3) */
@@ -385,6 +426,10 @@ void it_player_lock_order(struct it_player *ip, int on);
 void it_player_set_live(struct it_player *ip, int what, int value);
 /* The host's pattern number as the player's cells have it */
 uint32_t it_own_pattern(const struct it_player *ip, int pattern);
+/* A note onto a channel, from a checked note and its cell. *id is 0 when it
+ * has nothing to play. */
+int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id);
+void it_player_note_off(struct it_player *ip, uint32_t id, int how);
 /* Whether anything steers the order walk */
 void it_update_steered(struct it_player *ip);
 

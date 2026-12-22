@@ -377,6 +377,7 @@ static void fade_ahead(struct bass_engine *en, struct bass_chan *ch)
 {
 	struct bass_voice t;
 	const int len = RAMP_FRAMES(en->rate);
+	int n;
 
 	if (!ch->v.on || !(en->b & (BASS_B_RAMP | BASS_B_RAMPS)) || !(en->b & BASS_B_FADE_AHEAD))
 		return;
@@ -390,8 +391,10 @@ static void fade_ahead(struct bass_engine *en, struct bass_chan *ch)
 	t.inc[0] = -(t.cur[0] / len);
 	t.inc[1] = -(t.cur[1] / len);
 	t.ramp_left = len;
-	bass_mix_voice(en, &t, en->acc, MIN(len, en->acc_frames));
-	en->acc_used = MAX(en->acc_used, MIN(len, en->acc_frames));
+	/* past the frames that wait to be delivered */
+	n = MIN(len, en->acc_frames - en->pending);
+	bass_mix_voice(en, &t, en->acc + en->pending * en->chans, n);
+	en->acc_used = MAX(en->acc_used, en->pending + n);
 }
 
 void bass_voice_stop(struct bass_engine *en, struct bass_chan *ch, int fade)
@@ -411,11 +414,18 @@ static const struct bass_sample_info *sample_info(const struct bass_engine *en, 
 	return (s > 0 && s <= en->nsamples) ? &en->samples[s] : NULL;
 }
 
+/* Whether the cell that runs names a sample where the song's cells name an
+ * instrument, which a note from outside can */
+static int direct(const struct bass_engine *en)
+{
+	return en->live && en->live->direct;
+}
+
 /* the sample and note an instrument plays for a pattern note */
 static int map_note(const struct bass_engine *en, int ins, int n, int *note)
 {
 	*note = n;
-	if (!ins_mode(en))
+	if (!ins_mode(en) || direct(en))
 		return ins;
 	if (ins <= 0 || ins > en->ninstruments || n < 0 || n >= 120)
 		return 0;
@@ -423,7 +433,7 @@ static int map_note(const struct bass_engine *en, int ins, int n, int *note)
 	*note = is_xm(en) ? n : en->instruments[ins].note[n];
 	if (*note >= 120)
 		*note = n;
-	return en->instruments[ins].sample[n];
+	return en->live && en->live->sample ? en->live->sample : en->instruments[ins].sample[n];
 }
 
 static int it_ins_mode(const struct bass_engine *en)
@@ -506,9 +516,10 @@ static void move_to_background(struct bass_engine *en, struct bass_chan *ch, int
 
 	for (i = 0; i < en->nbg; i++) {
 		struct bass_chan *b = &en->bg[i];
-		if (b->v.on)
+		if (b->v.on || b->front)
 			continue;
 		*b = *ch;
+		b->front = 0;
 		en->bg_top = MAX(en->bg_top, i + 1);
 		b->ip = ch->voice_ip;
 		/* the volume and pan the note had before this row's instrument
@@ -608,7 +619,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 	 * the new note's instrument, the one the NNA just moved included, is
 	 * tested with that instrument's DCT and gets its DCA on top of
 	 * whatever the NNA did. */
-	if (it_ins_mode(en) && !gxx_restart && ch->ins > 0 && ch->ins <= en->ninstruments) {
+	if (it_ins_mode(en) && !direct(en) && !gxx_restart && ch->ins > 0 && ch->ins <= en->ninstruments) {
 		const struct bass_instrument *nip = &en->instruments[ch->ins];
 		for (i = 0; i < en->bg_top; i++) {
 			struct bass_chan *b = &en->bg[i];
@@ -630,6 +641,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 		}
 	}
 
+	ch->id = en->live ? en->live->id : 0;
 	ch->smpnum = smpnum;
 	ch->si = si;
 	ch->last_note = n;
@@ -1357,7 +1369,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick && p)
 				ch->mem_w = p;
 			d = it_slide(en, ch->mem_w, tick);
-			en->gvol = CLAMP(en->gvol + d, 0, 128);
+			if (!en->live)
+				en->gvol = CLAMP(en->gvol + d, 0, 128);
 			break;
 		}
 		case BC_XMGLOBALSLIDE:
@@ -1367,7 +1380,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			 * first play as well as tick 0, and slides on every tick of the
 			 * repeats, tick 0 included. Seen in its renders of an EEx row
 			 * with Hxy; the decomp's specs don't cover it. */
-			if (en->reps ? (!first || tick >= 2) : tick != 0) {
+			if (!en->live && (en->reps ? (!first || tick >= 2) : tick != 0)) {
 				const int m = ch->mem_h;
 				en->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
 				en->gvol = CLAMP(en->gvol, 0, 64);
@@ -1820,7 +1833,7 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 
 	if (c->instr) {
 		ch->ins = c->instr;
-		ch->ip = (ins_mode(en) && c->instr <= en->ninstruments) ? &en->instruments[c->instr] : NULL;
+		ch->ip = (ins_mode(en) && !direct(en) && c->instr <= en->ninstruments) ? &en->instruments[c->instr] : NULL;
 		/* XM, MOD and MTM: an instrument number asks for the short ramp,
 		 * unless the row has a key off. It only shows where the voice
 		 * carries on, since a note start has its own ramp. IT and S3M
@@ -1879,6 +1892,8 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 					ch->si = sample_info(en, smpnum);
 			}
 			ch->last_note = n;
+			if (en->live)
+				ch->id = en->live->id;
 			if (c->instr)
 				instrument_defaults(en, ch, n, !it_ins_mode(en));
 			/* IT with compatible Gxx: an instrument number on a Gxx
@@ -1975,7 +1990,7 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 }
 
 /* the cell's note delay, or -1 for none */
-int bass_delay(const struct bass_chan *ch, const struct bass_cell *c)
+static int cell_delay(const struct bass_chan *ch, const struct bass_cell *c)
 {
 	int i;
 	for (i = 0; i < c->ncmd; i++) {
@@ -2023,4 +2038,96 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 	if (is_it(en))
 		it_autovibrato(en, ch);
 	channel_effects(en, ch, &ch->cell, et, first);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Cells from outside the song (SPEC-edit 6) */
+
+int bass_live_sample(const struct bass_engine *en, const struct bass_live *lv)
+{
+	const int n = lv->cell.note - 1, ins = lv->cell.instr;
+	int s = lv->sample;
+
+	if (n < 0 || n >= 120)
+		return 0;
+	if (lv->direct || !ins_mode(en))
+		s = s ? s : ins;
+	else if (ins && !s)
+		s = ins <= en->ninstruments ? en->instruments[ins].sample[n] : 0;
+	/* without an instrument the channel's last one plays */
+	if (!ins && !lv->sample)
+		return 1;
+	return s > 0 && s <= en->nsmp && s <= en->nsamples && en->smp[s].data;
+}
+
+void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell)
+{
+	ch->cell = *cell;
+	ch->delay = cell_delay(ch, cell);
+	ch->delayed = ch->delay >= 0;
+	if (ch->delay < 0)
+		ch->delay = 0;
+	ch->keyoff_tick = -1;
+}
+
+void bass_live_begin(struct bass_chan *ch, struct bass_live *lv)
+{
+	lv->state = BASS_LIVE_RUNNING;
+	lv->tick = 0;
+	bass_set_cell(ch, &lv->cell);
+}
+
+void bass_live_run(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv)
+{
+	const int reps = en->reps;
+
+	en->live = lv;
+	en->reps = 0;
+	bass_channel_tick(en, ch, lv->tick, 1, 0);
+	en->live = NULL;
+	en->reps = reps;
+	/* the number was a sample's, so the channel has no instrument to go on with */
+	if (lv->direct && ins_mode(en))
+		ch->ins = 0;
+	if (ch->id == lv->id && ch->v.on)
+		lv->sounded = 1;
+}
+
+void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv)
+{
+	if (lv->sounded && lv->end)
+		bass_end_note(en, ch, lv->end - 1);
+	if (lv->sounded)
+		lv->end = 0;
+}
+
+void bass_live_stop(struct bass_chan *ch, struct bass_live *lv)
+{
+	static const struct bass_cell none;
+
+	lv->state = BASS_LIVE_NONE;
+	bass_set_cell(ch, &none);
+}
+
+void bass_live_step(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv)
+{
+	bass_live_let_go(en, ch, lv);
+	if (++lv->tick >= en->speed)
+		bass_live_stop(ch, lv);
+}
+
+void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how)
+{
+	const struct bass_instrument *ip = ins_mode(en) ? ch->ip : NULL;
+
+	if (how == TABBY_NOTE_RELEASE) {
+		if (ch->master >= 0)
+			bg_note_off(ch);
+		else
+			note_off(en, ch, 0);
+	} else if (how == TABBY_NOTE_FADE_OUT && ip && ip->fadeout) {
+		ch->fading = 1;
+	} else {
+		bass_voice_stop(en, ch, 1);
+	}
 }

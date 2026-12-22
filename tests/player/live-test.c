@@ -10,7 +10,11 @@
  *   live-test transport           rows, wraps and ends of each mode, and the errors
  *   live-test loop FILE...        a pattern looped n times against n + 1 orders of it
  *   live-test rows FILE...        a pattern stepped a row at a time against the song
- *   live-test states FILE...      IT saved states in every mode */
+ *   live-test states FILE...      IT saved states in every mode
+ *   live-test record FILE...      a note recorded on a stopped player against a song that
+ *                                 holds only that cell
+ *   live-test notes FILE...       ids, new note actions and the ways to end a recorded note
+ *   live-test note-fuzz FILE...   random notes and transport calls while playing */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -657,6 +661,380 @@ static void states(int n, char **files)
 	printf("     %lu states\n", loads);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Notes */
+
+static uint32_t rnd = 4711;
+
+static uint32_t draw(void)
+{
+	rnd = rnd * 1103515245u + 12345u;
+	return rnd >> 5;
+}
+
+/* A cell for one of the song's sounds, with IT's commands. global lets in the
+ * commands that act on the song. */
+static void random_cell(struct tabby_song_cell *c, const struct tabby_song *song, int global)
+{
+	static const char effects[] = "DEFGHIJKLMNOPQRSSSSUXYZ", song_effects[] = "ABCTVWSS";
+	const uint32_t ins = tabby_song_instruments_count(song->instruments), smp = tabby_song_bank_count(song->bank);
+	const int insmode = (tabby_song_sequence_settings(song->sequence)->flags & TABBY_SONG_INSTRUMENTS) != 0;
+	const uint32_t n = insmode ? ins : smp;
+
+	memset(c, 0, sizeof(*c));
+	c->note = (uint16_t)(37 + draw() % 48);
+	c->instrument = (uint16_t)(n ? 1 + draw() % (n < 255 ? n : 255) : 0);
+	if (draw() % 2) {
+		c->type[0] = (uint16_t)(TABBY_CMD_IT_VOLUME + draw() % 10);
+		c->param[0] = (uint8_t)(c->type[0] <= TABBY_CMD_IT_PAN ? draw() % 65 : draw() % 10);
+	}
+	if (draw() % 2) {
+		const char l = global && draw() % 2 ? song_effects[draw() % 8] : effects[draw() % (sizeof(effects) - 1)];
+
+		c->type[1] = (uint16_t)TABBY_CMD_IT_LETTER(l);
+		c->param[1] = (uint8_t)draw();
+		/* the S commands on the song's rows */
+		if (l == 'S' && !global && ((c->param[1] >> 4) == 6 || (c->param[1] >> 4) == 0xB || (c->param[1] >> 4) == 0xE))
+			c->param[1] &= 0x3F;
+	}
+}
+
+/* A song whose order list is one pattern with one cell in it. Which pattern
+ * that is depends on the format's counts. */
+static int only_cell(struct tabby_song *song, const struct tabby_song_cell *cell, int channel)
+{
+	static const uint8_t orders[1] = { 0 };
+	const uint32_t slots = tabby_song_sequence_pattern_slots(song->sequence);
+	tabby_edit *e;
+	struct tabby_song_cell *grid;
+	uint32_t p;
+
+	if (tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return -1;
+	for (p = 1; p < slots; p++)
+		if (tabby_song_pattern_rows(song->sequence, p) >= 0)
+			tabby_edit_pattern_remove(e, p);
+	tabby_edit_pattern_remove(e, 0);
+	grid = tabby_edit_pattern(e, 0, 64, TABBY_FORM_IT);
+	if (grid)
+		grid[channel] = *cell;
+	tabby_edit_orders(e, orders, 1, TABBY_FORM_IT, TABBY_KEEP_ORDER_NUMBER);
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+static void note_of(struct tabby_note *n, const struct tabby_song_cell *c, int channel)
+{
+	memset(n, 0, sizeof(*n));
+	n->size = sizeof(*n);
+	n->channel = channel;
+	n->cell = *c;
+}
+
+static float loudest(const float *x, size_t n)
+{
+	float m = 0;
+
+	while (n--) {
+		const float a = *x < 0 ? -*x : *x;
+
+		if (a > m)
+			m = a;
+		x++;
+	}
+	return m;
+}
+
+/* SPEC-edit 11, check 3 */
+static void record(int n, char **files)
+{
+	unsigned long notes = 0, heard = 0;
+	int i, k;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song song;
+			struct tabby_player_options po;
+			struct tabby_note note;
+			struct tabby_song_cell cell;
+			tabby_player *a, *b;
+			const int channel = (int)(draw() % 4), r = rules[k].ruleset;
+			size_t done = 0;
+			const size_t c = calls[(i + k) % CALLS];
+			uint32_t id = 0;
+
+			if (import(files[i], r, &song) != TABBY_SONG_OK)
+				continue;
+			random_cell(&cell, &song, 0);
+			options(&po, r);
+			po.playthrough = 0;
+			po.channels = 1 + (i & 1);
+			if (only_cell(&song, &cell, channel) == TABBY_SONG_OK && (a = player_on(&song, &po)) != NULL) {
+				unsigned long before;
+				float peak = 0;
+
+				b = player_on(&song, &po);
+				note_of(&note, &cell, channel);
+				note.start = i & 2 ? TABBY_NOTE_NEXT_TICK : TABBY_NOTE_NEXT_FRAME;
+				before = counted.calls;
+				tabby_player_stop(b);
+				{
+					/* an argument error is only for a number the song doesn't have */
+					const int absent = cell.instrument && !tabby_song_instruments_get(song.instruments, cell.instrument)
+						&& !tabby_song_instruments_mo3_record(song.instruments, cell.instrument);
+					const int insmode = (tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS) != 0;
+					const int e = tabby_player_note_on(b, &note, &id);
+
+					CHECK(e == TABBY_PLAYER_OK ? !absent || !insmode : absent && e == TABBY_PLAYER_ERR_ARGUMENT,
+						"%s, %s: note gives %d", rules[k].name, files[i], e);
+				}
+				tabby_player_seek(a, 0, 0, TABBY_SEEK_RESET);
+				while (id && done < (c < 8 ? RATE / 2 : 3 * RATE)) {
+					static float x[2 * 4096], y[2 * 4096];
+					const size_t got = tabby_player_render(a, x, c, TABBY_PLAYER_FLOAT);
+					const float m = loudest(x, got * (size_t)po.channels);
+
+					if (tabby_player_render(b, y, c, TABBY_PLAYER_FLOAT) != c
+					    || memcmp(x, y, got * 4 * (size_t)po.channels)) {
+						CHECK(0, "%s, %s: note %d ins %d vol %x.%d fx %x.%02x on %d differs at %lu, calls of %lu",
+							rules[k].name, files[i], cell.note, cell.instrument, cell.type[0], cell.param[0],
+							cell.type[1], cell.param[1], channel, (unsigned long)done, (unsigned long)c);
+						break;
+					}
+					peak = m > peak ? m : peak;
+					done += got;
+					if (got < c)
+						break;
+				}
+				CHECK(counted.calls == before, "%s: a note allocates", files[i]);
+				notes += id != 0;
+				heard += peak > 0;
+				tabby_player_destroy(a);
+				tabby_player_destroy(b);
+			}
+			tabby_song_release(&song);
+		}
+	CHECK(heard > 0, "nothing heard");
+	printf("     %lu notes, %lu heard\n", notes, heard);
+}
+
+/* The loudest point of the next frames */
+static float hear(tabby_player *p, size_t frames)
+{
+	static float x[2 * 1024];
+	float m = 0;
+
+	while (frames) {
+		const size_t c = frames < 1024 ? frames : 1024;
+		const size_t got = tabby_player_render(p, x, c, TABBY_PLAYER_FLOAT);
+		const float now = loudest(x, got * 2);
+
+		m = now > m ? now : m;
+		frames -= c;
+		CHECK(got == c, "a call came back short");
+	}
+	return m;
+}
+
+/* Long enough for what a stopped voice leaves to have died away */
+#define GONE 12000
+
+static void notes(int n, char **files)
+{
+	unsigned long tried = 0;
+	int i, k;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song song;
+			struct tabby_player_options po;
+			struct tabby_note note;
+			struct tabby_song_cell cell;
+			const char *const name = rules[k].name;
+			tabby_player *p;
+			uint32_t id = 0, id2 = 0, id3 = 0, s, count;
+			int how, c, on = 0, ch[3] = { 0, 0, 0 };
+
+			if (import(files[i], rules[k].ruleset, &song) != TABBY_SONG_OK)
+				continue;
+			options(&po, rules[k].ruleset);
+			po.playthrough = 0;
+			p = player_on(&song, &po);
+			/* imports mute the channels a file doesn't have, and a recorded note
+			 * goes by the channel's own setting */
+			for (c = 63; c >= 0 && on < 3; c--)
+				if (!(tabby_song_sequence_channel(song.sequence, c)->flags & TABBY_CHANNEL_MUTED))
+					ch[on++] = c;
+			/* a sample that still sounds a while after it starts */
+			count = tabby_song_bank_count(song.bank);
+			memset(&cell, 0, sizeof(cell));
+			cell.note = 61;
+			for (s = 1; p && s <= count && !id2; s++) {
+				note_of(&note, &cell, ch[0]);
+				note.sample = s;
+				tabby_player_stop(p);
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_OK, "%s, %s: sample %u", name, files[i], s);
+				if (id && hear(p, 1000) > 0.001f && hear(p, 12000) > 0.001f && hear(p, 5000) > 0.001f)
+					id2 = s;
+			}
+			if (id2 && on == 3) {
+				note.sample = id2;
+				tried++;
+				for (how = TABBY_NOTE_RELEASE; how <= TABBY_NOTE_FADE_OUT; how++) {
+					/* a sample of its own has no fadeout, so that's a stop */
+					tabby_player_stop(p);
+					hear(p, GONE);
+					tabby_player_note_on(p, &note, &id);
+					CHECK(hear(p, 3000) > 0, "%s, %s: a note", name, files[i]);
+					CHECK(tabby_player_note_off(p, id, how) == TABBY_PLAYER_OK, "%s: note off", name);
+					if (how == TABBY_NOTE_RELEASE)
+						continue;
+					hear(p, GONE);
+					CHECK(hear(p, 3000) == 0, "%s, %s: ended by %d, still there", name, files[i], how);
+					CHECK(tabby_player_note_off(p, id, how) == TABBY_PLAYER_OK, "%s: again", name);
+				}
+				/* three channels, one ended by its id and the rest together */
+				tabby_player_stop(p);
+				hear(p, GONE);
+				tabby_player_note_on(p, &note, &id);
+				hear(p, 1234);
+				note.channel = ch[1];
+				tabby_player_note_on(p, &note, &id2);
+				hear(p, 777);
+				note.channel = ch[2];
+				tabby_player_note_on(p, &note, &id3);
+				CHECK(id && id2 && id3 && id != id2 && id2 != id3 && id != id3, "%s: ids", name);
+				tabby_player_note_off(p, id, TABBY_NOTE_STOP);
+				hear(p, GONE);
+				CHECK(hear(p, 3000) > 0, "%s, %s: two notes left", name, files[i]);
+				tabby_player_note_off(p, 0, TABBY_NOTE_STOP);
+				hear(p, GONE);
+				CHECK(hear(p, 3000) == 0, "%s, %s: none left", name, files[i]);
+
+				/* a note that waits for a tick: released early it still sounds, stopped
+				 * early it doesn't */
+				note.channel = ch[0];
+				tabby_player_note_on(p, &note, &id);
+				hear(p, 100);
+				note.channel = ch[1];
+				note.start = TABBY_NOTE_NEXT_TICK;
+				tabby_player_note_on(p, &note, &id2);
+				tabby_player_note_off(p, id2, TABBY_NOTE_STOP);
+				tabby_player_note_off(p, id, TABBY_NOTE_STOP);
+				hear(p, GONE);
+				CHECK(hear(p, 3000) == 0, "%s, %s: stopped before it started", name, files[i]);
+				tabby_player_note_on(p, &note, &id2);
+				tabby_player_note_off(p, id2, TABBY_NOTE_RELEASE);
+				CHECK(hear(p, 3000) > 0, "%s, %s: a quick tap", name, files[i]);
+				tabby_player_note_off(p, id2, TABBY_NOTE_STOP);
+
+				/* a muted channel's note is silent */
+				hear(p, GONE);
+				tabby_player_mute(p, ch[1], 1);
+				tabby_player_note_on(p, &note, &id2);
+				CHECK(hear(p, 3000) == 0, "%s, %s: a muted note", name, files[i]);
+
+				/* errors */
+				note.channel = 64;
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT && !id, "%s: channel", name);
+				note.channel = 0;
+				note.sample = count + 1;
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "%s: sample", name);
+				note.sample = 1;
+				note.bank = song.bank;
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "%s: bank", name);
+				note.bank = NULL;
+				note.start = 2;
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "%s: start", name);
+				note.start = 0;
+				note.cell.note = TABBY_NOTE_OFF;
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "%s: control note", name);
+				note.cell.note = 61;
+				note.cell.type[1] = TABBY_CMD_XM_EFFECT(3);
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT, "%s: XM's command", name);
+				CHECK(tabby_player_note_on(NULL, &note, &id) == TABBY_PLAYER_ERR_ARGUMENT
+					&& tabby_player_note_on(p, NULL, NULL) == TABBY_PLAYER_ERR_ARGUMENT
+					&& tabby_player_note_off(NULL, 0, 0) == TABBY_PLAYER_ERR_ARGUMENT
+					&& tabby_player_note_off(p, 0, 3) == TABBY_PLAYER_ERR_ARGUMENT, "%s: arguments", name);
+			}
+			tabby_player_destroy(p);
+			tabby_song_release(&song);
+		}
+	CHECK(tried > 0, "nothing tried");
+	printf("     %lu songs\n", tried);
+}
+
+/* One random transport or note call */
+static void random_call(tabby_player *p, const struct tabby_song *song, uint32_t *ids)
+{
+	const int orders = 1 + (int)(draw() % 8);
+	struct tabby_note note;
+	struct tabby_song_cell cell;
+
+	switch (draw() % 16) {
+	case 0: tabby_player_stop(p); break;
+	case 1: tabby_player_play_row(p, (int)(draw() % 12), (int)(draw() % 64)); break;
+	case 2: tabby_player_loop_pattern(p, (int)(draw() % 12), (int)(draw() % 64), (int)(draw() % 3), (int)(draw() % 4) - 1); break;
+	case 3: tabby_player_set_next_order(p, (int)(draw() % (uint32_t)orders) - 1); break;
+	case 4: tabby_player_lock_order(p, draw() & 1); break;
+	case 5:
+		if (draw() & 1)
+			tabby_player_set_live(p, TABBY_LIVE_SPEED, 1 + (int)(draw() % 12));
+		else
+			tabby_player_set_live(p, TABBY_LIVE_TEMPO, 60 + (int)(draw() % 190));
+		break;
+	case 6: tabby_player_set_live(p, TABBY_LIVE_GLOBAL_VOLUME, (int)(draw() % 129)); break;
+	case 7: tabby_player_seek(p, (int)(draw() % (uint32_t)orders), (int)(draw() % 64), (int)(draw() % 3)); break;
+	case 8:
+	case 9: tabby_player_note_off(p, ids[draw() % 8], (int)(draw() % 3)); break;
+	default:
+		random_cell(&cell, song, 1);
+		note_of(&note, &cell, (int)(draw() % 6));
+		if (draw() % 16 == 0)
+			note.channel = (int)(draw() % 64);
+		if (draw() % 4 == 0)
+			note.sample = 1 + draw() % 8;
+		if (draw() % 8 == 0)
+			note.cell.instrument = 0;
+		if (draw() % 8 == 0)
+			note.cell.note = 0;
+		note.start = (int)(draw() & 1);
+		tabby_player_note_on(p, &note, &ids[draw() % 8]);
+		break;
+	}
+}
+
+static void note_fuzz(int n, char **files)
+{
+	unsigned long made = 0, before;
+	int i, k, j;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES; k++) {
+			static int32_t buf[2 * 4096];
+			struct tabby_song song;
+			struct tabby_player_options po;
+			tabby_player *p;
+			uint32_t ids[8] = { 0 };
+
+			if (import(files[i], rules[k].ruleset, &song) != TABBY_SONG_OK)
+				continue;
+			options(&po, rules[k].ruleset);
+			po.playthrough = 0;
+			po.channels = 1 + (i & 1);
+			p = player_on(&song, &po);
+			before = counted.calls;
+			for (j = 0; p && j < 300; j++, made++) {
+				random_call(p, &song, ids);
+				if (draw() % 3)
+					tabby_player_render(p, buf, 1 + draw() % (draw() % 4 ? 700 : 4096), (int)(draw() % 4));
+			}
+			CHECK(counted.calls == before, "%s, %s: a call allocates", rules[k].name, files[i]);
+			tabby_player_destroy(p);
+			tabby_song_release(&song);
+		}
+	printf("     %lu calls\n", made);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct {
@@ -664,6 +1042,7 @@ int main(int argc, char **argv)
 		void (*run)(int, char **);
 	} cases[] = {
 		{ "transport", transport }, { "loop", loop }, { "rows", rows }, { "states", states },
+		{ "record", record }, { "notes", notes }, { "note-fuzz", note_fuzz },
 	};
 	size_t i;
 

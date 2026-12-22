@@ -605,6 +605,45 @@ int tabby_player_set_live(tabby_player *p, int what, int value)
 	return TABBY_PLAYER_OK;
 }
 
+/* ------------------------------------------------------------------------ */
+/* Recorded notes (SPEC-edit 6.8) */
+
+int tabby_note_read(const struct tabby_note *in, struct tabby_note *n)
+{
+	const struct tabby_song_cell *c = &n->cell;
+
+	memset(n, 0, sizeof(*n));
+	if (!in)
+		return 0;
+	memcpy(n, in, in->size < sizeof(*n) ? in->size : sizeof(*n));
+	return (n->start == TABBY_NOTE_NEXT_FRAME || n->start == TABBY_NOTE_NEXT_TICK) && c->note <= TABBY_NOTE_LAST
+		&& tabby_song_cell_ok(c, TABBY_SONG_FORMAT_IT, TABBY_FORM_IT);
+}
+
+int tabby_player_note_on(tabby_player *p, const struct tabby_note *in, uint32_t *id)
+{
+	struct tabby_note n;
+	uint32_t got = 0;
+	int e = TABBY_PLAYER_ERR_ARGUMENT;
+
+	if (p && tabby_note_read(in, &n) && n.channel >= 0 && n.channel < 64 && !n.instruments && !n.bank)
+		e = p->it ? it_player_note_on(p->it, &n, &got) : bass_player_note_on(p->bass, &n, &got);
+	if (id)
+		*id = got;
+	return e;
+}
+
+int tabby_player_note_off(tabby_player *p, uint32_t id, int how)
+{
+	if (!p || how < TABBY_NOTE_RELEASE || how > TABBY_NOTE_FADE_OUT)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (p->it)
+		it_player_note_off(p->it, id, how);
+	else
+		bass_player_note_off(p->bass, id, how);
+	return TABBY_PLAYER_OK;
+}
+
 static int set_channel(tabby_player *p, uint64_t *mask, int channel, int on)
 {
 	if (!p || channel < 0 || channel >= 64)

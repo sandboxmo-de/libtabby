@@ -37,6 +37,11 @@ enum {
 	TABBY_MODE_ROW,         /* one row, and then idle */
 };
 
+/* The fields of a note the caller's size covers, the rest 0. Returns 1 when
+ * the start and the cell are valid. */
+struct tabby_note;
+int tabby_note_read(const struct tabby_note *in, struct tabby_note *n);
+
 /* Pairs an old order list with a new one by their common start and end
  * (SPEC-player-it-seek 5.8). alike says whether an old order and a new one are
  * the same music; map gets the new number of each old order, or -1. */

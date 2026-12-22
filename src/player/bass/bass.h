@@ -51,7 +51,7 @@ enum {
  * effect columns end up as commands here. */
 struct bass_cell {
 	uint8_t note;
-	uint8_t instr;
+	uint16_t instr;
 	uint8_t ncmd;
 	uint8_t cmd[BASS_CELL_CMDS][2];
 };
@@ -193,6 +193,8 @@ struct bass_row {
 	struct tabby_bass_cell cells[64];
 };
 
+/* a cell as the derivation gives it, as the player keeps it */
+void bass_copy_cell(const struct tabby_bass_cell *c, struct bass_cell *out);
 /* the cell at a row and channel of a pattern, empty outside the pattern */
 void bass_song_cell(const struct bass_song *bs, struct bass_row *last, int pattern, int row, int channel,
 	struct bass_cell *out);
@@ -340,6 +342,11 @@ int bass_player_loop_pattern(struct bass_player *bp, int pattern, int row, int m
 int bass_player_next_order(struct bass_player *bp, int order);
 void bass_player_lock_order(struct bass_player *bp, int on);
 void bass_player_set_live(struct bass_player *bp, int what, int value);
+
+/* A note onto a channel (SPEC-edit 6.8), from a checked note. TABBY_PLAYER_OK or
+ * the argument error; *id is 0 when it has nothing to play. */
+int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint32_t *id);
+void bass_player_note_off(struct bass_player *bp, uint32_t id, int how);
 
 /* Channel bit masks; they take effect at the next render call */
 void bass_player_mute(struct bass_player *bp, uint64_t mute, uint64_t solo);

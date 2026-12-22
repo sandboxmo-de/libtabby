@@ -678,6 +678,7 @@ int it_voice_update(struct it_engine *en, struct it_voice *v, int c)
 
 void it_voice_pass(struct it_player *ip)
 {
+	const uint64_t live = ip->live_set;
 	int idx;
 
 	ip->nmix = 0;
@@ -687,7 +688,10 @@ void it_voice_pass(struct it_player *ip)
 
 		if (idx >= IT_CHANNELS && !v->plen && !(v->flags & IT_F_ADLIB))
 			continue;
-		is = voice_update(&ip->en, v, idx < IT_CHANNELS ? idx : -1);
+		if (live && idx < IT_CHANNELS && ((live >> idx) & 1))
+			is = it_live_update(&ip->en, v, idx, &ip->live[idx]);
+		else
+			is = voice_update(&ip->en, v, idx < IT_CHANNELS ? idx : -1);
 		if (is != IT_VOICE_IDLE)
 			ip->mixlist[ip->nmix++] = (uint16_t)idx;
 		if (is == IT_VOICE_MIXING && ip->nmix == IT_VOICES)

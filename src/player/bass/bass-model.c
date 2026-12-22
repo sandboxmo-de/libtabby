@@ -210,12 +210,23 @@ void bass_song_update_free(struct bass_song_update *u, struct tabby_song_mem *me
 	memset(u, 0, sizeof(*u));
 }
 
+void bass_copy_cell(const struct tabby_bass_cell *c, struct bass_cell *out)
+{
+	int k;
+
+	memset(out, 0, sizeof(*out));
+	out->note = c->note;
+	out->instr = c->instrument;
+	out->ncmd = c->count;
+	for (k = 0; k < c->count && k < BASS_CELL_CMDS; k++) {
+		out->cmd[k][0] = (uint8_t)c->cmd[k];
+		out->cmd[k][1] = c->param[k];
+	}
+}
+
 void bass_song_cell(const struct bass_song *bs, struct bass_row *last, int pattern, int row, int channel,
 	struct bass_cell *out)
 {
-	const struct tabby_bass_cell *c;
-	int k;
-
 	memset(out, 0, sizeof(*out));
 	if (pattern < 0 || pattern >= bs->npatterns || row < 0 || row >= bs->rows[pattern] || channel < 0
 	    || channel >= bs->channels || channel >= 64)
@@ -226,12 +237,5 @@ void bass_song_cell(const struct bass_song *bs, struct bass_row *last, int patte
 		last->pattern = pattern;
 		last->row = row;
 	}
-	c = &last->cells[channel];
-	out->note = c->note;
-	out->instr = c->instrument;
-	out->ncmd = c->count;
-	for (k = 0; k < c->count && k < BASS_CELL_CMDS; k++) {
-		out->cmd[k][0] = (uint8_t)c->cmd[k];
-		out->cmd[k][1] = c->param[k];
-	}
+	bass_copy_cell(&last->cells[channel], out);
 }

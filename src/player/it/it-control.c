@@ -30,6 +30,20 @@ static int insmode(const struct it_engine *en)
 	return (en->song_flags & TABBY_SONG_INSTRUMENTS) != 0;
 }
 
+/* Whether the cell that runs names an instrument; a note from outside can name
+ * a sample in either mode */
+static int ins_note(const struct it_engine *en)
+{
+	return insmode(en) && !(en->live && en->live->direct);
+}
+
+/* The sample an instrument plays for a note, or the one a note from outside
+ * plays in its place */
+static uint32_t mapped_sample(const struct it_engine *en, const struct tabby_song_instrument *I, int note)
+{
+	return en->live && en->live->sample ? en->live->sample : I->sample_map[note - 1];
+}
+
 static int oldfx(const struct it_engine *en)
 {
 	return (en->song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
@@ -178,6 +192,7 @@ void it_reset_voices(struct it_player *ip)
 {
 	int i;
 
+	ip->live_set = 0;
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
@@ -436,6 +451,15 @@ void it_zxx_again(struct it_engine *en, struct it_voice *v, int c)
 /* MIDI events (control 11.5) */
 static void post_event(struct it_engine *en, const uint8_t *msg, size_t n)
 {
+	if (en->midi.posting == IT_POST_KEEP) {
+		if (!en->midi.events_on || !en->midi.ring || n == 0)
+			return;
+		if (msg[0] >= 0x80 && msg[0] <= 0xEF)
+			en->midi.used |= (uint16_t)(1u << (msg[0] & 15));
+		en->midi.posted++;
+		keep_pending(en, msg, n);
+		return;
+	}
 #ifndef TABBY_PLAYER_NO_EVENTS
 	tabby_event_ring *r = en->midi.ring;
 	size_t pieces, k;
@@ -830,7 +854,7 @@ static int free_voice(struct it_engine *en, const struct it_voice *ch)
 	int i, best = -1;
 
 	for (i = en->bg; i < en->voices; i++)
-		if (!en->v[i].plen && !(en->v[i].flags & IT_F_MUTED))
+		if (!en->v[i].plen && !(en->v[i].flags & IT_F_MUTED) && !en->v[i].front)
 			return i;
 	if (!ch->fade)
 		return -1;
@@ -838,6 +862,8 @@ static int free_voice(struct it_engine *en, const struct it_voice *ch)
 		const struct it_voice *b = &en->v[i];
 		uint32_t score;
 
+		if (b->front)
+			continue;
 		if (!b->fade) {
 			best = i;
 			break;
@@ -856,7 +882,7 @@ static int free_voice(struct it_engine *en, const struct it_voice *ch)
 	return best;
 }
 
-static void copy_to_background(struct it_voice *bg, const struct it_voice *ch, int c)
+static void copy_to_background(struct it_engine *en, struct it_voice *bg, const struct it_voice *ch, int c)
 {
 	*bg = *ch;
 	bg->flags &= ~(IT_F_VIBRATO | IT_F_TREMOLO | IT_F_PORTA);
@@ -864,6 +890,21 @@ static void copy_to_background(struct it_voice *bg, const struct it_voice *ch, i
 	bg->trem_delta = 0;
 	bg->owner = c + 1;
 	bg->rowcmd = IT_CMD_NONE;
+	bg->front = 0;
+	if (en->moved)
+		en->moved(en, ch, bg);
+}
+
+/* Whether two voices' instrument or sample numbers are in the same set or
+ * bank. A player's always count as such, an older binding's included. */
+static int same_set(const struct it_engine *en, const struct it_voice *w)
+{
+	return !en->moved || en->recs[w->ins_rec].insset == en->recs[en->rec].insset;
+}
+
+static int same_bank(const struct it_engine *en, const struct it_voice *w)
+{
+	return !en->moved || en->recs[w->smp_rec].bank == en->recs[en->rec].bank;
 }
 
 /* The old note of v, channel c's voice, as note n of instrument ins starts */
@@ -881,7 +922,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 			en->last_moved = vi;
 		if (vi < 0)
 			return;
-		copy_to_background(&en->v[vi], v, c);
+		copy_to_background(en, &en->v[vi], v, c);
 		en->v[vi].fade = 0;
 		en->v[vi].flags |= IT_F_NOTEFADE | IT_F_FASTRAMP;
 		v->plen = 0;
@@ -895,10 +936,14 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 	D = v->has_data ? v->smp : 0;
 	Rno = ins ? (uint32_t)ins : v->ins;
 	R = it_instrument(en, Rno);
+	if (!ins_note(en)) {
+		D = (uint32_t)ins;
+		R = NULL;
+	}
 	if (!R)
 		Rno = 0;
 	if (R) {
-		const uint32_t m = R->sample_map[n - 1];
+		const uint32_t m = mapped_sample(en, R, n);
 
 		if (valid_sample(en, m))
 			D = m;
@@ -918,20 +963,20 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 		switch (J->dct) {
 		case 1:
 			if (compat(en, TABBY_COMPAT_IT_DCT_BEHAVIOUR))
-				match = real_note(n) && w->note == n && Rno == w->ins;
+				match = real_note(n) && w->note == n && Rno == w->ins && same_set(en, w);
 			else {
 				const int n2 = R ? map_note(R, n) : n;
-				match = n2 && w->note == n2 && Rno == w->ins;
+				match = n2 && w->note == n2 && Rno == w->ins && same_set(en, w);
 			}
 			break;
 		case 2:
 			if (compat(en, TABBY_COMPAT_IT_DCT_BEHAVIOUR))
-				match = D && w->has_data && w->smp == D && Rno == w->ins;
+				match = D && w->has_data && w->smp == D && Rno == w->ins && same_bank(en, w) && same_set(en, w);
 			else
-				match = D && w->has_data && w->smp == D;
+				match = D && w->has_data && w->smp == D && same_bank(en, w);
 			break;
 		case 3:
-			match = Rno == w->ins;
+			match = Rno == w->ins && same_set(en, w);
 			break;
 		default:
 			break;
@@ -967,7 +1012,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 		if (vi >= 0) {
 			struct it_voice *b = &en->v[vi];
 
-			copy_to_background(b, v, c);
+			copy_to_background(en, b, v, c);
 			switch (v->nna) {
 			case 2:
 				key_off(en, b);
@@ -1020,16 +1065,16 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	const int32_t ivol1 = v->ivol;
 	int changed, reset, had_keyoff, sustain, retained = 0;
 
-	if (insmode(en) ? i > en->ninstruments : i > en->nsamples)
+	if (ins_note(en) ? i > en->ninstruments : i > en->nsamples)
 		return;
 	if (!v->pnote)
 		return;
-	if (insmode(en))
+	if (ins_note(en))
 		I = it_instrument(en, i);
 	else
 		s = valid_sample(en, i) ? i : 0;
 	if (I && real_note(v->pnote)) {
-		const uint32_t m = I->sample_map[v->pnote - 1];
+		const uint32_t m = mapped_sample(en, I, v->pnote);
 
 		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !midi_instrument(I) && m == 0) {
 			v->ins = i;
@@ -1037,7 +1082,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 			return;
 		}
 		s = valid_sample(en, m) ? m : 0;
-	} else if (insmode(en)) {
+	} else if (ins_note(en)) {
 		if (v->pnote > 120)
 			return;
 		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !I) {
@@ -1183,10 +1228,10 @@ static void note_change(struct it_engine *en, struct it_voice *v, int note, int 
 		return;
 	t = note;
 	s = v->smp;
-	I = insmode(en) && v->ins ? it_instrument(en, v->ins) : NULL;
+	I = ins_note(en) && v->ins ? it_instrument(en, v->ins) : NULL;
 	v->ins_rec = en->rec;
 	if (I && real_note(note)) {
-		const uint32_t m = I->sample_map[note - 1];
+		const uint32_t m = mapped_sample(en, I, note);
 
 		if (compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT) && !midi_instrument(I) && m == 0)
 			return;
@@ -1257,7 +1302,7 @@ static void notes_and_instruments(struct it_engine *en, struct it_voice *v, int 
 {
 	int note = v->r_note, ins = v->r_ins, p;
 
-	if (insmode(en) && (real_note(note) || note == 0)) {
+	if (ins_note(en) && (real_note(note) || note == 0)) {
 		const int k = ins ? ins : v->lastins;
 
 		if (k && !it_instrument(en, (uint32_t)k)) {
@@ -1265,12 +1310,12 @@ static void notes_and_instruments(struct it_engine *en, struct it_voice *v, int 
 			ins = 0;
 		}
 	}
-	if (insmode(en) && ins && !real_note(note)) {
+	if (ins_note(en) && ins && !real_note(note)) {
 		if ((*porta && compat_gxx(en)) || (!*porta && oldfx(en)))
 			env_reset(en, v, 1, *porta);
 	}
 	if (ins && note == 0) {
-		if (insmode(en)) {
+		if (ins_note(en)) {
 			const struct tabby_song_sample *S = it_voice_sample(en, v);
 
 			if (S)
@@ -1286,7 +1331,7 @@ static void notes_and_instruments(struct it_engine *en, struct it_voice *v, int 
 				note = v->pnote;
 		}
 	}
-	if (insmode(en) ? (uint32_t)ins > en->ninstruments : (uint32_t)ins > en->nsamples)
+	if (ins_note(en) ? (uint32_t)ins > en->ninstruments : (uint32_t)ins > en->nsamples)
 		ins = 0;
 	if (note > 120) {
 		if (ins) {
@@ -1311,6 +1356,10 @@ static void notes_and_instruments(struct it_engine *en, struct it_voice *v, int 
 		v->pnote = note;
 		if (!*porta)
 			nna(en, v, c, ins, note, 0);
+		if (en->live)
+			v->id = en->live->id;
+		else if (!*porta)
+			v->id = 0;
 		if (v->span)
 			restore_pan(v);
 	}
@@ -2028,10 +2077,10 @@ static int empty_slot(const struct it_engine *en, struct it_voice *v)
 	const struct tabby_song_instrument *I;
 	const int n = v->r_note ? v->r_note : v->pnote;
 
-	if (!v->r_ins || !compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL) || !insmode(en))
+	if (!v->r_ins || !compat(en, TABBY_COMPAT_IT_EMPTY_NOTE_MAP_SLOT_IGNORE_CELL) || !ins_note(en))
 		return 0;
 	I = it_instrument(en, (uint32_t)v->r_ins);
-	if (!I || midi_instrument(I) || !real_note(n) || I->sample_map[n - 1] != 0)
+	if (!I || midi_instrument(I) || !real_note(n) || mapped_sample(en, I, n) != 0)
 		return 0;
 	v->pnote = n;
 	v->r_vt = 0;
@@ -2040,10 +2089,8 @@ static int empty_slot(const struct it_engine *en, struct it_voice *v)
 }
 
 /* One channel's part (control 8.2). 1 while the channel counts a pattern
- * loop. dps and ftick are two compatibility flags, which the song's pass reads
- * once for all its channels: kITDoublePortamentoSlides and
- * kITFirstTickHandling. */
-static inline TABBY_ALWAYS_INLINE int cell_channel(struct it_engine *en, struct it_voice *v, int c, int dps, int ftick)
+ * loop. dps and ftick are kITDoublePortamentoSlides and kITFirstTickHandling. */
+static int cell_channel(struct it_engine *en, struct it_voice *v, int c, int dps, int ftick)
 {
 	int porta, start, sdx = 0;
 
@@ -2055,7 +2102,7 @@ static inline TABBY_ALWAYS_INLINE int cell_channel(struct it_engine *en, struct 
 	start = en->t.first;
 	if (v->r_ins && start)
 		v->pins = v->r_ins;
-	if (empty_slot(en, v))
+	if (v->r_ins && empty_slot(en, v))
 		return 0;
 	if (v->r_ft == FX('S')) {
 		if (v->r_fp)
@@ -2088,24 +2135,58 @@ static inline TABBY_ALWAYS_INLINE int cell_channel(struct it_engine *en, struct 
 	return v->pl_count != 0;
 }
 
+/* The cells of count channels, whose voices are v on: those in list, or
+ * without one the channels from c on. 1 when one counts a pattern loop. The
+ * song's pass and a note from outside both come through here, so the compiler
+ * can make one loop of it all. */
+static int run_cells(struct it_engine *en, struct it_voice *v, int c, const uint8_t *list, int count)
+{
+	const int dps = compat(en, TABBY_COMPAT_IT_DOUBLE_PORTAMENTO_SLIDES);
+	const int ftick = compat(en, TABBY_COMPAT_IT_FIRST_TICK_HANDLING);
+	int i, loops = 0;
+
+	for (i = 0; i < count; i++) {
+		const int k = list ? list[i] : i;
+
+		if (cell_channel(en, v + k, c + k, dps, ftick))
+			loops = 1;
+	}
+	return loops;
+}
+
+static int is_live(const struct it_player *ip, int c)
+{
+	return (ip->live_set >> c) & 1;
+}
+
+/* The pass while some channels have a note from outside */
+static int live_cells(struct it_player *ip)
+{
+	int c, loops = 0;
+
+	for (c = 0; c < IT_CHANNELS; c++) {
+		if (is_live(ip, c)) {
+			it_live_run(&ip->en, &ip->v[c], c, &ip->live[c], (int32_t)ip->cur_row);
+			loops |= ip->v[c].pl_count != 0;
+		} else {
+			loops |= run_cells(&ip->en, &ip->v[c], c, NULL, 1);
+		}
+	}
+	return loops;
+}
+
 static void cell_pass(struct it_player *ip)
 {
-	const int dps = compat(&ip->en, TABBY_COMPAT_IT_DOUBLE_PORTAMENTO_SLIDES);
-	const int ftick = compat(&ip->en, TABBY_COMPAT_IT_FIRST_TICK_HANDLING);
-	const int count = ip->en.flow_only ? ip->flow_count : IT_CHANNELS;
+	const uint8_t *const list = ip->en.flow_only ? ip->flow_list : NULL;
+	const int count = list ? ip->flow_count : IT_CHANNELS;
 	int i;
 
-	ip->loop_running = 0;
+	ip->loop_running = ip->live_set ? live_cells(ip) : run_cells(&ip->en, ip->v, 0, list, count);
 	for (i = 0; i < count; i++) {
-		const int c = ip->en.flow_only ? ip->flow_list[i] : i;
+		const int c = list ? list[i] : i;
+		const struct it_voice *v = &ip->v[c];
 
-		if (cell_channel(&ip->en, &ip->v[c], c, dps, ftick))
-			ip->loop_running = 1;
-	}
-	for (i = 0; i < count; i++) {
-		const struct it_voice *v = &ip->v[ip->en.flow_only ? ip->flow_list[i] : i];
-
-		if (v->r_ft == FX('C') && !ip->loop_running && ip->mode != TABBY_MODE_ROW) {
+		if (v->r_ft == FX('C') && !ip->loop_running && ip->mode != TABBY_MODE_ROW && !is_live(ip, c)) {
 			ip->break_row = (uint32_t)v->r_fp;
 			ip->next_row = NEXT_ORDER_MARKER;
 		}
@@ -2233,8 +2314,8 @@ static void row_cell(const struct it_player *ip, int c, struct tabby_itr_cell *c
 	cell_at(ip, ip->mode == TABBY_MODE_IDLE ? 255 : ip->cur_pattern, ip->cur_row, c, cell);
 }
 
-/* Control 7 */
-static void latch(struct it_voice *v, const struct tabby_itr_cell *cell)
+/* Control 7; every channel on every row, so it belongs in the loop */
+static inline TABBY_ALWAYS_INLINE void latch(struct it_voice *v, const struct tabby_itr_cell *cell)
 {
 	v->r_note = cell_note(cell->note);
 	v->r_ins = cell->instrument;
@@ -2314,6 +2395,170 @@ static void latch_flow(struct it_player *ip)
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* Cells from outside the song (SPEC-edit 6, control 6.6) */
+
+int it_live_sample(const struct it_engine *en, const struct it_live *lv)
+{
+	const uint32_t ins = lv->cell.instrument;
+	uint32_t s = lv->sample;
+	const struct tabby_song_sample *S;
+
+	if (s && !valid_sample(en, s))
+		return -1;
+	if (lv->direct || !insmode(en)) {
+		if (ins && !valid_sample(en, ins))
+			return -1;
+		s = s ? s : ins;
+	} else if (ins) {
+		const struct tabby_song_instrument *I = it_instrument(en, ins);
+
+		if (!I)
+			return -1;
+		if (!s && real_note(lv->cell.note))
+			s = I->sample_map[lv->cell.note - 1];
+	}
+	if (!real_note(lv->cell.note))
+		return 0;
+	/* without an instrument the channel's last one plays */
+	if (!ins && !s)
+		return 1;
+	S = valid_sample(en, s) ? it_sample(en, s) : NULL;
+	return S && S->data && S->length;
+}
+
+void it_live_begin(struct it_engine *en, struct it_voice *v, struct it_live *lv, uint32_t speed)
+{
+	memset(&lv->t, 0, sizeof(lv->t));
+	lv->t.speed = lv->t.remain = speed ? speed : 1;
+	lv->t.first = lv->t.row_pass = 1;
+	lv->state = IT_LIVE_RUNNING;
+	latch(v, &lv->cell);
+	/* the number is a sample's, so the channel has no last instrument */
+	if (lv->direct && insmode(en))
+		v->lastins = 0;
+}
+
+void it_live_run(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv, int32_t row)
+{
+	const struct it_clock t = en->t;
+	struct it_player *const song = en->song;
+
+	en->t = lv->t;
+	en->song = NULL;
+	en->live = lv;
+	if (insmode(en)) {
+		start_macro(en, v);
+		if (!lv->direct)
+			midi_out(en, v, c, lv->t.first ? &lv->cell : NULL, row);
+	}
+	run_cells(en, v, c, NULL, 1);
+	en->t = t;
+	en->song = song;
+	en->live = NULL;
+	if (v->id == lv->id && v->plen)
+		lv->sounded = 1;
+}
+
+/* Ends a note that was let go before it started, a tick after the start so it's
+ * heard at all */
+static void live_let_go(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv)
+{
+	if (lv->sounded && lv->end)
+		it_end_note(en, v, c, lv->end - 1);
+	if (lv->sounded)
+		lv->end = 0;
+}
+
+/* The channel's own row goes on with an empty cell */
+void it_live_stop(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv)
+{
+	static const struct tabby_itr_cell none;
+
+	lv->state = IT_LIVE_NONE;
+	latch(v, &none);
+	/* a delay or cut in the cell may not come round again */
+	en->midi.mt[c].have_cell = 0;
+}
+
+void it_live_step(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv)
+{
+	live_let_go(en, v, c, lv);
+	lv->t.first = lv->t.row_pass = 0;
+	if (--lv->t.remain == 0)
+		it_live_stop(en, v, c, lv);
+}
+
+int it_live_update(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv)
+{
+	const struct it_clock t = en->t;
+	int is;
+
+	en->t = lv->t;
+	en->t.tick_len = t.tick_len;
+	is = it_voice_update(en, v, c);
+	en->t = t;
+	return is;
+}
+
+void it_end_note(struct it_engine *en, struct it_voice *v, int c, int how)
+{
+	const struct tabby_song_instrument *I = insmode(en) && v->ins ? it_voice_instrument(en, v) : NULL;
+
+	if (c >= 0 && insmode(en) && en->midi.mt[c].note) {
+		struct it_midi_track *t = &en->midi.mt[c];
+
+		eval_macro(en, v, c, macro_slot(en, IT_MACRO_NOTE_OFF), 0, t->note, 0, t->ins);
+		t->posted = 0;
+		t->note = 0;
+	}
+	if (how == TABBY_NOTE_RELEASE) {
+		key_off(en, v);
+	} else if (how == TABBY_NOTE_FADE_OUT && I && I->fadeout) {
+		v->flags |= IT_F_NOTEFADE;
+	} else {
+		/* no step: the mixer lets the last value decay */
+		v->flags |= IT_F_NOTEFADE | IT_F_FASTRAMP;
+		v->inc = 0;
+		v->fade = 0;
+	}
+}
+
+/* Whether a channel's live cell goes on over the song's next cell. One that
+ * isn't empty takes the channel back, except from a note that starts now. */
+static int live_stays(struct it_player *ip, int c, const struct tabby_itr_cell *cell)
+{
+	struct it_live *lv = &ip->live[c];
+
+	if (!is_live(ip, c))
+		return 0;
+	if (lv->state == IT_LIVE_WAITING || !ip->en.t.first || tabby_itr_cell_empty(cell))
+		return 1;
+	live_let_go(&ip->en, &ip->v[c], c, lv);
+	lv->state = IT_LIVE_NONE;
+	ip->live_set &= ~((uint64_t)1 << c);
+	return 0;
+}
+
+/* The tick's start for the channels with a live cell */
+static void live_tick(struct it_player *ip)
+{
+	int c;
+
+	for (c = 0; c < IT_CHANNELS; c++) {
+		struct it_live *lv = &ip->live[c];
+
+		if (!is_live(ip, c))
+			continue;
+		if (lv->state == IT_LIVE_WAITING)
+			it_live_begin(&ip->en, &ip->v[c], lv, ip->en.t.speed);
+		else
+			it_live_step(&ip->en, &ip->v[c], c, lv);
+		if (lv->state == IT_LIVE_NONE)
+			ip->live_set &= ~((uint64_t)1 << c);
+	}
+}
+
 /* The next row: walked to, played alone, or none while idle. 0, or -1 when
  * the song ends. */
 static int new_row(struct it_player *ip, struct it_step *st)
@@ -2380,20 +2625,27 @@ int it_tick(struct it_player *ip, struct it_step *st)
 			struct tabby_itr_cell cell;
 
 			row_cell(ip, c, &cell);
+			if (ip->live_set && live_stays(ip, c, &cell))
+				continue;
 			if (insmode(&ip->en))
 				midi_out(&ip->en, &ip->v[c], c, &cell, (int32_t)ip->cur_row);
 			latch(&ip->v[c], &cell);
 		}
+		if (ip->live_set)
+			live_tick(ip);
 		cell_pass(ip);
 	} else {
 		ip->start_count++;
 		if (insmode(&ip->en) && !ip->en.flow_only) {
 			start_macro(&ip->en, &ip->v[0]);
 			for (c = 0; c < IT_CHANNELS; c++)
-				midi_out(&ip->en, &ip->v[c], c, NULL, (int32_t)ip->cur_row);
+				if (!is_live(ip, c))
+					midi_out(&ip->en, &ip->v[c], c, NULL, (int32_t)ip->cur_row);
 		}
 		if (ip->en.t.speed + ip->en.t.extra && ip->en.t.remain % (ip->en.t.speed + ip->en.t.extra) == 0)
 			ip->en.t.first = 1;
+		if (ip->live_set)
+			live_tick(ip);
 		cell_pass(ip);
 	}
 	if (ip->en.tempo == 0 && ip->mode != TABBY_MODE_IDLE) {

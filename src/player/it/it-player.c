@@ -788,6 +788,7 @@ static void cut_voices(struct it_player *ip)
 	const int old = (ip->en.song_flags & TABBY_SONG_OLD_EFFECTS) != 0;
 	int i;
 
+	ip->live_set = 0;
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
@@ -889,10 +890,31 @@ static int pattern_ok(const struct it_player *ip, int pattern, int row)
 		&& (uint32_t)row < it_pattern_rows(ip, it_own_pattern(ip, pattern));
 }
 
+/* The voices of a song that ended have been silent since, and stay so when
+ * the player goes on without it */
+static void silence(struct it_player *ip)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		v->plen = 0;
+		v->has_data = 0;
+		v->rampn = 0;
+		v->cur[0] = v->cur[1] = v->tail[0] = v->tail[1] = 0;
+	}
+	ip->nmix = 0;
+	ip->live_set = 0;
+	ip->en.dry[0] = ip->en.dry[1] = 0;
+}
+
 int it_player_play_row(struct it_player *ip, int pattern, int row)
 {
 	if (!pattern_ok(ip, pattern, row))
 		return TABBY_PLAYER_ERR_POSITION;
+	if (ip->ended)
+		silence(ip);
 	enter(ip, TABBY_MODE_ROW, ip->cur_order, 0);
 	ip->cur_pattern = it_own_pattern(ip, pattern);
 	ip->cur_row = (uint32_t)row;
@@ -953,6 +975,127 @@ void it_player_set_live(struct it_player *ip, int what, int value)
 		ip->en.tempo = (uint32_t)value;
 	else
 		ip->en.gvol = value;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Recorded notes (SPEC-edit 6.8) */
+
+static int sounding(const struct it_player *ip)
+{
+	int i;
+
+	for (i = 0; i < ip->nmix; i++) {
+		const struct it_voice *v = &ip->v[ip->mixlist[i]];
+
+		if (v->has_data || v->tail[0] || v->tail[1])
+			return 1;
+	}
+	return 0;
+}
+
+/* Puts a voice in the mix list, which stays in voice order */
+static void add_to_mix(struct it_player *ip, int idx)
+{
+	int i, k;
+
+	for (i = 0; i < ip->nmix && ip->mixlist[i] < idx; i++)
+		;
+	if (i < ip->nmix && ip->mixlist[i] == idx)
+		return;
+	for (k = ip->nmix++; k > i; k--)
+		ip->mixlist[k] = ip->mixlist[k - 1];
+	ip->mixlist[i] = (uint16_t)idx;
+}
+
+int it_player_note_on(struct it_player *ip, const struct tabby_note *n, uint32_t *id)
+{
+	struct it_engine *en = &ip->en;
+	struct it_live lv;
+	struct it_voice *v = &ip->v[n->channel];
+	int32_t cur[2];
+	int plays, i;
+
+	memset(&lv, 0, sizeof(lv));
+	tabby_itr_it_cell(&n->cell, &lv.cell);
+	lv.sample = n->sample;
+	lv.direct = n->sample && (!n->cell.instrument || !(en->song_flags & TABBY_SONG_INSTRUMENTS));
+	if (lv.direct)
+		lv.cell.instrument = (uint16_t)n->sample;
+	plays = it_live_sample(en, &lv);
+	if (plays < 0)
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	if (!plays && n->cell.note)
+		return TABBY_PLAYER_OK;
+	if (plays) {
+		if (++ip->last_id == 0)
+			ip->last_id = 1;
+		lv.id = *id = ip->last_id;
+	}
+	if (ip->ended || !ip->order_count) {
+		silence(ip);
+		enter(ip, TABBY_MODE_IDLE, ip->cur_order, 0);
+	}
+	ip->live_set |= (uint64_t)1 << n->channel;
+	ip->live[n->channel] = lv;
+	ip->live[n->channel].state = IT_LIVE_WAITING;
+	if (ip->mode == TABBY_MODE_IDLE && !sounding(ip)) {
+		/* nothing to stay in step with: a new tick starts with the note */
+		ip->frames_left = 0;
+		en->t.remain = 1;
+		return TABBY_PLAYER_OK;
+	}
+	if (n->start == TABBY_NOTE_NEXT_TICK || ip->frames_left == 0)
+		return TABBY_PLAYER_OK;
+
+	/* now, in the middle of the song's tick: this channel's voice alone */
+	en->midi.posting = IT_POST_KEEP;
+	cur[0] = v->cur[0];
+	cur[1] = v->cur[1];
+	it_live_begin(en, v, &ip->live[n->channel], ip->next_speed ? ip->next_speed : en->t.speed);
+	/* the old note's ramp may not be over */
+	v->cur[0] = cur[0];
+	v->cur[1] = cur[1];
+	it_live_run(en, v, n->channel, &ip->live[n->channel], (int32_t)ip->cur_row);
+	i = (int)en->t.tick_len;
+	en->t.tick_len = ip->frames_left;
+	if (it_live_update(en, v, n->channel, &ip->live[n->channel]) != IT_VOICE_IDLE)
+		add_to_mix(ip, n->channel);
+	it_voice_updated(v);
+	en->t.tick_len = (uint32_t)i;
+	en->midi.posting = IT_POST_NONE;
+	/* the old note goes on in the voice it moved to */
+	for (i = IT_CHANNELS; i < IT_VOICES; i++)
+		if (ip->v[i].owner == n->channel + 1 && ip->v[i].plen)
+			add_to_mix(ip, i);
+	return TABBY_PLAYER_OK;
+}
+
+void it_player_note_off(struct it_player *ip, uint32_t id, int how)
+{
+	int i;
+
+	ip->en.midi.posting = IT_POST_KEEP;
+	for (i = 0; i < IT_VOICES; i++) {
+		struct it_voice *v = &ip->v[i];
+
+		if (i < IT_CHANNELS && ((ip->live_set >> i) & 1) && (id ? ip->live[i].id == id : ip->live[i].id != 0)) {
+			struct it_live *lv = &ip->live[i];
+
+			if (!lv->sounded && how != TABBY_NOTE_STOP) {
+				lv->end = how + 1;
+				continue;
+			}
+			/* nothing in the cell may start it again */
+			if (how == TABBY_NOTE_STOP) {
+				if (lv->state == IT_LIVE_RUNNING)
+					it_live_stop(&ip->en, v, i, lv);
+				ip->live_set &= ~((uint64_t)1 << i);
+			}
+		}
+		if (v->plen && (id ? v->id == id : v->id != 0))
+			it_end_note(&ip->en, v, i < IT_CHANNELS ? i : -1, how);
+	}
+	ip->en.midi.posting = IT_POST_NONE;
 }
 
 /* ------------------------------------------------------------------------ */

@@ -81,6 +81,14 @@ struct bass_player {
 	int queued;             /* the next order, or -1 */
 	int locked;
 	int entering;           /* play row: the row hasn't started */
+
+	/* recorded notes (SPEC-edit 6.8), with a bit in live_set for each channel
+	 * that has one, and one more than the highest channel that had any: BASS
+	 * leaves out the channels its songs don't use */
+	uint64_t live_set;
+	int live_channels;
+	struct bass_live live[64];
+	uint32_t last_id;
 	/* nothing has played since a reset to this position, so an edit can
 	 * still change where it starts */
 	int fresh, start_order, start_row;
@@ -92,9 +100,7 @@ struct bass_player {
 
 	/* mixer */
 	int tick_left;
-	/* mono: frames mixed into the accumulator and not delivered yet, and what's
-	 * left of the current BASS read (see render_mono) */
-	int pending, span_left;
+	int span_left;          /* mono: what's left of the current BASS read (see render_mono) */
 
 	/* the rows' start frames, for the reported position */
 	uint64_t delivered;
@@ -246,6 +252,11 @@ static void xm_loop_jump(struct bass_player *bp, struct bass_chan *ch)
 		bp->break_row = ch->loop_row;
 }
 
+static int is_live(const struct bass_player *bp, int c)
+{
+	return (bp->live_set >> c) & 1;
+}
+
 /* speed, tempo, global volume, jumps, pattern loop and delay: everything
  * that acts on the song, before the channels */
 static void row_globals(struct bass_player *bp, int tick_)
@@ -263,6 +274,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 		 * volume and tempo slides run from the delay tick on. */
 		const int delayed = ch->delayed;
 		int tick = tick_;
+		if (is_live(bp, c))
+			continue;
 		if (delayed) {
 			if (bp->rep || tick_ < ch->delay)
 				continue;
@@ -664,20 +677,48 @@ static void take_song(struct bass_player *bp)
 	en->nsmp = bp->nsmp;
 }
 
-/* Reads the row's cells into the channels; no pattern leaves them empty */
+static int empty_cell(const struct bass_cell *c)
+{
+	return !c->note && !c->instr && !c->ncmd;
+}
+
+/* Reads the row's cells into the channels; no pattern leaves them empty. A
+ * recorded note's cell stays over an empty one, and one that starts now over any. */
 static void load_cells(struct bass_player *bp, int channels, int pattern)
 {
 	int c;
 
 	for (c = 0; c < channels; c++) {
 		struct bass_chan *ch = &bp->ch[c];
+		struct bass_cell cell;
 
-		bass_song_cell(bp->bs, &bp->last_row, pattern, bp->row, c, &ch->cell);
-		ch->delay = bass_delay(ch, &ch->cell);
-		ch->delayed = ch->delay >= 0;
-		if (ch->delay < 0)
-			ch->delay = 0;
-		ch->keyoff_tick = -1;
+		bass_song_cell(bp->bs, &bp->last_row, pattern, bp->row, c, &cell);
+		if (is_live(bp, c)) {
+			if (bp->live[c].state == BASS_LIVE_WAITING || empty_cell(&cell))
+				continue;
+			bass_live_let_go(&bp->en, ch, &bp->live[c]);
+			bp->live_set &= ~((uint64_t)1 << c);
+		}
+		bass_set_cell(ch, &cell);
+	}
+}
+
+/* The tick's start for the channels with a recorded note */
+static void live_tick(struct bass_player *bp)
+{
+	int c;
+
+	for (c = 0; c < 64; c++) {
+		struct bass_live *lv = &bp->live[c];
+
+		if (!is_live(bp, c))
+			continue;
+		if (lv->state == BASS_LIVE_WAITING)
+			bass_live_begin(&bp->ch[c], lv);
+		else
+			bass_live_step(&bp->en, &bp->ch[c], lv);
+		if (lv->state == BASS_LIVE_NONE)
+			bp->live_set &= ~((uint64_t)1 << c);
 	}
 }
 
@@ -715,7 +756,7 @@ static void speed_zero(struct bass_player *bp)
 static void run_tick(struct bass_player *bp)
 {
 	int c;
-	const int nchan = MIN(bp->bs->channels, 64);
+	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels);
 
 	bp->fresh = 0;
 	bp->chan_top = MAX(bp->chan_top, nchan);
@@ -751,9 +792,15 @@ static void run_tick(struct bass_player *bp)
 		}
 	}
 
+	if (bp->live_set)
+		live_tick(bp);
 	row_globals(bp, bp->tick);
-	for (c = 0; c < nchan; c++)
-		bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0, bp->extra_ticks);
+	for (c = 0; c < nchan; c++) {
+		if (is_live(bp, c))
+			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
+		else
+			bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0, bp->extra_ticks);
+	}
 	for (c = 0; c < bp->chan_top; c++)
 		bass_period_limits(&bp->en, &bp->ch[c]);
 	for (c = 0; c < voice_count(bp); c++)
@@ -805,7 +852,7 @@ static void mixer_reset(struct bass_player *bp)
 		memset(bp->en.acc, 0, (size_t)bp->en.acc_values * sizeof(int32_t));
 	bp->en.acc_used = 0;
 	bp->tick_left = 0;
-	bp->pending = bp->span_left = 0;
+	bp->en.pending = bp->span_left = 0;
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
 		ch->v.cur[0] = ch->v.cur[1] = 0;
@@ -893,10 +940,10 @@ static size_t render_mono(struct bass_player *bp, void *out, size_t frames, int 
 
 	while (done < frames) {
 		int p, k;
-		if (bp->pending) {
-			k = (int)MIN((size_t)bp->pending, frames - done);
+		if (bp->en.pending) {
+			k = (int)MIN((size_t)bp->en.pending, frames - done);
 			bass_convert(&bp->en, out, done, k, format);
-			bp->pending -= k;
+			bp->en.pending -= k;
 			bp->delivered += k;
 			done += k;
 			continue;
@@ -917,7 +964,7 @@ static size_t render_mono(struct bass_player *bp, void *out, size_t frames, int 
 		k = (int)MIN((size_t)p, frames - done);
 		bass_convert(&bp->en, out, done, k, format);
 		bp->delivered += k;
-		bp->pending = p - k;
+		bp->en.pending = p - k;
 		done += k;
 	}
 	return done;
@@ -968,6 +1015,8 @@ static void full_reset(struct bass_player *bp)
 	bp->in_pattern = 0;
 	bp->break_row = 0;
 	bp->end_after_row = 0;
+	bp->live_set = 0;
+	bp->live_channels = 0;
 	memset(bp->ch, 0, sizeof(bp->ch));
 	memset(bp->bg, 0, sizeof(bp->bg));
 	for (c = 0; c < 64; c++) {
@@ -1099,6 +1148,7 @@ static void leave_tick(struct bass_player *bp, int cut)
 	int c;
 
 	if (cut) {
+		bp->live_set = 0;
 		for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
 			ch->v.on = 0;
@@ -1233,6 +1283,122 @@ void bass_player_set_live(struct bass_player *bp, int what, int value)
 		bp->en.tempo = value;
 	else
 		bp->en.gvol = is_it(&bp->en) ? value : value / 2;
+}
+
+/* ------------------------------------------------------------------------ */
+/* Recorded notes (SPEC-edit 6.8) */
+
+static int sounding(const struct bass_player *bp)
+{
+	int c;
+
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++)
+		if (c < 64 ? bp->ch[c].v.on : bp->bg[c - 64].v.on)
+			return 1;
+	return 0;
+}
+
+/* Whether the song has a sample or instrument. The player's own records can be
+ * fewer: the derivation leaves out empty ones at the end. */
+static int known(const struct bass_player *bp, int n, int sample)
+{
+	if (!n)
+		return 1;
+	if (sample)
+		return n > 0 && (uint32_t)n <= tabby_song_bank_count(bp->rec_bank);
+	return tabby_song_instruments_get(bp->rec_ins, (uint32_t)n) != NULL
+		|| tabby_song_instruments_mo3_record(bp->rec_ins, (uint32_t)n) != NULL;
+}
+
+int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint32_t *id)
+{
+	struct tabby_bass_kind kind;
+	struct tabby_bass_cell cell;
+	struct bass_live lv;
+	struct bass_chan *ch = &bp->ch[n->channel];
+	const int over = bp->ended || !bp->en.tempo;    /* or there's nothing to play */
+	int plays;
+
+	memset(&lv, 0, sizeof(lv));
+	kind.flags = bp->bs->flags;
+	kind.source = bp->bs->model.source;
+	kind.made_from = bp->seq->profile.made_from;
+	tabby_bass_note_cell(&kind, &n->cell, &cell);
+	bass_copy_cell(&cell, &lv.cell);
+	lv.sample = n->sample > 0xFFFF ? 0x10000 : (int)n->sample;
+	lv.direct = n->sample && (!n->cell.instrument || !ins_mode(&bp->en));
+	if (lv.direct)
+		lv.cell.instr = (uint16_t)n->sample;
+	if (!known(bp, lv.cell.instr, lv.direct || !ins_mode(&bp->en)) || !known(bp, (int)n->sample, 1))
+		return TABBY_PLAYER_ERR_ARGUMENT;
+	/* a channel the file has switched off plays no notes, as its cells don't */
+	plays = !bp->bs->model.dropped[n->channel] && bass_live_sample(&bp->en, &lv);
+	if (plays <= 0 && n->cell.note)
+		return TABBY_PLAYER_OK;
+	if (plays > 0) {
+		if (++bp->last_id == 0)
+			bp->last_id = 1;
+		lv.id = *id = bp->last_id;
+	}
+	wake(bp);
+	if (over) {
+		bp->ended = 0;
+		bp->fresh = 0;
+		bp->tick_left = 0;
+		bp->tick = bp->en.speed;
+		bp->rep = bp->en.reps = bp->extra_ticks = 0;
+		bp->jump_pending = 0;
+		bp->end_after_row = 0;
+		set_mode(bp, TABBY_MODE_IDLE);
+	}
+	lv.state = BASS_LIVE_WAITING;
+	bp->live[n->channel] = lv;
+	bp->live_set |= (uint64_t)1 << n->channel;
+	bp->live_channels = MAX(bp->live_channels, n->channel + 1);
+	if (bp->mode == TABBY_MODE_IDLE && !sounding(bp)) {
+		/* nothing to stay in step with: a new tick starts with the note */
+		bp->tick_left = 0;
+		return TABBY_PLAYER_OK;
+	}
+	if (n->start == TABBY_NOTE_NEXT_TICK || bp->tick_left <= 0)
+		return TABBY_PLAYER_OK;
+
+	/* now, in the middle of the song's tick: this channel alone */
+	bass_tick_begin(ch);
+	bass_live_begin(ch, &bp->live[n->channel]);
+	bass_live_run(&bp->en, ch, &bp->live[n->channel]);
+	bass_period_limits(&bp->en, ch);
+	bass_voice_tick(&bp->en, ch);
+	/* mono: into the frames that are mixed already */
+	if (bp->en.pending)
+		bass_mix_chan(&bp->en, ch, bp->en.pending);
+	return TABBY_PLAYER_OK;
+}
+
+void bass_player_note_off(struct bass_player *bp, uint32_t id, int how)
+{
+	int c;
+
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = c < 64 ? &bp->ch[c] : &bp->bg[c - 64];
+
+		if (c < 64 && is_live(bp, c) && (id ? bp->live[c].id == id : bp->live[c].id != 0)) {
+			struct bass_live *lv = &bp->live[c];
+
+			if (!lv->sounded && how != TABBY_NOTE_STOP) {
+				lv->end = how + 1;
+				continue;
+			}
+			/* nothing in the cell may start it again */
+			if (how == TABBY_NOTE_STOP) {
+				if (lv->state == BASS_LIVE_RUNNING)
+					bass_live_stop(ch, lv);
+				bp->live_set &= ~((uint64_t)1 << c);
+			}
+		}
+		if (ch->v.on && (id ? ch->id == id : ch->id != 0))
+			bass_end_note(&bp->en, ch, how);
+	}
 }
 
 void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)

@@ -381,7 +381,7 @@ check-edit-tsan: $(TESTDIR)/edit-test-tsan
 
 # Transport (tabby/player.h) with every player: the rows of each mode, a looped pattern against
 # orders of it, rows played one by one against the song, and saved states
-LIVE_CASES = transport loop rows states
+LIVE_CASES = transport loop rows states record notes note-fuzz
 $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc $(CFLAGS) -o $@ tests/player/live-test.c libtabby.a -lm
 

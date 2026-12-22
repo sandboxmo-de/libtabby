@@ -851,6 +851,8 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 		ip->en.rate = rate;
 		it_ramp_lengths(&ip->en);
 	}
+	/* the voices come without ids, so no note call reaches them */
+	ip->live_set = 0;
 	read_payload(ip, &m, in + HEADER, payload, raw, 1, mute, solo);
 	if (ip->rec.count > ip->rec.room)
 		ip->rec.room = ip->rec.count;

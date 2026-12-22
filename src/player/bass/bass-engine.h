@@ -65,6 +65,8 @@ struct bass_chan {
 	struct bass_voice v;
 	int num;                /* the channel's number */
 	int master;             /* background voices: the channel they came from, else -1 */
+	int front;              /* where all voices share one array: it plays for channel num */
+	uint32_t id;            /* the note call that started it, 0 for the song's notes */
 
 	/* channel settings */
 	int chvol;
@@ -135,6 +137,20 @@ struct bass_chan {
 	int freq;
 };
 
+/* A cell played from outside the song (SPEC-edit 6): it runs on a channel in
+ * place of the row's cell, for a row of its own */
+enum { BASS_LIVE_NONE = 0, BASS_LIVE_WAITING, BASS_LIVE_RUNNING };
+struct bass_live {
+	int state;              /* BASS_LIVE_* */
+	struct bass_cell cell;
+	int tick;
+	uint32_t id;
+	int sample;             /* the sample it plays whatever the cell says, or 0 */
+	int direct;             /* the cell's instrument is a sample number, whatever the mode */
+	int sounded;            /* the note has started */
+	int end;                /* 1 + TABBY_NOTE_* when it was ended before it started, or 0 */
+};
+
 struct bass_engine {
 	uint32_t b;             /* BASS_B_* */
 	unsigned rate;
@@ -160,6 +176,7 @@ struct bass_engine {
 	struct bass_chan *bg;   /* the background voices */
 	int nbg;
 	int bg_top;             /* one more than the last one in use */
+	const struct bass_live *live;   /* the note from outside whose cell runs, or NULL */
 	uint32_t rng;
 
 	/* mixer */
@@ -170,6 +187,9 @@ struct bass_engine {
 	int acc_used;           /* frames of acc that may not be 0 */
 	int chans;              /* 2, or 1 for BASS's mono mix (SPEC-player-bass 6.6) */
 	int piece;
+	/* mono: frames mixed into the accumulator and not delivered yet (see
+	 * render_mono in bass.c) */
+	int pending;
 	uint64_t muted;         /* channels left out of the output */
 };
 
@@ -194,7 +214,8 @@ static inline int32_t bass_smp_raw(const struct bass_smp *s, int c, uint32_t i)
 /* The gain law: x, and the shift and multiplier the mix uses */
 void bass_gain_law(uint32_t b, uint32_t flags, int amp, int level, int nch, int *x, int *shift, int *multiplier);
 void bass_build_pantab(uint8_t pantab[256], int sep);
-int bass_delay(const struct bass_chan *ch, const struct bass_cell *c);
+/* Gives a channel a row's cell, with its note delay worked out */
+void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell);
 void bass_voice_stop(struct bass_engine *en, struct bass_chan *ch, int fade);
 /* The per-tick volume, pan and pitch of a voice that's on */
 void bass_voice_update(struct bass_engine *en, struct bass_chan *ch);
@@ -252,6 +273,21 @@ static inline void bass_voice_tick(struct bass_engine *en, struct bass_chan *ch)
 	bass_voice_update(en, ch);
 	ch->vv_zero = ch->v.on && ch->vv == 0;
 }
+
+/* A note from outside (SPEC-edit 6), for its channel's voice. sample says
+ * whether a cell has something to play. begin gives the channel the cell, with its row starting
+ * now; run runs the cell for a tick; step moves its row on a tick, and at the
+ * end stops it, which leaves the channel an empty cell. */
+int bass_live_sample(const struct bass_engine *en, const struct bass_live *lv);
+void bass_live_begin(struct bass_chan *ch, struct bass_live *lv);
+void bass_live_run(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+void bass_live_step(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+void bass_live_stop(struct bass_chan *ch, struct bass_live *lv);
+/* Ends a note that was let go before it started, a tick after the start so it's
+ * heard at all. step does this; a channel that loses the cell needs it too. */
+void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+/* Ends a voice's note as TABBY_NOTE_* says */
+void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
 
 /* bass-mix.c */
 
