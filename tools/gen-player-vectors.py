@@ -472,7 +472,7 @@ def mtm_rules():
         if name != 'volume':
             out.append(('p-mod-%s.mod' % name, mod_song(song)))
             out.append(('p-xm-%s.xm' % name, xm_of_mtm(song, True)))
-        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando', 'glissando-back'):
+        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando', 'glissando-back', 'glissando-arrive'):
             out.append(('p-xma-%s.xm' % name, xm_of_mtm(song, False)))
     # 1: every finetune, at pitches in each octave
     add('tune', cells_at(*[(i, (1 + 4 * i, 7 + i, 0, 0)) for i in range(16)]), cells_at(*[(i, (63 - 4 * i, 22 - i, 0, 0)) for i in range(16)]))
@@ -537,6 +537,9 @@ def mtm_rules():
     # note started; and a glissando that starts at the target
     add('glissando-back', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 14, 0x30)), (2, (36, 0, 3, 5)), (3, (0, 0, 3, 0)), (4, (0, 0, 14, 0x31)), (5, (0, 0, 3, 3)),
                                 (6, (0, 0, 3, 0)), (8, (0, 0, 1, 4)), (9, (0, 0, 3, 0)), (11, (24, 2, 0, 0)), (12, (24, 0, 3, 2)), (13, (0, 0, 2, 4)), (14, (0, 0, 3, 1))))
+    # 16: a plain slide that arrives, which the next slide with glissando starts from
+    add('glissando-arrive', cells_at((0, (24, 2, 14, 0x31)), (1, (31, 0, 3, 6)), (2, (0, 0, 14, 0x30)), (3, (36, 0, 3, 0xF0)), (4, (0, 0, 14, 0x31)),
+                                  (5, (27, 0, 3, 4)), (6, (0, 0, 3, 0)), (7, (0, 0, 3, 0))))
     # 18: rows an EEx on the last channel repeats
     fx = [(3, 6), (4, 0x48), (5, 0x02), (6, 0x01), (7, 0x4A), (1, 2), (14, 0x92), (14, 0xD2), (14, 0xD0), (14, 0x90)]
     add('repeat', cells_at(*[(2 * i + k, ((24, 2, 12, 40), (31 if e == 3 else 0, 0, e, p))[k]) for i, (e, p) in enumerate(fx) for k in (0, 1)]),

@@ -1291,6 +1291,9 @@ static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int spe
 		ch->period = nearest_note(en, ch, ch->gliss_pos);
 	} else {
 		ch->period = toward(ch->period, ch->target, speed);
+		/* a plain slide moves glissando's position only when it arrives */
+		if (ch->period == ch->target)
+			ch->gliss_pos = ch->period;
 	}
 }
 

@@ -122,7 +122,7 @@ struct bass_chan {
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
 	int gliss_pos;          /* where slides with glissando have come to since the note started,
-	                         * before rounding. Nothing else moves it. */
+	                         * before rounding. A plain slide sets it when it arrives. */
 	/* XM: */
 	const struct bass_instrument *av_ip;    /* the instrument whose autovibrato runs */
 	int restart_late;       /* an E9x restarts it, and the fade level, after this tick */
