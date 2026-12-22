@@ -380,6 +380,10 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_stm(struct tabby_import *imp);
+int tabby_probe_stm(const void *data, size_t size);
+/* The tempo in BPM of a Scream Tracker 2 tempo byte (SPEC-load-stm 2.1) */
+int tabby_stm_tempo(unsigned t);
 int tabby_import_mtm(struct tabby_import *imp);
 int tabby_probe_mtm(const void *data, size_t size);
 int tabby_import_mo3(struct tabby_import *imp);

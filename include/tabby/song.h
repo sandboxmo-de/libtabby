@@ -62,6 +62,7 @@ enum tabby_song_format {
 	TABBY_SONG_FORMAT_MO3,
 	TABBY_SONG_FORMAT_MTM,
 	TABBY_SONG_FORMAT_669,
+	TABBY_SONG_FORMAT_STM,
 };
 
 /* Rule sets. The import rule set decides the few places where Impulse
@@ -155,7 +156,7 @@ struct tabby_song {
 };
 
 /* Imports a module. Detection tries the importers in a fixed order (669,
- * MOD with a tag, S3M, XM, IT, MTM, MO3, then MOD without a tag if untagged_mod is
+ * MOD with a tag, S3M, XM, IT, MTM, MO3, STM, then MOD without a tag if untagged_mod is
  * set), and the first that claims the file decides the result. On success
  * out holds the three assets, bound together, and the bank already has the
  * edge records for the import's rule set. On any error out is zeroed and
@@ -167,7 +168,7 @@ struct tabby_song {
  * list itself, and the edge records. Anything else that doesn't fit is left
  * out and listed in out->omitted.
  *
- * Only the IT rules play 669 and MTM. Such a file imports under any rule set asked for,
+* Only the IT rules play 669, MTM and STM. Such a file imports under any rule set asked for,
  * is read as the IT rules read it, and has TABBY_SONG_RULES_IT in its
  * profile; tabby_song_sequence_rulesets() says so beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
@@ -451,6 +452,9 @@ enum {
 	 * parameter: a to h, then the unused ones. Most carry on over the rows
 	 * below until a note, another command or a parameter of 0. */
 	TABBY_CMD_669_FX = 0x310,
+	/* STM effects by number, 0..15: 1 is A, 10 is J, and 0 and 11..15 do
+	 * nothing */
+	TABBY_CMD_STM_FX = 0x320,
 	/* MO3 track commands by number, 0..255, which already name the effect
 	 * and the format it came from */
 	TABBY_CMD_MO3 = 0x400,

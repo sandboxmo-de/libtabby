@@ -1209,6 +1209,80 @@ static int pattern_669(const tabby_song_sequence *q, struct tabby_itr_song *s, u
 
 /* ------------------------------------------------------------------------ */
 
+/* STM patterns (SPEC-load-stm 6) */
+
+/* STM effect n with parameter p */
+static struct cmd stm_effect(int n, int p)
+{
+	struct cmd r;
+
+	r.c = TABBY_ITR_FX_NONE;
+	r.p = p;
+	if (n < 1 || n > 10)
+		return r;
+	/* Scream Tracker 2 has no effect memory, so only A, B, C and I act with 0 */
+	if (p == 0 && n > 3 && n != 9)
+		return r;
+	r.c = FX('A') + n - 1;
+	if (n == 1)
+		r.p = p >> 4;
+	else if (n == 3)
+		r.p = ((p & 0xF0) * 10 + (p & 15)) & 0xFF;
+	else if (n == 4 && (p & 0xF0) && (p & 15))
+		r.p = p & 15;
+	return r;
+}
+
+/* An A sets the tempo too. The T for it goes to the row's first channel
+ * without an effect, which may be one the format doesn't have. */
+static int pattern_stm(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	struct tabby_itr_pattern *dp)
+{
+	const struct tabby_song_pattern *sp = &q->patterns[p];
+	const uint32_t rows = (uint32_t)sp->rows, width = 2 * 4;
+	uint32_t r, c, k;
+
+	dp->rows = sp->rows;
+	if (!sp->cells || rows == 0)
+		return 0;
+	dp->cells = (struct tabby_itr_cell *)tabby_song_mem_zalloc(s->mem, sizeof(*dp->cells) * (size_t)rows * width);
+	if (!dp->cells)
+		return -1;
+	dp->width = width;
+	for (r = 0; r < rows; r++) {
+		const struct tabby_song_cell *in = &sp->cells[(size_t)r * sp->width];
+		struct tabby_itr_cell *out = &dp->cells[(size_t)r * width];
+
+		for (c = 0; c < sp->width && c < 4; c++) {
+			out[c].note = in[c].note;
+			out[c].instrument = in[c].instrument;
+			if (in[c].type[0] == TABBY_CMD_IT_VOLUME) {
+				out[c].vt = TABBY_ITR_VOL_VOLUME;
+				out[c].vp = in[c].param[0];
+			}
+			if (in[c].type[1] >= TABBY_CMD_STM_FX && in[c].type[1] <= TABBY_CMD_STM_FX + 15) {
+				const struct cmd e = stm_effect(in[c].type[1] - TABBY_CMD_STM_FX, in[c].param[1]);
+
+				out[c].ft = (uint8_t)e.c;
+				out[c].fp = (uint8_t)e.p;
+			}
+		}
+		for (c = 0; c < sp->width && c < 4; c++) {
+			if (out[c].ft != FX('A'))
+				continue;
+			for (k = 0; k < width && out[k].ft != TABBY_ITR_FX_NONE; k++)
+				;
+			if (k < width) {
+				out[k].ft = FX('T');
+				out[k].fp = (uint8_t)tabby_stm_tempo(in[c].param[1]);
+			}
+		}
+	}
+	return 0;
+}
+
+/* ------------------------------------------------------------------------ */
+
 static size_t itr_bytes(const struct tabby_itr_pattern *pat)
 {
 	return sizeof(*pat->cells) * (size_t)(pat->rows > 0 ? pat->rows : 0) * pat->width;
@@ -1360,6 +1434,11 @@ static void derive_orders(const tabby_song_sequence *q, uint8_t orders[256])
 				orders[i] = 255;
 			else if (orders[i] >= 240)
 				orders[i] = 254;
+	} else if (format == TABBY_SONG_FORMAT_STM) {
+		/* SPEC-load-stm 3: Scream Tracker 2 ends its list with 99 */
+		for (i = 0; i < 256; i++)
+			if (orders[i] >= 64)
+				orders[i] = 255;
 	} else if (format == TABBY_SONG_FORMAT_MOD) {
 		/* SPEC-load-mod 6.2: skip markers over 0..127, then 255 from the
 		 * stored length on */
@@ -1444,6 +1523,8 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 		return mo3_pattern(q, s, p, dp);
 	if (format == TABBY_SONG_FORMAT_669 && sp->form == TABBY_FORM_SOURCE)
 		return pattern_669(q, s, p, dp);
+	if (format == TABBY_SONG_FORMAT_STM && sp->form == TABBY_FORM_SOURCE)
+		return pattern_stm(q, s, p, dp);
 	dp->rows = sp->rows;
 	mtm = format == TABBY_SONG_FORMAT_MTM && sp->form == TABBY_FORM_SOURCE;
 	if (!sp->cells || sp->width == 0 || sp->rows == 0)
