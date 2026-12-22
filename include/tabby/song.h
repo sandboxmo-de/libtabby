@@ -443,7 +443,8 @@ enum {
 	TABBY_CMD_IT_A = 0x101,
 	TABBY_CMD_IT_Z = 0x11A,
 	/* Note slides, which the IT rules have and IT doesn't: the high nibble is
-	 * ticks between steps, the low one semitones a step. Only in the IT form. */
+	 * ticks between steps, the low one semitones a step. Only in the IT form and
+	 * in IT songs, where only an edit puts them. BASS plays nothing for them. */
 	TABBY_CMD_IT_NOTE_SLIDE_UP = 0x11B,
 	TABBY_CMD_IT_NOTE_SLIDE_DOWN = 0x11C,
 	/* S3M commands whose parameter means something other than IT's; every
@@ -495,7 +496,8 @@ struct tabby_song_cell {
  * and 21 (envelope position) in slot 1. Slot 1 can also have
  * TABBY_CMD_IT_NOTE_SLIDE_UP and _DOWN. In an IT song the two forms are the
  * same, and it reports the source form. An edit can give it the six XM types
- * too. An IT file has no code for them, so a program that saves one loses them. */
+ * and the two note slides too. An IT file has no code for any of them, so a
+ * program that saves one loses them. */
 enum { TABBY_FORM_SOURCE = 0, TABBY_FORM_IT = 1 };
 int tabby_song_pattern_form(const tabby_song_sequence *q, uint32_t pattern);
 int tabby_song_orders_form(const tabby_song_sequence *q);

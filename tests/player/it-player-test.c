@@ -234,6 +234,31 @@ static void renders(const char *list, int n, char **files)
 	free(got);
 }
 
+/* An IT file has no code for note slides, so the slide-* files have Y and Z where the reference
+ * player had them */
+static int note_slides(tabby_song_sequence *q)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
+	tabby_edit *e;
+	uint32_t n;
+	int32_t k;
+
+	if (tabby_edit_begin(&e, q) != TABBY_SONG_OK)
+		return -1;
+	for (n = 0; n < slots; n++) {
+		const int32_t rows = tabby_song_pattern_rows(q, n);
+		struct tabby_song_cell *c = rows > 0 ? tabby_edit_pattern(e, n, 0, TABBY_FORM_SOURCE) : NULL;
+
+		for (k = 0; c && k < 64 * rows; k++) {
+			if (c[k].type[1] == TABBY_CMD_IT_Z - 1)
+				c[k].type[1] = TABBY_CMD_IT_NOTE_SLIDE_UP;
+			else if (c[k].type[1] == TABBY_CMD_IT_Z)
+				c[k].type[1] = TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+		}
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
 /* The whole of each file, 512 frames per call. LIST has the hashes and lengths the reference
  * player gave. */
 static void reference(const char *list, int n, char **files)
@@ -245,9 +270,10 @@ static void reference(const char *list, int n, char **files)
 	for (line = text; line && line < text + size; line = next) {
 		char name[80], want[128], got[128], hex[65];
 		struct tabby_player_options po;
+		struct tabby_song song;
 		struct sha256 h;
 		int16_t buf[512 * 2];
-		tabby_player *p;
+		tabby_player *p = NULL;
 		size_t done = 0, k;
 
 		next = memchr(line, '\n', size - (size_t)(line - text));
@@ -270,7 +296,13 @@ static void reference(const char *list, int n, char **files)
 		po.seed = 1;
 		po.loops = 0;
 		po.ignore_backward_jumps = 1;
-		p = player_for(files[i], &po);
+		if (import(files[i], &song, 0) != TABBY_SONG_OK) {
+			CHECK(0, "%s: no import", name);
+			continue;
+		}
+		CHECK(strncmp(name, "slide-", 6) || note_slides(song.sequence) == TABBY_SONG_OK, "%s: note slides refused", name);
+		tabby_player_create(&p, song.sequence, &po);
+		tabby_song_release(&song);
 		CHECK(p != NULL, "%s: no player", name);
 		if (!p)
 			continue;

@@ -405,8 +405,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 		vol_ok |= vol == TABBY_CMD_XM_VIBRATO_SPEED || vol == TABBY_CMD_XM_PAN_SLIDE_LEFT
 			|| vol == TABBY_CMD_XM_PAN_SLIDE_RIGHT;
 		fx_ok |= fx == TABBY_CMD_XM_EFFECT(12) || fx == TABBY_CMD_XM_EFFECT(20) || fx == TABBY_CMD_XM_EFFECT(21);
-		if (form == TABBY_FORM_IT)
-			fx_ok |= fx == TABBY_CMD_IT_NOTE_SLIDE_UP || fx == TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+		fx_ok |= fx == TABBY_CMD_IT_NOTE_SLIDE_UP || fx == TABBY_CMD_IT_NOTE_SLIDE_DOWN;
 	} else if (format == TABBY_SONG_FORMAT_XM) {
 		vol_ok |= in_range(vol, TABBY_CMD_XM_VOLUME, TABBY_CMD_XM_TONE_PORTAMENTO);
 		fx_ok |= in_range(fx, TABBY_CMD_XM_FX, TABBY_CMD_XM_FX + 255);

@@ -12,6 +12,7 @@
  *   edit-test fresh FILE...          an edited song against an import of the same song
  *   edit-test it-form FILE...        patterns converted to the IT form: the same under the
  *                                    IT rules, and under BASS but for the cells it-form can't say
+ *   edit-test slides FILE...         note slides in IT songs
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -1000,7 +1001,7 @@ static void xm_commands(int ruleset, const char *r)
 		{ 1, TABBY_CMD_XM_EFFECT(20), 3, 1 }, { 1, TABBY_CMD_XM_EFFECT(21), 50, 1 },
 		{ 1, TABBY_CMD_XM_VIBRATO_SPEED, 1, 0 }, { 0, TABBY_CMD_XM_EFFECT(12), 1, 0 },
 		{ 0, TABBY_CMD_XM_VOLUME, 1, 0 }, { 0, TABBY_CMD_XM_VIBRATO, 1, 0 }, { 0, TABBY_CMD_XM_TONE_PORTAMENTO, 1, 0 },
-		{ 1, TABBY_CMD_XM_EFFECT(10), 1, 0 }, { 1, TABBY_CMD_IT_NOTE_SLIDE_UP, 0x11, 0 },
+		{ 1, TABBY_CMD_XM_EFFECT(10), 1, 0 }, { 0, TABBY_CMD_IT_NOTE_SLIDE_UP, 0x11, 0 },
 	};
 	const size_t tick = 882, row = 6 * tick;
 	struct tabby_player_voice v, was;
@@ -1076,6 +1077,191 @@ static void xm_commands(int ruleset, const char *r)
 		tabby_player_destroy(p);
 		tabby_song_release(&song);
 	}
+}
+
+/* The edit the slide-* files need: a file has no code for note slides, so it has Y and Z where
+ * they go. Or clears those effects. */
+static int note_slides(tabby_song_sequence *q, int form, int clear)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
+	tabby_edit *e;
+	uint32_t p;
+	int32_t k;
+
+	if (tabby_edit_begin(&e, q) != TABBY_SONG_OK)
+		return -1;
+	for (p = 0; p < slots; p++) {
+		const int32_t rows = tabby_song_pattern_rows(q, p);
+		struct tabby_song_cell *c = rows > 0 ? tabby_edit_pattern(e, p, 0, form) : NULL;
+
+		for (k = 0; c && k < 64 * rows; k++) {
+			const unsigned type = c[k].type[1];
+
+			if (type != TABBY_CMD_IT_Z && type != TABBY_CMD_IT_Z - 1)
+				continue;
+			c[k].type[1] = clear ? TABBY_CMD_NONE : type == TABBY_CMD_IT_Z ? TABBY_CMD_IT_NOTE_SLIDE_DOWN
+				: TABBY_CMD_IT_NOTE_SLIDE_UP;
+			if (clear)
+				c[k].param[1] = 0;
+		}
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+/* Whether two songs play the same from their starts to their ends, or for a minute */
+static int plays_alike(const struct tabby_song *a, const struct tabby_song *b, int ruleset)
+{
+	tabby_player *p = player_on(a, ruleset, 0, NULL), *q = player_on(b, ruleset, 0, NULL);
+	int m, same = p && q;
+
+	for (m = 0; same && m < 1300 && !(tabby_player_ended(p) && tabby_player_ended(q)); m++)
+		same = same_call(p, q, 2048);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	return same;
+}
+
+/* Puts what an OKT song plays into a new IT song: samples, settings, orders and patterns */
+static int into_it_song(tabby_song_sequence *from, struct tabby_song *to, int ruleset, unsigned long *slides)
+{
+	const tabby_song_bank *bank = tabby_song_sequence_bank(from);
+	const uint32_t slots = tabby_song_sequence_pattern_slots(from);
+	struct tabby_song_options so;
+	tabby_edit *e, *read;
+	uint32_t n, length;
+	const uint8_t *orders = tabby_song_sequence_orders(from, &length);
+	int error;
+
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	if (tabby_song_create_empty(&so, to) != TABBY_SONG_OK)
+		return -1;
+	tabby_edit_begin(&read, from);
+	tabby_edit_begin(&e, to->sequence);
+	*tabby_edit_settings(e) = *tabby_edit_settings(read);
+	for (n = 0; n < 64; n++)
+		*tabby_edit_channel(e, (int)n) = *tabby_edit_channel(read, (int)n);
+	memcpy(tabby_edit_macros(e), tabby_edit_macros(read), TABBY_SONG_MACROS * 32);
+	for (n = 1; n <= tabby_song_bank_count(bank); n++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(bank, n);
+
+		if (!s)
+			continue;
+		if (s->data)
+			memcpy(tabby_edit_sample_data(e, n, s->length, s->flags & TABBY_SAMPLE_16BIT ? TABBY_DATA_16BIT : 0), s->data,
+				(size_t)s->length << ((s->flags & TABBY_SAMPLE_16BIT) != 0));
+		{
+			struct tabby_song_sample *t = tabby_edit_sample(e, n);
+			const struct tabby_song_sample was = *t;
+
+			*t = *s;
+			t->data = was.data;
+			t->length = was.length;
+		}
+	}
+	tabby_edit_orders(e, orders, length, TABBY_FORM_IT, 0);
+	for (n = 0; n < slots; n++) {
+		const int32_t rows = tabby_song_pattern_rows(from, n);
+		const struct tabby_song_cell *in;
+		int32_t k;
+
+		if (rows <= 0)
+			continue;
+		in = tabby_edit_pattern(read, n, 0, TABBY_FORM_IT);
+		memcpy(tabby_edit_pattern(e, n, (uint32_t)rows, n & 1 ? TABBY_FORM_IT : TABBY_FORM_SOURCE), in,
+			sizeof(*in) * 64 * (size_t)rows);
+		for (k = 0; k < 64 * rows; k++)
+			*slides += in[k].type[1] == TABBY_CMD_IT_NOTE_SLIDE_UP || in[k].type[1] == TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+	}
+	tabby_edit_end(read);
+	error = tabby_edit_apply(e, NULL, NULL, NULL);
+	return error;
+}
+
+/* Note slides in IT songs. The slide-* files have them once note_slides() has been over them,
+ * and the renders of that are in it-player-test's reference list. */
+static void slides(int n, char **files)
+{
+	static const int formats[] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_MOD,
+		TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_STM, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_OKT,
+		TABBY_SONG_FORMAT_MO3 };
+	unsigned long cells = 0;
+	int i, k, form, slot, up, songs = 0, okt = 0;
+
+	for (i = 0; i < (int)(sizeof(formats) / sizeof(formats[0])); i++)
+		for (k = 0; k < 8; k++) {
+			struct tabby_song_cell c;
+
+			form = k & 1 ? TABBY_FORM_IT : TABBY_FORM_SOURCE;
+			slot = k >> 1 & 1;
+			up = k >> 2;
+			memset(&c, 0, sizeof(c));
+			c.type[slot] = up ? TABBY_CMD_IT_NOTE_SLIDE_UP : TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+			c.param[slot] = 0x11;
+			CHECK(tabby_song_cell_ok(&c, formats[i], form) == (slot && (form || formats[i] == TABBY_SONG_FORMAT_IT)),
+				"a note slide in slot %d, form %d, format %d", slot, form, formats[i]);
+		}
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES; k++) {
+			const int ruleset = rules[k].ruleset;
+			struct tabby_song a, b;
+
+			if (strstr(files[i], "/slide-") && !import(files[i], ruleset, NULL, &a)) {
+				import(files[i], ruleset, NULL, &b);
+				CHECK(note_slides(a.sequence, TABBY_FORM_SOURCE, 0) == TABBY_SONG_OK, "%s: the source form", files[i]);
+				CHECK(note_slides(b.sequence, TABBY_FORM_IT, 0) == TABBY_SONG_OK, "%s: the IT form", files[i]);
+				CHECK(plays_alike(&a, &b, ruleset), "%s %s: the forms differ", files[i], rules[k].name);
+				tabby_song_release(&b);
+				import(files[i], ruleset, NULL, &b);
+				CHECK(note_slides(b.sequence, TABBY_FORM_SOURCE, 1) == TABBY_SONG_OK, "%s: no effects", files[i]);
+				CHECK(plays_alike(&a, &b, ruleset) == (k != 0), "%s %s: note slides %s", files[i], rules[k].name,
+					k ? "are heard" : "do nothing");
+				songs++;
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+			} else if (strstr(files[i], ".okt") && !k && !import(files[i], ruleset, NULL, &a)) {
+				unsigned long here = 0;
+
+				CHECK(into_it_song(a.sequence, &b, ruleset, &here) == TABBY_SONG_OK, "%s: into an IT song", files[i]);
+				CHECK(plays_alike(&a, &b, ruleset), "%s: plays differently in an IT song", files[i]);
+				okt += here != 0;
+				cells += here;
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+			}
+		}
+	/* down past the lowest note there's no pitch */
+	{
+		struct tabby_song song;
+		struct tabby_song_cell *c;
+		tabby_player *p;
+		tabby_edit *e;
+		static float x[2 * 8192];
+		int m, sound = 0;
+
+		instrument_song(&song, TABBY_SONG_RULES_IT);
+		tabby_edit_begin(&e, song.sequence);
+		c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		c[0].note = 40;
+		c[64].type[1] = TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+		c[64].param[1] = 0x1F;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "a slide past the lowest note");
+		p = player_on(&song, TABBY_SONG_RULES_IT, 0, NULL);
+		tabby_player_render(p, x, 6 * 882, TABBY_PLAYER_FLOAT);
+		for (m = 0; m < 2 * 882; m++)
+			sound |= x[m] != 0;
+		CHECK(sound, "the note before the slide is silent");
+		tabby_player_render(p, x, 6 * 882 + 1000, TABBY_PLAYER_FLOAT);
+		tabby_player_render(p, x, 2000, TABBY_PLAYER_FLOAT);
+		for (m = 0; m < 4000 && x[m] == 0; m++)
+			;
+		CHECK(m == 4000, "past the lowest note it sounds");
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+	CHECK(songs && okt, "%d songs with note slides, %d OKTs", songs, okt);
+	if (!bad)
+		printf("     %d runs with note slides, and %lu in %d OKT songs\n", songs, cells, okt);
 }
 
 static void it_form(int n, char **files)
@@ -3735,11 +3921,12 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 		c->type[1] = (uint16_t)(TABBY_CMD_IT_A + draw() % 26);
 		if (draw() % 8 == 0) {
 			static const uint16_t vol[] = { TABBY_CMD_XM_VIBRATO_SPEED, TABBY_CMD_XM_PAN_SLIDE_LEFT, TABBY_CMD_XM_PAN_SLIDE_RIGHT };
-			static const uint16_t fx[] = { TABBY_CMD_XM_EFFECT(12), TABBY_CMD_XM_EFFECT(20), TABBY_CMD_XM_EFFECT(21) };
+			static const uint16_t fx[] = { TABBY_CMD_XM_EFFECT(12), TABBY_CMD_XM_EFFECT(20), TABBY_CMD_XM_EFFECT(21),
+				TABBY_CMD_IT_NOTE_SLIDE_UP, TABBY_CMD_IT_NOTE_SLIDE_DOWN };
 
 			c->type[0] = vol[draw() % 3];
 			c->param[0] = (uint8_t)(draw() % 10);
-			c->type[1] = fx[draw() % 3];
+			c->type[1] = fx[draw() % 5];
 		}
 	} else if (format == TABBY_SONG_FORMAT_XM) {
 		c->type[0] = (uint16_t)(TABBY_CMD_XM_VOLUME + draw() % 11);
@@ -4597,7 +4784,7 @@ int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },

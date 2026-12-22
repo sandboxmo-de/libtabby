@@ -395,19 +395,19 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
 # an edited song against an import of it, the IT form, the out-of-memory sweep, random edits, and
 # edits beside two rendering threads (pthreads)
-EDIT_CASES = api position same fresh it-form samples voices moves instruments settings tuning previews oom fuzz threads
+EDIT_CASES = api position same fresh it-form slides samples voices moves instruments settings tuning previews oom fuzz threads
 $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
 check-edit: $(TESTDIR)/edit-test
-	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) || exit 1; done
+	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
 		tests/player/edit-test.c $(SRCS) $(GEOM_SRCS) -lm
 
 check-edit-asan: $(TESTDIR)/edit-test-asan
-	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) || exit 1; done
+	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

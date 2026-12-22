@@ -1,5 +1,6 @@
 # The reference player's renders of the songs in edit-vectors: SHA-256 of the 16-bit output at
-# 44100 Hz, 512 frames per call, and its length in frames
+# 44100 Hz, 512 frames per call, and its length in frames. The slide-* ones are for the song with its
+# Y effects changed to note slides up and its Z effects to note slides down.
 loop-it-pan-both.it 3b85a2150de7982c3d580febed285e8fa68dcf7fd023a8fb27eeabc4df9a37e8:105840
 loop-it-pan-loop.it dff122ef3f6992387b18bd796155a2f80d2f3d5ca5987505099e30c1a0e4a844:105840
 loop-it-pan-sustain.it 0fe48a67731b4f2be0bc18105d74370cd48b24c0cfa6f4253d42029216072faa:105840
@@ -50,3 +51,7 @@ order-sustain-turned-filter.it ea4a2a128b8c37caf45e893a067bd9b4b9ecf52b236906b29
 order-sustain-turned-pan.it 74064c593e81b34a0961cfa700a4280a574b6bf1e10cb2ecf0dae3d57ee76d7d:127008
 order-sustain-turned-pitch.it 60c24c2f58f25fca342bb4492bba44b042f1753842b4f7a441d73267d4e74543:127008
 order-sustain-turned-volume.it bb4bb0d8a3672e2965b35f90110436fc464c65eec8af3f737c2dae509d02b15e:127008
+slide-amiga-gxx.it 74415f4c2da29b281b120b117794082445bc6ae1d7686c2059984a00ae310bd9:290178
+slide-amiga.it 74415f4c2da29b281b120b117794082445bc6ae1d7686c2059984a00ae310bd9:290178
+slide-linear-gxx.it 5d25fa54f5c6d6e24132bfd0ff4b87abbb835310d0b48d03612f9a70233ca849:290178
+slide-linear.it 5d25fa54f5c6d6e24132bfd0ff4b87abbb835310d0b48d03612f9a70233ca849:290178
