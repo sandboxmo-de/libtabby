@@ -84,8 +84,9 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * it. The other direction, and staging a pattern twice with a different form
  * or row count, are the argument error.
  *
- * A source-form pattern of a 669 song has at most 64 rows and 8 channels;
- * more is the argument error. Its speed isn't in a cell: a pattern the file
+ * A source-form pattern has at most 64 rows and 8 channels in a 669 song, and
+ * 64 rows and 32 channels in an MTM; more is the argument error. A 669
+ * pattern's speed isn't in a cell: a pattern the file
  * had keeps the one it had, and a new one starts at the song's initial
  * speed. In the IT form the speed is an A.
  *

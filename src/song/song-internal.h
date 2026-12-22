@@ -182,6 +182,9 @@ struct tabby_song_sequence {
 	 * at 950 (0 when the file is shorter) */
 	uint64_t file_length;
 	uint8_t mod_byte950;
+	/* MTM: how many rows of its patterns play under the IT rules, 0..64. The
+	 * patterns themselves have at least 32. */
+	uint8_t mtm_rows;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
@@ -377,6 +380,8 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_mtm(struct tabby_import *imp);
+int tabby_probe_mtm(const void *data, size_t size);
 int tabby_import_mo3(struct tabby_import *imp);
 int tabby_probe_mo3(const void *data, size_t size);
 /* How far a MOD, XM or S3M pattern's notes sit above the MO3 track's */

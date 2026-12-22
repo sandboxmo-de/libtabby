@@ -274,6 +274,8 @@ static void dump_song(struct out *o, const tabby_song_sequence *q)
 		pf(o, " %04x", (unsigned)st->created[0]);
 	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MOD)
 		put(o, " 0", 2);
+	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MTM)
+		pf(o, " %02x", (unsigned)st->created[0]);
 	else if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_XM) {
 		pf(o, " %04x ", (unsigned)st->created[0]);
 		hex_bytes(o, st->created_bytes, (size_t)st->created_bytes_count);
@@ -492,7 +494,7 @@ static void dump_samples(struct out *o, const tabby_song_bank *b)
 			pf(o, "xm:%d:%d:%lu", s->relative_note, s->finetune, (unsigned long)s->c5speed);
 			break;
 		case TABBY_TUNING_MOD:
-			pf(o, "%s:%02x:%lu", s->mod_alt ? "modalt" : "mod", s->mod_finetune,
+			pf(o, "%s:%02x:%lu", s->mod_alt == TABBY_FINETUNE_MTM ? "mtm" : s->mod_alt ? "modalt" : "mod", s->mod_finetune,
 				(unsigned long)s->c5speed);
 			break;
 		case TABBY_TUNING_MO3:
@@ -951,8 +953,9 @@ static void dump_info(struct out *o, const tabby_song_sequence *q, const struct 
 		pf(o, "bassread other\n");
 		return;
 	}
-	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_669)
-		pf(o, "bassread none\n");    /* BASS doesn't load it */
+	if (tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_669
+	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MTM)
+		pf(o, "bassread none\n");
 	else
 		pf(o, "bassread %s\n", format_name(tabby_song_sequence_profile(q)->format));
 }

@@ -1,0 +1,642 @@
+@ it
+[load]
+result ok
+format mtm
+ruleset it
+[profile]
+source mtm
+codepage cp437
+[song]
+flags oldfx,compatgxx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 128 48
+pansep 128
+restart 0
+created 10
+facts -
+[channels]
+0 0 64 - 0 64 0
+1 256 64 - 15 64 0
+2 256 64 - 15 64 0
+3 0 64 - 0 64 0
+4 136 64 mute 8 64 0
+5 136 64 mute 8 64 0
+6 136 64 mute 8 64 0
+7 136 64 mute 8 64 0
+8 136 64 mute 8 64 0
+9 136 64 mute 8 64 0
+10 136 64 mute 8 64 0
+11 136 64 mute 8 64 0
+12 136 64 mute 8 64 0
+13 136 64 mute 8 64 0
+14 136 64 mute 8 64 0
+15 136 64 mute 8 64 0
+16 136 64 mute 8 64 0
+17 136 64 mute 8 64 0
+18 136 64 mute 8 64 0
+19 136 64 mute 8 64 0
+20 136 64 mute 8 64 0
+21 136 64 mute 8 64 0
+22 136 64 mute 8 64 0
+23 136 64 mute 8 64 0
+24 136 64 mute 8 64 0
+25 136 64 mute 8 64 0
+26 136 64 mute 8 64 0
+27 136 64 mute 8 64 0
+28 136 64 mute 8 64 0
+29 136 64 mute 8 64 0
+30 136 64 mute 8 64 0
+31 136 64 mute 8 64 0
+32 128 64 mute 0 64 0
+33 128 64 mute 0 64 0
+34 128 64 mute 0 64 0
+35 128 64 mute 0 64 0
+36 128 64 mute 0 64 0
+37 128 64 mute 0 64 0
+38 128 64 mute 0 64 0
+39 128 64 mute 0 64 0
+40 128 64 mute 0 64 0
+41 128 64 mute 0 64 0
+42 128 64 mute 0 64 0
+43 128 64 mute 0 64 0
+44 128 64 mute 0 64 0
+45 128 64 mute 0 64 0
+46 128 64 mute 0 64 0
+47 128 64 mute 0 64 0
+48 128 64 mute 0 64 0
+49 128 64 mute 0 64 0
+50 128 64 mute 0 64 0
+51 128 64 mute 0 64 0
+52 128 64 mute 0 64 0
+53 128 64 mute 0 64 0
+54 128 64 mute 0 64 0
+55 128 64 mute 0 64 0
+56 128 64 mute 0 64 0
+57 128 64 mute 0 64 0
+58 128 64 mute 0 64 0
+59 128 64 mute 0 64 0
+60 128 64 mute 0 64 0
+61 128 64 mute 0 64 0
+62 128 64 mute 0 64 0
+63 128 64 mute 0 64 0
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 64 width 0 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[samples]
+count 255
+smp 1 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 2 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 3 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 4 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 5 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 6 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 7 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 8 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 9 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 10 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 11 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 12 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 13 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 14 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 15 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 16 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 17 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 18 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 19 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 20 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 21 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 22 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 23 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 24 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 25 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 26 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 27 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 28 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 29 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 30 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 31 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 32 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 33 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 34 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 35 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 36 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 37 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 38 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 39 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 40 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 41 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 42 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 43 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 44 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 45 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 46 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 47 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 48 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 49 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 50 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 51 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 52 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 53 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 54 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 55 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 56 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 57 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 58 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 59 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 60 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 61 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 62 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 63 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 64 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 65 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 66 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 67 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 68 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 69 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 70 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 71 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 72 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 73 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 74 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 75 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 76 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 77 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 78 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 79 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 80 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 81 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 82 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 83 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 84 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 85 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 86 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 87 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 88 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 89 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 90 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 91 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 92 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 93 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 94 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 95 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 96 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 97 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 98 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 99 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 100 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 101 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 102 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 103 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 104 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 105 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 106 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 107 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 108 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 109 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 110 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 111 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 112 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 113 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 114 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 115 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 116 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 117 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 118 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 119 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 120 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 121 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 122 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 123 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 124 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 125 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 126 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 127 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 128 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 129 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 130 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 131 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 132 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 133 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 134 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 135 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 136 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 137 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 138 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 139 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 140 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 141 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 142 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 143 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 144 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 145 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 146 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 147 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 148 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 149 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 150 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 151 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 152 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 153 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 154 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 155 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 156 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 157 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 158 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 159 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 160 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 161 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 162 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 163 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 164 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 165 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 166 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 167 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 168 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 169 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 170 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 171 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 172 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 173 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 174 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 175 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 176 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 177 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 178 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 179 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 180 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 181 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 182 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 183 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 184 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 185 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 186 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 187 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 188 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 189 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 190 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 191 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 192 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 193 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 194 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 195 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 196 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 197 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 198 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 199 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 200 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 201 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 202 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 203 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 204 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 205 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 206 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 207 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 208 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 209 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 210 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 211 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 212 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 213 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 214 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 215 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 216 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 217 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 218 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 219 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 220 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 221 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 222 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 223 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 224 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 225 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 226 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 227 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 228 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 229 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 230 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 231 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 232 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 233 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 234 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 235 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 236 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 237 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 238 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 239 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 240 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 241 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 242 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 243 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 244 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 245 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 246 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 247 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 248 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 249 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 250 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 251 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 252 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 253 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+smp 254 len 1 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d
+smp 255 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
+[derive it]
+orders 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+pattern 0 rows 64 width 0 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[derive bass]
+unavailable
+[info]
+bassread none
+[text]
+title "test"
+message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+smp 1 "s0" ""
+smp 2 "s1" ""
+smp 3 "s2" ""
+smp 4 "s3" ""
+smp 5 "s4" ""
+smp 6 "s5" ""
+smp 7 "s6" ""
+smp 8 "s7" ""
+smp 9 "s8" ""
+smp 10 "s9" ""
+smp 11 "s10" ""
+smp 12 "s11" ""
+smp 13 "s12" ""
+smp 14 "s13" ""
+smp 15 "s14" ""
+smp 16 "s15" ""
+smp 17 "s16" ""
+smp 18 "s17" ""
+smp 19 "s18" ""
+smp 20 "s19" ""
+smp 21 "s20" ""
+smp 22 "s21" ""
+smp 23 "s22" ""
+smp 24 "s23" ""
+smp 25 "s24" ""
+smp 26 "s25" ""
+smp 27 "s26" ""
+smp 28 "s27" ""
+smp 29 "s28" ""
+smp 30 "s29" ""
+smp 31 "s30" ""
+smp 32 "s31" ""
+smp 33 "s32" ""
+smp 34 "s33" ""
+smp 35 "s34" ""
+smp 36 "s35" ""
+smp 37 "s36" ""
+smp 38 "s37" ""
+smp 39 "s38" ""
+smp 40 "s39" ""
+smp 41 "s40" ""
+smp 42 "s41" ""
+smp 43 "s42" ""
+smp 44 "s43" ""
+smp 45 "s44" ""
+smp 46 "s45" ""
+smp 47 "s46" ""
+smp 48 "s47" ""
+smp 49 "s48" ""
+smp 50 "s49" ""
+smp 51 "s50" ""
+smp 52 "s51" ""
+smp 53 "s52" ""
+smp 54 "s53" ""
+smp 55 "s54" ""
+smp 56 "s55" ""
+smp 57 "s56" ""
+smp 58 "s57" ""
+smp 59 "s58" ""
+smp 60 "s59" ""
+smp 61 "s60" ""
+smp 62 "s61" ""
+smp 63 "s62" ""
+smp 64 "s63" ""
+smp 65 "s64" ""
+smp 66 "s65" ""
+smp 67 "s66" ""
+smp 68 "s67" ""
+smp 69 "s68" ""
+smp 70 "s69" ""
+smp 71 "s70" ""
+smp 72 "s71" ""
+smp 73 "s72" ""
+smp 74 "s73" ""
+smp 75 "s74" ""
+smp 76 "s75" ""
+smp 77 "s76" ""
+smp 78 "s77" ""
+smp 79 "s78" ""
+smp 80 "s79" ""
+smp 81 "s80" ""
+smp 82 "s81" ""
+smp 83 "s82" ""
+smp 84 "s83" ""
+smp 85 "s84" ""
+smp 86 "s85" ""
+smp 87 "s86" ""
+smp 88 "s87" ""
+smp 89 "s88" ""
+smp 90 "s89" ""
+smp 91 "s90" ""
+smp 92 "s91" ""
+smp 93 "s92" ""
+smp 94 "s93" ""
+smp 95 "s94" ""
+smp 96 "s95" ""
+smp 97 "s96" ""
+smp 98 "s97" ""
+smp 99 "s98" ""
+smp 100 "s99" ""
+smp 101 "s100" ""
+smp 102 "s101" ""
+smp 103 "s102" ""
+smp 104 "s103" ""
+smp 105 "s104" ""
+smp 106 "s105" ""
+smp 107 "s106" ""
+smp 108 "s107" ""
+smp 109 "s108" ""
+smp 110 "s109" ""
+smp 111 "s110" ""
+smp 112 "s111" ""
+smp 113 "s112" ""
+smp 114 "s113" ""
+smp 115 "s114" ""
+smp 116 "s115" ""
+smp 117 "s116" ""
+smp 118 "s117" ""
+smp 119 "s118" ""
+smp 120 "s119" ""
+smp 121 "s120" ""
+smp 122 "s121" ""
+smp 123 "s122" ""
+smp 124 "s123" ""
+smp 125 "s124" ""
+smp 126 "s125" ""
+smp 127 "s126" ""
+smp 128 "s127" ""
+smp 129 "s128" ""
+smp 130 "s129" ""
+smp 131 "s130" ""
+smp 132 "s131" ""
+smp 133 "s132" ""
+smp 134 "s133" ""
+smp 135 "s134" ""
+smp 136 "s135" ""
+smp 137 "s136" ""
+smp 138 "s137" ""
+smp 139 "s138" ""
+smp 140 "s139" ""
+smp 141 "s140" ""
+smp 142 "s141" ""
+smp 143 "s142" ""
+smp 144 "s143" ""
+smp 145 "s144" ""
+smp 146 "s145" ""
+smp 147 "s146" ""
+smp 148 "s147" ""
+smp 149 "s148" ""
+smp 150 "s149" ""
+smp 151 "s150" ""
+smp 152 "s151" ""
+smp 153 "s152" ""
+smp 154 "s153" ""
+smp 155 "s154" ""
+smp 156 "s155" ""
+smp 157 "s156" ""
+smp 158 "s157" ""
+smp 159 "s158" ""
+smp 160 "s159" ""
+smp 161 "s160" ""
+smp 162 "s161" ""
+smp 163 "s162" ""
+smp 164 "s163" ""
+smp 165 "s164" ""
+smp 166 "s165" ""
+smp 167 "s166" ""
+smp 168 "s167" ""
+smp 169 "s168" ""
+smp 170 "s169" ""
+smp 171 "s170" ""
+smp 172 "s171" ""
+smp 173 "s172" ""
+smp 174 "s173" ""
+smp 175 "s174" ""
+smp 176 "s175" ""
+smp 177 "s176" ""
+smp 178 "s177" ""
+smp 179 "s178" ""
+smp 180 "s179" ""
+smp 181 "s180" ""
+smp 182 "s181" ""
+smp 183 "s182" ""
+smp 184 "s183" ""
+smp 185 "s184" ""
+smp 186 "s185" ""
+smp 187 "s186" ""
+smp 188 "s187" ""
+smp 189 "s188" ""
+smp 190 "s189" ""
+smp 191 "s190" ""
+smp 192 "s191" ""
+smp 193 "s192" ""
+smp 194 "s193" ""
+smp 195 "s194" ""
+smp 196 "s195" ""
+smp 197 "s196" ""
+smp 198 "s197" ""
+smp 199 "s198" ""
+smp 200 "s199" ""
+smp 201 "s200" ""
+smp 202 "s201" ""
+smp 203 "s202" ""
+smp 204 "s203" ""
+smp 205 "s204" ""
+smp 206 "s205" ""
+smp 207 "s206" ""
+smp 208 "s207" ""
+smp 209 "s208" ""
+smp 210 "s209" ""
+smp 211 "s210" ""
+smp 212 "s211" ""
+smp 213 "s212" ""
+smp 214 "s213" ""
+smp 215 "s214" ""
+smp 216 "s215" ""
+smp 217 "s216" ""
+smp 218 "s217" ""
+smp 219 "s218" ""
+smp 220 "s219" ""
+smp 221 "s220" ""
+smp 222 "s221" ""
+smp 223 "s222" ""
+smp 224 "s223" ""
+smp 225 "s224" ""
+smp 226 "s225" ""
+smp 227 "s226" ""
+smp 228 "s227" ""
+smp 229 "s228" ""
+smp 230 "s229" ""
+smp 231 "s230" ""
+smp 232 "s231" ""
+smp 233 "s232" ""
+smp 234 "s233" ""
+smp 235 "s234" ""
+smp 236 "s235" ""
+smp 237 "s236" ""
+smp 238 "s237" ""
+smp 239 "s238" ""
+smp 240 "s239" ""
+smp 241 "s240" ""
+smp 242 "s241" ""
+smp 243 "s242" ""
+smp 244 "s243" ""
+smp 245 "s244" ""
+smp 246 "s245" ""
+smp 247 "s246" ""
+smp 248 "s247" ""
+smp 249 "s248" ""
+smp 250 "s249" ""
+smp 251 "s250" ""
+smp 252 "s251" ""
+smp 253 "s252" ""
+smp 254 "s253" ""
+smp 255 "s254" ""

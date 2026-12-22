@@ -500,6 +500,38 @@ void tabby_itr_mod_cell(const struct tabby_song_cell *in, struct tabby_itr_cell 
 }
 
 /* ------------------------------------------------------------------------ */
+/* MTM cells (SPEC-load-mtm 7) */
+
+/* The ProTracker effect (e, q) as MultiTracker means it: a volume slide with
+ * an upward part keeps only that, and the pan effect and six of the extended
+ * ones do nothing */
+static void mtm_effect(int *e, int *q)
+{
+	const int x = *q >> 4;
+
+	if (*e == 10 && x)
+		*q &= 0xF0;
+	if (*e == 8 || (*e == 14 && (x == 0 || x == 3 || x == 4 || x == 6 || x == 7 || x == 15)))
+		*e = *q = 0;
+}
+
+static void mtm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
+{
+	struct tabby_song_cell mod = *in;
+
+	mod.note = 0;    /* a MOD's is a period */
+	if (in->type[1] >= TABBY_CMD_MOD_FX && in->type[1] <= TABBY_CMD_MOD_FX + 15) {
+		int e = in->type[1] - TABBY_CMD_MOD_FX, q = in->param[1];
+
+		mtm_effect(&e, &q);
+		mod.type[1] = (uint16_t)(e || q ? TABBY_CMD_MOD_FX + e : TABBY_CMD_NONE);
+		mod.param[1] = (uint8_t)q;
+	}
+	tabby_itr_mod_cell(&mod, out);
+	out->note = in->note;
+}
+
+/* ------------------------------------------------------------------------ */
 /* S3M cells (SPEC-load-s3m 6.1) */
 
 void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
@@ -916,16 +948,8 @@ static void mo3_entry_cell(const uint8_t *cmds, unsigned declared, unsigned whol
 		} else if (w.fx == E_BREAK) {
 			q = (q / 10) * 16 + q % 10;
 		}
-		if (type == TABBY_SONG_FORMAT_MTM) {
-			const int x = q >> 4;
-
-			if (e == 10 && (q & 0xF0))
-				q &= 0xF0;
-			if (e == 8 || (e == 14 && (x == 0 || x == 3 || x == 4 || x == 6 || x == 7 || x == 15))) {
-				e = 0;
-				q = 0;
-			}
-		}
+		if (type == TABBY_SONG_FORMAT_MTM)
+			mtm_effect(&e, &q);
 		if (e != 0 || q != 0) {
 			if (e <= 15) {
 				struct tabby_song_cell c;
@@ -1207,10 +1231,9 @@ int tabby_itr_cell_empty(const struct tabby_itr_cell *c)
 		&& c->ft == 0 && c->fp == 0;
 }
 
-/* Widens pattern p to 64 channels, for a B the rewrite puts past its width */
-static int widen(struct tabby_itr_song *s, uint32_t p)
+/* Widens a pattern to 64 channels, for an effect that goes past its width */
+static int widen(struct tabby_itr_song *s, struct tabby_itr_pattern *pat)
 {
-	struct tabby_itr_pattern *pat = &s->pat[p];
 	struct tabby_itr_cell *cells;
 	int32_t r;
 
@@ -1300,7 +1323,7 @@ static int restart_rewrite(struct tabby_itr_song *s, const tabby_song_sequence *
 		if (!has_b && target >= 0 && (has_c || r == pat->rows - 1)) {
 			struct tabby_itr_cell *t;
 
-			if ((uint32_t)target >= pat->width && widen(s, p) != 0)
+			if ((uint32_t)target >= pat->width && widen(s, pat) != 0)
 				return -1;
 			t = &pat->cells[(size_t)r * pat->width + target];
 			t->ft = FX('B');
@@ -1374,12 +1397,39 @@ static uint32_t rewrite_order(const tabby_song_sequence *q)
 	return 0;
 }
 
+/* A pattern of an MTM file with fewer than 32 rows is stored with 32: the
+ * last one that counts gets a break, on the first channel without an effect
+ * (SPEC-load-mtm 7). One an edit added or resized plays as long as it is. */
+static int mtm_break(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	struct tabby_itr_pattern *dp)
+{
+	const uint32_t rows = q->mtm_rows;
+	struct tabby_itr_cell *row;
+	uint32_t c = 0;
+
+	if (rows < 1 || rows >= 32 || dp->rows != 32 || p >= q->settings.raw_pattern_count)
+		return 0;
+	row = dp->cells + (size_t)(rows - 1) * dp->width;
+	while (c < dp->width && (row[c].ft != TABBY_ITR_FX_NONE || row[c].fp != 0))
+		c++;
+	if (c >= dp->width) {
+		if (dp->width == 64)
+			return 0;
+		if (widen(s, dp) != 0)
+			return -1;
+		row = dp->cells + (size_t)(rows - 1) * dp->width;
+	}
+	row[c].ft = FX('C');
+	return 0;
+}
+
 /* One pattern's cells into dp, from the stored form; absent when the
  * sequence doesn't have it. s takes the memory and the counts. */
 static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
 	struct tabby_itr_pattern *dp)
 {
 	const int format = q->profile.format;
+	int mtm = 0;
 	const unsigned gus = format == TABBY_SONG_FORMAT_S3M ? tabby_s3m_gus(q) : 0;
 	const struct tabby_song_pattern *sp;
 	size_t k, n;
@@ -1395,8 +1445,9 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 	if (format == TABBY_SONG_FORMAT_669 && sp->form == TABBY_FORM_SOURCE)
 		return pattern_669(q, s, p, dp);
 	dp->rows = sp->rows;
+	mtm = format == TABBY_SONG_FORMAT_MTM && sp->form == TABBY_FORM_SOURCE;
 	if (!sp->cells || sp->width == 0 || sp->rows == 0)
-		return 0;
+		return mtm ? mtm_break(q, s, p, dp) : 0;
 	n = (size_t)sp->rows * sp->width;
 	dp->cells = (struct tabby_itr_cell *)tabby_song_mem_alloc(s->mem, sizeof(*dp->cells) * n);
 	if (!dp->cells)
@@ -1417,6 +1468,9 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 		case TABBY_SONG_FORMAT_MOD:
 			tabby_itr_mod_cell(in, out);
 			break;
+		case TABBY_SONG_FORMAT_MTM:
+			mtm_cell(in, out);
+			break;
 		case TABBY_SONG_FORMAT_S3M:
 			tabby_itr_s3m_cell(in, q->channels[k % sp->width].setting, gus, out);
 			break;
@@ -1432,7 +1486,7 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 			break;
 		}
 	}
-	return 0;
+	return mtm ? mtm_break(q, s, p, dp) : 0;
 }
 
 static void itr_init(struct tabby_itr_song *s, struct tabby_song_mem *mem)

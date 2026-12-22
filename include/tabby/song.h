@@ -60,7 +60,7 @@ enum tabby_song_format {
 	TABBY_SONG_FORMAT_XM,
 	TABBY_SONG_FORMAT_MOD,
 	TABBY_SONG_FORMAT_MO3,
-	TABBY_SONG_FORMAT_MTM,   /* only as the format an MO3 file was made from */
+	TABBY_SONG_FORMAT_MTM,
 	TABBY_SONG_FORMAT_669,
 };
 
@@ -155,7 +155,7 @@ struct tabby_song {
 };
 
 /* Imports a module. Detection tries the importers in a fixed order (669,
- * MOD with a tag, S3M, XM, IT, MO3, then MOD without a tag if untagged_mod is
+ * MOD with a tag, S3M, XM, IT, MTM, MO3, then MOD without a tag if untagged_mod is
  * set), and the first that claims the file decides the result. On success
  * out holds the three assets, bound together, and the bank already has the
  * edge records for the import's rule set. On any error out is zeroed and
@@ -167,7 +167,7 @@ struct tabby_song {
  * list itself, and the edge records. Anything else that doesn't fit is left
  * out and listed in out->omitted.
  *
- * BASS doesn't load 669. Such a file imports under any rule set asked for,
+ * Only the IT rules play 669 and MTM. Such a file imports under any rule set asked for,
  * is read as the IT rules read it, and has TABBY_SONG_RULES_IT in its
  * profile; tabby_song_sequence_rulesets() says so beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
@@ -268,7 +268,7 @@ struct tabby_song_profile {
 const struct tabby_song_profile *tabby_song_sequence_profile(const tabby_song_sequence *q);
 /* The rule sets this build can play the song with: bit r is set for the
  * TABBY_SONG_RULES_* value r. The IT rules play everything. The BASS rule sets
- * play what BASS loads, so not 669, nor a file BASS's own checks refuse.
+ * play IT, XM, S3M, MOD and MO3, apart from files BASS's own checks refuse.
  * Creating a player with any other rule set fails; nothing picks another one
  * by itself, so a program that lets its user choose asks here first. */
 unsigned tabby_song_sequence_rulesets(const tabby_song_sequence *q);
@@ -329,7 +329,7 @@ struct tabby_song_settings {
 	uint8_t mixing_volume;
 	uint8_t pan_separation;
 	uint16_t restart;                 /* XM, MOD and 669 restart position, as stored */
-	uint8_t channel_count;            /* XM's and MOD's stored count; 0 for other formats */
+	uint8_t channel_count;            /* XM's, MOD's and MTM's stored count; 0 for other formats */
 	uint16_t raw_speed;               /* the header fields before any clamp */
 	uint16_t raw_tempo;
 	uint16_t raw_global_volume;
@@ -337,7 +337,7 @@ struct tabby_song_settings {
 	uint8_t highlight_minor;
 	uint8_t highlight_major;
 	uint16_t raw_song_length;         /* XM's header counts as stored */
-	uint16_t raw_pattern_count;       /* also IT's, S3M's and MOD's */
+	uint16_t raw_pattern_count;       /* also the other formats' */
 	uint16_t raw_instrument_count;
 	/* The created-with words as the format stores them. IT: Cwt/v, Cmwt,
 	 * Reserved. */
@@ -382,7 +382,7 @@ struct tabby_song_channel {
 	uint16_t pan;        /* 0..256, 128 centre */
 	uint8_t volume;      /* 0..64 */
 	uint8_t flags;       /* TABBY_CHANNEL_* */
-	uint8_t raw_pan;     /* the header's bytes */
+	uint8_t raw_pan;     /* the header's bytes; MTM's pan is 0..15 */
 	uint8_t raw_volume;
 	uint8_t setting;     /* S3M's channel setting; 0 for other formats */
 };
@@ -445,7 +445,7 @@ enum {
 	TABBY_CMD_S3M_X,                    /* set pan, 0..128, 0xA4 surround */
 	/* XM effects by number, 0..255: 0..35 are FT2's 0..9, A..Z */
 	TABBY_CMD_XM_FX = 0x200,
-	/* ProTracker effects 0..F */
+	/* ProTracker effects 0..F, which MTM has too */
 	TABBY_CMD_MOD_FX = 0x300,
 	/* 669 commands by the high nibble of their byte, 0..15, the low nibble as
 	 * parameter: a to h, then the unused ones. Most carry on over the rows
@@ -519,6 +519,13 @@ enum {
 	TABBY_TUNING_MO3,         /* MO3's word and transpose, with the computed c5speed */
 };
 
+/* Which rule a MOD finetune byte follows */
+enum {
+	TABBY_FINETUNE_MOD = 0,   /* the low nibble, by ProTracker's table */
+	TABBY_FINETUNE_ALT = 1,   /* some NoiseTracker tags' */
+	TABBY_FINETUNE_MTM = 2,   /* MTM: the whole signed byte, in eighths of a semitone */
+};
+
 enum { TABBY_VIB_SINE = 0, TABBY_VIB_RAMP_DOWN, TABBY_VIB_SQUARE, TABBY_VIB_RANDOM };
 
 struct tabby_song_sample {
@@ -531,7 +538,7 @@ struct tabby_song_sample {
 	int8_t relative_note;     /* XM */
 	int8_t finetune;          /* XM, 1/128 semitone */
 	uint8_t mod_finetune;     /* MOD, as stored */
-	uint8_t mod_alt;          /* MOD, the alternative finetune rule */
+	uint8_t mod_alt;          /* TABBY_FINETUNE_*: the rule mod_finetune follows */
 	uint32_t mo3_word;        /* MO3 */
 	int8_t mo3_transpose;
 	uint8_t mo3_record[41];   /* MO3: the sample record as stored */

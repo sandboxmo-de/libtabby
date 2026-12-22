@@ -1051,7 +1051,7 @@ struct importer {
 	unsigned long fmt;
 	int format;
 	int untagged;    /* the 15-sample MOD importer, tried only on request */
-	int it_only;     /* a format BASS doesn't load: read as the IT rules do, whatever was asked */
+	int it_only;     /* only the IT rules play it: read as they do, whatever was asked */
 	probe_fn probe;
 	importer_fn fn;
 };
@@ -1064,6 +1064,7 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, 0, tabby_probe_s3m, tabby_import_s3m },
 	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, 0, tabby_probe_xm, tabby_import_xm },
 	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, 0, tabby_probe_it, tabby_import_it },
+	{ TABBY_FMT_MTM, TABBY_SONG_FORMAT_MTM, 0, 1, tabby_probe_mtm, tabby_import_mtm },
 	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, 0, tabby_probe_mo3, tabby_import_mo3 },
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, 0, tabby_probe_mod15, tabby_import_mod15 },
 };

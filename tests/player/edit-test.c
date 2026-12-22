@@ -147,11 +147,20 @@ static int same_call(tabby_player *a, tabby_player *b, size_t n)
 	return tabby_player_render(b, y, n, TABBY_PLAYER_FLOAT) == got && !memcmp(x, y, got * 8);
 }
 
-/* The most rows a pattern can have in a form */
+/* The most rows and channels a pattern can have in a form */
 static uint32_t row_limit(const tabby_song_sequence *q, int form)
 {
-	return form == TABBY_FORM_SOURCE && tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_669
+	const int format = tabby_song_sequence_profile(q)->format;
+
+	return form == TABBY_FORM_SOURCE && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)
 		? 64 : 65535;
+}
+
+static uint32_t channel_limit(const tabby_song_sequence *q, int form)
+{
+	const int format = tabby_song_sequence_profile(q)->format;
+
+	return form == TABBY_FORM_IT ? 64 : format == TABBY_SONG_FORMAT_669 ? 8 : format == TABBY_SONG_FORMAT_MTM ? 32 : 64;
 }
 
 /* Stages every pattern the song has, as it is, in a form */
@@ -1168,7 +1177,7 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 	memset(c, 0, sizeof(*c));
 	if (draw() & 1)
 		c->note = (uint16_t)(!it && format == TABBY_SONG_FORMAT_MOD ? draw() % 1800
-			: draw() % 8 || (!it && format == TABBY_SONG_FORMAT_669) ? 1 + draw() % 120 : 0xFFFD + draw() % 3);
+			: draw() % 8 || (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) ? 1 + draw() % 120 : 0xFFFD + draw() % 3);
 	if (draw() & 1)
 		c->instrument = (uint16_t)(draw() % 12);
 	c->param[1] = (uint8_t)draw();
@@ -1184,7 +1193,7 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 		c->type[1] = (uint16_t)(TABBY_CMD_XM_FX + draw() % 36);
 	} else if (format == TABBY_SONG_FORMAT_S3M) {
 		c->type[1] = (uint16_t)(draw() & 1 ? TABBY_CMD_IT_A + draw() % 26 : TABBY_CMD_S3M_C + draw() % 3);
-	} else if (format == TABBY_SONG_FORMAT_MOD) {
+	} else if (format == TABBY_SONG_FORMAT_MOD || format == TABBY_SONG_FORMAT_MTM) {
 		c->type[1] = (uint16_t)(TABBY_CMD_MOD_FX + draw() % 16);
 	} else if (format == TABBY_SONG_FORMAT_669) {
 		c->type[0] = TABBY_CMD_IT_VOLUME;
@@ -1211,7 +1220,7 @@ static int random_edit(tabby_edit **out, tabby_song_sequence *q)
 		const uint32_t p = 4 * (draw() % 3) + (uint32_t)k;   /* never the same one twice */
 		const int form = tabby_song_pattern_form(q, p) == TABBY_FORM_IT || draw() % 3 == 0;
 		const uint32_t limit = row_limit(q, form), any = draw() % 3 ? 0 : 1 + draw() % 90;
-		const uint32_t rows = any > limit ? limit : any, channels = limit == 64 ? 8 : 64;
+		const uint32_t rows = any > limit ? limit : any, channels = channel_limit(q, form);
 		struct tabby_song_cell *c;
 		int32_t have = tabby_song_pattern_rows(q, p);
 		int j;

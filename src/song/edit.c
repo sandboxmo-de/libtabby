@@ -226,7 +226,7 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	}
 	if (q->profile.format == TABBY_SONG_FORMAT_IT)
 		form = TABBY_FORM_SOURCE;
-	if (q->profile.format == TABBY_SONG_FORMAT_669 && form == TABBY_FORM_SOURCE && rows > 64) {
+	if ((q->profile.format == TABBY_SONG_FORMAT_669 || q->profile.format == TABBY_SONG_FORMAT_MTM) && form == TABBY_FORM_SOURCE && rows > 64) {
 		fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
 	}
@@ -355,7 +355,7 @@ static int in_range(unsigned v, unsigned lo, unsigned hi)
 /* The channels the song's own format can store */
 static uint32_t source_channels(int format)
 {
-	return format == TABBY_SONG_FORMAT_669 ? 8 : GRID;
+	return format == TABBY_SONG_FORMAT_669 ? 8 : format == TABBY_SONG_FORMAT_MTM ? 32 : GRID;
 }
 
 int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
@@ -369,7 +369,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 	if (!it && format == TABBY_SONG_FORMAT_MOD) {
 		if (c->note > 4095)
 			return 0;
-	} else if (!it && format == TABBY_SONG_FORMAT_669) {
+	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) {
 		if (c->note > TABBY_NOTE_LAST)
 			return 0;
 	} else if (c->note > TABBY_NOTE_LAST && c->note < (it ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED)) {
