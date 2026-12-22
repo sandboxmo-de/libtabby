@@ -676,6 +676,23 @@ int it_voice_update(struct it_engine *en, struct it_voice *v, int c)
 	return voice_update(en, v, c);
 }
 
+/* The voice limit's order (voice 1.3): one pass, which isn't a full sort. An entry
+ * that moves back leaves another at its place, and that one isn't looked at again. */
+static void reorder(struct it_player *ip)
+{
+	uint16_t *const list = ip->mixlist;
+	int i, k;
+
+	for (i = 0; i + 1 < ip->nmix; i++) {
+		const uint16_t idx = list[i];
+		const int32_t rank = it_voice_rank(&ip->v[idx]);
+
+		for (k = i; k + 1 < ip->nmix && it_voice_rank(&ip->v[list[k + 1]]) > rank; k++)
+			list[k] = list[k + 1];
+		list[k] = idx;
+	}
+}
+
 void it_voice_pass(struct it_player *ip)
 {
 	const uint64_t live = ip->live_set;
@@ -700,4 +717,6 @@ void it_voice_pass(struct it_player *ip)
 	}
 	if (ip->nmix > ip->peak)
 		ip->peak = ip->nmix;
+	if (ip->en.voice_limit && ip->nmix >= ip->en.voice_limit)
+		reorder(ip);
 }

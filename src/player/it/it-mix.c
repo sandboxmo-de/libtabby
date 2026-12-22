@@ -353,10 +353,29 @@ static int voice_muted(const struct it_engine *en, int idx)
 	return ch >= 0 && ch < IT_CHANNELS && ((en->muted >> ch) & 1);
 }
 
+/* Moves a voice n frames without mixing it */
+static void move_voice(struct it_engine *en, struct it_voice *v, uint32_t n)
+{
+	mix_voice(en, v, NULL, n, 0, v->has_data);
+}
+
+/* Whether a voice's next run reads its sample. Otherwise it stops there, and only
+ * its tail is left. */
+static int reads_on(const struct it_engine *en, const struct it_voice *v)
+{
+	const struct tabby_song_sample *S = it_voice_sample(en, v);
+	struct it_voice at;
+
+	if (!v->has_data || !S || !S->data)
+		return 0;
+	at = *v;
+	return it_voice_bound(&at);
+}
+
 void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t *work, uint32_t n)
 {
 	uint32_t i;
-	int k;
+	int k, heard = 0;
 
 	if (en->dry[0] || en->dry[1]) {
 		for (i = 0; i < n; i++) {
@@ -377,6 +396,15 @@ void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t
 
 		if (!mixing && !v->tail[0] && !v->tail[1])
 			continue;
+		/* the voice limit (mixer 2.6): past it a voice only moves, and one that's
+		 * silent doesn't count */
+		if (en->voice_limit && reads_on(en, v)) {
+			if (heard >= en->voice_limit) {
+				move_voice(en, v, n);
+				continue;
+			}
+			heard += v->rampn || v->cur[0] || v->cur[1];
+		}
 		if (voice_muted(en, idx)) {
 			memset(en->mutework, 0, (size_t)n * 2 * sizeof(int32_t));
 			mix_voice(en, v, en->mutework, n, 1, mixing);
@@ -405,7 +433,7 @@ void it_advance_piece(struct it_engine *en, const uint16_t *list, int count, uin
 
 		if (!mixing && !v->tail[0] && !v->tail[1])
 			continue;
-		mix_voice(en, v, NULL, n, 0, mixing);
+		move_voice(en, v, n);
 	}
 }
 

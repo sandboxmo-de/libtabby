@@ -98,6 +98,10 @@ struct tabby_player_options {
 	int seek_declick;          /* a short fade from the last frame after a seek */
 	unsigned seek_mix_ms;      /* milliseconds a play-through seek mixes before its target */
 	int midi_events;           /* post the song's MIDI messages (TABBY_EVENT_SONG_MIDI) */
+	int tracker_mute;          /* mute and solo work as in Schism's tracker; see
+	                              tabby_player_mute() */
+	int voice_limit;           /* how many voices are heard at once, 4..256, or 0 for no limit.
+	                              The loudest are kept, about as Schism does playing live */
 };
 
 /* rate 48000, 2 channels, seed 1, loops 0, amplify 50, playthrough
@@ -116,9 +120,9 @@ int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 void tabby_player_destroy(tabby_player *p);
 
 /* Changes the flags a rule set lets change while playing, the amplify level,
- * the loop count, the rate and the event ring, between render calls. The rule set, the
- * channel count, the seed and the allocator need a new player. On an error
- * nothing changes. */
+ * the loop count, the rate, the event ring and the voice limit, between render calls.
+ * The rule set, the channel count, the seed, the allocator and tracker_mute need a new
+ * player. On an error nothing changes. */
 int tabby_player_set_options(tabby_player *p, const struct tabby_player_options *opt);
 
 /* Writes up to frames frames and returns how many it wrote: all of them, or
@@ -323,7 +327,8 @@ size_t tabby_player_save_state(const tabby_player *p, void *buf, size_t size);
 /* Loads a state saved by a player for the same song (or an edited copy of
  * it). The options stay the player's own, apart from the rate, which becomes
  * the one the state was saved at; tabby_player_set_options() changes it back.
- * Mute and solo come from the state. A voice whose sample or instrument an
+ * Mute and solo come from the state, so a player with tracker_mute takes only states
+ * from one with it, and one without it only the others. A voice whose sample or instrument an
  * edit removed stops. TABBY_PLAYER_ERR_STATE when the state doesn't fit; on
  * any error nothing changes. */
 int tabby_player_load_state(tabby_player *p, const void *buf, size_t size);
@@ -339,7 +344,16 @@ size_t tabby_player_bytes(const tabby_player *p);
  * render call. A muted channel keeps running and is mixed as before; only
  * its voices' output, background voices included, is left out. While any
  * channel is soloed, every channel that isn't is muted. They're player
- * state; the song's own channel settings stay as they are. */
+ * state; the song's own channel settings stay as they are.
+ *
+ * With the tracker_mute option each channel has one mute setting, which starts as
+ * the song's, so a channel the song mutes can be unmuted, and every kind of seek
+ * keeps it. The channel's voices go silent at the next tick and keep moving. A note
+ * that starts on a muted channel replaces the old one without its new note action,
+ * so unmuting brings back only what's still playing. Soloing a channel unmutes it
+ * and mutes the other 63; only one is soloed at a time. Undoing that puts every
+ * channel back to its remembered setting: the song's, or unmuted if the channel
+ * has been unmuted since. A channel muted by hand is therefore heard again. */
 int tabby_player_mute(tabby_player *p, int channel, int on);
 int tabby_player_solo(tabby_player *p, int channel, int on);
 

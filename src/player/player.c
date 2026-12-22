@@ -565,6 +565,8 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 	if (p->it) {
 		int err;
 
+		if (!o.tracker_mute != !p->opt.tracker_mute)
+			return TABBY_PLAYER_ERR_ARGUMENT;
 		err = it_player_set_options(p->it, &o);
 		if (err == 0) {
 			o.playthrough = p->opt.playthrough;
@@ -775,11 +777,19 @@ static int set_channel(tabby_player *p, uint64_t *mask, int channel, int on)
 
 int tabby_player_mute(tabby_player *p, int channel, int on)
 {
+	if (p && p->it && p->it->tracker_mute && channel >= 0 && channel < 64) {
+		it_player_mute(p->it, channel, on);
+		return TABBY_PLAYER_OK;
+	}
 	return set_channel(p, p ? &p->mute : NULL, channel, on);
 }
 
 int tabby_player_solo(tabby_player *p, int channel, int on)
 {
+	if (p && p->it && p->it->tracker_mute && channel >= 0 && channel < 64) {
+		it_player_solo(p->it, channel, on);
+		return TABBY_PLAYER_OK;
+	}
 	return set_channel(p, p ? &p->solo : NULL, channel, on);
 }
 

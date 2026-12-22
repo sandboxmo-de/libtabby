@@ -1096,6 +1096,8 @@ static void note_fuzz(int n, char **files)
 			options(&po, rules[k].ruleset);
 			po.playthrough = 0;
 			po.channels = 1 + (i & 1);
+			po.tracker_mute = (i >> 1) & 1;
+			po.voice_limit = i & 4 ? 4 : 0;
 			p = player_on(&song, &po);
 			before = counted.calls;
 			for (j = 0; p && j < 300; j++, made++) {
