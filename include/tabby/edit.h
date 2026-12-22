@@ -166,8 +166,10 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
  * instrument at, up to 65535, makes one with the defaults. The stored forms (xm_*,
  * layout, name_blank and the raw envelopes) belong to the importers and are ignored.
  * An envelope that changes can have 32 nodes, at ticks 0 to 65535 in any order, with values
- * up to 64 and any higher ones it had before. Its loop and sustain points are fitted to its
- * nodes.
+ * up to 64 and any higher ones it had before. The loop's two node numbers are fitted to the
+ * nodes when one of them or the node count changes, and so are the sustain's. Until then one
+ * from a file can be past the last node. The slots past the nodes are the importer's too, and
+ * 0 once the count changes.
  *
  * Voices follow the envelopes at the next tick, each at the tick it has reached, and
  * the global volume, fadeout, pitch-pan separation, default pan, cutoff and resonance

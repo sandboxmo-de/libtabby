@@ -3056,8 +3056,8 @@ static void xm_pool(int ruleset, const char *r)
 							tabby_preview_note_off(pool[j], id[j], TABBY_NOTE_RELEASE);
 					if (m == at[i] && k == 0) {
 						EDIT_INSTRUMENT(song[1], 1, (in->env[0].values[2] = 3, in->env[0].nodes = 3, in->vib_sweep = 0));
-						EDIT_INSTRUMENT(song[1], 1, (in->env[0].values[2] = song[0].instruments->ins[0]->env[0].values[2],
-							in->env[0].nodes = 4, in->vib_sweep = song[0].instruments->ins[0]->vib_sweep));
+						EDIT_INSTRUMENT(song[1], 1, (in->env[0] = song[0].instruments->ins[0]->env[0],
+							in->vib_sweep = song[0].instruments->ins[0]->vib_sweep));
 					} else if (m == at[i] && k == 1) {
 						tabby_edit_begin(&e, song[1].sequence);
 						tabby_edit_map_instruments(e, from, 3, 1);
@@ -3203,6 +3203,85 @@ static void envelope_limits(int ruleset, const char *r)
 	tabby_song_release(&song);
 }
 
+/* A song with a loop or sustain past the last node: kept by edits of other parts, fitted by
+ * edits of its own numbers or of the node count, and never taken by BASS */
+static void loops_past_nodes(const char *path, int ruleset, const char *r)
+{
+	const int it_file = strstr(path, ".it") != NULL, bass = ruleset != TABBY_SONG_RULES_IT;
+	struct tabby_song a, b;
+	struct tabby_song_instrument was;
+	int error, e, past = 0;
+
+	if (import(path, ruleset, NULL, &a) != TABBY_SONG_OK || import(path, ruleset, NULL, &b) != TABBY_SONG_OK) {
+		CHECK(0, "%s: no import", path);
+		return;
+	}
+	was = *a.instruments->ins[0];
+	for (e = 0; e < 3; e++) {
+		const struct tabby_song_envelope *env = &was.env[e];
+		const uint32_t loop = TABBY_INS_ENV_LOOP << (4 * e), sustain = TABBY_INS_ENV_SUSTAIN << (4 * e);
+		const int loop_past = env->loop_end >= env->nodes, sustain_past = env->sustain_end >= env->nodes;
+		struct tabby_song_instrument want;
+		int k;
+
+		if (!(((was.flags & loop) && loop_past) || ((was.flags & sustain) && sustain_past)))
+			continue;
+		past++;
+		/* a value there and back, with a slot past the nodes that isn't the host's to set */
+		TRY_INSTRUMENT(error, b.sequence, 1, (in->env[e].values[0] = 5, in->env[e].ticks[31] = 77, in->env[e].values[31] = 7));
+		want = was;
+		want.env[e].values[0] = 5;
+		CHECK(error == TABBY_SONG_OK && same_envelopes(b.instruments->ins[0], &want), "%s %s: a value gave %d", path, r, error);
+		TRY_INSTRUMENT(error, b.sequence, 1, in->env[e].values[0] = was.env[e].values[0]);
+		CHECK(error == TABBY_SONG_OK && same_envelopes(b.instruments->ins[0], &was), "%s %s: a value put back gave %d", path, r,
+			error);
+		/* BASS takes an XM's or MO3's envelope from the fields once it's edited */
+		if (!bass || it_file)
+			CHECK(plays_alike(&a, &b, ruleset), "%s %s: a value there and back plays differently", path, r);
+		if (bass) {
+			struct tabby_song c;
+
+			import(path, ruleset, NULL, &c);
+			TRY_INSTRUMENT(error, c.sequence, 1, in->env[e].values[0] = 5);
+			TRY_INSTRUMENT(error, c.sequence, 1, (in->env[e].values[0] = was.env[e].values[0],
+				in->flags &= ~((loop_past ? loop : 0) | (sustain_past ? sustain : 0))));
+			CHECK(error == TABBY_SONG_OK && plays_alike(&b, &c, ruleset), "%s %s: a loop past the nodes is heard", path, r);
+			tabby_song_release(&c);
+		}
+		/* a node more: both are fitted, and what's past the new count is 0 */
+		TRY_INSTRUMENT(error, b.sequence, 1, (k = in->env[e].nodes++, in->env[e].ticks[k] = 200, in->env[e].values[k] = 9));
+		{
+			const struct tabby_song_envelope *now = &b.instruments->ins[0]->env[e];
+			int zero = 1;
+
+			for (k = now->nodes; k < TABBY_ENV_NODES; k++)
+				zero &= now->ticks[k] == 0 && now->values[k] == 0;
+			CHECK(error == TABBY_SONG_OK && zero && now->nodes == env->nodes + 1 && now->ticks[env->nodes] == 200
+				&& now->loop_end == (env->loop_end > env->nodes ? env->nodes : env->loop_end)
+				&& now->loop_start == (env->loop_start > env->nodes ? env->nodes : env->loop_start)
+				&& now->sustain_end == (env->sustain_end > env->nodes ? env->nodes : env->sustain_end)
+				&& now->sustain_start == (env->sustain_start > env->nodes ? env->nodes : env->sustain_start),
+				"%s %s: a node more leaves loop %d to %d and sustain %d to %d", path, r, now->loop_start, now->loop_end,
+				now->sustain_start, now->sustain_end);
+		}
+		tabby_song_release(&b);
+		/* only one pair changes: the other stays */
+		import(path, ruleset, NULL, &b);
+		TRY_INSTRUMENT(error, b.sequence, 1, in->env[e].loop_end = 31);
+		CHECK(error == TABBY_SONG_OK && b.instruments->ins[0]->env[e].loop_end == env->nodes - 1
+			&& b.instruments->ins[0]->env[e].sustain_start == env->sustain_start
+			&& b.instruments->ins[0]->env[e].sustain_end == env->sustain_end, "%s %s: the loop's end alone", path, r);
+		TRY_INSTRUMENT(error, b.sequence, 1, (in->env[e].sustain_start = 1, in->env[e].sustain_end = 0));
+		CHECK(error == TABBY_SONG_OK && b.instruments->ins[0]->env[e].sustain_start == 1
+			&& b.instruments->ins[0]->env[e].sustain_end == 1, "%s %s: a sustain that ends before it starts", path, r);
+		tabby_song_release(&b);
+		import(path, ruleset, NULL, &b);
+	}
+	CHECK(past, "%s %s: no loop past the nodes", path, r);
+	tabby_song_release(&a);
+	tabby_song_release(&b);
+}
+
 /* Random envelopes while the song plays */
 static void envelope_storm(const char *path, int ruleset)
 {
@@ -3242,7 +3321,7 @@ static void envelope_storm(const char *path, int ruleset)
 /* Envelopes that files have and a host wouldn't draw (SPEC-edit 8.1) */
 static void envelopes(int n, char **files)
 {
-	int i, k, turned = 0;
+	int i, k, turned = 0, past = 0;
 
 	for (k = 0; k < RULES; k++) {
 		envelope_limits(rules[k].ruleset, rules[k].name);
@@ -3250,14 +3329,17 @@ static void envelopes(int n, char **files)
 			if (strstr(files[i], "/order-")) {
 				turned_nodes(files[i], rules[k].ruleset, rules[k].name);
 				turned++;
+			} else if (strstr(files[i], "/loop-")) {
+				loops_past_nodes(files[i], rules[k].ruleset, rules[k].name);
+				past++;
 			}
 			if (strstr(files[i], ".it") || strstr(files[i], ".xm") || strstr(files[i], ".mo3"))
 				envelope_storm(files[i], rules[k].ruleset);
 		}
 	}
-	CHECK(turned, "no songs with nodes out of order");
+	CHECK(turned && past, "no songs with such envelopes");
 	if (!bad)
-		printf("     %d runs with nodes out of order\n", turned);
+		printf("     %d runs with nodes out of order, %d with loops past the last node\n", turned, past);
 }
 
 static void instruments(int n, char **files)
