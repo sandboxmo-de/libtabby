@@ -410,6 +410,48 @@ static void mix_run(struct bass_engine *en, struct bass_voice *v, int32_t *acc, 
 #undef MIX_RUN
 }
 
+/* Brings a voice's position back into its loop; 0 when it's past where it ends */
+static inline TABBY_ALWAYS_INLINE int voice_bound(const struct bass_engine *en, struct bass_voice *v)
+{
+	const struct bass_smp *s = v->smp;
+
+	if (v->step >= 0) {
+		if (v->lmode == 1) {
+			while (v->pos >= v->lend)
+				v->pos += v->lstart - v->lend;
+		} else if (v->lmode == 2) {
+			if (v->pos >= v->lend) {
+				v->pos = 2 * v->lend - v->pos - 1;
+				v->step = -v->step;
+				v->frac = 32767 - v->frac;
+			}
+		} else if (v->pos >= s->length) {
+			return 0;
+		}
+	} else if (v->lmode == 2) {
+		if ((int32_t)v->pos < (int32_t)v->lstart) {
+			v->pos = 2 * v->lstart - v->pos - (is_xm(en) ? 1 : 0);
+			v->step = -v->step;
+			v->frac = 32767 - v->frac;
+		}
+	} else if (v->lmode == 1) {
+		/* playing backwards (S9F) through a forward loop */
+		while ((int32_t)v->pos < (int32_t)v->lstart)
+			v->pos += v->lend - v->lstart;
+	} else if ((int32_t)v->pos < 0) {
+		return 0;
+	}
+	if (v->pos > s->length) {
+		return 0;
+	}
+	return 1;
+}
+
+int bass_voice_bound(const struct bass_engine *en, struct bass_voice *v)
+{
+	return voice_bound(en, v);
+}
+
 void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, int n)
 {
 	while (n > 0 && v->on) {
@@ -417,36 +459,7 @@ void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, 
 		int cnt = n;
 		int64_t total;
 
-		/* loops and the sample end */
-		if (v->step >= 0) {
-			if (v->lmode == 1) {
-				while (v->pos >= v->lend)
-					v->pos += v->lstart - v->lend;
-			} else if (v->lmode == 2) {
-				if (v->pos >= v->lend) {
-					v->pos = 2 * v->lend - v->pos - 1;
-					v->step = -v->step;
-					v->frac = 32767 - v->frac;
-				}
-			} else if (v->pos >= s->length) {
-				v->on = 0;
-				break;
-			}
-		} else if (v->lmode == 2) {
-			if ((int32_t)v->pos < (int32_t)v->lstart) {
-				v->pos = 2 * v->lstart - v->pos - (is_xm(en) ? 1 : 0);
-				v->step = -v->step;
-				v->frac = 32767 - v->frac;
-			}
-		} else if (v->lmode == 1) {
-			/* playing backwards (S9F) through a forward loop */
-			while ((int32_t)v->pos < (int32_t)v->lstart)
-				v->pos += v->lend - v->lstart;
-		} else if ((int32_t)v->pos < 0) {
-			v->on = 0;
-			break;
-		}
-		if (v->pos > s->length) {
+		if (!voice_bound(en, v)) {
 			v->on = 0;
 			break;
 		}

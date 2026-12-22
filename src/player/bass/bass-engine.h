@@ -321,6 +321,9 @@ void bass_smp_window(struct bass_smp *s, uint32_t b, const struct tabby_edge_ove
 /* point i of channel c as the mixer plays it, with the edge record */
 int32_t bass_smp_get(const struct bass_smp *s, int c, uint32_t i);
 void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, int n);
+/* Brings a voice that has run past an end back into its loop, as the mixer does
+ * before it reads; 0 when the voice ends there instead */
+int bass_voice_bound(const struct bass_engine *en, struct bass_voice *v);
 
 /* Whether a voice is left out of the output: a channel's own voice, or a
  * background voice of a muted channel (SPEC-player 7.2) */

@@ -468,6 +468,64 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 void it_voice_recheck(const struct it_engine *en, struct it_voice *v);
 
 /* it-mix.c */
+#define IT_POS_ONE ((int64_t)1 << 32)  /* a frame, in a voice's position */
+/* The bound check (mixer 4.2): brings a voice that has run past an end back into
+ * its loop before it is read; 0 when the voice stops there instead */
+static inline int it_voice_bound(struct it_voice *v)
+{
+	const int loops = (v->flags & IT_F_LOOP) != 0;
+	const int64_t L = loops ? (int64_t)v->loop_start : 0, P = v->plen;
+	const int64_t ls = v->loop_start;
+	int64_t w;
+
+	if (v->inc == 0 || P == 0)
+		return 0;
+	if (v->pos < L * IT_POS_ONE) {
+		if (v->inc < 0) {
+			v->pos = L * IT_POS_ONE + (L * IT_POS_ONE - v->pos);
+			if (v->pos < L * IT_POS_ONE || v->pos >= (int64_t)((uint32_t)(v->loop_start + v->plen) / 2) * IT_POS_ONE)
+				v->pos = L * IT_POS_ONE;
+			v->inc = -v->inc;
+			v->flags &= ~IT_F_BACKWARDS;
+			if (!loops || v->pos >= P * IT_POS_ONE) {
+				v->pos = P * IT_POS_ONE;
+				return 0;
+			}
+		} else if (v->pos < 0) {
+			v->pos = 0;
+		}
+	} else if (v->pos >= P * IT_POS_ONE) {
+		if (!loops)
+			return 0;
+		if (v->flags & IT_F_PINGPONG) {
+			const int64_t over = v->pos - P * IT_POS_ONE;
+
+			if (v->inc > 0) {
+				v->inc = -v->inc;
+				v->flags |= IT_F_BACKWARDS;
+			}
+			if (over < ((int64_t)v->loop_end - (int64_t)v->loop_start - 1) * IT_POS_ONE)
+				v->pos = (P - 1) * IT_POS_ONE - over;
+			else
+				v->pos = ls * IT_POS_ONE;
+		} else {
+			if (v->inc < 0)
+				v->inc = -v->inc;
+			v->pos += (L - P) * IT_POS_ONE;
+			if (v->pos < L * IT_POS_ONE)
+				v->pos = ls * IT_POS_ONE;
+			v->wrapped = 1;
+		}
+	}
+	w = v->pos >> 32;
+	if (w < L && (w < 0 || v->inc < 0))
+		return 0;
+	if (w < 0 || w >= P)
+		return 0;
+	if (v->pos < ls * IT_POS_ONE || v->pos >= (ls + 16) * IT_POS_ONE)
+		v->wrapped = 0;
+	return 1;
+}
 /* Mixes n frames, at most 512, of the listed voices into work */
 void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t *work, uint32_t n);
 /* Moves the listed voices n frames without mixing (seek 4.6) */
