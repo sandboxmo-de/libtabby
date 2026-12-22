@@ -1922,10 +1922,10 @@ static int blank_patterns(const char *dir)
 	return bad != 0;
 }
 
-/* The p-mtm-*.mtm modules, one line for each and rule set: the frames of its
- * first 8 seconds at 44100 Hz without looping, and the hash of the 16-bit
- * output in calls of 4096 frames. write prints the lines, otherwise they're
- * compared with the list. */
+/* The p-mtm-*.mtm modules, and MO3s made from some of them, which play the
+ * same. One line for each and rule set: the frames of its first 8 seconds at
+ * 44100 Hz without looping, and the hash of the 16-bit output in calls of 4096
+ * frames. write prints the lines, otherwise they're compared with the list. */
 static int mtm_rules(const char *list, int n, char **files, int write)
 {
 	FILE *f = fopen(list, write ? "w" : "r");

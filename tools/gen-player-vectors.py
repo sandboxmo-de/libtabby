@@ -25,6 +25,8 @@ import os
 import struct
 import sys
 
+import mo3_file
+
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'tests/player/vectors'
 
 
@@ -274,6 +276,15 @@ def kinds(bits, stereo):
     ]
 
 
+def mtm_samples():
+    """(points, looped, finetune byte, volume), as mtm_song() describes them"""
+    shot = [128 + int(100 * (1 - i / 3000) * (1 if (i // 16) & 1 else -1)) for i in range(3000)]
+    loop = [128 + (i * 5) % 160 - 80 for i in range(64)]
+    smps = [(shot, 0, 0, 64), (loop, 1, 0, 64), ([], 0, 0, 50), (loop, 1, 0, 80), (shot, 0, 7, 64), (loop, 1, 8, 20)]
+    smps += [(loop, 1, f, 48) for f in range(16)]
+    return smps
+
+
 def mtm_song(channels, orders=(0,), last_order=None, tracks=None):
     """channels: a list of {row: (pitch, instrument, effect, parameter)} for pattern 0, or tracks: a
     list of such lists, one for each pattern. The samples: 1 a short one-shot, 2 looped, 3 empty, 4 looped
@@ -281,10 +292,7 @@ def mtm_song(channels, orders=(0,), last_order=None, tracks=None):
     22 looped with each finetune nibble"""
     pats = tracks or [channels]
     nchan = max(len(p) for p in pats)
-    shot = [128 + int(100 * (1 - i / 3000) * (1 if (i // 16) & 1 else -1)) for i in range(3000)]
-    loop = [128 + (i * 5) % 160 - 80 for i in range(64)]
-    smps = [(shot, 0, 0, 64), (loop, 1, 0, 64), ([], 0, 0, 50), (loop, 1, 0, 80), (shot, 0, 7, 64), (loop, 1, 8, 20)]
-    smps += [(loop, 1, f, 48) for f in range(16)]
+    smps = mtm_samples()
     data = b''
     for p in pats:
         for c in range(nchan):
@@ -303,6 +311,31 @@ def mtm_song(channels, orders=(0,), last_order=None, tracks=None):
     return h + bytes(orders).ljust(128, b'\0') + data + b''.join(bytes(s[0]) for s in smps)
 
 
+def mtm_in_mo3(channels):
+    """The song of mtm_song(channels) as an MO3 made from it, with what BASS takes from the MTM
+    (SPEC-load-mtm 8.1). An instrument has the sample of its number."""
+    tracks = []
+    for cells in channels:
+        t = b''
+        for row in range(64):
+            pitch, ins, fx, param = cells.get(row, (0, 0, 0, 0))
+            cmds = [(1, pitch + 23)] if pitch else []
+            cmds += [(2, ins - 1)] if ins else []
+            cmds += [(fx + 3, param)] if fx or param else []
+            t += mo3_file.entry(1, cmds)
+        tracks.append(t)
+    smps = mtm_samples()
+    pans = [17 * p for p in (4, 11, 8, 0)] * 16
+    hdr = mo3_file.header(channels=len(channels), tracks=len(tracks), ninst=len(smps), nsmp=len(smps), flags=mo3_file.F_NOTXM,
+                          gvol=64, chpan=pans)
+    ins = [(b'', b'', mo3_file.ins_record(pairs=[(n, i) for n in range(120)])) for i in range(len(smps))]
+    recs = [(b'', b'', mo3_file.smp_record(word=(((f ^ 8) & 15) + 8) * 16, vol=min(vol, 64), length=len(pts),
+                                         loop=(8, len(pts)) if looped else (0, 0), flags=0x10 if looped else 0), None)
+            for pts, looped, f, vol in smps]
+    m = mo3_file.music(hdr=hdr, table=list(range(len(tracks))), tracks=tracks, instruments=ins, samples=recs)
+    return mo3_file.container(m, samples=b''.join(bytes(p ^ 128 for p in s[0]) for s in smps))
+
+
 def cells_at(*cells):
     return dict(cells)
 
@@ -313,7 +346,11 @@ def mtm_rules():
     out = []
 
     def add(name, *channels):
-        out.append(('p-mtm-%s.mtm' % name, mtm_song([c if i else {**end, **c} for i, c in enumerate(channels)])))
+        song = [c if i else {**end, **c} for i, c in enumerate(channels)]
+        out.append(('p-mtm-%s.mtm' % name, mtm_song(song)))
+        # an MO3 made from an MTM plays the same
+        if name in ('tune', 'instrument-alone', 'slide', 'offset', 'tremolo', 'delay'):
+            out.append(('p-mtm-%s.mo3' % name, mtm_in_mo3(song)))
     # 1: every finetune, at pitches in each octave
     add('tune', cells_at(*[(i, (1 + 4 * i, 7 + i, 0, 0)) for i in range(16)]), cells_at(*[(i, (63 - 4 * i, 22 - i, 0, 0)) for i in range(16)]))
     # 2: an F00 in the middle, and on the first row

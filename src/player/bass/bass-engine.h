@@ -17,15 +17,6 @@
 
 #define RAMP_FRAMES(rate) ((rate) / 200)
 
-/* A bit of the engine's flags that BASS's format word doesn't have: an MTM
- * file, which BASS plays by rules of its own (SPEC-load-mtm 8.2). An MO3 made
- * from one has the same word and doesn't get it. */
-#define BASS_FMT_MTM 0x80000000u
-static inline uint32_t bass_engine_flags(uint32_t flags, int source)
-{
-	return source == TABBY_SONG_FORMAT_MTM ? flags | BASS_FMT_MTM : flags;
-}
-
 struct bass_smp {
 	const void *data;       /* the bank's points, interleaved when stereo */
 	int bits8;              /* 8-bit points, read times 256 */
@@ -184,7 +175,7 @@ struct bass_engine {
 	int ninstruments, nsamples, nsmp;
 
 	/* the song's values */
-	uint32_t flags;         /* BASS_FMT_*, BASS_FMT_MTM included */
+	uint32_t flags;         /* BASS_FMT_* */
 	int separation;
 	const uint8_t *sfx_macro;       /* 16 */
 	const uint8_t (*zxx_macro)[2];  /* 128 */
@@ -225,7 +216,12 @@ static inline int is_xm(const struct bass_engine *en) { return !(en->flags & BAS
 static inline int is_it(const struct bass_engine *en) { return (en->flags & BASS_FMT_IT) != 0; }
 static inline int is_s3m(const struct bass_engine *en) { return (en->flags & BASS_FMT_S3M) != 0; }
 static inline int is_mod(const struct bass_engine *en) { return (en->flags & BASS_FMT_MOD) != 0; }
-static inline int is_mtm(const struct bass_engine *en) { return (en->flags & BASS_FMT_MTM) != 0; }
+/* An MTM, or an MO3 made from one: the format word has not-XM and names no other
+ * format. BASS plays those by rules of their own (SPEC-load-mtm 8.2). */
+static inline int is_mtm(const struct bass_engine *en)
+{
+	return (en->flags & (BASS_FMT_NOTXM | BASS_FMT_IT | BASS_FMT_S3M | BASS_FMT_MOD)) == BASS_FMT_NOTXM;
+}
 static inline int ins_mode(const struct bass_engine *en)
 {
 	return is_xm(en) || (en->flags & BASS_FMT_INSTRUMENTS);

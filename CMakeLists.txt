@@ -329,7 +329,9 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		target_link_libraries(tabby-player-test PRIVATE tabby)
 		add_test(NAME player-renders COMMAND tabby-player-test renders
 			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
-		file(GLOB TABBY_MTM_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/*.mtm)
+		file(GLOB TABBY_MTM_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mtm-*.mtm
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mtm-*.mo3)
+		list(SORT TABBY_MTM_FILES)
 		list(SORT TABBY_MTM_FILES)
 		add_test(NAME player-mtm-rules COMMAND tabby-player-test mtm-rules
 			${PROJECT_SOURCE_DIR}/tests/player/mtm-renders.txt ${TABBY_MTM_FILES})

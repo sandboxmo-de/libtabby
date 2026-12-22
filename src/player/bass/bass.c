@@ -676,7 +676,7 @@ static void take_song(struct bass_player *bp)
 	struct bass_engine *en = &bp->en;
 	const struct bass_song *bs = bp->bs;
 
-	en->flags = bass_engine_flags(bs->flags, bs->model.source);
+	en->flags = bs->flags;
 	en->separation = bs->separation;
 	en->sfx_macro = bs->sfx_macro;
 	en->zxx_macro = (const uint8_t (*)[2])bs->zxx_macro;

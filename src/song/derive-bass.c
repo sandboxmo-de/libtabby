@@ -1564,7 +1564,7 @@ void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, cons
 		n -= o->relnote * 128;
 		o->tune = to == TABBY_SONG_FORMAT_XM ? (int32_t)((uint8_t)(n & 0xF8) ^ 0x80u)
 			: ((((n + 72) / 16 - 4) & 15) ^ 8) * 16;
-		if (k->source == TABBY_SONG_FORMAT_MTM)
+		if ((k->source == TABBY_SONG_FORMAT_MO3 ? k->made_from : k->source) == TABBY_SONG_FORMAT_MTM)
 			o->tune += 128;
 	}
 	/* a global volume only plays under IT's formula */
