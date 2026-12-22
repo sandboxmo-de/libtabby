@@ -2455,7 +2455,8 @@ static void instrument_numbers(int ruleset, const char *r)
  * that wait at tick 20, a fadeout, and an autovibrato with a sweep. Channel 1 has a note with a
  * key off on row 10, a note without a number on row 20 and one with it on row 30. slide 1 has
  * a 3xx with a note on row 2 and one without on rows 4 and 32, and slide 2 has a sample without
- * a loop, which is over in 12 ticks. */
+ * a loop, which is over in 12 ticks. slide 3 has a 3xx with a note on rows 0 and 1, before the
+ * first note on row 2, and one without on row 4. */
 #define XM_KEY_OFF (10 * 6)
 static void put(uint8_t **d, unsigned v, int bytes)
 {
@@ -2507,13 +2508,17 @@ static void xm_song(struct tabby_song *song, int ruleset, int slide, int linear)
 			{ 0, 49, 1, 0, 0, 0 }, { 10, 97, 0, 0, 0, 0 }, { 20, 53, 0, 0, 0, 0 }, { 30, 49, 1, 0, 0, 0 },
 			{ 2, 56, 0, 0, 3, 4 }, { 4, 0, 0, 0, 3, 4 }, { 32, 0, 0, 0, 3, 4 },
 		};
+		static const uint8_t first[][6] = {
+			{ 0, 60, 0, 0, 3, 4 }, { 1, 56, 0, 0, 3, 4 }, { 2, 49, 1, 0, 0, 0 }, { 4, 0, 0, 0, 3, 4 },
+		};
+		const uint8_t (*row)[6] = slide == 3 ? first : cells;
 		const int count = slide == 1 ? 7 : 4;
 		int j;
 
-		for (j = 0; j < count && cells[j][0] != k; j++)
+		for (j = 0; j < count && row[j][0] != k; j++)
 			;
 		if (j < count) {
-			memcpy(d, cells[j] + 1, 5);
+			memcpy(d, row[j] + 1, 5);
 			d += 5;
 		} else {
 			put(&d, 0x80, 1);
@@ -2779,6 +2784,47 @@ static void xm_slides(int ruleset, const char *r)
 		}
 }
 
+/* The same while the channel has a slide target and hasn't started a note. Until row 1 there's a
+ * 3xx to come that sets one in the new units, so a new player does the same. After it there's none. */
+static void xm_slides_first(int ruleset, const char *r)
+{
+	struct tabby_player_voice v, w;
+	struct tabby_song song;
+	tabby_player *p, *q;
+	int linear, late, m;
+
+	for (linear = 0; linear < 2; linear++)
+		for (late = 0; late < 2; late++) {
+			xm_song(&song, ruleset, 3, linear);
+			EDIT_INSTRUMENT(song, 1, in->vib_depth = 0);
+			p = player_on(&song, ruleset, 0, NULL);
+			xm_ticks(p, late ? 9 : 3, &v);
+			CHECK(!look(p, &v, 1), "%s: a slide starts an XM's first note", r);
+			EDIT_SONG(song.sequence, st->flags ^= TABBY_SONG_LINEAR);
+			q = player_on(&song, ruleset, 0, NULL);
+			xm_ticks(q, late ? 9 : 3, &v);
+			xm_ticks(p, late ? 11 : 17, &v);
+			xm_ticks(q, late ? 11 : 17, &w);
+			CHECK(v.step && v.step == w.step, "%s: a first note after the slides changed: step %d, not %d", r, (int)v.step,
+				(int)w.step);
+			for (m = 0; m < 20 && !late; m++)
+				if (!same_call(p, q, 1024)) {
+					CHECK(0, "%s: a first slide after the slides changed: call %d", r, m);
+					break;
+				}
+			if (late) {
+				xm_ticks(p, 20, &w);
+				CHECK(v.step == w.step, "%s: a target from before the slides changed: step %d to %d", r, (int)v.step, (int)w.step);
+				v = w;
+				xm_ticks(q, 20, &w);
+				CHECK(v.step != w.step, "%s: a target from before the first note does nothing", r);
+			}
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_song_release(&song);
+		}
+}
+
 /* The same edits under a pool's notes */
 static void xm_pool(int ruleset, const char *r)
 {
@@ -2866,6 +2912,7 @@ static void instruments(int n, char **files)
 		xm_instruments(rules[k].ruleset, rules[k].name);
 		xm_envelopes(rules[k].ruleset, rules[k].name);
 		xm_slides(rules[k].ruleset, rules[k].name);
+		xm_slides_first(rules[k].ruleset, rules[k].name);
 		xm_pool(rules[k].ruleset, rules[k].name);
 	}
 	for (i = 0; i < n; i++)

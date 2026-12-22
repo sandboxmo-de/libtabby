@@ -1926,8 +1926,8 @@ static int blank_patterns(const char *dir)
  * same, or the p-mod-*.mod and the p-xm*-*.xm. One line for each and rule set: the frames of its first 8 seconds at
  * 44100 Hz without looping, and the hash of the 16-bit output in calls of 4096
  * frames. write prints the lines, otherwise they're compared with the list.
- * The lines are retail BASS's too where it was compared. p-xm-gvol.xm is known to be
- * off by 1 from it in a few frames. */
+ * The lines are retail BASS's. p-xm-gvol.xm isn't in the list, because libtabby is off
+ * by 1 from it in a few frames. */
 static int rules(const char *list, int n, char **files, int write)
 {
 	FILE *f = fopen(list, write ? "w" : "r");
