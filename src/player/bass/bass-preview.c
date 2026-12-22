@@ -51,8 +51,10 @@ static void format_kind(const struct tabby_song_sample *s, struct tabby_bass_kin
 		k->flags = BASS_FMT_S3M | BASS_FMT_NOTXM;
 		break;
 	case TABBY_SONG_FORMAT_MOD:
-	case TABBY_SONG_FORMAT_MTM:
 		k->flags = BASS_FMT_MOD | BASS_FMT_NOTXM;
+		break;
+	case TABBY_SONG_FORMAT_MTM:
+		k->flags = BASS_FMT_NOTXM;
 		break;
 	default:
 		k->flags = BASS_FMT_IT | BASS_FMT_NOTXM | BASS_FMT_GXXSHARES | BASS_FMT_ITNEW;
@@ -287,8 +289,8 @@ static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 		bass_smp_window(smp, en->b, ov, count);
 	}
 
-	/* BASS doesn't read a transpose in a MOD song, so the note has it */
-	if ((kind.flags & BASS_FMT_MOD) && info.relnote) {
+	/* BASS doesn't read a transpose in a MOD or MTM song, so the note has it */
+	if ((is_mod(en) || is_mtm(en)) && info.relnote) {
 		const int note = in.note + info.relnote;
 
 		in.note = (uint16_t)CLAMP(note, TABBY_NOTE_FIRST, TABBY_NOTE_LAST);

@@ -474,7 +474,7 @@ int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 		o.playthrough = !is_bass(ruleset);
 	if (!is_bass(ruleset))
 		return create_it(out, sequence, &o);
-	if (!tabby_bass_available(sequence))
+	if (!tabby_bass_available(sequence, ruleset))
 		return TABBY_PLAYER_ERR_CONTENT;
 	flags = bass_flags(ruleset, o.flags);
 	if (!bass_flags_ok(sequence, ruleset, flags))
@@ -724,7 +724,7 @@ int tabby_player_set_live(tabby_player *p, int what, int value)
 /* ------------------------------------------------------------------------ */
 /* Recorded notes (SPEC-edit 6.8) */
 
-int tabby_note_read(const struct tabby_note *in, struct tabby_note *n)
+int tabby_note_read(const struct tabby_note *in, struct tabby_note *n, int key)
 {
 	const struct tabby_song_cell *c = &n->cell;
 
@@ -732,8 +732,9 @@ int tabby_note_read(const struct tabby_note *in, struct tabby_note *n)
 	if (!in)
 		return 0;
 	memcpy(n, in, in->size < sizeof(*n) ? in->size : sizeof(*n));
-	return (n->start == TABBY_NOTE_NEXT_FRAME || n->start == TABBY_NOTE_NEXT_TICK) && c->note <= TABBY_NOTE_LAST
-		&& tabby_song_cell_ok(c, TABBY_SONG_FORMAT_IT, TABBY_FORM_IT);
+	key = key && (n->flags & TABBY_NOTE_TRACKER_KEY);
+	return (key || ((n->start == TABBY_NOTE_NEXT_FRAME || n->start == TABBY_NOTE_NEXT_TICK)
+		&& c->note <= TABBY_NOTE_LAST)) && tabby_song_cell_ok(c, TABBY_SONG_FORMAT_IT, TABBY_FORM_IT);
 }
 
 int tabby_player_note_on(tabby_player *p, const struct tabby_note *in, uint32_t *id)
@@ -742,7 +743,7 @@ int tabby_player_note_on(tabby_player *p, const struct tabby_note *in, uint32_t 
 	uint32_t got = 0;
 	int e = TABBY_PLAYER_ERR_ARGUMENT;
 
-	if (p && tabby_note_read(in, &n) && n.channel >= 0 && n.channel < 64 && !n.instruments && !n.bank)
+	if (p && tabby_note_read(in, &n, p->it != NULL) && n.channel >= 0 && n.channel < 64 && !n.instruments && !n.bank)
 		e = p->it ? it_player_note_on(p->it, &n, &got) : bass_player_note_on(p->bass, &n, &got);
 	if (id)
 		*id = got;
@@ -813,7 +814,7 @@ int tabby_player_rebind(tabby_player *p)
 	bank = tabby_song_sequence_bank(p->seq);
 	if (!bank || !tabby_song_sequence_instruments(p->seq))
 		return TABBY_PLAYER_ERR_ARGUMENT;
-	if (!p->it && !tabby_bass_available(p->seq))
+	if (!p->it && !tabby_bass_available(p->seq, p->ruleset))
 		return TABBY_PLAYER_ERR_CONTENT;
 	if (played_prepare(p, &played) < 0)
 		return TABBY_PLAYER_ERR_NOMEM;
@@ -842,6 +843,11 @@ void tabby_player_position(const tabby_player *p, struct tabby_player_position *
 	}
 	bass_player_position(p->bass, &pos->order, &pos->row);
 	pos->frames = bass_player_delivered(p->bass);
+}
+
+int tabby_player_ruleset(const tabby_player *p)
+{
+	return p ? p->ruleset : 0;
 }
 
 /* ------------------------------------------------------------------------ */

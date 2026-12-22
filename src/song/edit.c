@@ -154,10 +154,36 @@ uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q)
 	case TABBY_SONG_FORMAT_XM:
 	case TABBY_SONG_FORMAT_MOD:
 		return 256;
+	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_MO3:
 		return q->pattern_slots > 240 ? q->pattern_slots : 240;
 	}
 	return 240;
+}
+
+/* The most channels and rows a pattern can have in the song's own form */
+static uint32_t source_channels(int format)
+{
+	switch (format) {
+	case TABBY_SONG_FORMAT_669:
+	case TABBY_SONG_FORMAT_OKT: return 8;
+	case TABBY_SONG_FORMAT_MTM:
+	case TABBY_SONG_FORMAT_ULT: return 32;
+	case TABBY_SONG_FORMAT_STM: return 4;
+	}
+	return GRID;
+}
+
+static uint32_t source_rows(int format)
+{
+	switch (format) {
+	case TABBY_SONG_FORMAT_669:
+	case TABBY_SONG_FORMAT_MTM:
+	case TABBY_SONG_FORMAT_STM:
+	case TABBY_SONG_FORMAT_ULT: return 64;
+	case TABBY_SONG_FORMAT_OKT: return 200;
+	}
+	return 65535;
 }
 
 static struct staged *find_staged(tabby_edit *e, uint32_t pattern)
@@ -226,6 +252,10 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	}
 	if (q->profile.format == TABBY_SONG_FORMAT_IT)
 		form = TABBY_FORM_SOURCE;
+	if (form == TABBY_FORM_SOURCE && rows > source_rows(q->profile.format)) {
+		fail(e, TABBY_SONG_ERR_ARGUMENT);
+		return NULL;
+	}
 	s = find_staged(e, pattern);
 	if (s && !s->removed) {
 		if (form != s->form || (rows && rows != s->rows)) {
@@ -348,6 +378,7 @@ static int in_range(unsigned v, unsigned lo, unsigned hi)
 	return v >= lo && v <= hi;
 }
 
+
 int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 {
 	const unsigned vol = c->type[0], fx = c->type[1];
@@ -358,6 +389,9 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 		return 0;
 	if (!it && format == TABBY_SONG_FORMAT_MOD) {
 		if (c->note > 4095)
+			return 0;
+	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) {
+		if (c->note > TABBY_NOTE_LAST)
 			return 0;
 	} else if (c->note > TABBY_NOTE_LAST && c->note < (it ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED)) {
 		return 0;
@@ -377,7 +411,8 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 			vol_ok |= vol == TABBY_CMD_XM_VIBRATO_SPEED || vol == TABBY_CMD_XM_PAN_SLIDE_LEFT
 				|| vol == TABBY_CMD_XM_PAN_SLIDE_RIGHT;
 			fx_ok |= fx == TABBY_CMD_XM_EFFECT(12) || fx == TABBY_CMD_XM_EFFECT(20)
-				|| fx == TABBY_CMD_XM_EFFECT(21);
+				|| fx == TABBY_CMD_XM_EFFECT(21) || fx == TABBY_CMD_IT_NOTE_SLIDE_UP
+				|| fx == TABBY_CMD_IT_NOTE_SLIDE_DOWN;
 		}
 	} else if (format == TABBY_SONG_FORMAT_XM) {
 		vol_ok |= in_range(vol, TABBY_CMD_XM_VOLUME, TABBY_CMD_XM_TONE_PORTAMENTO);
@@ -385,6 +420,17 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 	} else if (format == TABBY_SONG_FORMAT_S3M) {
 		vol_ok |= vol == TABBY_CMD_IT_VOLUME || vol == TABBY_CMD_IT_PAN || vol == TABBY_CMD_S3M_VOLUME;
 		fx_ok |= in_range(fx, TABBY_CMD_IT_A, TABBY_CMD_IT_Z) || in_range(fx, TABBY_CMD_S3M_C, TABBY_CMD_S3M_X);
+	} else if (format == TABBY_SONG_FORMAT_669) {
+		vol_ok |= vol == TABBY_CMD_IT_VOLUME;
+		fx_ok |= in_range(fx, TABBY_CMD_669_FX, TABBY_CMD_669_FX + 15) && c->param[1] < 16;
+	} else if (format == TABBY_SONG_FORMAT_STM) {
+		vol_ok |= vol == TABBY_CMD_IT_VOLUME;
+		fx_ok |= in_range(fx, TABBY_CMD_STM_FX, TABBY_CMD_STM_FX + 15);
+	} else if (format == TABBY_SONG_FORMAT_ULT) {
+		vol_ok |= in_range(vol, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
+		fx_ok |= in_range(fx, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
+	} else if (format == TABBY_SONG_FORMAT_OKT) {
+		fx_ok |= in_range(fx, TABBY_CMD_OKT_FX, TABBY_CMD_OKT_FX + 255);
 	} else {
 		fx_ok |= in_range(fx, TABBY_CMD_MOD_FX, TABBY_CMD_MOD_FX + 15);
 	}
@@ -395,6 +441,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 static int build_pattern(tabby_edit *e, struct staged *s)
 {
 	const int format = e->q->profile.format;
+	const uint32_t channels = s->form == TABBY_FORM_SOURCE ? source_channels(format) : GRID;
 	uint32_t r, c;
 
 	if (s->removed)
@@ -403,7 +450,7 @@ static int build_pattern(tabby_edit *e, struct staged *s)
 		for (c = 0; c < GRID; c++) {
 			const struct tabby_song_cell *cell = &s->grid[(size_t)r * GRID + c];
 
-			if (!tabby_song_cell_ok(cell, format, s->form)) {
+			if (!tabby_song_cell_ok(cell, format, s->form) || (c >= channels && !tabby_song_cell_empty(cell))) {
 				s->width = 0;
 				return TABBY_SONG_ERR_ARGUMENT;
 			}

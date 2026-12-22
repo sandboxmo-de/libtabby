@@ -118,6 +118,9 @@ typedef struct tabby_player tabby_player;
 int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 	const struct tabby_player_options *opt);
 void tabby_player_destroy(tabby_player *p);
+/* The rule set in use, TABBY_SONG_RULES_IT, _BASS20 or _BASS18: what was asked
+ * for, or the sequence's import rule set for DEFAULT. 0 for NULL. */
+int tabby_player_ruleset(const tabby_player *p);
 
 /* Changes the flags a rule set lets change while playing, the amplify level,
  * the loop count, the rate, the event ring and the voice limit, between render calls.
@@ -190,6 +193,14 @@ enum { TABBY_NOTE_NEXT_FRAME = 0, TABBY_NOTE_NEXT_TICK };
  * fadeout (the cut when it has none) */
 enum { TABBY_NOTE_RELEASE = 0, TABBY_NOTE_STOP, TABBY_NOTE_FADE_OUT };
 
+/* A note's flags. TRACKER_KEY makes a recorded note the one Schism plays for a key
+ * pressed on a channel, which isn't quite the cell it writes: see
+ * tabby_player_note_on(). With it, a note that names neither an instrument nor a
+ * sample plays nothing, or with LAST_NUMBER the channel's last one, as typing a note
+ * in Schism's pattern editor does. The BASS rule sets and previews ignore both, and
+ * LAST_NUMBER does nothing by itself. */
+enum { TABBY_NOTE_TRACKER_KEY = 0x1, TABBY_NOTE_LAST_NUMBER = 0x2 };
+
 /* A note is a pattern cell played now: the note map, new note action,
  * duplicate check and default volume and pan come from the code that plays a row.
  * Commands on the whole song (speed, tempo, global volume, jumps, breaks,
@@ -210,6 +221,7 @@ struct tabby_note {
 	/* previews only, NULL for a recorded note */
 	tabby_song_instruments *instruments;  /* NULL: the followed song's */
 	tabby_song_bank *bank;     /* NULL: the instrument set's, or the song's */
+	uint32_t flags;            /* TABBY_NOTE_TRACKER_KEY, TABBY_NOTE_LAST_NUMBER */
 };
 
 /* Records a note onto a song channel: it plays there as a cell would, with the
@@ -220,9 +232,23 @@ struct tabby_note {
  * replaces it. After the song has ended, a note leaves the player idle.
  *
  * *id names the note until it stops, wherever a new note action moves it; it's
- * 0 when there's nothing to play. TABBY_PLAYER_ERR_ARGUMENT for a channel, note,
- * instrument, sample or command that isn't valid. Both calls are made under the
- * lock render holds and never allocate. */
+ * 0 when there's nothing to play. Under the IT rules a sample number past the song's
+ * count, up to 235, is an empty slot: it plays silence, with id 0, in place of the
+ * channel's old note. TABBY_PLAYER_ERR_ARGUMENT for a channel, note, instrument,
+ * sample or command that isn't valid.
+ *
+ * With TABBY_NOTE_TRACKER_KEY, under the IT rules, the note is written straight into
+ * the channel's voice and heard from the next tick, whatever start says. The channel
+ * goes to full volume, center or the sound's own pan, and the filter the instrument
+ * sets or none; an instrument with a chosen sample plays the one it maps; slot 0
+ * counts only as a set volume; and the effect acts as on a row's later ticks, until the
+ * song's next row. All of that stays on the channel for the song's next notes, and
+ * after a sample alone, or a note that names nothing, in an instrument-mode song, the
+ * song's cells there without an instrument number play no note. The note can also be a note off, cut or fade, or
+ * none. Releasing it acts on whatever the channel plays by then, unless another note
+ * has been recorded there.
+ *
+ * Both calls are made under the lock render holds and never allocate. */
 int tabby_player_note_on(tabby_player *p, const struct tabby_note *n, uint32_t *id);
 /* Ends a note as TABBY_NOTE_* says; id 0 ends every recorded one. An id that
  * doesn't sound any more is fine. A note released before it has started is
@@ -272,6 +298,7 @@ struct tabby_player_snapshot {
 #define TABBY_VOICE_RELEASED 0x04u
 #define TABBY_VOICE_FADING   0x08u
 #define TABBY_VOICE_FILTER   0x10u  /* the resonant filter is on */
+#define TABBY_VOICE_UNHEARD  0x20u  /* past voice_limit when the last frame was mixed */
 
 /* A voice, in the same units under every rule set */
 struct tabby_player_voice {
@@ -289,10 +316,14 @@ struct tabby_player_voice {
 	int volume;                /* the note's, 0..64 */
 	int final_volume;          /* with the envelope, the fade and every other volume but the
 	                              song's mixing volume: 0..65535 */
+	int channel_volume;        /* 0..64 */
+	int fade;                  /* what the fadeout has left of the note: 65535 before it starts, to 0 */
 	int pan, final_pan;        /* 0..256, 128 center; final with the envelope and the rest */
 	uint32_t flags;            /* TABBY_VOICE_* */
 	int cutoff, resonance;     /* 0..127 */
-	int envelope[3];           /* ticks into the volume, pan and pitch envelopes, or -1 */
+	int envelope[3];           /* ticks into the volume, pan and pitch envelopes, or -1: where the
+	                              tick being heard took its value, so a note's first tick is 0.
+	                              Schism's own counters are already at the next tick's */
 	int level;                 /* 0..65535: the loudest point of about the next 256 frames, at
 	                              the final volume; 0 for a muted voice */
 };

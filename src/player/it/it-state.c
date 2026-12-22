@@ -195,7 +195,7 @@ static const struct field voice_fields[] = {
 	V(r_vp, 1, 1, 0, 255),
 	V(r_ft, 1, 1, 0, 255),
 	V(r_fp, 1, 1, 0, 255),
-	V(lastins, 2, 1, 0, 65535),
+	V(lastins, 4, 1, IT_NO_LAST, 65535),
 	V(rowcmd, 1, 1, 0, 2),
 	V(owner, 1, 1, 0, IT_CHANNELS),
 	V(reso, 1, 1, 0, 255),
@@ -855,6 +855,7 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 	}
 	/* the voices come without ids, so no note call reaches them */
 	ip->live_set = 0;
+	memset(ip->keys, 0, sizeof(ip->keys));
 	read_payload(ip, &m, in + HEADER, payload, raw, 1, mute, solo);
 	if (ip->rec.count > ip->rec.room)
 		ip->rec.room = ip->rec.count;

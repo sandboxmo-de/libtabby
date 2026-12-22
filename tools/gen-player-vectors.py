@@ -15,7 +15,8 @@ under a pattern delay, p-filter-note.it a filtered note replaced by one with a Z
 p-tremor-note.it tremor across two notes. p-s3m-cut-SPEED.s3m has SC0 with and without a
 note, and an S00 after an SA1; p-cut-SPEED.it has the SC0s alone. p-blank.it and p-blank.s3m
 play every kind of blank pattern. The other p-s3m-*.s3m have S3M's C, V, X and S effects on a
-DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
+DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py. The p-mtm-*.mtm have the rules
+BASS plays MTM files by, one or two in each (SPEC-load-mtm 8.2).
 
     python3 -I tools/gen-player-vectors.py OUTDIR
 """
@@ -23,6 +24,8 @@ DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py.
 import os
 import struct
 import sys
+
+import mo3_file
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'tests/player/vectors'
 
@@ -273,6 +276,157 @@ def kinds(bits, stereo):
     ]
 
 
+def mtm_samples():
+    """(points, looped, finetune byte, volume), as mtm_song() describes them"""
+    shot = [128 + int(100 * (1 - i / 3000) * (1 if (i // 16) & 1 else -1)) for i in range(3000)]
+    loop = [128 + (i * 5) % 160 - 80 for i in range(64)]
+    smps = [(shot, 0, 0, 64), (loop, 1, 0, 64), ([], 0, 0, 50), (loop, 1, 0, 80), (shot, 0, 7, 64), (loop, 1, 8, 20)]
+    smps += [(loop, 1, f, 48) for f in range(16)]
+    return smps
+
+
+def mtm_song(channels, orders=(0,), last_order=None, tracks=None):
+    """channels: a list of {row: (pitch, instrument, effect, parameter)} for pattern 0, or tracks: a
+    list of such lists, one for each pattern. The samples: 1 a short one-shot, 2 looped, 3 empty, 4 looped
+    at volume 80, 5 the one-shot at finetune 7, 6 looped at finetune -8 and volume 20, and 7 to
+    22 looped with each finetune nibble"""
+    pats = tracks or [channels]
+    nchan = max(len(p) for p in pats)
+    smps = mtm_samples()
+    data = b''
+    for p in pats:
+        for c in range(nchan):
+            t = bytearray(192)
+            for row, (pitch, ins, fx, param) in (p[c] if c < len(p) else {}).items():
+                t[3 * row:3 * row + 3] = bytes([(pitch << 2) | (ins >> 4), ((ins & 15) << 4) | fx, param])
+            data += bytes(t)
+    for k in range(len(pats)):
+        data += b''.join(u16(k * nchan + c + 1 if c < nchan else 0) for c in range(32))
+    h = b'MTM\x10' + b'player'.ljust(20, b'\0') + u16(len(pats) * nchan) + u8(len(pats) - 1)
+    h += u8(len(orders) - 1 if last_order is None else last_order) + u16(0) + u8(len(smps)) + u8(0) + u8(64) + u8(nchan)
+    h += bytes([4, 11, 8, 0] * 8)
+    for pts, looped, fine, vol in smps:
+        h += b'smp'.ljust(22, b'\0') + u32(len(pts)) + u32(8 if looped else 0) + u32(len(pts) if looped else 0)
+        h += u8(fine) + u8(vol) + u8(0)
+    return h + bytes(orders).ljust(128, b'\0') + data + b''.join(bytes(s[0]) for s in smps)
+
+
+def mtm_in_mo3(channels):
+    """The song of mtm_song(channels) as an MO3 made from it, with what BASS takes from the MTM
+    (SPEC-load-mtm 8.1). An instrument has the sample of its number. BASS 1.8 loads versions up to 3,
+    and flag 0x20000 is in every real MO3."""
+    tracks = []
+    for cells in channels:
+        t = b''
+        for row in range(64):
+            pitch, ins, fx, param = cells.get(row, (0, 0, 0, 0))
+            cmds = [(1, pitch + 23)] if pitch else []
+            cmds += [(2, ins - 1)] if ins else []
+            cmds += [(fx + 3, param)] if fx or param else []
+            t += mo3_file.entry(1, cmds)
+        tracks.append(t)
+    smps = mtm_samples()
+    pans = [17 * p for p in (4, 11, 8, 0)] * 16
+    hdr = mo3_file.header(channels=len(channels), tracks=len(tracks), ninst=len(smps), nsmp=len(smps), flags=mo3_file.F_NOTXM | 0x20000,
+                          gvol=64, chpan=pans)
+    ins = [(b'', b'', mo3_file.ins_record(pairs=[(n, i) for n in range(120)])) for i in range(len(smps))]
+    recs = [(b'', b'', mo3_file.smp_record(word=(((f ^ 8) & 15) + 8) * 16, vol=min(vol, 64), length=len(pts),
+                                         loop=(8, len(pts)) if looped else (0, 0), flags=0x10 if looped else 0), None)
+            for pts, looped, f, vol in smps]
+    m = mo3_file.music(hdr=hdr, table=list(range(len(tracks))), tracks=tracks, instruments=ins, samples=recs)
+    return mo3_file.container(m, version=3, samples=b''.join(bytes(p ^ 128 for p in s[0]) for s in smps))
+
+
+def cells_at(*cells):
+    return dict(cells)
+
+
+def mtm_rules():
+    """(name, file) for each MTM rule. Every pattern ends with a D00 to keep it short."""
+    end = {31: (0, 0, 13, 0)}
+    out = []
+
+    def add(name, *channels):
+        song = [c if i else {**end, **c} for i, c in enumerate(channels)]
+        out.append(('p-mtm-%s.mtm' % name, mtm_song(song)))
+        # an MO3 made from an MTM plays the same
+        if name in ('tune', 'instrument-alone', 'slide', 'offset', 'tremolo', 'delay'):
+            out.append(('p-mtm-%s.mo3' % name, mtm_in_mo3(song)))
+    # 1: every finetune, at pitches in each octave
+    add('tune', cells_at(*[(i, (1 + 4 * i, 7 + i, 0, 0)) for i in range(16)]), cells_at(*[(i, (63 - 4 * i, 22 - i, 0, 0)) for i in range(16)]))
+    # 2: an F00 in the middle, and on the first row
+    add('f00', cells_at((0, (24, 2, 0, 0)), (6, (0, 0, 15, 0)), (7, (30, 2, 0, 0))))
+    add('f00-first', cells_at((0, (24, 2, 15, 0)), (4, (30, 2, 0, 0))))
+    # 3 and 4: notes and instrument numbers on their own, before and after a note start that finds nothing
+    add('no-instrument', cells_at((0, (24, 0, 12, 40)), (2, (0, 2, 0, 0)), (4, (24, 0, 0, 0)), (6, (24, 2, 0, 0)), (8, (28, 0, 0, 0)),
+                               (10, (24, 3, 0, 0)), (12, (26, 0, 0, 0)), (14, (26, 2, 0, 0)), (16, (26, 40, 0, 0)), (18, (0, 2, 0, 0)),
+                               (20, (31, 0, 0, 0)), (22, (31, 2, 0, 0))))
+    add('instrument-alone', cells_at((0, (24, 2, 12, 20)), (3, (0, 6, 0, 0)), (6, (29, 0, 0, 0)), (9, (0, 2, 12, 10)), (12, (0, 1, 0, 0)),
+                                  (15, (24, 0, 0, 0)), (18, (0, 3, 0, 0)), (21, (24, 0, 0, 0))))
+    # 5: slides to a note, on a sample that ended, with another instrument, and on a fresh channel
+    add('slide', cells_at((0, (24, 1, 0, 0)), (12, (36, 1, 3, 8)), (15, (36, 1, 0, 0)), (17, (24, 5, 3, 16)), (22, (30, 0, 5, 2))),
+        cells_at((0, (24, 2, 3, 8)), (4, (31, 6, 3, 8)), (10, (0, 0, 3, 0)), (14, (20, 0, 0, 0)), (18, (26, 0, 3, 4))))
+    # 6: sample offsets with a note, past the end, and alone
+    add('offset', cells_at((0, (24, 1, 9, 4)), (4, (24, 1, 9, 12)), (6, (26, 0, 0, 0)), (8, (24, 1, 0, 0)), (9, (0, 0, 9, 8)), (11, (0, 1, 9, 2)),
+                        (14, (24, 1, 0, 0)), (15, (0, 0, 9, 40))),
+        cells_at((0, (24, 2, 9, 1)), (3, (24, 2, 0, 0)), (5, (0, 0, 9, 3)), (8, (24, 0, 9, 1)), (10, (30, 0, 0, 0)), (12, (30, 2, 0, 0))))
+    # 7: vibrato's offset kept over rows without it, and dropped by an instrument number
+    add('vibrato', cells_at((0, (24, 2, 4, 0x48)), (1, (0, 0, 4, 0)), (2, (0, 0, 0, 0)), (4, (0, 0, 4, 0)), (6, (28, 0, 4, 0)), (8, (28, 2, 4, 0)),
+                         (10, (0, 2, 4, 0)), (12, (0, 0, 6, 1)), (16, (20, 0, 0, 0)), (18, (0, 0, 6, 0x10))))
+    # 8: tremolo's volume kept until something sets one
+    cells = [(0, (24, 2, 12, 32))]
+    for i, c in enumerate([(0, 0, 0, 0), (24, 0, 0, 0), (0, 0, 1, 2), (0, 0, 8, 0x80), (0, 0, 10, 1), (0, 0, 14, 0xA1), (0, 0, 14, 0xB1),
+                           (0, 0, 14, 0xC2), (0, 2, 0, 0)]):
+        cells += [(1 + 3 * i, (0, 0, 7, 0x6C)), (2 + 3 * i, c)]
+    add('tremolo', cells_at(*cells))
+    # 9: arpeggio by an octave, and by less
+    add('arpeggio', cells_at(*[(i, (12 + 3 * i, 2, 0, (0xC0, 0x0C, 0xCC, 0x37)[i % 4])) for i in range(16)]))
+    # 10: a sample volume of 80, and what brings it to 64
+    add('volume', cells_at(*[(2 * i + k, ((24, 4, 0, 0), (0, 0, fx, p))[k]) for i, (fx, p) in enumerate(
+        [(0, 0), (12, 64), (10, 0x10), (10, 1), (14, 0xB1), (14, 0xA1), (7, 0x22)]) for k in (0, 1)]))
+    # 11: E8x
+    add('pan', cells_at((0, (24, 2, 14, 0x80)), (4, (0, 0, 14, 0x8F)), (8, (0, 0, 8, 0x40)), (12, (0, 0, 14, 0x83))))
+    # 5: no target left by a note start, before and after a 3xx with a note
+    add('no-target', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 1, 8)), (3, (0, 0, 3, 4)), (5, (28, 0, 3, 4)), (8, (0, 0, 2, 9)), (10, (0, 0, 3, 6)),
+                           (13, (30, 2, 0, 0)), (14, (0, 0, 2, 8)), (15, (0, 0, 3, 8)), (17, (0, 0, 5, 1))))
+    # 6: a note past the end with no instrument, on a looped sample and on a short one, and the next note
+    add('offset-past', cells_at((0, (24, 1, 0, 0)), (2, (28, 0, 9, 12)), (4, (26, 0, 0, 0)), (6, (0, 2, 0, 0)), (8, (26, 0, 9, 1)), (10, (30, 0, 0, 0))),
+        cells_at((0, (24, 2, 8, 0x30)), (2, (28, 0, 9, 1)), (4, (26, 0, 0, 0)), (6, (26, 2, 9, 1)), (8, (26, 0, 0, 0)), (10, (26, 2, 0, 0))))
+    # 7 and 8: a waveform with bit 2 set keeps the positions and the offset over an instrument number
+    add('wave', cells_at((0, (24, 2, 14, 0x44)), *[(i, (24 + i // 3 if i % 3 == 0 else 0, 2 if i % 3 == 0 or i == 7 else 0, 4, 0x35)) for i in range(1, 12)],
+                      (12, (0, 0, 14, 0x41)), (13, (0, 0, 4, 0)), (14, (28, 2, 4, 0)), (15, (0, 0, 4, 0))),
+        cells_at((0, (24, 2, 14, 0x75)), *[(i, (24 if i % 3 == 0 else 0, 2 if i % 3 == 0 or i == 7 else 0, 7, 0x3A)) for i in range(1, 12)],
+                 (12, (0, 0, 14, 0x72)), (13, (0, 0, 7, 0)), (14, (28, 2, 7, 0)), (15, (0, 0, 7, 0))))
+    # 13: every E5x with a note, one without, slides after one, and one with nothing left of it
+    add('finetune', cells_at(*[(i, (24 + i, 2, 14, 0x50 | i)) for i in range(16)], (17, (0, 0, 14, 0x57)), (18, (30, 0, 3, 12)), (22, (24, 0, 0, 0)),
+                          (24, (24, 0, 14, 0x58)), (26, (28, 6, 3, 9))))
+    # 14: EDx without a note: before any, after one, after a slide's, with an instrument number, and on tick 0
+    add('delay', cells_at((0, (0, 0, 14, 0xD2)), (1, (0, 2, 14, 0xD1)), (3, (24, 2, 0, 0)), (5, (0, 0, 14, 0xD3)), (6, (31, 0, 3, 2)), (8, (0, 0, 14, 0xD0)),
+                       (10, (0, 6, 14, 0xD4)), (12, (0, 3, 14, 0xD1)), (14, (0, 0, 14, 0xD1)), (16, (0, 2, 14, 0xD0)), (18, (0, 0, 14, 0xD6)),
+                       (20, (28, 5, 14, 0xD5)), (22, (0, 0, 14, 0xDF))))
+    # 15: cuts, which take the whole tick when the player ramps
+    add('cut', cells_at(*[(2 * i + k, ((24, 2, 0, 0), (0, 0, 14, 0xC0 | x))[k]) for i, x in enumerate((0, 1, 3, 5, 6)) for k in (0, 1)], (12, (24, 2, 14, 0xC2)),
+                     (14, (0, 2, 0, 0)), (15, (0, 2, 14, 0xC0))))
+    # 16: glissando, what moves the pitch between its slides, and an E30
+    add('glissando', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 14, 0x31)), (2, (36, 0, 3, 7)), *[(i, (0, 0, 3, 0)) for i in range(3, 6)], (6, (0, 0, 1, 3)), (7, (0, 0, 3, 0)),
+                           (8, (0, 0, 0, 0x37)), (9, (0, 0, 5, 1)), (10, (0, 0, 14, 0x30)), (11, (20, 0, 3, 5)), (12, (0, 0, 14, 0x3F)), (13, (0, 0, 3, 0)),
+                           (14, (0, 0, 4, 0x44)), (15, (0, 0, 3, 0)), (16, (25, 6, 0, 0)), (17, (30, 0, 3, 2)), (18, (0, 0, 3, 0))))
+    # 18: rows an EEx on the last channel repeats
+    fx = [(3, 6), (4, 0x48), (5, 0x02), (6, 0x01), (7, 0x4A), (1, 2), (14, 0x92), (14, 0xD2), (14, 0xD0), (14, 0x90)]
+    add('repeat', cells_at(*[(2 * i + k, ((24, 2, 12, 40), (31 if e == 3 else 0, 0, e, p))[k]) for i, (e, p) in enumerate(fx) for k in (0, 1)]),
+        cells_at((0, (28, 2, 0, 0)), (3, (0, 6, 14, 0xD3)), (7, (33, 1, 14, 0xD1)), (13, (0, 2, 14, 0xD0))),
+        cells_at(*[(2 * i + 1, (0, 0, 14, 0xE2)) for i in range(len(fx))]))
+    # 12, and the orders of 8.1: nothing to play, 255 in the list, a jump back
+    note = [{0: (24, 2, 0, 0), 15: (0, 0, 13, 0)}]
+    high = [{0: (36, 2, 0, 0), 15: (0, 0, 13, 0)}]
+    out.append(('p-mtm-no-order.mtm', mtm_song(note, orders=(9, 255))))
+    out.append(('p-mtm-order-255.mtm', mtm_song(None, orders=(0, 255, 1, 7, 0), tracks=[note, high])))
+    out.append(('p-mtm-last-order-255.mtm', mtm_song(None, orders=(1,), last_order=255, tracks=[note, high])))
+    back = [{0: (36, 2, 0, 0), 7: (0, 0, 11, 0)}]
+    out.append(('p-mtm-back.mtm', mtm_song(None, orders=(0, 1), tracks=[note, back])))
+    return out
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     names = []
@@ -366,6 +520,10 @@ def main():
         f.write(s3m_song([note, {}, None], dc, 1, 1, [0, 1, 0, 2, 0, 3, 0, 150, 0, 1]))
     names += ['p-blank.it', 'p-blank.s3m']
     for name, data in s3m_effects():
+        with open(os.path.join(OUT, name), 'wb') as f:
+            f.write(data)
+        names.append(name)
+    for name, data in mtm_rules():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)

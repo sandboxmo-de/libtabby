@@ -38,9 +38,14 @@ enum {
 	TABBY_MODE_ROW,         /* one row, and then idle */
 };
 
+/* Under the IT rules every sample number up to here exists, whatever the song
+ * holds: the ones past its count are empty slots (SPEC-player-it-control 1.3) */
+#define TABBY_IT_SLOTS 235u
+
 /* The fields of a note the caller's size covers, the rest 0. Returns 1 when
- * the start and the cell are valid. */
-int tabby_note_read(const struct tabby_note *in, struct tabby_note *n);
+ * the start and the cell are valid. key is set where TABBY_NOTE_TRACKER_KEY counts:
+ * a note with that flag has no start, and can be a control note. */
+int tabby_note_read(const struct tabby_note *in, struct tabby_note *n, int key);
 
 /* The numbers of the samples and instruments whose notes have started */
 struct tabby_played {

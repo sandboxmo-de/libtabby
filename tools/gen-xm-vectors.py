@@ -21,6 +21,8 @@ import os
 import struct
 import sys
 
+from it_columns import place
+
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'tests/song/vectors/xm'
 
 
@@ -299,84 +301,6 @@ def xm_volume(v):
     return ('G', x * 16)
 
 
-SPEEDS = [0, 1, 4, 8, 16, 32, 64, 96, 128, 255]
-
-
-def fit(col, forced):
-    """returns (ok, volume command, the column afterwards)"""
-    c, p = col
-    if c is None:
-        return True, ('-', p), col
-    if c == '!':
-        return True, ('v', min(p, 64)), col
-    if c in ('F', 'E'):
-        if not forced and (p & 3 or p > 39):
-            return False, None, col
-        return True, ('f' if c == 'F' else 'e', min(p // 4, 9)), col
-    if c == 'G':
-        if p >= 0xF0:
-            return True, ('g', 9), col
-        for i, s in enumerate(SPEEDS):
-            if (s >= p) if forced else (s == p):
-                return True, ('g', i), col
-        return False, None, col
-    if c == 'H':
-        d, s = p & 15, p & 0xF0
-        if not forced and s and d:
-            return False, None, col
-        if s:
-            return (True, ('$', 9), col) if forced else (False, None, col)
-        if d or forced:
-            if not forced and d > 9:
-                return False, None, col
-            return True, ('h', min(d, 9)), col
-        return False, None, col
-    if c == 'U':
-        if not forced and p:
-            return False, None, col
-        return True, ('h', 0), col
-    if c == 'X':
-        return True, ('p', min(64, p * 64 // 255)), col
-    if c == 'D':
-        if p == 0:
-            return False, None, col
-        if p & 15 == 0:
-            t, v = 'c', p >> 4
-        elif p & 0xF0 == 0:
-            t, v = 'd', p
-        elif p & 15 == 15:
-            t, v = 'a', p >> 4
-        elif p & 0xF0 == 0xF0:
-            t, v = 'b', p & 15
-        else:
-            return False, None, col
-        if not forced and v > 9:
-            return False, None, col
-        return True, (t, min(v, 9)), col
-    if c == 'S':
-        if p >> 4 == 8:
-            x = p & 15
-            return True, ('p', ((x * 16 + x) + 2) >> 2), col
-        if p >> 4 in (0, 1, 2, 15):
-            return (True, ('-', 0), col) if forced else (False, None, col)
-        return False, None, col
-    if c == 'P':
-        if p & 0xF0 == 0:
-            if p & 15 < 10:
-                return True, ('>', p & 15), col
-            return False, None, ('O', p & 15)
-        if p & 15 == 0:
-            if p >> 4 < 10:
-                return True, ('<', p >> 4), col
-            return False, None, ('X', p >> 4)
-        return False, None, col
-    return False, None, col
-
-
-RANK = ['C', 'B', 'A', 'T', 'V', 'W', 'M', 'N', 'L', 'G', 'J', 'Q', 'I', 'O', '!', 'K', 'D', 'E',
-        'F', ')', '(', 'X', 'P', 'Z', 'S', 'Y', 'H', 'U', 'R', '#k', '#l', None]
-
-
 def itr_cell(n, i, v, e, q):
     """the IT-rules form: (note text, ins, vol slot text, effect slot text)"""
     note = n + 12 if 1 <= n <= 96 else ('off' if n == 97 else None)
@@ -397,17 +321,7 @@ def itr_cell(n, i, v, e, q):
         V = (None, 0)
     if E[0] == '!':
         E, V = V, E
-    vol = None
-    for attempt in range(4):
-        ok, res, V = fit(V, attempt >= 2)
-        if ok:
-            vol = res
-            break
-        E, V = V, E
-    if vol is None:
-        if RANK.index(V[0]) < RANK.index(E[0]):
-            E = V
-        vol = ('-', 0)
+    vol, E = place(V, E)
     vs = '..' if vol == ('-', 0) else '%s:%02x' % vol
     es = '..' if E == (None, 0) else '%s:%02x' % ('-' if E[0] is None else E[0], E[1])
     return note_text(note), ins, vs, es

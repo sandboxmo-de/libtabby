@@ -71,6 +71,9 @@ static void convert8(int8_t *d, uint32_t frames, int channels, int encoding)
 				d[i * channels + c] = (int8_t)sum;
 			}
 		}
+	} else if (encoding == TABBY_SR_7BIT) {
+		for (i = 0; i < frames * (uint32_t)channels; i++)
+			d[i] = (int8_t)(d[i] < -64 ? -128 : d[i] > 63 ? 127 : d[i] * 2);
 	}
 }
 
@@ -88,20 +91,6 @@ static int16_t point16(const uint8_t *b, int big_endian, int encoding, uint16_t 
 	return (int16_t)v;
 }
 
-/* Reads n bytes and drops them, leaving the reader as one read of n bytes
- * would */
-static void discard(struct tabby_rd *rd, uint64_t n)
-{
-	uint8_t buf[256];
-
-	do {
-		size_t k = n > sizeof(buf) ? sizeof(buf) : (size_t)n;
-
-		tabby_rd_read(rd, buf, k);
-		n -= k;
-	} while (n > 0 && !rd->end);
-}
-
 /* ModPlug ADPCM (SPEC-load-mod 5.4): a 16-step table, then 4-bit codes,
  * low nibble first. data may be NULL. */
 static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len)
@@ -116,7 +105,7 @@ static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len)
 	if (!tabby_rd_avail(rd, n + 16))
 		return;
 	if (!data) {
-		discard(rd, n + 16);
+		tabby_rd_skip(rd, n + 16);
 		return;
 	}
 	tabby_rd_read(rd, table, 16);
@@ -148,7 +137,7 @@ static void read_pcm(struct tabby_rd *rd, void *data, uint32_t len, const struct
 	 * below would */
 	if (!data) {
 		if (tabby_rd_avail(rd, (uint64_t)len * (f->bits == 8 ? ch : 2)))
-			discard(rd, (uint64_t)len * ch * (f->bits / 8));
+			tabby_rd_skip(rd, (uint64_t)len * ch * (f->bits / 8));
 		return;
 	}
 

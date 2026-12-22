@@ -89,6 +89,7 @@ struct it_voice {
 	/* which of the engine's records the numbers above are in */
 	int smp_rec, ins_rec;
 	int wrapped;               /* the mixer's wrapped mark */
+	int unheard;               /* the voice limit left it out of the last piece; for snapshots only */
 	int32_t freq, ptarget;
 	uint32_t c5;
 	int note, pnote, pins;
@@ -116,13 +117,17 @@ struct it_voice {
 	int macro;                 /* active macro, SFx */
 	/* row slots */
 	int r_note, r_ins, r_vt, r_vp, r_ft, r_fp;
-	int lastins;
+	int lastins;               /* IT_NO_LAST after a tracker key that named no instrument */
 	int rowcmd;
 	int32_t tail[2];
 	int owner;                 /* 1 + the channel a background voice came from, 0 none */
 	uint32_t id;               /* the note call that started it, 0 for the song's notes */
 	int front;                 /* where all voices share one array: 1 + the channel it plays for */
 };
+
+#define IT_NO_LAST (-1)
+/* The ids of notes played with TABBY_NOTE_TRACKER_KEY have this bit */
+#define IT_KEY_ID 0x80000000u
 
 /* What the module API wraps around the player (SPEC-player-it-seek 2, 3, 4) */
 struct it_loop_entry {
@@ -316,6 +321,9 @@ struct it_player {
 	uint64_t live_set;
 	struct it_live live[IT_CHANNELS];
 	uint32_t last_id;
+	/* per channel, the id of its last note played like a tracker key, until it's
+	 * released or another note is recorded there */
+	uint32_t keys[IT_CHANNELS];
 
 	struct it_voice v[IT_VOICES];
 	uint16_t mixlist[IT_VOICES];
@@ -369,11 +377,13 @@ uint32_t it_song_rows(const struct tabby_itr_song *s, uint32_t pattern);
 uint32_t it_pattern_rows(const struct it_player *ip, uint32_t pattern);
 void it_seek_midi_flush(struct it_player *ip);
 /* A note from outside (SPEC-edit 6), for channel c and its voice v.
- * it_live_sample() says whether a cell has something to play: 1, 0, or -1 for an
+ * it_live_sample() says whether a cell has something to play: 1, 0, IT_LIVE_EMPTY for
+ * an empty slot, which silences the channel as a song's cell does, or -1 for an
  * instrument or sample that doesn't exist. it_live_begin() gives the channel
  * the cell, with its row starting now; it_live_run() runs the cell for a tick;
  * it_live_step() moves its row on a tick, and at the end stops it, which leaves
  * the channel an empty cell. it_live_update() is the voice update on the row's own clock. */
+#define IT_LIVE_EMPTY 2
 int it_live_sample(const struct it_engine *en, const struct it_live *lv);
 /* The new note action of v, whose channel's next note is lv's: for a pool,
  * where the two have voices of their own. v is no longer in front when it goes on. */
@@ -383,6 +393,10 @@ void it_live_run(struct it_engine *en, struct it_voice *v, int c, struct it_live
 void it_live_step(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
 void it_live_stop(struct it_engine *en, struct it_voice *v, int c, struct it_live *lv);
 int it_live_update(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv);
+/* A note written into channel c's voice v as Schism does for a key press (SPEC-edit
+ * 6.8), in row row. Whether it sounds; the voice gets id then. */
+int it_key_on(struct it_engine *en, struct it_voice *v, int c, const struct tabby_note *n, int32_t row, uint32_t id);
+void it_key_off(struct it_engine *en, struct it_voice *v);
 /* A background voice for ch to move to, or -1: a free one, or the quietest */
 int it_free_voice(struct it_engine *en, const struct it_voice *ch);
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
@@ -423,6 +437,9 @@ int it_freq_note(int32_t freq, uint32_t c5);
 int32_t it_slide(struct it_engine *en, struct it_voice *v, int32_t f, int k, int tone);
 int it_wave(struct it_engine *en, int type, int pos);
 const struct tabby_song_instrument *it_instrument(const struct it_engine *en, uint32_t n);
+/* A bank's record for a number, a default one for an empty slot past its count, or
+ * NULL for a number that doesn't exist (control 1.3) */
+const struct tabby_song_sample *it_bank_sample(const tabby_song_bank *bank, uint32_t n);
 const struct tabby_song_sample *it_sample(const struct it_engine *en, uint32_t n);
 /* What a voice's own numbers name: the records it resolved, which a rebind
  * leaves it until the next one */

@@ -78,11 +78,18 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * prepare. It holds the cells the pattern has now, with new rows empty;
  * staging the same pattern again returns the same grid. rows is 1..65535,
  * or 0 for the count it has (64 for a new pattern). Pattern numbers go to
- * 239, or 255 in XM and MOD songs, or to the last one an MO3 file had.
+ * 239, or 255 in XM and MOD songs and in MTM songs imported under a BASS rule
+ * set, or to the last one an MO3 file had.
  *
  * With TABBY_FORM_IT a source-form pattern is converted as the IT rules read
  * it. The other direction, and staging a pattern twice with a different form
  * or row count, are the argument error.
+ *
+ * A source-form pattern holds what the format can: at most 64 rows of 8
+ * channels in a 669 song, of 32 in an MTM or ULT and of 4 in an STM, and 200 rows
+ * of 8 channels in an OKT. More is the argument error. A 669 pattern's speed
+ * isn't in a cell: a pattern the file had keeps the one it had, and a new one
+ * starts at the song's initial speed. In the IT form the speed is an A.
  *
  * Players read the new cells the next time they read a row. A row that's
  * playing keeps what it read; a pattern delay's repeat reads the new cells
@@ -110,7 +117,7 @@ enum {
 /* Replaces the order list with 0..256 entries, copied by the call */
 int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int form, int position);
 
-/* XM, MOD and some MO3 songs have a restart order, which the IT rules play
+/* XM, MOD, 669 and some MO3 songs have a restart order, which the IT rules play
  * as a jump they add to the last pattern. This stages that jump into the song
  * itself, with a copy of the pattern and its order when the pattern is used
  * more than once, and sets the restart order to 0. Nothing is staged when the

@@ -22,7 +22,7 @@ Read them before opening anything outside this repository.
 |---|---|
 | `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers), `edit.h` (changing a song while it plays), `player.h` (the IT-rules and BASS-rules players, with transport and recorded notes for a tracker), `preview.h` (trying samples and instruments out beside a song) |
 | `ports/` | code tied to one platform, a folder each; `ports/wii/` is the software AX voice renderer and its generated polyphase table, built on every platform as part of the library |
-| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the IT, XM, S3M and MOD importers and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
+| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the module importers (IT, XM, S3M, MOD, MO3, 669, MTM, STM, OKT and ULT) and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
 | `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from the changes to stb_vorbis in `PATCHES.md`, which include floor type 0 for files from early encoders |
 | `tools/` | generators for the committed tables and test vectors, the reach check, and `tabby-dump` (the song model's structural dump; `make tabby-dump` builds it as `build/tabby-dump`) |
 | `config/` | example per-project build configurations |
@@ -33,7 +33,7 @@ Read them before opening anything outside this repository.
 | `tests/decode/` | the decode calls' tests, vectors and expected hashes |
 | `tests/sfx/` | the effects pool's unit cases, the bank and event cases, `sfx-check` and its expected output |
 | `tests/stream/` | the stream, ring and music player tests and their longer MP3 and Vorbis vectors |
-| `tests/song/` | the song model's unit cases, the synthetic IT, XM, S3M and MOD files and their expected dump lines (written by the `tools/gen-*-vectors.py` scripts), the allocation-failure sweep and fuzz-lite |
+| `tests/song/` | the song model's unit cases, the synthetic module files of every format and their expected dump lines (written by the `tools/gen-*-vectors.py` scripts), the allocation-failure sweep and fuzz-lite |
 | `tests/reach/` | the program the reach check links |
 
 ## Building
@@ -51,6 +51,7 @@ make check      # builds the tests and runs them
 make check-ring-tsan   # the rings' producer-thread case under ThreadSanitizer
 make check-song-generated   # regenerates the song tables and vectors and compares (Python 3)
 make check-floor0-generated   # the same for the Vorbis floor 0 vectors
+make check-song-fuzz-long   # every cut length of the 669, MTM, STM, OKT and ULT vectors, a few minutes
 make check-song-asan   # the song tests under AddressSanitizer and UndefinedBehaviorSanitizer
 make check-player-asan # the player tests under AddressSanitizer and UndefinedBehaviorSanitizer
 make check-it-player-asan # the same for the IT-rules player's tests

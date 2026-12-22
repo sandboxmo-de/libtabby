@@ -1,0 +1,751 @@
+@ it
+[load]
+result ok
+format 669
+ruleset it
+[profile]
+source 669
+codepage cp437
+[song]
+flags linear,oldfx
+speed 4
+tempo 78
+globalvol 128
+mixvol 48
+raw 4 78 128 48
+pansep 64
+restart 50
+created -
+facts 00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+[channels]
+0 0 64 - 0 64 0
+1 256 64 - 0 64 0
+2 0 64 - 0 64 0
+3 256 64 - 0 64 0
+4 0 64 - 0 64 0
+5 256 64 - 0 64 0
+6 0 64 - 0 64 0
+7 256 64 - 0 64 0
+8 128 64 mute 0 64 0
+63 128 64 mute 0 64 0
+[orders]
+length 128
+032 112 108 097 105 110 032 116 101 120 116 044 032 109 111 115
+116 032 098 121 116 101 115 032 105 110 032 105 116 032 097 114
+101 032 108 101 116 116 101 114 115 044 032 097 110 100 032 108
+101 116 116 101 114 115 032 097 114 101 032 097 098 111 118 101
+032 116 104 101 032 108 097 114 103 101 115 116 032 099 111 117
+110 116 032 104 101 114 101 046 032 105 102 032 097 032 102 105
+108 101 032 105 115 032 112 108 097 105 110 032 116 101 120 116
+044 032 109 111 115 116 032 098 121 116 101 115 032 105 110 000
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 1 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 2 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 3 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 4 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 5 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 6 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 7 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 8 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 9 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 10 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 11 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 12 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 13 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 14 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 15 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 16 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 17 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 18 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 19 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 20 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 21 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 22 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 23 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 24 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 25 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 26 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 27 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 28 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 29 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 30 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+pattern 31 rows 1 width 8 hash ac8929a4f6fc6b6ecd28ba3944a1b3db7485d8635745887aa8bf937e1162aba5
+0 0 C-3 001 v:00 60:00 .. ..
+0 1 C-3 001 v:00 60:00 .. ..
+0 2 C-3 001 v:00 60:00 .. ..
+0 3 C-3 001 v:00 60:00 .. ..
+0 4 C-3 001 v:00 60:00 .. ..
+0 5 C-3 001 v:00 60:00 .. ..
+0 6 C-3 001 v:00 60:00 .. ..
+0 7 C-3 001 v:00 60:00 .. ..
+[samples]
+count 49
+smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 2 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 3 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 4 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 5 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 6 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 7 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 8 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 9 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 10 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 11 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 12 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 13 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 14 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 15 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 16 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 17 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 18 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 19 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 20 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 21 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 22 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 23 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 24 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 25 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 26 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 27 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 28 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 29 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 30 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 31 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 32 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 33 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 34 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 35 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 36 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 37 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 38 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 39 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 40 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 41 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 42 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 43 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 44 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 45 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 46 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 47 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 48 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+smp 49 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 240 rawvol 60 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin 669 data -
+[derive it]
+orders 128
+032 112 108 097 105 110 032 116 101 120 116 044 032 109 111 115
+116 032 098 121 116 101 115 032 105 110 032 105 116 032 097 114
+101 032 108 101 116 116 101 114 115 044 032 097 110 100 032 108
+101 116 116 101 114 115 032 097 114 101 032 097 098 111 118 101
+032 116 104 101 032 108 097 114 103 101 115 116 032 099 111 117
+110 116 032 104 101 114 101 046 032 105 102 032 097 032 102 105
+108 101 032 105 115 032 112 108 097 105 110 032 116 101 120 116
+044 032 109 111 115 116 032 098 121 116 101 115 032 105 110 000
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+pattern 0 rows 32 width 8 hash 81066b111920fc3546b2719d7d54b48dc4691907eac0fc369fdbe6f7e8ebed66
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 B:32
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+31 0 ... 000 .. B:32
+pattern 1 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 2 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 3 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 4 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 5 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 6 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 7 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 8 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 9 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 10 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 11 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 12 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 13 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 14 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 15 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 16 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 17 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 18 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 19 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 20 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 21 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 22 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 23 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 24 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 25 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 26 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 27 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 28 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 29 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 30 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+pattern 31 rows 32 width 8 hash 523b8889024762290e2af8f153eb3f817fb8662e9cfd16022af5273b405b99fa
+0 0 C-3 001 v:00 A:00
+0 1 C-3 001 v:00 C:00
+0 2 C-3 001 v:00 ..
+0 3 C-3 001 v:00 ..
+0 4 C-3 001 v:00 ..
+0 5 C-3 001 v:00 ..
+0 6 C-3 001 v:00 ..
+0 7 C-3 001 v:00 ..
+[text]
+title "a file is plain text, mos"
+message 111 600fdea4075ed0fa98397e45b695a1273a4df1a36c540608b4598d3de8f649bd
+smp 1 "" ""
+smp 2 "" ""
+smp 3 "" ""
+smp 4 "" ""
+smp 5 "" ""
+smp 6 "" ""
+smp 7 "" ""
+smp 8 "" ""
+smp 9 "" ""
+smp 10 "" ""
+smp 11 "" ""
+smp 12 "" ""
+smp 13 "" ""
+smp 14 "" ""
+smp 15 "" ""
+smp 16 "" ""
+smp 17 "" ""
+smp 18 "" ""
+smp 19 "" ""
+smp 20 "" ""
+smp 21 "" ""
+smp 22 "" ""
+smp 23 "" ""
+smp 24 "" ""
+smp 25 "" ""
+smp 26 "" ""
+smp 27 "" ""
+smp 28 "" ""
+smp 29 "" ""
+smp 30 "" ""
+smp 31 "" ""
+smp 32 "" ""
+smp 33 "" ""
+smp 34 "" ""
+smp 35 "" ""
+smp 36 "" ""
+smp 37 "" ""
+smp 38 "" ""
+smp 39 "" ""
+smp 40 "" ""
+smp 41 "" ""
+smp 42 "" ""
+smp 43 "" ""
+smp 44 "" ""
+smp 45 "" ""
+smp 46 "" ""
+smp 47 "" ""
+smp 48 "" ""
+smp 49 "" ""
+[derive bass]
+unavailable
+[info]
+bassread none

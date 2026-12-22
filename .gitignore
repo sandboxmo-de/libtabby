@@ -2,3 +2,4 @@ libtabby.a
 *.o
 /build/
 /build-*/
+__pycache__/

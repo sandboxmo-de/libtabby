@@ -375,6 +375,18 @@ void tabby_preview_moved(tabby_preview *v, int from, int to)
 /* ------------------------------------------------------------------------ */
 /* Notes */
 
+/* Whether a number past the bank's count is an empty slot of the IT rules, which
+ * plays silence in place of the lane's old note */
+static int empty_slot(const tabby_preview *v, const tabby_song_bank *bank, uint32_t n)
+{
+	return v->opt.ruleset == TABBY_SONG_RULES_IT && n > tabby_song_bank_count(bank) && n <= TABBY_IT_SLOTS;
+}
+
+static int sample_exists(const tabby_preview *v, const tabby_song_bank *bank, uint32_t n)
+{
+	return n <= tabby_song_bank_count(bank) || empty_slot(v, bank, n);
+}
+
 /* Which sound a note means. 0, or -1 for one that doesn't exist. */
 static int find_sound(const tabby_preview *v, struct preview_note *p)
 {
@@ -391,7 +403,7 @@ static int find_sound(const tabby_preview *v, struct preview_note *p)
 		p->insset = tabby_song_sequence_instruments(view.sequence);
 	p->bank = n->bank ? n->bank : n->instruments ? tabby_song_instruments_bank(n->instruments)
 		: view.sequence ? tabby_song_sequence_bank(view.sequence) : NULL;
-	if (!p->bank || n->sample > tabby_song_bank_count(p->bank))
+	if (!p->bank || !sample_exists(v, p->bank, n->sample))
 		return -1;
 	p->smp = n->sample;
 	if (p->insmode && number) {
@@ -401,13 +413,13 @@ static int find_sound(const tabby_preview *v, struct preview_note *p)
 		if (!p->smp && n->cell.note)
 			p->smp = v->rules->mapped(v, p);
 	} else {
-		if (number > tabby_song_bank_count(p->bank))
+		if (!sample_exists(v, p->bank, number))
 			return -1;
 		if (!p->smp)
 			p->smp = number;
 		p->insset = NULL;
 	}
-	if (p->smp > tabby_song_bank_count(p->bank) || !n->cell.note)
+	if (!sample_exists(v, p->bank, p->smp) || !n->cell.note)
 		p->smp = 0;
 	return 0;
 }
@@ -457,11 +469,11 @@ int tabby_preview_note_on(tabby_preview *v, const struct tabby_note *in, uint32_
 	struct tabby_note n;
 	struct preview_note p;
 	struct preview_slot *slot;
-	int lane, s, old, waiting, r;
+	int lane, s, old, waiting, r, silent;
 
 	if (id)
 		*id = 0;
-	if (!v || !tabby_note_read(in, &n) || n.channel < TABBY_LANE_AUTO || n.channel >= v->count)
+	if (!v || !tabby_note_read(in, &n, 0) || n.channel < TABBY_LANE_AUTO || n.channel >= v->count)
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	memset(&p, 0, sizeof(p));
 	p.n = &n;
@@ -470,7 +482,8 @@ int tabby_preview_note_on(tabby_preview *v, const struct tabby_note *in, uint32_
 	if (v->player)
 		v->rules->lend(v);
 	sweep(v);
-	if (!p.smp || !p.bank->samples[p.smp - 1].data || !p.bank->samples[p.smp - 1].length)
+	silent = empty_slot(v, p.bank, p.smp);
+	if (!p.smp || (!silent && (!p.bank->samples[p.smp - 1].data || !p.bank->samples[p.smp - 1].length)))
 		return TABBY_PLAYER_OK;
 
 	lane = n.channel >= 0 ? n.channel : free_lane(v);
@@ -512,7 +525,7 @@ int tabby_preview_note_on(tabby_preview *v, const struct tabby_note *in, uint32_
 	v->rules->load(v, s, r, &p);
 	v->rules->join(v, s);
 	v->busy = 1;
-	if (id)
+	if (id && !silent)
 		*id = slot->id;
 	return TABBY_PLAYER_OK;
 }

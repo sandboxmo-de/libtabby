@@ -31,6 +31,9 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 	out->step = at.step > INT32_MAX / 2 ? INT32_MAX : at.step < -(INT32_MAX / 2) ? -INT32_MAX : 2 * at.step;
 	out->volume = CLAMP(ch->vol, 0, 64);
 	out->final_volume = CLAMP(4 * ch->vv, 0, 65535);
+	out->channel_volume = CLAMP(ch->chvol, 0, 64);
+	/* from what a note starts with */
+	out->fade = (int)((int64_t)CLAMP(ch->fade, 0, bass_full_fade(en)) * 65535 / bass_full_fade(en));
 	out->pan = v->surround ? 128 : pan_out(ch->pan);
 	out->final_pan = v->surround ? 128 : pan_out(ch->final_pan);
 	if (v->surround)

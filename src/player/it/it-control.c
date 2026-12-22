@@ -66,11 +66,21 @@ const struct tabby_song_instrument *it_instrument(const struct it_engine *en, ui
 	return en->recs[en->rec].insset->ins[n - 1];
 }
 
+const struct tabby_song_sample *it_bank_sample(const tabby_song_bank *bank, uint32_t n)
+{
+	/* one record for them all: which sample a voice plays goes by its number */
+	static const struct tabby_song_sample empty = { .volume = 256, .global_volume = 64, .c5speed = 8363 };
+
+	if (!bank || n < 1)
+		return NULL;
+	if (n <= bank->count)
+		return &bank->samples[n - 1];
+	return n <= TABBY_IT_SLOTS ? &empty : NULL;
+}
+
 const struct tabby_song_sample *it_sample(const struct it_engine *en, uint32_t n)
 {
-	if (n < 1 || n > en->nsamples)
-		return NULL;
-	return &en->recs[en->rec].bank->samples[n - 1];
+	return it_bank_sample(en->recs[en->rec].bank, n);
 }
 
 const struct tabby_song_instrument *it_voice_instrument(const struct it_engine *en, const struct it_voice *v)
@@ -84,16 +94,18 @@ const struct tabby_song_instrument *it_voice_instrument(const struct it_engine *
 
 const struct tabby_song_sample *it_voice_sample(const struct it_engine *en, const struct it_voice *v)
 {
-	const tabby_song_bank *bank = en->recs[v->smp_rec].bank;
-
-	if (!v->smp || !bank || v->smp > bank->count)
-		return NULL;
-	return &bank->samples[v->smp - 1];
+	return it_bank_sample(en->recs[v->smp_rec].bank, v->smp);
 }
 
 static int valid_sample(const struct it_engine *en, uint32_t n)
 {
-	return n >= 1 && n <= en->nsamples;
+	return n >= 1 && (n <= TABBY_IT_SLOTS || n <= en->nsamples);
+}
+
+/* Whether an instrument number isn't refused. There may be no instrument there. */
+static int instrument_in_range(const struct it_engine *en, uint32_t n)
+{
+	return n >= 1 && (n <= TABBY_IT_SLOTS || n <= en->ninstruments);
 }
 
 /* A bank outside 0..16383 (files write 0xFFFF) means none */
@@ -193,6 +205,7 @@ void it_reset_voices(struct it_player *ip)
 	int i;
 
 	ip->live_set = 0;
+	memset(ip->keys, 0, sizeof(ip->keys));
 	for (i = 0; i < IT_VOICES; i++) {
 		struct it_voice *v = &ip->v[i];
 
@@ -291,7 +304,7 @@ static void eval_macro(struct it_engine *en, struct it_voice *v, int c, const ui
 	uint8_t running = 0;
 
 	/* A last instrument of 0 is in range, so u still names one */
-	if (insmode(en) && (uint32_t)v->lastins <= en->ninstruments)
+	if (insmode(en) && (!v->lastins || instrument_in_range(en, (uint32_t)v->lastins)))
 		I = it_instrument(en, (uint32_t)(u ? u : v->lastins));
 	fake = !I || I->midi_channel_mask == 0;
 	if (fake)
@@ -907,6 +920,14 @@ static int same_bank(const struct it_engine *en, const struct it_voice *w)
 	return !en->pool || en->recs[w->smp_rec].bank == en->recs[en->rec].bank;
 }
 
+/* Whether a record is the one new notes take theirs from, for a voice whose number is
+ * the same. A player's records are the same slots before and after a rebind; a
+ * pool's can be of different songs. */
+static int same_record(const struct it_engine *en, int rec)
+{
+	return !en->pool || rec == en->rec;
+}
+
 /* The old note of v, channel c's voice, as note n of instrument ins starts */
 static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n, int force)
 {
@@ -933,7 +954,7 @@ static void nna(struct it_engine *en, struct it_voice *v, int c, int ins, int n,
 		v->cur[0] = v->cur[1] = 0;
 		return;
 	}
-	if ((uint32_t)ins > en->ninstruments)
+	if (!instrument_in_range(en, (uint32_t)ins))
 		ins = 0;
 	D = v->has_data ? v->smp : 0;
 	Rno = ins ? (uint32_t)ins : v->ins;
@@ -1078,7 +1099,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	const int32_t ivol1 = v->ivol;
 	int changed, reset, had_keyoff, sustain, retained = 0;
 
-	if (ins_note(en) ? i > en->ninstruments : i > en->nsamples)
+	if (ins_note(en) ? !instrument_in_range(en, i) : !valid_sample(en, i))
 		return;
 	if (!v->pnote)
 		return;
@@ -1108,7 +1129,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 	S = s ? it_sample(en, s) : NULL;
 	if (from_cell && S)
 		v->vol = S->volume;
-	changed = (I ? i : 0) != v->ins || v->ins_rec != en->rec || !v->has_data;
+	changed = (I ? i : 0) != v->ins || !same_record(en, v->ins_rec) || !v->has_data;
 	v->ins = I ? i : 0;
 	v->ins_rec = en->rec;
 	v->pins = 0;
@@ -1152,7 +1173,7 @@ static void instrument_change(struct it_engine *en, struct it_voice *v, uint32_t
 		return;
 	}
 	had_keyoff = (v->flags & IT_F_KEYOFF) != 0;
-	if (s == v->smp && (retained || v->smp_rec == en->rec) && v->has_data && v->plen) {
+	if (s == v->smp && (retained || same_record(en, v->smp_rec)) && v->has_data && v->plen) {
 		if (porta && changed && I && compat(en, TABBY_COMPAT_IT_NO_SUSTAIN_ON_PORTAMENTO))
 			v->flags &= ~(IT_F_KEYOFF | IT_F_NOTEFADE);
 		if (changed)
@@ -1344,14 +1365,15 @@ static void notes_and_instruments(struct it_engine *en, struct it_voice *v, int 
 			    || (compat(en, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && !v->has_data))
 				note = v->pnote;
 		} else {
-			if (valid_sample(en, (uint32_t)ins))
+			if (valid_sample(en, (uint32_t)ins)) {
 				v->vol = it_sample(en, (uint32_t)ins)->volume;
-			if ((uint32_t)ins != v->smp
-			    || (compat(en, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && !v->has_data))
-				note = v->pnote;
+				if ((uint32_t)ins != v->smp
+				    || (compat(en, TABBY_COMPAT_IT_MULTI_SAMPLE_INSTRUMENT_NUMBER) && !v->has_data))
+					note = v->pnote;
+			}
 		}
 	}
-	if (ins_note(en) ? (uint32_t)ins > en->ninstruments : (uint32_t)ins > en->nsamples)
+	if (ins_note(en) ? !instrument_in_range(en, (uint32_t)ins) : !valid_sample(en, (uint32_t)ins))
 		ins = 0;
 	if (note > 120) {
 		if (ins) {
@@ -2328,10 +2350,10 @@ static uint64_t loop_hash(const struct it_player *ip)
 	return h;
 }
 
-/* A channel's cell of the row that's starting; idle, the row is empty */
+/* A channel's cell of the row that's starting */
 static void row_cell(const struct it_player *ip, int c, struct tabby_itr_cell *cell)
 {
-	cell_at(ip, ip->mode == TABBY_MODE_IDLE ? 255 : ip->cur_pattern, ip->cur_row, c, cell);
+	cell_at(ip, ip->cur_pattern, ip->cur_row, c, cell);
 }
 
 /* Control 7; every channel on every row, so it belongs in the loop */
@@ -2443,8 +2465,109 @@ int it_live_sample(const struct it_engine *en, const struct it_live *lv)
 	/* without an instrument the channel's last one plays */
 	if (!ins && !s)
 		return 1;
-	S = valid_sample(en, s) ? it_sample(en, s) : NULL;
-	return S && S->data && S->length;
+	if (!valid_sample(en, s))
+		return 0;
+	if (s > en->nsamples)
+		return IT_LIVE_EMPTY;
+	S = it_sample(en, s);
+	return S->data && S->length;
+}
+
+int it_key_on(struct it_engine *en, struct it_voice *v, int c, const struct tabby_note *n, int32_t row, uint32_t id)
+{
+	const struct tabby_song_instrument *I = NULL;
+	const struct tabby_song_sample *S = NULL;
+	struct tabby_itr_cell cell;
+	uint32_t ins, s = 0;
+	int note, e, no_last = IT_NO_LAST;
+
+	tabby_itr_it_cell(&n->cell, &cell);
+	note = cell_note(cell.note);
+	if (cell.vt != TABBY_ITR_VOL_VOLUME)
+		cell.vt = cell.vp = 0;
+	ins = cell.instrument;
+	if (!ins && !n->sample && (n->flags & TABBY_NOTE_LAST_NUMBER)) {
+		if (v->lastins > 0)
+			ins = (uint32_t)v->lastins;
+		else if (!v->lastins)
+			no_last = 0;
+	}
+	if (real_note(note) && insmode(en)) {
+		I = it_instrument(en, ins);
+		s = n->sample ? n->sample : I ? I->sample_map[note - 1] : 0;
+		v->lastins = I ? (int)ins : no_last;
+	} else if (real_note(note)) {
+		s = n->sample ? n->sample : ins;
+		v->lastins = valid_sample(en, s) ? (int)s : no_last;
+	}
+	v->r_ft = cell.ft;
+	v->r_fp = cell.fp;
+	if (I)
+		nna(en, v, c, (int)ins, note, 0);
+	if (valid_sample(en, s))
+		S = it_sample(en, s);
+	else if (real_note(note))
+		note = 0;
+	if (S) {
+		v->flags = v->flags & IT_F_MUTED ? IT_F_MUTED | IT_F_NNAMUTE : 0;
+		take_sample(v, s, S);
+		v->smp_rec = en->rec;
+		v->plen = 0;
+		v->wrapped = 0;
+		v->cutoff = 127;
+		v->reso = 0;
+		v->ins = I ? ins : 0;
+		v->ins_rec = en->rec;
+		v->owner = 0;
+		if (I) {
+			initial_filter(v, I);
+			for (e = 0; e < 3; e++) {
+				if (!(I->flags & (TABBY_INS_ENV_CARRY << (4 * e))))
+					v->env[e] = 0;
+				if (I->flags & (TABBY_INS_ENV_ON << (4 * e)))
+					v->flags |= e == 0 ? IT_F_VOLENV : e == 1 ? IT_F_PANENV : IT_F_PITCHENV;
+			}
+			/* the settings themselves, without a draw */
+			v->vswing = I->vol_swing;
+			v->pswing = I->pan_swing;
+			v->nna = I->nna;
+		}
+		v->vol = cell.vt ? 4 * cell.vp : (int32_t)S->volume;
+		v->ivol = I ? (S->global_volume * I->global_volume) >> 7 : S->global_volume;
+		v->cvol = 64;
+		v->span = (uint16_t)(v->pan + 1);
+		v->pan = I && (I->flags & TABBY_INS_SET_PAN) ? (int32_t)I->pan
+			: S->flags & TABBY_SAMPLE_PAN ? (int32_t)S->pan : 128;
+		v->c5 = S->c5speed;
+		v->pnote = note;
+		v->id = id;
+	}
+	if (v->inc < 0)
+		v->inc = -v->inc;
+	note_change(en, v, note, 0, 0, 0);
+	if (I) {
+		cell.instrument = (uint16_t)ins;
+		if (!note)
+			cell.note = 0;
+		if (!cell.vt)
+			cell.vp = 255;
+		cell.vt = TABBY_ITR_VOL_VOLUME;
+		start_macro(en, &en->v[0]);
+		midi_out(en, v, c, &cell, row);
+	}
+	if (S && v->plen)
+		return 1;
+	if (S)
+		v->id = 0;
+	return 0;
+}
+
+void it_key_off(struct it_engine *en, struct it_voice *v)
+{
+	v->r_ft = v->r_fp = 0;
+	if (v->inc < 0)
+		v->inc = -v->inc;
+	note_change(en, v, IT_NOTE_OFF, 0, 0, 0);
 }
 
 void it_live_replace(struct it_engine *en, struct it_voice *v, int c, const struct it_live *lv)
@@ -2597,15 +2720,9 @@ static int new_row(struct it_player *ip, struct it_step *st)
 
 	ip->repeats = 0;
 	ip->entering = 0;
-	if (ip->mode == TABBY_MODE_ROW) {
-		if (!entering)
-			ip->mode = TABBY_MODE_IDLE;
-	} else if (ip->mode != TABBY_MODE_IDLE && walk(ip, st, entering) < 0) {
+	if (ip->mode != TABBY_MODE_ROW && walk(ip, st, entering) < 0)
 		return -1;
-	}
 	ip->jumped = 0;
-	if (ip->mode == TABBY_MODE_IDLE)
-		return 0;
 	st->row_started = 1;
 	st->order = ip->mode == TABBY_MODE_SONG ? (int)ip->cur_order : -1;
 	st->row = (int)ip->cur_row;
@@ -2618,8 +2735,42 @@ static int new_row(struct it_player *ip, struct it_step *st)
 	return ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP ? -1 : 0;
 }
 
+/* The end of a row while idle, or of a row played alone (control 6.5): the count
+ * starts again and the row slots go, but no row starts, so this is a later tick like
+ * the others. 0 when the player isn't idle. */
+static int idle_row(struct it_player *ip)
+{
+	int c;
+
+	if (ip->mode == TABBY_MODE_ROW && !ip->entering)
+		ip->mode = TABBY_MODE_IDLE;
+	if (ip->mode != TABBY_MODE_IDLE)
+		return 0;
+	if (ip->next_speed) {
+		ip->en.t.speed = ip->next_speed;
+		ip->next_speed = 0;
+	}
+	ip->entering = 0;
+	ip->jumped = 0;
+	ip->repeats = 0;
+	ip->en.t.extra = 0;
+	ip->en.t.remain = ip->en.t.speed;
+	ip->start_count = 0;
+	for (c = 0; c < IT_CHANNELS; c++) {
+		struct it_voice *v = &ip->v[c];
+
+		if (is_live(ip, c))
+			continue;
+		v->r_note = v->r_ins = v->r_vt = v->r_vp = v->r_ft = v->r_fp = 0;
+		v->rowcmd = IT_CMD_NONE;
+		ip->mt[c].have_cell = 0;
+	}
+	return 1;
+}
+
 int it_tick(struct it_player *ip, struct it_step *st)
 {
+	int idle;
 	int c;
 
 	memset(st, 0, sizeof(*st));
@@ -2627,7 +2778,8 @@ int it_tick(struct it_player *ip, struct it_step *st)
 	ip->en.t.first = 0;
 	ip->en.t.row_pass = 0;
 	ip->en.t.remain--;
-	if (ip->en.t.remain == 0) {
+	idle = ip->en.t.remain == 0 && idle_row(ip);
+	if (!idle && ip->en.t.remain == 0) {
 		if (ip->next_speed) {
 			ip->en.t.speed = ip->next_speed;
 			ip->next_speed = 0;
@@ -2673,7 +2825,7 @@ int it_tick(struct it_player *ip, struct it_step *st)
 				if (!is_live(ip, c))
 					midi_out(&ip->en, &ip->v[c], c, NULL, (int32_t)ip->cur_row);
 		}
-		if (ip->en.t.speed + ip->en.t.extra && ip->en.t.remain % (ip->en.t.speed + ip->en.t.extra) == 0)
+		if (!idle && ip->en.t.speed + ip->en.t.extra && ip->en.t.remain % (ip->en.t.speed + ip->en.t.extra) == 0)
 			ip->en.t.first = 1;
 		if (ip->live_set)
 			live_tick(ip);

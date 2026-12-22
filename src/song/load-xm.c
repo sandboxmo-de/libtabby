@@ -316,16 +316,6 @@ static int schism_patterns(struct xm *x)
 /* ------------------------------------------------------------------------ */
 /* Instruments and samples, Schism's walk (5, 6) */
 
-static int blank25(const uint8_t *name, size_t n)
-{
-	size_t i;
-
-	for (i = 0; i < 25; i++)
-		if (i < n && name[i] != 0 && name[i] != ' ')
-			return 0;
-	return 1;
-}
-
 static size_t until_nul(const uint8_t *p, size_t n)
 {
 	size_t i;
@@ -598,7 +588,7 @@ static uint32_t read_sample_headers(struct xm *x, uint32_t n0, uint32_t m, int32
 		b = tabby_rd_byte(rd);
 		x->adpcm[n] = b == 0xAD && !(s->flags & (TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO));
 		tabby_rd_read(rd, name, 22);
-		s->name_blank = (uint8_t)blank25(name, 22);
+		s->name_blank = tabby_song_name_blank(name, 22);
 		tabby_song_to_utf8(name, until_nul(name, 22), TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
 		s->vib_type = (uint8_t)vib[0];
 		s->vib_rate = (uint8_t)vib[1];
@@ -685,7 +675,7 @@ static int schism_instruments(struct xm *x, int with_data)
 		tabby_rd_read(rd, &type, 1);
 		m = tabby_rd_u16le(rd);
 		z = (int32_t)tabby_rd_u32le(rd);
-		ins->name_blank = (uint8_t)blank25(name, 22);
+		ins->name_blank = tabby_song_name_blank(name, 22);
 		tabby_song_to_utf8(name, until_nul(name, 22), TABBY_SONG_CP437, 0, ins->name, sizeof(ins->name));
 		ins->xm_reach = TABBY_SONG_XM_NO_HEADER;
 		if (m == 0) {

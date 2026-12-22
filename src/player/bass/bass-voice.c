@@ -152,13 +152,19 @@ static float bits_float(uint32_t u)
 
 static int note_period(const struct bass_engine *en, int n, const struct bass_chan *ch)
 {
-	const uint32_t t = ch->si ? ch->si->tune : 8363;
+	const uint32_t t = ch->e5_tune ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
 	const uint32_t fl = en->flags;
 
 	if (n < 0)
 		n = 0;
 	if (fl & BASS_FMT_LINEAR)
 		return (145 - n) * 64 - ((int32_t)t >> 1);
+	if (is_mtm(en)) {
+		/* FT2's Amiga table. The finetune has no finer steps than the
+		 * table's, so the last entry needs no next one. */
+		const uint32_t j = (t >> 4) + 8 * (uint32_t)(n % 12);
+		return j < 112 ? bass_amiga_table[j] >> (n / 12) : 0;
+	}
 	if ((fl & BASS_FMT_NOTXM) && !(fl & BASS_FMT_MOD)) {
 		/* IT and S3M without linear slides: from the C5speed */
 		double p;
@@ -585,7 +591,7 @@ static void old_note_action(struct bass_engine *en, struct bass_chan *ch, int gx
 static int same_ins(const struct bass_engine *en, const struct bass_chan *b, const struct bass_chan *ch)
 {
 	if (!en->src)
-		return b->ip == &en->instruments[ch->ins];
+		return b->ip && b->voice_ins == ch->ins;
 	return b->ip && en->src[b->ins].set == en->src[ch->ins].set && en->src[b->ins].ins == en->src[ch->ins].ins;
 }
 
@@ -687,12 +693,12 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 
 	ch->keyon = 1;
 	ch->fading = 0;
-	ch->fade = is_xm(en) || is_mod(en) ? 32500 : 32767;
+	ch->fade = bass_full_fade(en);
 	ch->nna = ch->ip ? ch->ip->nna : 0;
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
 	ch->vib_ofs = ch->arp_ofs = 0;
 	ch->vc_vib = 0;
-	if (is_xm(en) ? !(ch->vib_wave & 4) : !(en->b & BASS_B_VIBRATO_1X))
+	if (is_xm(en) ? !(ch->vib_wave & 4) : !(en->b & BASS_B_VIBRATO_1X) && !is_mtm(en))
 		ch->vib_pos = 0;
 	if (is_xm(en) && !(ch->trem_wave & 4))
 		ch->trem_pos = 0;
@@ -746,6 +752,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 	}
 	start_voice(en, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
+	ch->voice_ins = ch->ins;
 	if (en->played && ch->v.on) {
 		tabby_played_mark(en->played, TABBY_PLAYED_SAMPLES, (uint32_t)smpnum);
 		tabby_played_mark(en->played, TABBY_PLAYED_INSTRUMENTS, ch->ip ? (uint32_t)ch->ins : 0);
@@ -783,6 +790,14 @@ static void instrument_defaults(struct bass_engine *en, struct bass_chan *ch, in
 	}
 }
 
+/* An MTM's tremolo volume goes when something else sets the volume. Everywhere
+ * else it lasts one tick. */
+static void drop_tremolo(const struct bass_engine *en, struct bass_chan *ch)
+{
+	if (is_mtm(en))
+		ch->trem_ofs = ch->trem_set = 0;
+}
+
 static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr)
 {
 	/* every format without the IT flag: without a volume envelope and an
@@ -796,6 +811,7 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 			if (!with_instr) {
 				ch->vol = 0;
 				ch->short_ramp = 1;
+				drop_tremolo(en, ch);
 			}
 		}
 		return;
@@ -980,7 +996,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		}
 	}
 	vol = ch->vol + ch->trem_ofs;
-	vol = CLAMP(vol, 0, 64);
+	/* an MTM's sample volume can be above 64, until something works one out */
+	if (!is_mtm(en) || ch->trem_set)
+		vol = CLAMP(vol, 0, 64);
 	if (it) {
 		uint32_t u = (uint32_t)en->gvol * (uint32_t)vol * (uint32_t)ch->fade;
 		vv = (int)(((uint32_t)ch->chvol * (uint32_t)ch->sgv * (u >> 9)) >> 17);
@@ -1077,7 +1095,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	/* side volume targets and the step, with the ramp */
 	{
 		struct bass_voice *v = &ch->v;
-		int32_t tgt[2], vl = en->multiplier * vv;
+		int32_t tgt[2];
+		const uint32_t vl = (uint32_t)(en->multiplier * vv);
 		const int r = en->pantab[pan];
 		int len, k;
 
@@ -1086,11 +1105,11 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		v->surround = ch->surround || ch->pan < 0 || sep_surround;
 		if (v->surround || en->chans == 1) {
 			/* mono output gives every voice a surround voice's left side */
-			tgt[0] = vl * 128;
+			tgt[0] = (int32_t)(vl * 128u);
 			tgt[1] = 0;
 		} else {
-			tgt[0] = vl * (255 - r);
-			tgt[1] = vl * r;
+			tgt[0] = (int32_t)(vl * (uint32_t)(255 - r));
+			tgt[1] = (int32_t)(vl * (uint32_t)r);
 		}
 		k = freq_step(ch->freq, en->rate);
 		v->step = (v->step < 0) ? -k : k;
@@ -1148,10 +1167,30 @@ static int it_slide(struct bass_engine *en, int param, int tick)
 	return 0;
 }
 
-static void porta_to(struct bass_chan *ch, int speed)
+/* The period nearest to this one that a note has. Of two as near it's the
+ * lower note's. */
+static int nearest_note(const struct bass_engine *en, const struct bass_chan *ch, int period)
 {
+	int n, best = note_period(en, 0, ch);
+
+	for (n = 1; n < 120; n++) {
+		const int p = note_period(en, n, ch);
+
+		if (abs(p - period) < abs(best - period))
+			best = p;
+	}
+	return best;
+}
+
+static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int speed)
+{
+	/* only an MTM's slides have glissando */
+	const int gliss = is_mtm(en) && ch->glissando;
+
 	if (!ch->target || !speed)
 		return;
+	if (gliss && ch->gliss_exact)
+		ch->period = ch->gliss_exact;
 	if (ch->period < ch->target) {
 		ch->period += speed;
 		if (ch->period > ch->target)
@@ -1160,6 +1199,10 @@ static void porta_to(struct bass_chan *ch, int speed)
 		ch->period -= speed;
 		if (ch->period < ch->target)
 			ch->period = ch->target;
+	}
+	if (gliss) {
+		ch->gliss_exact = ch->period;
+		ch->period = nearest_note(en, ch, ch->period);
 	}
 }
 
@@ -1204,7 +1247,11 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		if (tick)
 			ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
 	} else if (!tick) {
-		return; /* XM, MOD, S3M: the last offset stays */
+		/* XM, MOD, S3M: the last offset stays. In an MTM it's the last one a
+		 * vibrato worked out, however many rows back. */
+		if (is_mtm(en))
+			ch->vib_ofs = ch->vib_store;
+		return;
 	}
 	w = waveform(en, ch->vib_wave, ch->vib_pos, itnew, it, 0);
 	if (w < 0) {
@@ -1215,6 +1262,8 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		v = itnew ? -((ch->vib_depth * w) >> 6) : (ch->vib_depth * w) >> 5;
 	}
 	ch->vib_ofs = v >> 2;
+	if (is_mtm(en))
+		ch->vib_store = ch->vib_ofs;
 	if (!it)
 		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
 }
@@ -1230,6 +1279,7 @@ static void do_tremolo(struct bass_engine *en, struct bass_chan *ch, int tick)
 	w = waveform(en, ch->trem_wave, ch->trem_pos, itnew, it, 1);
 	v = (ch->trem_depth * abs(w)) >> ((it || is_s3m(en)) ? 7 : 6);
 	ch->trem_ofs = (w < 0) ? -v : v;
+	ch->trem_set = 1;
 	ch->trem_pos = (ch->trem_pos + ch->trem_speed) & 255;
 }
 
@@ -1257,13 +1307,16 @@ static void retrigger(struct bass_engine *en, struct bass_chan *ch)
 static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
 	int first)
 {
-	const int it = is_it(en), xm = is_xm(en);
+	const int it = is_it(en), xm = is_xm(en), mtm = is_mtm(en);
 	const uint32_t fl = en->flags;
+	/* the tick for slides: when an MTM's row repeats, its tick 0 is one of them */
+	const int moving = tick ? tick : mtm && !first;
 	int i, has_vib = 0;
 
 	if (!c->ncmd) {
 		ch->arp_ofs = 0;
-		ch->trem_ofs = 0;
+		if (!mtm)
+			ch->trem_ofs = 0;
 		if (!tick && !(xm && ch->vc_vib))
 			ch->vib_ofs = 0;
 		return;
@@ -1271,7 +1324,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 
 	/* arpeggio, tremolo and tremor act on one tick at a time */
 	ch->arp_ofs = 0;
-	ch->trem_ofs = 0;
+	if (!mtm)
+		ch->trem_ofs = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
 		int cmd = c->cmd[i][0], p = c->cmd[i][1];
@@ -1280,6 +1334,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick && first) {
 				ch->vol = MIN(p, 64);
 				ch->short_ramp = 1;
+				drop_tremolo(en, ch);
 			}
 			break;
 		case BC_PAN:
@@ -1319,8 +1374,9 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 					else
 						ch->mem_g = p;
 				}
-			} else {
-				porta_to(ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
+			}
+			if (moving) {
+				porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
 			}
 			break;
 		case BC_VIBRATO:
@@ -1332,29 +1388,29 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 					ch->vib_depth = (cmd == BC_FINEVIBRATO) ? (p & 15) : 4 * (p & 15);
 			}
 			has_vib = 1;
-			do_vibrato(en, ch, tick, first);
+			do_vibrato(en, ch, moving, first);
 			break;
 		case BC_XMVCVIBSPEED:
 			if (!tick && p)
 				ch->vib_speed = 4 * p;
 			has_vib = 1;
 			ch->vc_vib = 1;
-			do_vibrato(en, ch, tick, first);
+			do_vibrato(en, ch, moving, first);
 			break;
 		case BC_XMVCVIBDEPTH:
 			if (!tick && p)
 				ch->vib_depth = 4 * p;
 			has_vib = 1;
 			ch->vc_vib = 1;
-			do_vibrato(en, ch, tick, first);
+			do_vibrato(en, ch, moving, first);
 			break;
 		case BC_TONEPORTAVOL:
-			if (tick)
-				porta_to(ch, 4 * ch->mem_g);
+			if (moving)
+				porta_to(en, ch, 4 * ch->mem_g);
 			goto xm_volslide;
 		case BC_VIBRATOVOL:
 			has_vib = 1;
-			do_vibrato(en, ch, tick, first);
+			do_vibrato(en, ch, moving, first);
 			goto xm_volslide;
 		case BC_XMVOLSLIDE:
 		xm_volslide:
@@ -1367,6 +1423,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				else
 					ch->vol -= m & 15;
 				ch->vol = CLAMP(ch->vol, 0, 64);
+				drop_tremolo(en, ch);
 			}
 			break;
 		case BC_TREMOLO:
@@ -1374,7 +1431,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				if (p >> 4) ch->trem_speed = 4 * (p >> 4);
 				if (p & 15) ch->trem_depth = p & 15;
 			}
-			do_tremolo(en, ch, tick);
+			do_tremolo(en, ch, moving);
 			break;
 		case BC_VOLSLIDE: {
 			int d;
@@ -1475,6 +1532,9 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				ch->arp_ofs = -64 * k;
 			} else {
 				ch->arp_ofs = (int)((double)ch->period * arp_factor(en, k)) - ch->period;
+				/* 2.0's factor for an octave is a little under a half */
+				if (mtm && k == 12 && !(en->b & BASS_B_PITCH_1X))
+					ch->arp_ofs = (ch->period - 1) / 2 - ch->period;
 			}
 			break;
 		}
@@ -1666,28 +1726,44 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			case 3: if (!tick) ch->glissando = x; break;
 			case 4: if (!tick) ch->vib_wave = pick_wave(en, x); break;
 			case 7: if (!tick) ch->trem_wave = pick_wave(en, x); break;
+			case 8:
+				if (!tick && mtm) {
+					ch->pan = ch->chpan = 16 * x;
+					ch->surround = 0;
+				}
+				break;
 			case 9:
-				if (x ? (tick && !(tick % x)) : !tick)
+				if (x ? (moving && !(tick % x)) : !tick)
 					retrigger(en, ch);
 				break;
 			case 0xA:
 				if (!tick && (first || !xm)) {
 					if (x) ch->mem_ea = x;
 					ch->vol = MIN(ch->vol + ch->mem_ea, 64);
+					drop_tremolo(en, ch);
 				}
 				break;
 			case 0xB:
 				if (!tick && (first || !xm)) {
 					if (x) ch->mem_eb = x;
 					ch->vol = MAX(ch->vol - ch->mem_eb, 0);
+					if (mtm)
+						ch->vol = MIN(ch->vol, 64);
+					drop_tremolo(en, ch);
 				}
 				break;
 			case 0xC:
 				if (tick == x) {
 					ch->vol = 0;
-					ch->short_ramp = 1;
+					/* an MTM's cut is a slide over the whole tick */
+					if (!mtm)
+						ch->short_ramp = 1;
+					drop_tremolo(en, ch);
 				}
 				break;
+			/* EFx does nothing. 1.8 plays it in a MOD or MTM as ProTracker's
+			 * invert loop, which rewrites the sample; that isn't done here,
+			 * since the player never writes to samples. */
 			}
 			break;
 		}
@@ -1804,11 +1880,134 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 		filter_update(en, ch, -1);
 }
 
+/* An MTM channel whose note start finds nothing to play goes silent, and
+ * until the next one that does, only a note with an instrument number starts
+ * anything */
+static void mtm_no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr)
+{
+	bass_voice_stop(en, ch, 1);
+	ch->has_sample = 0;
+	ch->smpnum = 0;
+	if (with_instr)
+		ch->pan = ch->chpan = 128;
+}
+
+/* A 9xx that starts no note moves the playing sample and keeps the fraction of
+ * its position. Past the end a loop goes on as if it had played that far, and
+ * any other sample is over. */
+static void mtm_move(struct bass_chan *ch, uint32_t offset)
+{
+	struct bass_voice *v = &ch->v;
+
+	if (v->lmode) {
+		if (offset >= v->lend)
+			offset = v->lstart + (offset - v->lstart) % (v->lend - v->lstart);
+	} else if (offset >= v->smp->length) {
+		v->on = 0;
+		return;
+	}
+	v->pos = offset;
+}
+
+/* The note and instrument of an MTM cell (SPEC-load-mtm 8.2, rules 3 to 8, 13
+ * and 14).
+ * What decides is whether the channel's last note start found a sample, not
+ * whether it still sounds. */
+static void mtm_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
+{
+	const struct bass_sample_info *si;
+	int porta = 0, has_offset = 0, n = c->note - 1, note, smpnum, i;
+	uint32_t offset, tune = 0;
+
+	for (i = 0; i < c->ncmd; i++) {
+		const int extra = c->cmd[i][0] == BC_XMEXTRA ? c->cmd[i][1] : 0;
+
+		if (extra >> 4 == 5)
+			tune = (uint32_t)(((extra & 15) ^ 8) + 8) * 16;
+		/* a delay with no note in the cell plays the last one again, one of 0
+		 * ticks only when the row repeats */
+		if (extra >> 4 == 13 && !c->note && ((extra & 15) || !first))
+			n = ch->start_note;
+		if (c->cmd[i][0] == BC_TONEPORTA || c->cmd[i][0] == BC_TONEPORTAVOL)
+			porta = 1;
+		if (c->cmd[i][0] == BC_OFFSET) {
+			if (c->cmd[i][1])
+				ch->mem_o = c->cmd[i][1];
+			has_offset = 1;
+		}
+	}
+	offset = (uint32_t)ch->mem_o * 256;
+
+	if (c->instr) {
+		ch->ins = c->instr;
+		ch->ip = (ins_mode(en) && !direct(en) && c->instr <= en->ninstruments) ? &en->instruments[c->instr] : NULL;
+		if (c->note != BASS_NOTE_OFF)
+			ch->short_ramp = 1;
+		if (!(ch->vib_wave & 4))
+			ch->vib_store = ch->vib_pos = 0;
+		if (!(ch->trem_wave & 4))
+			ch->trem_pos = 0;
+		drop_tremolo(en, ch);
+	}
+
+	if (n >= 0 && n < 120) {
+		smpnum = map_note(en, ch->ins, n, &note);
+		if (ch->has_sample ? porta : !c->instr) {
+			/* a slide's target, or a note with nothing to play */
+			if (ch->has_sample) {
+				ch->target = note_period(en, note, ch);
+				ch->last_note = n;
+				if (en->live)
+					ch->id = en->live->id;
+				if (c->instr)
+					ch->vol = ch->si->volume;
+			}
+			return;
+		}
+		si = sample_info(en, smpnum);
+		if (c->instr && si)
+			ch->vol = si->volume;
+		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data
+		    || (has_offset && offset >= en->smp[smpnum].length && c->instr)) {
+			mtm_no_sample(en, ch, c->instr != 0);
+			return;
+		}
+		if (has_offset && offset >= en->smp[smpnum].length) {
+			/* the old sound goes to the offset and fades from there */
+			if (ch->v.on)
+				mtm_move(ch, offset);
+			bass_voice_stop(en, ch, 1);
+			return;
+		}
+		ch->e5_tune = porta ? 0 : tune;
+		ch->gliss_exact = 0;
+		trigger_note(en, ch, n, c->instr != 0, has_offset ? offset : 0, has_offset, 0);
+		/* a slide does nothing until it has had a note */
+		ch->target = 0;
+		ch->has_sample = 1;
+	} else if (c->note == BASS_NOTE_OFF) {
+		note_off(en, ch, c->instr != 0);
+	} else if (c->note == BASS_NOTE_CUT) {
+		bass_voice_stop(en, ch, 1);
+	} else if (c->instr) {
+		if (ch->has_sample)
+			ch->vol = ch->si->volume;
+		else
+			ch->pan = ch->chpan = 128;
+	} else if (has_offset && ch->v.on) {
+		mtm_move(ch, offset);
+	}
+}
+
 /* tick-0 work for a channel's cell: instrument, note, then effects */
-static void channel_row(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
+static void channel_row(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
 {
 	int i;
 
+	if (is_mtm(en)) {
+		mtm_row_cell(en, ch, c, first);
+		return;
+	}
 	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
 	 * cell held the channel's current note, the last one that started, so
 	 * the slide turns back toward it */
@@ -2055,7 +2254,7 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		if (ch->delay >= en->speed || (first && tick < ch->delay))
 			return;
 		if (t == ch->delay) {
-			channel_row(en, ch, &ch->cell);
+			channel_row(en, ch, &ch->cell, first);
 			et = 0;
 		} else if (tick > ch->delay) {
 			et = tick - ch->delay;
@@ -2064,7 +2263,7 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		}
 		first = 1;
 	} else if (!tick && first) {
-		channel_row(en, ch, &ch->cell);
+		channel_row(en, ch, &ch->cell, first);
 	}
 	if (is_it(en))
 		it_autovibrato(en, ch);
