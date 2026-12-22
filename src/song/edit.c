@@ -165,7 +165,8 @@ uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q)
 static uint32_t source_channels(int format)
 {
 	switch (format) {
-	case TABBY_SONG_FORMAT_669: return 8;
+	case TABBY_SONG_FORMAT_669:
+	case TABBY_SONG_FORMAT_OKT: return 8;
 	case TABBY_SONG_FORMAT_MTM: return 32;
 	case TABBY_SONG_FORMAT_STM: return 4;
 	}
@@ -178,6 +179,7 @@ static uint32_t source_rows(int format)
 	case TABBY_SONG_FORMAT_669:
 	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_STM: return 64;
+	case TABBY_SONG_FORMAT_OKT: return 200;
 	}
 	return 65535;
 }
@@ -407,7 +409,8 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 			vol_ok |= vol == TABBY_CMD_XM_VIBRATO_SPEED || vol == TABBY_CMD_XM_PAN_SLIDE_LEFT
 				|| vol == TABBY_CMD_XM_PAN_SLIDE_RIGHT;
 			fx_ok |= fx == TABBY_CMD_XM_EFFECT(12) || fx == TABBY_CMD_XM_EFFECT(20)
-				|| fx == TABBY_CMD_XM_EFFECT(21);
+				|| fx == TABBY_CMD_XM_EFFECT(21) || fx == TABBY_CMD_IT_NOTE_SLIDE_UP
+				|| fx == TABBY_CMD_IT_NOTE_SLIDE_DOWN;
 		}
 	} else if (format == TABBY_SONG_FORMAT_XM) {
 		vol_ok |= in_range(vol, TABBY_CMD_XM_VOLUME, TABBY_CMD_XM_TONE_PORTAMENTO);
@@ -421,6 +424,8 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 	} else if (format == TABBY_SONG_FORMAT_STM) {
 		vol_ok |= vol == TABBY_CMD_IT_VOLUME;
 		fx_ok |= in_range(fx, TABBY_CMD_STM_FX, TABBY_CMD_STM_FX + 15);
+	} else if (format == TABBY_SONG_FORMAT_OKT) {
+		fx_ok |= in_range(fx, TABBY_CMD_OKT_FX, TABBY_CMD_OKT_FX + 255);
 	} else {
 		fx_ok |= in_range(fx, TABBY_CMD_MOD_FX, TABBY_CMD_MOD_FX + 15);
 	}

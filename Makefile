@@ -35,7 +35,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c
+	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
@@ -230,16 +230,16 @@ check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
 # The song model and its importers: unit cases, the synthetic files of TESTPLAN-song-loaders
-# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3) and SPEC-load-669 8, SPEC-load-mtm 11 and SPEC-load-stm 8 with their expected dump lines, the
+# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3), and SPEC-load-669, -mtm, -stm and -okt, with their expected dump lines, the
 # allocation-failure sweep over them, and cut and damaged copies of them (fuzz-lite).
 $(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
 		libtabby.a -lm
 
 SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
-SONG_VECTORS = it xm s3m mod mo3 669 mtm stm
+SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt
 # Fuzzed in full by check-song-fuzz-long, and with fewer cuts and damaged copies by check
-SONG_FUZZ_LONG = 669 mtm stm
+SONG_FUZZ_LONG = 669 mtm stm okt
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
@@ -299,6 +299,9 @@ check-song-generated: | $(TESTDIR)
 	rm -rf $(TESTDIR)/stm-vectors
 	$(PYTHON) tools/gen-stm-vectors.py $(TESTDIR)/stm-vectors > /dev/null
 	diff -r $(TESTDIR)/stm-vectors tests/song/vectors/stm
+	rm -rf $(TESTDIR)/okt-vectors
+	$(PYTHON) tools/gen-okt-vectors.py $(TESTDIR)/okt-vectors > /dev/null
+	diff -r $(TESTDIR)/okt-vectors tests/song/vectors/okt
 	@echo "ok   song tables and vectors match their generators"
 
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
@@ -325,7 +328,7 @@ PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/player/vec
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3) \
 	$(wildcard tests/song/vectors/669/*.669) $(wildcard tests/song/vectors/mtm/*.mtm) \
-	$(wildcard tests/song/vectors/stm/*.stm)
+	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/okt/*.okt)
 PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m)
 

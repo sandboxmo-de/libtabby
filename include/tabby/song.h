@@ -63,6 +63,7 @@ enum tabby_song_format {
 	TABBY_SONG_FORMAT_MTM,
 	TABBY_SONG_FORMAT_669,
 	TABBY_SONG_FORMAT_STM,
+	TABBY_SONG_FORMAT_OKT,
 };
 
 /* Rule sets. The import rule set decides the few places where Impulse
@@ -156,7 +157,7 @@ struct tabby_song {
 };
 
 /* Imports a module. Detection tries the importers in a fixed order (669,
- * MOD with a tag, S3M, XM, IT, MTM, MO3, STM, then MOD without a tag if untagged_mod is
+ * MOD with a tag, S3M, XM, IT, MTM, MO3, OKT, STM, then MOD without a tag if untagged_mod is
  * set), and the first that claims the file decides the result. On success
  * out holds the three assets, bound together, and the bank already has the
  * edge records for the import's rule set. On any error out is zeroed and
@@ -168,7 +169,7 @@ struct tabby_song {
  * list itself, and the edge records. Anything else that doesn't fit is left
  * out and listed in out->omitted.
  *
- * Only the IT rules play 669 and STM, and BASS 2.0 refuses an MTM whose last
+ * Only the IT rules play 669, OKT and STM, and BASS 2.0 refuses an MTM whose last
  * order is past 127. Such a file imports under any rule set asked for, is
  * read as the IT rules read it, and has TABBY_SONG_RULES_IT in its profile; tabby_song_sequence_rulesets() says so beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
@@ -440,6 +441,10 @@ enum {
 	/* IT effects A..Z: TABBY_CMD_IT_A + (letter - 'A') */
 	TABBY_CMD_IT_A = 0x101,
 	TABBY_CMD_IT_Z = 0x11A,
+	/* Note slides, which the IT rules have and IT doesn't: the high nibble is
+	 * ticks between steps, the low one semitones a step. Only in the IT form. */
+	TABBY_CMD_IT_NOTE_SLIDE_UP = 0x11B,
+	TABBY_CMD_IT_NOTE_SLIDE_DOWN = 0x11C,
 	/* S3M commands whose parameter means something other than IT's; every
 	 * other S3M command is stored as the IT letter */
 	TABBY_CMD_S3M_VOLUME = 0x120,       /* volume byte out of range, the byte as parameter */
@@ -460,6 +465,8 @@ enum {
 	/* MO3 track commands by number, 0..255, which already name the effect
 	 * and the format it came from */
 	TABBY_CMD_MO3 = 0x400,
+	/* OKT effects by number, 0..255; Oktalyzer's keys 0..9 and A..Z are 0..35 */
+	TABBY_CMD_OKT_FX = 0x500,
 };
 #define TABBY_CMD_IT_LETTER(c) (TABBY_CMD_IT_A + ((c) - 'A'))
 #define TABBY_CMD_XM_EFFECT(n) (TABBY_CMD_XM_FX + (n))
@@ -482,7 +489,8 @@ struct tabby_song_cell {
  * Commands the IT rules have and IT has no letter for are the XM types that
  * mean the same: TABBY_CMD_XM_VIBRATO_SPEED, _PAN_SLIDE_LEFT and
  * _PAN_SLIDE_RIGHT in slot 0, and XM's effects 12 (set volume), 20 (key off)
- * and 21 (envelope position) in slot 1. In an IT song the two forms are the
+ * and 21 (envelope position) in slot 1. Slot 1 can also have
+ * TABBY_CMD_IT_NOTE_SLIDE_UP and _DOWN. In an IT song the two forms are the
  * same, and it reports the source form. */
 enum { TABBY_FORM_SOURCE = 0, TABBY_FORM_IT = 1 };
 int tabby_song_pattern_form(const tabby_song_sequence *q, uint32_t pattern);

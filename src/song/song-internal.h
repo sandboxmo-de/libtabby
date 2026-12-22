@@ -147,8 +147,8 @@ struct tabby_mo3_tracks {
 /* Instrument n's stored name and file name from an MO3 file, or NULL */
 const char *tabby_mo3_instrument_name(const tabby_song_instruments *s, uint32_t n, int file);
 
-/* The longest format facts: MO3's header */
-#define TABBY_FACTS_MAX 422
+/* The longest format facts: OKT's four channel flags and 255 mode words */
+#define TABBY_FACTS_MAX 514
 
 /* Importer warning counters, for the dump's [info] section */
 enum {
@@ -380,6 +380,8 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_okt(struct tabby_import *imp);
+int tabby_probe_okt(const void *data, size_t size);
 int tabby_import_stm(struct tabby_import *imp);
 int tabby_probe_stm(const void *data, size_t size);
 /* The tempo in BPM of a Scream Tracker 2 tempo byte (SPEC-load-stm 2.1) */
@@ -413,6 +415,8 @@ int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned by
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
+/* OKT's 7-bit points, a byte each, are doubled and clamped */
+#define TABBY_SR_7BIT 6
 
 /* ------------------------------------------------------------------------ */
 /* The IT-rules form (SPEC-song 14.1) */
@@ -490,7 +494,7 @@ int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct ta
 	struct tabby_itr_pattern *out);
 void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern *pat);
 /* An IT-rules cell as a stored one in the IT form. Commands IT has no
- * letter for take the XM types that mean the same. */
+ * letter for take the types of tabby/song.h that mean the same. */
 void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out);
 int tabby_itr_cell_empty(const struct tabby_itr_cell *c);
 /* A cell in the IT form as the IT rules read it */

@@ -71,6 +71,9 @@ static void convert8(int8_t *d, uint32_t frames, int channels, int encoding)
 				d[i * channels + c] = (int8_t)sum;
 			}
 		}
+	} else if (encoding == TABBY_SR_7BIT) {
+		for (i = 0; i < frames * (uint32_t)channels; i++)
+			d[i] = (int8_t)(d[i] < -64 ? -128 : d[i] > 63 ? 127 : d[i] * 2);
 	}
 }
 

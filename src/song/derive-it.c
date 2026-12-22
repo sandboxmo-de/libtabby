@@ -402,7 +402,7 @@ void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *
 /* ------------------------------------------------------------------------ */
 /* IT cells, and cells in the IT form: the stored cell, renamed */
 
-/* The commands the IT-rules form has and IT has no letter for, with the XM
+/* The commands the IT-rules form has and IT has no letter for, with the
  * types that store them in the IT form */
 static const struct { uint8_t itr; uint16_t stored; } it_form_volume[] = {
 	{ TABBY_ITR_VOL_VIBRATO_SPEED, TABBY_CMD_XM_VIBRATO_SPEED },
@@ -412,11 +412,14 @@ static const struct { uint8_t itr; uint16_t stored; } it_form_volume[] = {
 	{ TABBY_ITR_FX_SET_VOLUME, TABBY_CMD_XM_EFFECT(12) },
 	{ TABBY_ITR_FX_KEY_OFF, TABBY_CMD_XM_EFFECT(20) },
 	{ TABBY_ITR_FX_ENV_POS, TABBY_CMD_XM_EFFECT(21) },
+	{ TABBY_ITR_FX_NOTE_SLIDE_UP, TABBY_CMD_IT_NOTE_SLIDE_UP },
+	{ TABBY_ITR_FX_NOTE_SLIDE_DOWN, TABBY_CMD_IT_NOTE_SLIDE_DOWN },
 };
+#define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
 void tabby_itr_it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
 {
-	int i;
+	size_t i;
 
 	out->note = in->note;
 	out->instrument = in->instrument;
@@ -426,17 +429,17 @@ void tabby_itr_it_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *
 	out->ft = in->type[1] >= TABBY_CMD_IT_A && in->type[1] <= TABBY_CMD_IT_Z
 		? (uint8_t)(TABBY_ITR_FX_A + (in->type[1] - TABBY_CMD_IT_A)) : 0;
 	out->fp = in->param[1];
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < COUNT(it_form_volume); i++)
 		if (in->type[0] == it_form_volume[i].stored)
 			out->vt = it_form_volume[i].itr;
+	for (i = 0; i < COUNT(it_form_effect); i++)
 		if (in->type[1] == it_form_effect[i].stored)
 			out->ft = it_form_effect[i].itr;
-	}
 }
 
 void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out)
 {
-	int i;
+	size_t i;
 
 	memset(out, 0, sizeof(*out));
 	/* the IT rules play the ignored note as a fade */
@@ -446,12 +449,12 @@ void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *
 		out->type[0] = in->vt;
 	if (in->ft >= TABBY_ITR_FX_A && in->ft <= TABBY_ITR_FX_Z)
 		out->type[1] = (uint16_t)(TABBY_CMD_IT_A + (in->ft - TABBY_ITR_FX_A));
-	for (i = 0; i < 3; i++) {
+	for (i = 0; i < COUNT(it_form_volume); i++)
 		if (in->vt == it_form_volume[i].itr)
 			out->type[0] = it_form_volume[i].stored;
+	for (i = 0; i < COUNT(it_form_effect); i++)
 		if (in->ft == it_form_effect[i].itr)
 			out->type[1] = it_form_effect[i].stored;
-	}
 	out->param[0] = in->vp;
 	out->param[1] = in->fp;
 }
@@ -529,6 +532,81 @@ static void mtm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 	}
 	tabby_itr_mod_cell(&mod, out);
 	out->note = in->note;
+}
+
+/* ------------------------------------------------------------------------ */
+/* OKT cells (SPEC-load-okt 6) */
+
+/* Oktalyzer's volume command: a volume up to 0x40, then slides by range */
+static void okt_volume(int p, struct tabby_itr_cell *out)
+{
+	const int y = p & 15, up = imin(y, 14) * 16 + 15, down = 0xF0 + imin(y, 14);
+
+	if (p <= 0x40) {
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = (uint8_t)p;
+	} else if (p < 0x80) {
+		out->ft = FX('D');
+		out->fp = (uint8_t)(p < 0x50 ? y : p < 0x60 ? 16 * y : p < 0x70 ? down : up);
+	}
+}
+
+static void okt_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
+{
+	const int p = in->param[1];
+	int ft = TABBY_ITR_FX_NONE, fp = p, n = 0;
+
+	memset(out, 0, sizeof(*out));
+	out->note = in->note;
+	out->instrument = in->instrument;
+	if (in->type[1] >= TABBY_CMD_OKT_FX && in->type[1] <= TABBY_CMD_OKT_FX + 255)
+		n = in->type[1] - TABBY_CMD_OKT_FX;
+	switch (n) {
+	case 0:
+		break;
+	case 1:
+	case 2:
+		if (p)
+			ft = n == 1 ? FX('F') : FX('E');
+		fp = imin(p, 0xDF);    /* from 0xE0 on it would be a fine slide */
+		break;
+	case 12:
+		if (p)
+			ft = FX('J');
+		break;
+	case 13:
+	case 17:
+	case 21:
+	case 30:
+		/* D and U on each tick, L and H once */
+		if (p) {
+			ft = n == 13 || n == 21 ? TABBY_ITR_FX_NOTE_SLIDE_DOWN : TABBY_ITR_FX_NOTE_SLIDE_UP;
+			fp = (n == 13 || n == 30 ? 0x10 : 0x50) + imin(p, 15);
+		}
+		break;
+	case 15:
+		ft = FX('S');
+		fp = p != 0;
+		break;
+	case 25:
+		ft = FX('B');
+		break;
+	case 27:
+		memset(out, 0, sizeof(*out));
+		out->note = TABBY_NOTE_OFF;
+		return;
+	case 28:
+		ft = FX('A');
+		break;
+	case 31:
+		okt_volume(p, out);
+		return;
+	default:
+		ft = TABBY_ITR_FX_NOOP;
+		break;
+	}
+	out->ft = (uint8_t)ft;
+	out->fp = (uint8_t)fp;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1551,6 +1629,9 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 			break;
 		case TABBY_SONG_FORMAT_MTM:
 			mtm_cell(in, out);
+			break;
+		case TABBY_SONG_FORMAT_OKT:
+			okt_cell(in, out);
 			break;
 		case TABBY_SONG_FORMAT_S3M:
 			tabby_itr_s3m_cell(in, q->channels[k % sp->width].setting, gus, out);
