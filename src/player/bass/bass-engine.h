@@ -30,6 +30,8 @@ struct bass_smp {
 	int16_t lp_val[2];
 	int stereo;
 	uint32_t length;
+	/* A loop that isn't 0 has its end after its start (bass_smp_setup), and a voice only
+	 * takes the three together, so the mixer can divide by a loop's length. */
 	uint32_t loop_start, loop_end;
 	int loop;               /* 0 none, 1 forward, 2 ping-pong */
 	uint32_t sus_start, sus_end;

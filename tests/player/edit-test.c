@@ -38,6 +38,7 @@
 #include "tabby/player.h"
 #include "tabby/preview.h"
 #include "tabby/song.h"
+#include "player/bass/bass-engine.h"
 
 static int bad;
 
@@ -1450,6 +1451,64 @@ static int silent_after(tabby_player *p, size_t frames)
 	return !loud;
 }
 
+/* Loops an edit can leave without a point in them, under a playing voice: they don't count,
+ * and one that starts inside the data ends with it */
+static void empty_loops(int ruleset, const char *r)
+{
+	static const uint32_t loops[][2] = { { 0, 0 }, { 500, 500 }, { 600, 500 }, { RAMP, RAMP }, { RAMP + 5, RAMP + 9 },
+		{ RAMP - 1, RAMP + 50 }, { 40, 41 }, { 0, 1 } };
+	static const uint32_t kinds[] = { TABBY_SAMPLE_LOOP, TABBY_SAMPLE_LOOP | TABBY_SAMPLE_PINGPONG, TABBY_SAMPLE_SUSTAIN,
+		TABBY_SAMPLE_SUSTAIN | TABBY_SAMPLE_SUS_PINGPONG };
+	struct tabby_player_voice v;
+	size_t i, k;
+
+	for (i = 0; i < sizeof(loops) / sizeof(loops[0]); i++)
+		for (k = 0; k < sizeof(kinds) / sizeof(kinds[0]); k++) {
+			struct tabby_song song;
+			struct tabby_song_sample *s;
+			tabby_player *p;
+			tabby_edit *e;
+			int shorter;
+
+			/* the BASS player's own check, on a record nothing has tidied */
+			{
+				static const int16_t data[64];
+				struct tabby_song_sample raw;
+				struct bass_smp smp;
+
+				memset(&raw, 0, sizeof(raw));
+				raw.data = (void *)(uintptr_t)data;
+				raw.length = 64;
+				raw.flags = TABBY_SAMPLE_16BIT | kinds[k];
+				raw.loop_start = raw.sustain_start = loops[i][0];
+				raw.loop_end = raw.sustain_end = loops[i][1];
+				bass_smp_setup(&smp, &raw, 0, 0, NULL, 0);
+				CHECK((!smp.loop || smp.loop_start < smp.loop_end) && (!smp.sus || smp.sus_start < smp.sus_end),
+					"loop %u has no point in it", (unsigned)i);
+			}
+			ramp_song(&song, ruleset);
+			p = player_on(&song, ruleset, 0, NULL);
+			voice_after(p, 3000, &v);
+			for (shorter = 0; shorter < 2; shorter++) {
+				tabby_edit_begin(&e, song.sequence);
+				s = tabby_edit_sample(e, 1);
+				s->flags = (s->flags & ~(uint32_t)(TABBY_SAMPLE_LOOP | TABBY_SAMPLE_PINGPONG | TABBY_SAMPLE_SUSTAIN
+					| TABBY_SAMPLE_SUS_PINGPONG)) | kinds[k];
+				s->loop_start = s->sustain_start = loops[i][0];
+				s->loop_end = s->sustain_end = loops[i][1];
+				/* then only new data, which the loop can be past */
+				if (shorter)
+					memset(tabby_edit_sample_data(e, 1, 40, TABBY_DATA_16BIT), 1, 80);
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: loop %u", r, (unsigned)i);
+				if (voice_after(p, 3000, &v))
+					CHECK(v.position < tabby_song_bank_sample(song.bank, 1)->length, "%s: loop %u leaves the voice at %u", r,
+						(unsigned)i, (unsigned)v.position);
+			}
+			tabby_player_destroy(p);
+			tabby_song_release(&song);
+		}
+}
+
 static float peak(tabby_player *p)
 {
 	static float x[2 * 4096];
@@ -1544,6 +1603,7 @@ static void voices(int n, char **files)
 
 		if (k)
 			slid_volume(rules[k].ruleset, r);
+		empty_loops(rules[k].ruleset, r);
 		/* loops */
 		ramp_song(&song, rules[k].ruleset);
 		p = player_on(&song, rules[k].ruleset, 0, NULL);
