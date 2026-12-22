@@ -1923,10 +1923,10 @@ static int blank_patterns(const char *dir)
 }
 
 /* The p-mtm-*.mtm modules, and MO3s made from some of them, which play the
- * same. One line for each and rule set: the frames of its first 8 seconds at
+ * same, or the p-mod-*.mod and the p-xm*-*.xm. One line for each and rule set: the frames of its first 8 seconds at
  * 44100 Hz without looping, and the hash of the 16-bit output in calls of 4096
  * frames. write prints the lines, otherwise they're compared with the list. */
-static int mtm_rules(const char *list, int n, char **files, int write)
+static int rules(const char *list, int n, char **files, int write)
 {
 	FILE *f = fopen(list, write ? "w" : "r");
 	int i, k, bad = 0;
@@ -1970,13 +1970,13 @@ static int mtm_rules(const char *list, int n, char **files, int write)
 			if (write) {
 				fputs(line, f);
 			} else if (!fgets(want, sizeof(want), f) || strcmp(line, want) != 0) {
-				fprintf(stderr, "FAIL MTM rules: %s", line);
+				fprintf(stderr, "FAIL rules: %s", line);
 				bad++;
 			}
 		}
 	fclose(f);
 	if (!bad && !write)
-		printf("ok   player MTM rules: %d modules\n", n);
+		printf("ok   player rules: %s, %d modules\n", list, n);
 	return bad != 0;
 }
 
@@ -2004,8 +2004,8 @@ int main(int argc, char **argv)
 		return note_cut(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "blank-patterns"))
 		return blank_patterns(argv[2]);
-	if (argc >= 3 && (!strcmp(argv[1], "mtm-rules") || !strcmp(argv[1], "write-mtm")))
-		return mtm_rules(argv[2], argc - 3, argv + 3, argv[1][0] == 'w');
+	if (argc >= 3 && (!strcmp(argv[1], "rules") || !strcmp(argv[1], "write-rules")))
+		return rules(argv[2], argc - 3, argv + 3, argv[1][0] == 'w');
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -2028,7 +2028,7 @@ int main(int argc, char **argv)
 		return options(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
-	fprintf(stderr, "usage: player-test renders|write DIR LIST | mtm-rules|write-mtm LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
+	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
 		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | note-cut DIR | blank-patterns DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;

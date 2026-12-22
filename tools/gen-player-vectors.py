@@ -16,9 +16,12 @@ p-tremor-note.it tremor across two notes. p-s3m-cut-SPEED.s3m has SC0 with and w
 note, and an S00 after an SA1; p-cut-SPEED.it has the SC0s alone. p-blank.it and p-blank.s3m
 play every kind of blank pattern. The other p-s3m-*.s3m have S3M's C, V, X and S effects on a
 DC sample, laid out as in libtabby-specs' tools/bass-s3m-cv.py. The p-mtm-*.mtm have the rules
-BASS plays MTM files by, one or two in each (SPEC-load-mtm 8.2).
+BASS plays MTM files by, one or two in each (SPEC-load-mtm 8.2). The p-mod-*.mod,
+p-xm-*.xm (linear slides) and p-xma-*.xm (Amiga slides) are the same songs in those formats, which
+share most of the rules, and the p-xm-ins-*.xm and p-xm-gvol.xm have the ones about XM instruments
+and XM's global volume (SPEC-player-bass 6.11).
 
-    python3 -I tools/gen-player-vectors.py OUTDIR
+    python3 tools/gen-player-vectors.py OUTDIR
 """
 
 import os
@@ -337,12 +340,109 @@ def mtm_in_mo3(channels):
     return mo3_file.container(m, version=3, samples=b''.join(bytes(p ^ 128 for p in s[0]) for s in smps))
 
 
+def mod_song(channels):
+    """The song of mtm_song(channels) as an M.K. MOD, on four channels"""
+    data = bytearray(1024)
+    for c, cells in enumerate(channels):
+        for row, (pitch, ins, fx, param) in cells.items():
+            period = round(1712 / 2 ** ((pitch - 1) / 12)) if pitch else 0
+            at = 4 * (4 * row + c)
+            data[at:at + 4] = bytes([(ins & 0xF0) | period >> 8, period & 0xFF, ((ins & 15) << 4) | fx, param])
+    h, body = b'player'.ljust(20, b'\0'), b''
+    for i in range(31):
+        pts, looped, fine, vol = mtm_samples()[i] if i < 22 else ([], 0, 0, 0)
+        h += b'\0' * 22 + struct.pack('>H', len(pts) // 2) + u8(fine) + u8(min(vol, 64))
+        h += struct.pack('>HH', 4, (len(pts) - 8) // 2) if looped else struct.pack('>HH', 0, 1)
+        body += bytes(p ^ 128 for p in pts)
+    return h + u8(1) + u8(127) + bytes(128) + b'M.K.' + bytes(data) + body
+
+
+def xm_instrument(pts, loop=None, fine=0, vol=64, pan=128, volenv=None, panenv=None, vib=(0, 0, 0, 0), fade=0):
+    """One XM instrument with one 8-bit sample. An envelope is (points, sustain or None, loop or None)."""
+    def env(e):
+        return b''.join(u16(x) + u16(y) for x, y in e[0]).ljust(48, b'\0') if e else bytes(48)
+
+    def nums(e):
+        return bytes([e[1] or 0]) + bytes(e[2] or (0, 0)) if e else bytes(3)
+
+    def kind(e):
+        return u8(1 | (2 if e[1] is not None else 0) | (4 if e[2] else 0)) if e else u8(0)
+    ih = u32(263) + b'\0' * 22 + u8(0) + u16(1) + u32(40) + bytes(96) + env(volenv) + env(panenv)
+    ih += u8(len(volenv[0]) if volenv else 0) + u8(len(panenv[0]) if panenv else 0) + nums(volenv) + nums(panenv)
+    ih += kind(volenv) + kind(panenv) + bytes(vib) + u16(fade)
+    sh = u32(len(pts)) + (u32(loop[0]) + u32(loop[1] - loop[0]) if loop else u32(0) + u32(0))
+    sh += u8(vol) + struct.pack('<b', fine) + u8(1 if loop else 0) + u8(pan) + u8(0) + u8(0) + b'\0' * 22
+    prev, sd = 0, b''
+    for v in pts:
+        sd += u8(v - prev)
+        prev = v
+    return ih.ljust(263, b'\0') + sh + sd
+
+
+def xm_module(channels, instruments, linear=True, nrows=32):
+    """channels: a list of {row: (note, instrument, volume column, effect, parameter)}, notes from 1"""
+    rows = [{c: ch[k] for c, ch in enumerate(channels) if k in ch} for k in range(nrows)]
+    nchan = (len(channels) + 1) & ~1
+    h = b'Extended Module: ' + b'player'.ljust(20, b'\0') + u8(0x1A) + b'player'.ljust(20, b'\0')
+    h += u16(0x0104) + u32(276) + u16(1) + u16(0) + u16(nchan) + u16(1)
+    h += u16(len(instruments)) + u16(1 if linear else 0) + u16(6) + u16(125)
+    return h + bytes(256) + xm_pattern(rows, nchan) + b''.join(instruments)
+
+
+def xm_of_mtm(channels, linear):
+    """The song of mtm_song(channels) as an XM, each sample with a pan of its own"""
+    ins = [xm_instrument([p - 128 for p in pts], (8, len(pts)) if looped else None, ((f ^ 8) - 8) * 16, min(vol, 64),
+                         (32 + 40 * i) & 255) for i, (pts, looped, f, vol) in enumerate(mtm_samples())]
+    return xm_module([{row: (pitch + 24 if pitch else 0, i, 0, fx, p) for row, (pitch, i, fx, p) in ch.items()}
+                      for ch in channels], ins, linear)
+
+
+def xm_only():
+    """(name, file) for the rules of XM's instruments and its global volume"""
+    end = {31: (0, 0, 0, 13, 0)}
+    flat = [100] * 64
+    saw = [(i * 5) % 160 - 80 for i in range(64)]
+    ramp = [(0, 64), (6, 40), (14, 60), (24, 8), (60, 50), (90, 4)]
+    pans = [(0, 32), (4, 60), (12, 10), (26, 50), (70, 0)]
+    OFF = 97
+    # numbers and notes on their own, before and after a key off, slides, E9x and EDx. Instrument 1 is
+    # the one a case is about, and 2 has other envelopes, 3 none.
+    notes = {0: (49, 1, 0, 0, 0), 3: (52, 0, 0, 0, 0), 5: (OFF, 0, 0, 0, 0), 7: (49, 0, 0, 0, 0), 9: (0, 1, 0, 0, 0),
+             11: (0, 2, 0, 0, 0), 13: (54, 0, 0, 0, 0), 15: (0, 3, 0, 0, 0), 17: (56, 0, 0, 0, 0), 19: (47, 1, 0, 3, 9),
+             21: (49, 1, 0, 0, 0), 23: (0, 0, 0, 14, 0x93), 25: (OFF, 1, 0, 0, 0), 27: (0, 0, 0, 14, 0xD2), 29: (0, 0, 0, 14, 0x90)}
+    early = {0: (49, 1, 0, 0, 0), 1: (OFF, 0, 0, 0, 0), 3: (49, 1, 0, 0, 0), 9: (OFF, 0, 0, 0, 0), 14: (0, 1, 0, 0, 0),
+             20: (OFF, 0, 0, 0, 0), 22: (51, 1, 0, 0, 0), **end}
+    out = []
+    for name, vol, pan, vib, pts in (
+            ('sustain', (ramp, 2, None), (pans, 2, None), (0, 0, 0, 0), flat),
+            ('loop', (ramp, 2, (1, 3)), (pans, 1, (1, 3)), (0, 0, 0, 0), flat),
+            ('loop-at-sustain', (ramp, 3, (1, 3)), (pans, 2, (0, 2)), (0, 0, 0, 0), flat),
+            ('autovibrato', None, None, (0, 40, 12, 9), saw)):
+        ins = [xm_instrument(pts, (0, 64), 0, 64, 128, vol, pan, vib, 300),
+               xm_instrument(pts, (0, 64), 0, 44, 60, (pans, 3, None), (ramp, None, (0, 2)), (2, 10, 15, 17) if vib[2] else vib, 900),
+               xm_instrument(pts, (0, 64), 0, 30, 200)]
+        out.append(('p-xm-ins-%s.xm' % name, xm_module([{**notes, **end}, early], ins)))
+    # held notes beside a Gxx and Hxy on channel 2: left alone, with what makes a channel take the
+    # new volume, and with what doesn't
+    ins = [xm_instrument(flat, (0, 64), 0, 48, 0), xm_instrument(flat, (0, 64), 0, 48, 255, ([(0, 64), (900, 10)], None, None))]
+    held = {0: (49, 1, 0, 0, 0)}
+    act = [(0, 0, 0, 0, 0), (0, 1, 0, 0, 0), (0, 0, 0x30, 0, 0), (0, 0, 0, 10, 1), (0, 0, 0, 7, 0x24), (0, 0, 0x61, 0, 0), (49, 0, 0, 0, 0),
+           (0, 0, 0, 8, 0x40), (0, 0, 0, 1, 2), (0, 0, 0, 14, 0x92), (0, 0, 0, 14, 0xC3), (0, 1, 0, 29, 0x11)]
+    glob = {2 * i: (0, 0, 0, 16, 64 - 5 * i) for i in range(1, 12)}
+    glob.update({24: (0, 0, 0, 17, 2), 25: (0, 0, 0, 17, 0), 27: (0, 0, 0, 17, 0x30)})
+    chans = [{**held, **{2 * i + 3: a for i, a in enumerate(act)}}, {0: (49, 2, 0, 0, 0)}, {**held, **glob}, held,
+             {**held, 5: (0, 0, 0, 16, 40), 24: (0, 0, 0, 14, 0xE2), **end}]
+    out.append(('p-xm-gvol.xm', xm_module(chans, ins)))
+    return out
+
+
 def cells_at(*cells):
     return dict(cells)
 
 
 def mtm_rules():
-    """(name, file) for each MTM rule. Every pattern ends with a D00 to keep it short."""
+    """(name, file) for each MTM rule, and the same song as an XM and a MOD. Every pattern ends with a
+    D00 to keep it short."""
     end = {31: (0, 0, 13, 0)}
     out = []
 
@@ -352,6 +452,12 @@ def mtm_rules():
         # an MO3 made from an MTM plays the same
         if name in ('tune', 'instrument-alone', 'slide', 'offset', 'tremolo', 'delay'):
             out.append(('p-mtm-%s.mo3' % name, mtm_in_mo3(song)))
+        # no file of these has a volume over 64, or a tuning at the table's end
+        if name != 'volume':
+            out.append(('p-mod-%s.mod' % name, mod_song(song)))
+            out.append(('p-xm-%s.xm' % name, xm_of_mtm(song, True)))
+        if name in ('tune', 'slide', 'arpeggio', 'finetune', 'glissando'):
+            out.append(('p-xma-%s.xm' % name, xm_of_mtm(song, False)))
     # 1: every finetune, at pitches in each octave
     add('tune', cells_at(*[(i, (1 + 4 * i, 7 + i, 0, 0)) for i in range(16)]), cells_at(*[(i, (63 - 4 * i, 22 - i, 0, 0)) for i in range(16)]))
     # 2: an F00 in the middle, and on the first row
@@ -523,7 +629,7 @@ def main():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)
-    for name, data in mtm_rules():
+    for name, data in mtm_rules() + xm_only():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)

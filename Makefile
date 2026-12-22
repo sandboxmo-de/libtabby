@@ -327,7 +327,9 @@ $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c
 # The modules the player's behavior tests run over: its own synthetic modules and the loader
 # vectors (the play-through check, the slowest, skips the MOD and MO3 ones)
 MTM_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mtm-*.mtm) $(wildcard tests/player/vectors/p-mtm-*.mo3))
-PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) \
+XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wildcard tests/player/vectors/p-xm-*.xm) \
+	$(wildcard tests/player/vectors/p-xma-*.xm))
+PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MOD_PLAYER_FILES) \
 	$(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3) \
@@ -351,7 +353,8 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test blank-patterns tests/player/vectors
 	$(TESTDIR)/player-test posloop tests/player/vectors
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
-	$(TESTDIR)/player-test mtm-rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
+	$(TESTDIR)/player-test rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
+	$(TESTDIR)/player-test rules tests/player/xm-mod-renders.txt $(XM_MOD_PLAYER_FILES)
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
 	$(TESTDIR)/player-test formats tests/player/vectors
