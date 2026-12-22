@@ -200,7 +200,12 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
  * under the IT rules, and stop under BASS. Going to instruments or to samples stops every
  * note. A channel takes an edited volume, pan or muted flag at once, whatever effects had
  * set, and with the tracker_mute option the flag acts as tabby_player_mute(). The mono flag
- * is for players made later. */
+ * is for players made later.
+ *
+ * A saved state has the running speed, tempo and global volume, and each channel's volume,
+ * pan and muted flag, as they were when it was saved. The other settings and the macros are
+ * the song's, so all of an edit's count from the load, also ones that were still waiting for
+ * a row. */
 struct tabby_song_settings *tabby_edit_settings(tabby_edit *e);
 struct tabby_song_channel *tabby_edit_channel(tabby_edit *e, int channel);
 uint8_t *tabby_edit_macros(tabby_edit *e);

@@ -848,6 +848,9 @@ int it_player_load(struct it_player *ip, uint64_t *mute, uint64_t *solo, const v
 	if (e != TABBY_PLAYER_OK)
 		return e;
 
+	/* a state has none of the values that wait for a row after an edit, so they count now */
+	if (ip->row_settings)
+		it_row_settings(ip);
 	it_seek_midi_flush(ip);
 	if (rate != ip->en.rate) {
 		ip->en.rate = rate;

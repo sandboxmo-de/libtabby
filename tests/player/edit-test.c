@@ -3558,6 +3558,68 @@ static void settings_voices(int ruleset, const char *r)
 	tabby_song_release(&other);
 }
 
+/* Settings that wait for a row count from a state's load, whichever player loads it and
+ * whether the state is from before the edit or after it. The BASS rules have no states. */
+static void settings_states(int ruleset, const char *r)
+{
+	static uint8_t states[2][1 << 20];
+	const size_t tick = 882;
+	struct tabby_player_voice v;
+	struct tabby_song song;
+	struct tabby_song_cell *c;
+	tabby_player *p, *old, *fresh;
+	tabby_edit *e;
+	int m, k, same;
+
+	instrument_song(&song, ruleset);
+	tabby_edit_begin(&e, song.sequence);
+	c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	for (m = 0; m < 20; m++) {
+		c[64 * m].type[1] = TABBY_CMD_IT_LETTER('H');
+		c[64 * m].param[1] = 0x4F;
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: vibrato", r);
+	p = player_on(&song, ruleset, 0, NULL);
+	if (ruleset != TABBY_SONG_RULES_IT) {
+		CHECK(!tabby_player_save_state(p, states[0], sizeof(states[0])), "%s: a saved state", r);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+		return;
+	}
+	for (k = 0; k < 2; k++) {
+		EDIT_SONG(song.sequence, st->flags &= ~(uint32_t)TABBY_SONG_OLD_EFFECTS);
+		tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+		/* the start of row 2's second tick, before the edit and after it */
+		voice_after(p, 13 * tick, &v);
+		tabby_player_save_state(p, states[0], sizeof(states[0]));
+		old = player_on(&song, ruleset, 0, NULL);
+		CHECK(tabby_player_load_state(old, states[0], sizeof(states[0])) == TABBY_PLAYER_OK, "%s: a state", r);
+		EDIT_SONG(song.sequence, st->flags |= TABBY_SONG_OLD_EFFECTS);
+		tabby_player_save_state(p, states[1], sizeof(states[1]));
+		fresh = player_on(&song, ruleset, 0, NULL);
+		CHECK(tabby_player_load_state(p, states[k], sizeof(states[k])) == TABBY_PLAYER_OK
+			&& tabby_player_load_state(fresh, states[k], sizeof(states[k])) == TABBY_PLAYER_OK, "%s: loading state %d", r, k);
+		/* old still waits for row 3, at the 18th tick */
+		same = 1;
+		for (m = 0; m < 4; m++) {
+			static float x[3][2 * 882];
+
+			tabby_player_render(p, x[0], tick, TABBY_PLAYER_FLOAT);
+			tabby_player_render(fresh, x[1], tick, TABBY_PLAYER_FLOAT);
+			tabby_player_render(old, x[2], tick, TABBY_PLAYER_FLOAT);
+			CHECK(!memcmp(x[0], x[1], sizeof(x[0])), "%s: state %d gives another sound in a new player, in tick %d", r, k, m);
+			same &= !memcmp(x[0], x[2], sizeof(x[0]));
+		}
+		CHECK(!same, "%s: the edited settings don't count from the load of state %d", r, k);
+		for (m = 0; m < 10; m++)
+			CHECK(same_call(p, fresh, 1000), "%s: state %d gives another sound in a new player later on", r, k);
+		tabby_player_destroy(old);
+		tabby_player_destroy(fresh);
+	}
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
 /* A preview's sounding note stops under BASS when the song's slides change, and one that
  * waits plays as one asked for later */
 static void settings_previews(int ruleset, const char *r)
@@ -3815,6 +3877,7 @@ static void settings(int n, char **files)
 
 	for (k = 0; k < RULES; k++) {
 		settings_voices(rules[k].ruleset, rules[k].name);
+		settings_states(rules[k].ruleset, rules[k].name);
 		settings_previews(rules[k].ruleset, rules[k].name);
 	}
 	for (i = 0; i < n; i++)
