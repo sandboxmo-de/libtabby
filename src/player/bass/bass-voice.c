@@ -1218,7 +1218,7 @@ static void it_autovibrato(struct bass_engine *en, struct bass_chan *ch)
 }
 
 /* The global volume an XM's channel plays at (hear_global_volume). One that's let
- * go has the one that all of the tick's cells have left. */
+ * go and still sounds has the one that all of the tick's cells have left. */
 static int heard_global_volume(const struct bass_engine *en, struct bass_chan *ch)
 {
 	if (!ch->keyon)
@@ -1266,7 +1266,6 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 
-	heard_global_volume(en, ch);
 	if (ip && !ch->failed) {
 		if (ch->fading)
 			ch->fade = MAX(ch->fade - (int32_t)ip->fadeout, 0);
@@ -1623,7 +1622,7 @@ static void retrig_volume(struct bass_chan *ch, int x)
 
 static void retrigger(struct bass_engine *en, struct bass_chan *ch)
 {
-	if (!ch->smpnum)
+	if (!ch->smpnum || ch->failed)
 		return;
 	fade_ahead(en, ch);
 	start_voice(en, ch, ch->smpnum, 0);
@@ -2221,13 +2220,21 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 		filter_update(en, ch, -1);
 }
 
-/* An XM, MOD or MTM channel whose note start finds nothing to play goes silent */
-static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr)
+/* An XM, MOD or MTM channel whose note start finds nothing to play goes silent.
+ * In a MOD or MTM it has the sample all the same when there is one, empty or
+ * not, and the slides after it take that into account. */
+static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr, int smpnum)
 {
+	const struct bass_sample_info *si = is_xm(en) ? NULL : sample_info(en, smpnum);
+
 	bass_voice_stop(en, ch, 1);
-	ch->has_sample = 0;
+	ch->has_sample = si != NULL;
 	ch->failed = 1;
-	ch->smpnum = 0;
+	ch->smpnum = si ? smpnum : 0;
+	if (si) {
+		ch->si = si;
+		ch->e5_on = 0;
+	}
 	if (with_instr && is_mtm(en))
 		ch->pan = ch->chpan = 128;
 }
@@ -2255,13 +2262,15 @@ static void mtm_move(struct bass_chan *ch, uint32_t offset)
  * volume goes to 0, and before the first note it stays as it is. */
 static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n)
 {
+	const int started = ch->has_sample && !ch->failed;
+
 	volume_set(en, ch);
 	if (ch->failed)
 		ch->vol = 0;
 	if (is_mod(en)) {
-		if (ch->has_sample)
+		if (started)
 			instrument_defaults(en, ch, n, 1);
-	} else if (ch->has_sample) {
+	} else if (started) {
 		ch->vol = ch->si->volume;
 		if (is_xm(en) && ch->si->pan >= 0) {
 			ch->pan = ch->si->pan;
@@ -2287,8 +2296,8 @@ static void restart_tremor(struct bass_chan *ch)
 /* The note and instrument of an XM, MOD or MTM cell (SPEC-player-bass 6.11 and
  * SPEC-load-mtm 8.2).
  * A note without a number plays the number the channel named last. What a slide
- * does depends on whether the last note start found a sample, not on whether it
- * still sounds. */
+ * does depends on whether the channel has a sample, not on whether it still
+ * sounds. */
 static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
@@ -2388,21 +2397,32 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (!ch->ins && ch->id)
 			return;
 		si = sample_info(en, smpnum);
-		if (c->instr)
+		if (c->instr || other)
 			instrument_defaults(en, ch, n, !mtm);
-		past = has_offset && si && smpnum <= en->nsmp && offset >= en->smp[smpnum].length;
+		past = has_offset && si && smpnum <= en->nsmp && en->smp[smpnum].data && offset >= en->smp[smpnum].length;
 		/* a MOD's loop plays from its start then */
 		if (past && ((mod && en->smp[smpnum].loop) || (en->flags & BASS_FMT_MODPLUG)))
 			past = 0;
 		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data || (past && c->instr)) {
 			const struct bass_instrument *named = instrument_of(en, ch->ins);
 
-			no_sample(en, ch, c->instr != 0);
-			/* the next note without a number starts at this volume */
-			if (past)
+			no_sample(en, ch, c->instr != 0, smpnum);
+			if (past) {
+				/* the next note without a number starts at this volume,
+				 * and a slide from this pitch */
 				ch->vol = 0;
+				if (!xm) {
+					ch->period = ch->gliss_pos = note_period(en, play_note_number(en, ch, note), ch);
+					ch->slide_dir = 0;
+				}
+			} else if (other && ch->has_sample) {
+				/* the slide to an empty sample moves the pitch in silence */
+				set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
+			}
 			if (xm && !named) {
 				ch->av_ip = NULL;
+				if (c->instr)
+					restart_by_number(en, ch);
 			} else if (xm) {
 				ch->ip = named;
 				if (c->instr)
