@@ -84,6 +84,7 @@ src/song/text.o: src/song/codepage-tables.h
 src/player/player.o src/player/bass/bass.o src/player/bass/bass-model.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
+src/player/it/it-mix.o: src/player/it/it-interp.h
 src/player/bass/bass.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
 src/player/bass/bass.o: src/player/bass/bass_tables.h build/geom-config
 
