@@ -1965,8 +1965,8 @@ static int late_cut(const char *path, int ruleset, const char *r)
 			p[j] = player_on(&song[j], ruleset, 0, NULL);
 		}
 		if (p[0] && p[1])
-			EDIT_INSTRUMENT(song[1], 1, (in->vol_swing = 0, in->nna = (uint8_t)(in->nna ^ 1), in->env[1].nodes = 1,
-				in->env[1].values[0] = 32, in->env[1].ticks[0] = 0));
+			EDIT_INSTRUMENT(song[1], 1, (in->nna = (uint8_t)(in->nna ^ 1), in->env[2].nodes = 1,
+				in->env[2].values[0] = 32, in->env[2].ticks[0] = 0));
 		for (m = 0; m < 400 && p[0] && p[1]; m++) {
 			struct tabby_player_voice v;
 

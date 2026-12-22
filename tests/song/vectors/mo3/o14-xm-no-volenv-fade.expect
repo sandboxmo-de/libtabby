@@ -1,0 +1,12 @@
+@ it
+[instruments]
+ins 1 fade 1000 *
+volenv flags on,sus nodes 2 loop 0 0 sus 0 0 0:64 1:0
+@ bass20
+[instruments]
+ins 1 fade 1000 *
+volenv flags on,sus nodes 2 loop 0 0 sus 0 0 0:64 1:0
+@ bass18
+[instruments]
+ins 1 fade 1000 *
+volenv flags on,sus nodes 2 loop 0 0 sus 0 0 0:64 1:0
