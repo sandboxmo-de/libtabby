@@ -544,29 +544,44 @@ static void xm_cell(const struct tabby_song_cell *c, struct tabby_bass_cell *out
 /* ------------------------------------------------------------------------ */
 /* S3M (SPEC-load-s3m 8) */
 
-/* The IT-rules cell at (p, r, c), back in the stored cell's IT types */
-static void s3m_itr_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint32_t c,
-	unsigned gus, struct tabby_song_cell *out)
+/* The stored cell at (p, r, c) as BASS reads it, in IT's types (8.8). BASS
+ * takes the file's own parameters: C stays in BCD and V on 0..64, which the
+ * player decodes. X keeps its S3M type, since its scale isn't IT's. */
+static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint32_t c,
+	struct tabby_song_cell *out)
 {
-	struct tabby_song_cell stored;
-	struct tabby_itr_cell t;
-
-	tabby_song_cell_get(q, p, r, c, &stored);
-	if (q->patterns[p].form == TABBY_FORM_IT) {
-		*out = stored;
+	tabby_song_cell_get(q, p, r, c, out);
+	if (q->patterns[p].form == TABBY_FORM_IT)
 		return;
+	if (out->type[0] == TABBY_CMD_S3M_VOLUME) {
+		out->type[0] = TABBY_CMD_IT_VOLUME;
+		out->param[0] = 64;
 	}
-	tabby_itr_s3m_cell(&stored, q->channels[c].setting, gus, &t);
-	memset(out, 0, sizeof(*out));
-	out->note = t.note;
-	out->instrument = t.instrument;
-	out->type[0] = t.vt;
-	out->param[0] = t.vp;
-	out->type[1] = t.ft >= TABBY_ITR_FX_A && t.ft <= TABBY_ITR_FX_Z
-		? (uint16_t)(TABBY_CMD_IT_A + (t.ft - TABBY_ITR_FX_A)) : TABBY_CMD_NONE;
-	out->param[1] = t.fp;
+	if (out->type[1] == TABBY_CMD_S3M_C) {
+		out->type[1] = TABBY_CMD_IT_LETTER('C');
+	} else if (out->type[1] == TABBY_CMD_S3M_V) {
+		out->type[1] = TABBY_CMD_IT_LETTER('V');
+	} else if (out->type[1] == TABBY_CMD_IT_LETTER('S') && out->param[1] == 0xC0) {
+		/* in an S3M the note sounds for one tick, in an IT file for none */
+		out->param[1] = 0xC1;
+	} else if (out->type[1] == TABBY_CMD_IT_LETTER('S') && (out->param[1] >> 4) == 0xA) {
+		/* ST3's stereo control. BASS's own SAx, a high offset, is IT's alone. */
+		out->type[1] = TABBY_CMD_NONE;
+		out->param[1] = 0;
+	}
 }
 
+/* An S3M X: pan on 0..128, and ModPlug's surround value, which 1.x doesn't
+ * know and reads as hard right */
+static void s3m_pan(struct tabby_bass_cell *out, int p, int rule1x)
+{
+	if (p == 0xA4 && !rule1x)
+		add_it_effect(out, TABBY_CMD_IT_LETTER('S'), 0x91);
+	else
+		add_cmd(out, TABBY_BASS_SET_PAN, imin(2 * p, 255));
+}
+
+/* The stored cells count, so an SAx or an SC0 alone makes a channel used */
 static void scan_s3m(const tabby_song_sequence *q, const struct tabby_bass_song *bs, uint32_t p,
 	struct tabby_bass_scan *out)
 {
@@ -577,7 +592,7 @@ static void scan_s3m(const tabby_song_sequence *q, const struct tabby_bass_song 
 			const int s = q->channels[c].setting;
 			struct tabby_song_cell cell;
 
-			s3m_itr_cell(q, p, r, c, bs->gus, &cell);
+			tabby_song_cell_get(q, p, r, c, &cell);
 			if (((cell.note != TABBY_NOTE_NONE || cell.instrument != 0) && s < 16)
 			    || (cell.type[1] != TABBY_CMD_NONE && (bs->rule1x ? s < 16 : s != 255)))
 				out->used |= (uint64_t)1 << c;
@@ -589,7 +604,6 @@ static int derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 {
 	const struct tabby_song_settings *st = &q->settings;
 	const tabby_song_bank *bank = q->bank;
-	const unsigned gus = tabby_s3m_gus(q);
 	const int rule1x = q->profile.s3m_rule == TABBY_SONG_S3MRULE_1X;
 	const unsigned hflags = q->facts_len >= 2 ? (unsigned)(q->facts[0] | (q->facts[1] << 8)) : 0;
 	uint32_t p, i, S, P;
@@ -634,7 +648,6 @@ static int derive_s3m(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 
 	/* used channels (8.3) */
 	bs->rule1x = rule1x;
-	bs->gus = gus;
 	if (make_scan(q, from, bs, scan_s3m) < 0) {
 		tabby_bass_free(bs);
 		return TABBY_SONG_ERR_NOMEM;
@@ -1459,7 +1472,7 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 
 			if (!bs->used[c])
 				continue;
-			s3m_itr_cell(q, p, r, c, bs->gus, &cell);
+			s3m_cell(q, p, r, c, &cell);
 			if (bs->dropfx[c]) {
 				cell.type[1] = TABBY_CMD_NONE;
 				cell.param[1] = 0;
@@ -1474,21 +1487,20 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 
 					if (q->channels[k].setting >= 16 || (bs->used[k] && k != c))
 						continue;
-					s3m_itr_cell(q, p, r, k, bs->gus, &other);
+					s3m_cell(q, p, r, k, &other);
 					if (other.type[0] == TABBY_CMD_IT_VOLUME) {
 						cell.type[0] = other.type[0];
 						cell.param[0] = other.param[0];
 					}
 				}
 			}
-			/* BASS reads S3M pans on 0..128 */
-			if (cell.type[1] == TABBY_CMD_IT_LETTER('X')) {
-				pan = imin(2 * cell.param[1], 255);
+			if (cell.type[1] == TABBY_CMD_S3M_X) {
+				pan = cell.param[1];
 				cell.type[1] = TABBY_CMD_NONE;
 			}
 			derive_cell(&cell, bs->dropped[c], &out[c]);
 			if (pan >= 0)
-				add_cmd(&out[c], TABBY_BASS_SET_PAN, pan);
+				s3m_pan(&out[c], pan, bs->rule1x);
 		}
 		break;
 	case TABBY_SONG_FORMAT_MO3:

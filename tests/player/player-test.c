@@ -23,6 +23,7 @@
  *   player-test delay-repeat DIR    a delayed note under a pattern delay
  *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
  *   player-test tremor-note DIR     IT tremor across two notes
+ *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
@@ -1663,6 +1664,106 @@ static int tremor_note(const char *dir)
 	return bad != 0;
 }
 
+/* S3M's C, V, X and S effects against retail BASS 2.0.0.22 and 1.8, from
+ * libtabby-specs' traces/bass-s3m-effects.txt: the row each Cxx lands on,
+ * and the left and right level in the middle of each odd row, without
+ * ramps. */
+struct s3m_levels { const char *file; int n; int16_t level[2][16][2]; };
+static const struct s3m_levels s3m_levels[] = {
+	{ "p-s3m-volume.s3m", 16, {
+		{ { 4690, 1172 }, { 0, 0 }, { 585, 146 }, { 1172, 292 }, { 1758, 439 }, { 2345, 585 }, { 2418, 604 },
+		  { 2931, 732 }, { 3518, 879 }, { 4104, 1025 }, { 4617, 1154 }, { 4690, 1172 }, { 4690, 1172 },
+		  { 4690, 1172 }, { 4690, 1172 }, { 2345, 585 } },
+		{ { 3722, 930 }, { 0, 0 }, { 464, 115 }, { 930, 232 }, { 1395, 348 }, { 1860, 464 }, { 1918, 479 },
+		  { 2326, 581 }, { 2791, 697 }, { 3256, 813 }, { 3664, 915 }, { 3722, 930 }, { 3722, 930 },
+		  { 3722, 930 }, { 3722, 930 }, { 1860, 464 } } } },
+	{ "p-s3m-pan.s3m", 10, {
+		{ { 6055, 0 }, { 5295, 759 }, { 4535, 1519 }, { 3015, 3039 }, { 1495, 4558 }, { 23, 6031 }, { 0, 6055 },
+		  { 0, 6055 }, { 3039, -3040 }, { 0, 6055 } },
+		{ { 4652, 0 }, { 4069, 583 }, { 3485, 1167 }, { 2317, 2335 }, { 1149, 3503 }, { 17, 4634 }, { 0, 4652 },
+		  { 0, 4652 }, { 0, 4652 }, { 0, 4652 } } } },
+	{ "p-s3m-special.s3m", 14, {
+		{ { 4843, 1210 }, { 2421, 605 }, { 0, 0 }, { 4843, 1210 }, { 4843, 1210 }, { 4843, 1210 }, { 4843, 1210 },
+		  { 4843, 1210 }, { 6055, 0 }, { 355, 5698 }, { 177, 2849 }, { 355, 5698 }, { 0, 0 }, { 355, 5698 } },
+		{ { 3722, 930 }, { 1860, 464 }, { 0, 0 }, { 3722, 930 }, { 3722, 930 }, { 3722, 930 }, { 3722, 930 },
+		  { 3722, 930 }, { 4652, 0 }, { 273, 4378 }, { 136, 2189 }, { 273, 4378 }, { 0, 0 }, { 273, 4378 } } } },
+};
+static const uint8_t s3m_breaks[10] = { 0, 9, 10, 15, 30, 63, 20, 40, 0, 0 };
+
+static tabby_player *s3m_player(const char *dir, const char *file, int k)
+{
+	struct tabby_player_options po;
+	char path[1024];
+	tabby_player *p;
+
+	snprintf(path, sizeof(path), "%s/%s", dir, file);
+	p = player_for(path, configs[k].ruleset, 0, 0, NULL, NULL);
+	if (!p)
+		return NULL;
+	tabby_player_options_default(&po);
+	po.ruleset = configs[k].ruleset;
+	po.rate = 44100;
+	po.flags = (k ? BASS_B_PRESET_18 : BASS_B_PRESET_20) & ~(uint32_t)(BASS_B_RAMP | BASS_B_RAMPS);
+	if (tabby_player_set_options(p, &po) != TABBY_PLAYER_OK) {
+		tabby_player_destroy(p);
+		return NULL;
+	}
+	return p;
+}
+
+static int s3m_effects(const char *dir)
+{
+	static int16_t buf[2 * 5292];
+	int k, i, j, bad = 0;
+
+	for (k = 0; k < 2; k++) {
+		tabby_player *p;
+		struct tabby_player_position pos;
+
+		for (i = 0; i < 3; i++) {
+			const struct s3m_levels *t = &s3m_levels[i];
+
+			p = s3m_player(dir, t->file, k);
+			if (!p)
+				return 1;
+			for (j = 0; j < 2 * t->n; j++) {
+				const int16_t *want = t->level[k][j / 2];
+
+				if (tabby_player_render(p, buf, 5292, TABBY_PLAYER_S16) != 5292)
+					bad++;
+				/* SC0 lets the note sound for one tick */
+				if (i == 2 && j == 4 && (buf[2 * 440] != t->level[k][0][0] || buf[2 * 900])) {
+					fprintf(stderr, "FAIL s3m effects %s: SC0's tick 0\n", configs[k].name);
+					bad++;
+				}
+				if ((j & 1) && (buf[5292] != want[0] || buf[5293] != want[1])) {
+					fprintf(stderr, "FAIL s3m effects %s %s row %d: %d/%d, not %d/%d\n", t->file,
+						configs[k].name, j, buf[5292], buf[5293], want[0], want[1]);
+					bad++;
+				}
+			}
+			tabby_player_destroy(p);
+		}
+		p = s3m_player(dir, "p-s3m-break.s3m", k);
+		if (!p)
+			return 1;
+		for (j = 0; j < 11; j++) {
+			tabby_player_render(p, buf, 2646, TABBY_PLAYER_S16);
+			tabby_player_position(p, &pos);
+			if (j && (pos.order != j || pos.row != s3m_breaks[j - 1])) {
+				fprintf(stderr, "FAIL s3m effects %s: break %d landed on order %d row %d\n", configs[k].name,
+					j - 1, (int)pos.order, (int)pos.row);
+				bad++;
+			}
+			tabby_player_render(p, buf, 2646, TABBY_PLAYER_S16);
+		}
+		tabby_player_destroy(p);
+	}
+	if (!bad)
+		printf("ok   player s3m effects\n");
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -1681,6 +1782,8 @@ int main(int argc, char **argv)
 		return gslide_delay(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "tremor-note"))
 		return tremor_note(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "s3m-effects"))
+		return s3m_effects(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "stopback"))
 		return stopback(argv[2]);
 	if (argc >= 2 && !strcmp(argv[1], "seeks"))
@@ -1705,6 +1808,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
