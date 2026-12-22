@@ -43,12 +43,16 @@ void it_voice_snapshot(const struct it_engine *en, const struct it_voice *v, int
 	out->step = step > INT32_MAX ? INT32_MAX : step < -INT32_MAX ? -INT32_MAX : (int32_t)step;
 	out->volume = within(v->vol / 4, 0, 64);
 	out->final_volume = within(4 * v->fvol, 0, 65535);
+	out->channel_volume = within(v->cvol, 0, 64);
+	out->fade = within(v->fade, 0, 65535);
 	out->pan = within(v->pan, 0, 256);
 	out->final_pan = within(v->fpan, 0, 256);
 	if (v->flags & IT_F_SURROUND)
 		out->flags |= TABBY_VOICE_SURROUND;
 	if ((v->flags & IT_F_MUTED) || (channel >= 0 && channel < IT_CHANNELS && ((en->muted >> channel) & 1)))
 		out->flags |= TABBY_VOICE_MUTED;
+	if (en->voice_limit && v->unheard)
+		out->flags |= TABBY_VOICE_UNHEARD;
 	if (v->flags & IT_F_KEYOFF)
 		out->flags |= TABBY_VOICE_RELEASED;
 	if (v->flags & IT_F_NOTEFADE)

@@ -1782,7 +1782,7 @@ static void crowd(tabby_player *p, int start)
 static void voice_limit(int n, char **files)
 {
 	static int32_t a[2 * 512], b[2 * 512];
-	unsigned long skipped = 0, saved = 0;
+	unsigned long skipped = 0, saved = 0, marked = 0;
 	int i, k, c, f, lim;
 
 	order_examples();
@@ -1858,6 +1858,25 @@ static void voice_limit(int n, char **files)
 				if (off)
 					break;
 				CHECK(heard <= lim, "%s: %d voices heard at a limit of %d", files[i], heard, lim);
+				{
+					/* the snapshot tells the voices past the limit from the others */
+					static struct tabby_player_voice shot[IT_VOICES];
+					struct tabby_player_snapshot whole;
+					int j, voices, past = 0, in = 0;
+
+					whole.size = sizeof(whole);
+					voices = tabby_player_snapshot(q, &whole, shot, IT_VOICES);
+					for (j = 0; j < voices; j++) {
+						past += (shot[j].flags & TABBY_VOICE_UNHEARD) != 0;
+						/* a channel the song mutes doesn't count */
+						in += !(shot[j].flags & (TABBY_VOICE_UNHEARD | TABBY_VOICE_MUTED)) && shot[j].final_volume;
+					}
+					marked += (unsigned long)past;
+					CHECK(k % 75 < 2 || in <= lim, "%s: %d voices aren't marked at a limit of %d", files[i], in, lim);
+					voices = tabby_player_snapshot(p, &whole, shot, IT_VOICES);
+					for (j = 0; j < voices; j++)
+						CHECK(!(shot[j].flags & TABBY_VOICE_UNHEARD), "%s: marked without a limit", files[i]);
+				}
 				skipped += ip->nmix > lim;
 				if (got == want && want <= 512 && ip->frames_left != ip->en.t.tick_len) {
 					int32_t worst = 0;
@@ -1903,7 +1922,7 @@ static void voice_limit(int n, char **files)
 		tabby_player_destroy(p);
 		tabby_player_destroy(q);
 	}
-	CHECK(reordered && skipped && saved, "no song reached the limit");
+	CHECK(reordered && skipped && saved && marked, "no song reached the limit");
 	if (!bad)
 		printf("     %lu lists reordered, %lu calls past the limit\n", reordered, skipped);
 }
@@ -2388,7 +2407,7 @@ static void tracker_key(int n, char **files)
 /* A rebind with a note sounding: the same number is still the same sample and
  * instrument, whatever the new records hold */
 
-enum { SAME, OTHER_VOLUME, OTHER_LOOP, OTHER_WAVEFORM };
+enum { SAME, OTHER_VOLUME, OTHER_LOOP, OTHER_WAVEFORM, OTHER_CHANNEL };
 
 /* The module with a check for duplicates in its instrument, and one of the changes */
 static int rebind_song(const struct past *c, int ruleset, int change, struct tabby_song *song)
@@ -2403,6 +2422,8 @@ static int rebind_song(const struct past *c, int ruleset, int change, struct tab
 		s[19] = 20;
 	else if (change == OTHER_LOOP)
 		w16(s + 52, 32);
+	else if (change == OTHER_CHANNEL)
+		m[0x80] = 40;
 	else if (change == OTHER_WAVEFORM)
 		memset(m + (s[72] | s[73] << 8), 30, 64);
 	tabby_song_options_default(&so);
@@ -2479,6 +2500,47 @@ static void rebind_numbers(int n, char **files)
 				}
 }
 
+/* A snapshot's channel volume and fade, in the same units under every rule set */
+static void snapshot_units(int n, char **files)
+{
+	static const int rulesets[] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+	static int32_t buf[2 * 8 * ROW];
+	/* the note is released on row 8, and its instrument fades it out */
+	const struct past c = { 1, 0, 1, 1, 255, 0 };
+	int r;
+
+	(void)n;
+	(void)files;
+	for (r = 0; r < 3; r++) {
+		struct tabby_player_options po;
+		struct tabby_player_snapshot s;
+		struct tabby_player_voice v, first;
+		struct tabby_song song;
+		tabby_player *p = NULL;
+
+		defaults(&po);
+		po.rate = 48000;
+		po.ruleset = rulesets[r];
+		CHECK(rebind_song(&c, po.ruleset, OTHER_CHANNEL, &song) == 0, "units: import");
+		((struct tabby_song_instrument *)song.instruments->ins[0])->fadeout = 1024;
+		if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK) {
+			CHECK(0, "units: create");
+			return;
+		}
+		s.size = sizeof(s);
+		tabby_player_render(p, buf, 100, TABBY_PLAYER_S32);
+		CHECK(tabby_player_snapshot(p, &s, &first, 1) == 1 && first.channel_volume == 40 && first.fade == 65535,
+			"rules %d: channel volume %d, fade %d", r, first.channel_volume, first.fade);
+		tabby_player_render(p, buf, 8 * ROW, TABBY_PLAYER_S32);
+		tabby_player_render(p, buf, 10 * 960, TABBY_PLAYER_S32);
+		CHECK(tabby_player_snapshot(p, &s, &v, 1) == 1 && (v.flags & TABBY_VOICE_FADING) && v.fade > 0 && v.fade < 65000
+			&& abs(v.final_volume - (int)((int64_t)first.final_volume * v.fade / 65535)) < 700,
+			"rules %d: fade %d, final volume %d from %d", r, v.fade, v.final_volume, first.final_volume);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
@@ -2488,6 +2550,7 @@ int main(int argc, char **argv)
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count }, { "idle", idle },
 		{ "tracker-key", tracker_key }, { "rebind-numbers", rebind_numbers },
+		{ "snapshot-units", snapshot_units },
 	};
 	size_t i;
 

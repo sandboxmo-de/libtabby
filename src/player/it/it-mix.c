@@ -399,7 +399,8 @@ void it_mix_piece(struct it_engine *en, const uint16_t *list, int count, int32_t
 		/* the voice limit (mixer 2.6): past it a voice only moves, and one that's
 		 * silent doesn't count */
 		if (en->voice_limit && reads_on(en, v)) {
-			if (heard >= en->voice_limit) {
+			v->unheard = heard >= en->voice_limit;
+			if (v->unheard) {
 				move_voice(en, v, n);
 				continue;
 			}

@@ -89,6 +89,7 @@ struct it_voice {
 	/* which of the engine's records the numbers above are in */
 	int smp_rec, ins_rec;
 	int wrapped;               /* the mixer's wrapped mark */
+	int unheard;               /* the voice limit left it out of the last piece; for snapshots only */
 	int32_t freq, ptarget;
 	uint32_t c5;
 	int note, pnote, pins;

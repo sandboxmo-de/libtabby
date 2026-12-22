@@ -292,6 +292,7 @@ struct tabby_player_snapshot {
 #define TABBY_VOICE_RELEASED 0x04u
 #define TABBY_VOICE_FADING   0x08u
 #define TABBY_VOICE_FILTER   0x10u  /* the resonant filter is on */
+#define TABBY_VOICE_UNHEARD  0x20u  /* past voice_limit when the last frame was mixed */
 
 /* A voice, in the same units under every rule set */
 struct tabby_player_voice {
@@ -309,10 +310,14 @@ struct tabby_player_voice {
 	int volume;                /* the note's, 0..64 */
 	int final_volume;          /* with the envelope, the fade and every other volume but the
 	                              song's mixing volume: 0..65535 */
+	int channel_volume;        /* 0..64 */
+	int fade;                  /* what the fadeout has left of the note: 65535 before it starts, to 0 */
 	int pan, final_pan;        /* 0..256, 128 center; final with the envelope and the rest */
 	uint32_t flags;            /* TABBY_VOICE_* */
 	int cutoff, resonance;     /* 0..127 */
-	int envelope[3];           /* ticks into the volume, pan and pitch envelopes, or -1 */
+	int envelope[3];           /* ticks into the volume, pan and pitch envelopes, or -1: where the
+	                              tick being heard took its value, so a note's first tick is 0.
+	                              Schism's own counters are already at the next tick's */
 	int level;                 /* 0..65535: the loudest point of about the next 256 frames, at
 	                              the final volume; 0 for a muted voice */
 };

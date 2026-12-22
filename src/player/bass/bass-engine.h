@@ -306,6 +306,12 @@ void bass_live_stop(struct bass_chan *ch, struct bass_live *lv);
 /* Ends a note that was let go before it started, a tick after the start so it's
  * heard at all. step does this; a channel that loses the cell needs it too. */
 void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
+/* The fade a note starts with */
+static inline int bass_full_fade(const struct bass_engine *en)
+{
+	return is_xm(en) || is_mod(en) ? 32500 : 32767;
+}
+
 /* Ends a voice's note as TABBY_NOTE_* says */
 void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how);
 

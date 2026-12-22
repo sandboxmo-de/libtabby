@@ -687,7 +687,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 
 	ch->keyon = 1;
 	ch->fading = 0;
-	ch->fade = is_xm(en) || is_mod(en) ? 32500 : 32767;
+	ch->fade = bass_full_fade(en);
 	ch->nna = ch->ip ? ch->ip->nna : 0;
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
 	ch->vib_ofs = ch->arp_ofs = 0;

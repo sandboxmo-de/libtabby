@@ -1637,7 +1637,8 @@ static void check_voices(const struct tabby_player_voice *v, int n, int lanes, c
 			(unsigned)v->instrument);
 		CHECK(v->note >= 1 && v->note <= 120 && v->volume >= 0 && v->volume <= 64 && v->final_volume >= 0
 			&& v->final_volume <= 65535 && v->pan >= 0 && v->pan <= 256 && v->final_pan >= 0 && v->final_pan <= 256
-			&& v->cutoff >= 0 && v->cutoff <= 127 && v->resonance >= 0 && v->resonance <= 127,
+			&& v->cutoff >= 0 && v->cutoff <= 127 && v->resonance >= 0 && v->resonance <= 127
+			&& v->channel_volume >= 0 && v->channel_volume <= 64 && v->fade >= 0 && v->fade <= 65535,
 			"%s: note %d vol %d final %d pan %d %d", what, v->note, v->volume, v->final_volume, v->pan, v->final_pan);
 		CHECK(v->level >= 0 && v->level <= v->final_volume + 1, "%s: level %d over %d", what, v->level, v->final_volume);
 		CHECK(!s || v->position <= s->length + 1, "%s: position %u of %u", what, (unsigned)v->position,
@@ -1828,7 +1829,8 @@ static void snapshot(int n, char **files)
 
 					CHECK(v[w].sample == j && v[w].bank == song.bank && !v[w].instrument && v[w].note == 61
 						&& v[w].volume == 64 && !(v[w].flags & (TABBY_VOICE_RELEASED | TABBY_VOICE_MUTED))
-						&& v[w].envelope[0] == -1 && !v[w].background, "%s, %s: sample %u note %d volume %d flags %x", name,
+						&& v[w].envelope[0] == -1 && !v[w].background && v[w].channel_volume == 64
+						&& v[w].fade == 65535, "%s, %s: sample %u note %d volume %d flags %x", name,
 						files[i], (unsigned)v[w].sample, v[w].note, v[w].volume, (unsigned)v[w].flags);
 					CHECK(xm || k == 0 ? v[w].step > step * 0.96 && v[w].step < step * 1.04
 						: v[w].step > step * 0.99 && v[w].step < step * 1.01, "%s, %s: step %d for %.0f", name, files[i],
