@@ -80,6 +80,42 @@ def first_diff(got, want):
     return None
 
 
+def without_untouched(got, want, start):
+    """got without the channel lines the reference leaves out: a channel that isn't in the mix
+    list and is as it was right after create (TESTPLAN 8.2)."""
+    def ticks(text):
+        out = [[]]
+        for line in text.splitlines(True):
+            if line.startswith('tick '):
+                out.append([])
+            out[-1].append(line)
+        return out
+    g, w = ticks(got), ticks(want)
+    if got == want or len(g) != len(w):
+        return got
+    out = []
+    for a, b in zip(g, w):
+        there = {line.split()[1] for line in b if line.startswith('v ')}
+        mixed = next((line.split()[2:] for line in a if line.startswith('mix ')), [])
+        for line in a:
+            v = line.split()[1] if line.startswith('v ') else None
+            if v is None or v in there or v in mixed or line != start.get(v):
+                out.append(line)
+    return ''.join(out)
+
+
+def dump(tool, work, args):
+    """Runs the tool: its result, the dump and the channels' lines right after create."""
+    out, first = os.path.join(work, 'd.txt'), os.path.join(work, 's.txt')
+    r = run([tool, '--dump', out, '--start-lines', first] + args)
+    if r.returncode != 0:
+        return r, '', {}
+    with open(out) as f:
+        got = f.read()
+    with open(first) as f:
+        return r, got, {line.split()[1]: line for line in f}
+
+
 def ignored_fields(mdir):
     """The dump fields DUMP-IGNORE.tsv, next to the modules' folder, leaves out per case. The
     reference reads memory it doesn't own there."""
@@ -100,18 +136,14 @@ def without_envelope_position(text):
 
 def dump_check(tool, vdir, mdir, case, kind, expected, ticks, ignore=()):
     with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
-        out = os.path.join(work, 'd.txt')
-        cmd = [tool, '--dump', out, '--ticks', str(ticks)]
-        if kind == 'middle':
-            cmd.append('--middle')
-        r = run(cmd + [module(mdir, case)])
+        r, got, start = dump(tool, work, ['--ticks', str(ticks)] + (['--middle'] if kind == 'middle' else [])
+                             + [module(mdir, case)])
         if r.returncode != 0:
             return False, 'tool failed: ' + r.stderr.decode()[:200]
-        with open(out) as f:
-            got = f.read()
     name = '%s.%s%s.txt.gz' % (case, kind, '.expected' if expected else '')
     with gzip.open(os.path.join(vdir, 'dumps', name), 'rt') as f:
         want = f.read()
+    got = without_untouched(got, want, start)
     if 'env.vol' in ignore:
         got, want = without_envelope_position(got), without_envelope_position(want)
     if got == want:
@@ -151,24 +183,25 @@ def jump_checks(tool, vdir, mdir, row, kinds):
     return res
 
 
-def event_checks(tool, vdir, mdir, row):
-    """Dumps at 512 frames per call, and renders at every size."""
+def event_checks(tool, vdir, mdir, row, noted):
+    """Dumps at 512 frames per call, and renders at every size. A noted run is one where the
+    player lets the voices' last values decay at a stop on purpose: it's compared with them
+    dropped, and counted apart."""
     res = []
-    extra = row['options'].split()
+    extra = row['options'].split() + (['--stop-drops-tails'] if noted else [])
+    prefix = 'noted-' if noted else 'event-'
     path = module(mdir, row['case_id'])
     with tempfile.TemporaryDirectory(prefix='it-vec-') as work:
-        out = os.path.join(work, 'd.txt')
-        run([tool, '--dump', out, '--chunk', '512'] + extra + [path])
-        with open(out) as f:
-            got = f.read()
+        r, got, start = dump(tool, work, ['--chunk', '512'] + extra + [path])
         name = row['run_id'] + ('.txt.gz' if row['status'] == 'fork' else '.expected.txt.gz')
         with gzip.open(os.path.join(vdir, 'events', name), 'rt') as f:
             want = f.read()
-        res.append(('event-dump', got == want, '' if got == want else first_diff(got, want)))
+        got = without_untouched(got, want, start)
+        res.append((prefix + 'dump', got == want, '' if got == want else first_diff(got, want)))
     for n in (1, 7, 512, 997, 16384):
         if row['render%d' % n] != '-':
             ok, why = render_check(tool, mdir, row['case_id'], n, row['render%d' % n], extra)
-            res.append(('event-render%d' % n, ok, why))
+            res.append((prefix + 'render%d' % n, ok, why))
     return res
 
 
@@ -233,10 +266,13 @@ def main():
                 return h == w, ''
             jobs.append(('event-midi', row['run_id'], event_midi))
     if 'events' in kinds and os.path.exists(os.path.join(a.vectors, 'EVENT-VECTORS.tsv')):
+        path = os.path.join(a.modules, '..', 'EVENT-NOTES.tsv')
+        notes = {r['run_id'] for r in read_tsv(path)} if os.path.exists(path) else set()
         for row in read_tsv(os.path.join(a.vectors, 'EVENT-VECTORS.tsv')):
             if only and row['case_id'] not in only and row['run_id'] not in only:
                 continue
-            jobs.append(('events', row['run_id'], lambda r=row: event_checks(a.tool, a.vectors, a.modules, r)))
+            jobs.append(('events', row['run_id'], lambda r=row: event_checks(
+                a.tool, a.vectors, a.modules, r, r['run_id'] in notes)))
     if 'midi' in kinds and os.path.exists(os.path.join(a.vectors, 'MIDI-VECTORS.tsv')):
         for row in read_tsv(os.path.join(a.vectors, 'MIDI-VECTORS.tsv')):
             case = row['case_id']

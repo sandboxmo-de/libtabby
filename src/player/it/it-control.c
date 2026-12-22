@@ -2478,27 +2478,27 @@ int it_key_on(struct it_engine *en, struct it_voice *v, int c, const struct tabb
 	const struct tabby_song_instrument *I = NULL;
 	const struct tabby_song_sample *S = NULL;
 	struct tabby_itr_cell cell;
-	uint32_t ins = 0, s = 0;
-	int note, e;
+	uint32_t ins, s = 0;
+	int note, e, no_last = IT_NO_LAST;
 
 	tabby_itr_it_cell(&n->cell, &cell);
 	note = cell_note(cell.note);
 	if (cell.vt != TABBY_ITR_VOL_VOLUME)
 		cell.vt = cell.vp = 0;
+	ins = cell.instrument;
+	if (!ins && !n->sample && (n->flags & TABBY_NOTE_LAST_NUMBER)) {
+		if (v->lastins > 0)
+			ins = (uint32_t)v->lastins;
+		else if (!v->lastins)
+			no_last = 0;
+	}
 	if (real_note(note) && insmode(en)) {
-		if (cell.instrument || !n->sample) {
-			ins = cell.instrument ? cell.instrument : (uint32_t)v->lastins;
-			I = it_instrument(en, ins);
-		} else {
-			v->lastins = IT_NO_LAST;
-		}
+		I = it_instrument(en, ins);
 		s = n->sample ? n->sample : I ? I->sample_map[note - 1] : 0;
-		if (I)
-			v->lastins = (int)ins;
+		v->lastins = I ? (int)ins : no_last;
 	} else if (real_note(note)) {
-		s = n->sample ? n->sample : cell.instrument ? cell.instrument : (uint32_t)v->lastins;
-		if (valid_sample(en, s))
-			v->lastins = (int)s;
+		s = n->sample ? n->sample : ins;
+		v->lastins = valid_sample(en, s) ? (int)s : no_last;
 	}
 	v->r_ft = cell.ft;
 	v->r_fp = cell.fp;

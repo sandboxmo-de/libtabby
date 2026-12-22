@@ -2187,6 +2187,8 @@ static struct tabby_song_instrument *key_instrument(struct it_player *ip)
 	return (struct tabby_song_instrument *)it_instrument(&ip->en, 1);
 }
 
+static uint32_t key_flags;       /* besides TABBY_NOTE_TRACKER_KEY */
+
 static uint32_t key(tabby_player *p, uint32_t sample, int instrument, int note, int volume)
 {
 	struct tabby_note n;
@@ -2194,7 +2196,7 @@ static uint32_t key(tabby_player *p, uint32_t sample, int instrument, int note, 
 
 	memset(&n, 0, sizeof(n));
 	n.size = sizeof(n);
-	n.flags = TABBY_NOTE_TRACKER_KEY;
+	n.flags = TABBY_NOTE_TRACKER_KEY | key_flags;
 	n.start = 77;                 /* not read */
 	n.sample = sample;
 	n.cell.instrument = (uint16_t)instrument;
@@ -2254,13 +2256,66 @@ static void key_channel(void)
 	CHECK(v->reso == 77 && v->cutoff == 127 && v->vswing == 9 && v->pswing == 7 && v->ins == 1 && v->lastins == 1
 		&& v->vol == 256 && ip->en.rng == rng, "an instrument: res %d swings %d %d", v->reso, v->vswing, v->pswing);
 	CHECK(!background(ip) == (v->nna == 0), "an instrument: the old note");
-	/* neither number: the last instrument again */
-	CHECK(key(p, 0, 0, 65, -1) && v->ins == 1 && v->note == 66 - TABBY_NOTE_FIRST, "neither number: note %d", v->note);
 	/* an empty slot, and a map with nothing in it */
 	CHECK(!key(p, 200, 0, 61, -1) && v->smp == 200 && !v->plen, "an empty slot");
 	I->sample_map[60] = 0;
 	CHECK(!key(p, 1, 1, 61, -1) && !v->plen && v->smp == 1, "a chosen sample with an instrument that maps nothing");
 	tabby_player_destroy(p);
+}
+
+/* A key that names nothing: silence, or the channel's last number */
+static void key_numbers(void)
+{
+	int instruments;
+
+	for (instruments = 0; instruments < 2; instruments++) {
+		const struct past c = { instruments, 0, 1, 1, -1, 0 };
+		static int32_t buf[2 * 960], same[2 * 960];
+		tabby_player *p, *q;
+		struct it_player *ip = key_player(&p, &c, ROW + 100);
+		struct it_voice *v = &ip->v[0];
+		int k;
+
+		key_player(&q, &c, ROW + 100);
+		CHECK(v->lastins == 1, "the song's number: %d", v->lastins);
+		key_flags = TABBY_NOTE_LAST_NUMBER;
+		CHECK(key(p, 0, 0, 65, -1) && v->note == 65 && v->smp == 1 && v->lastins == 1, "mode %d: the last number", instruments);
+		tabby_player_destroy(p);
+
+		/* nothing given: the old note goes on, and the channel has no last number */
+		ip = key_player(&p, &c, ROW + 100);
+		v = &ip->v[0];
+		key_flags = 0;
+		CHECK(!key(p, 0, 0, 65, -1) && v->note == 61 && v->has_data && v->lastins == IT_NO_LAST, "mode %d: no number",
+			instruments);
+		tabby_player_render(p, buf, 960, TABBY_PLAYER_S32);
+		tabby_player_render(q, same, 960, TABBY_PLAYER_S32);
+		CHECK(!memcmp(buf, same, sizeof(buf)), "mode %d: no number is heard", instruments);
+		/* so the last one is nothing now */
+		key_flags = TABBY_NOTE_LAST_NUMBER;
+		CHECK(!key(p, 0, 0, 65, -1) && v->note == 61 && v->lastins == IT_NO_LAST, "mode %d: the last after none", instruments);
+		/* a channel that has had none keeps its 0 */
+		CHECK(!key(p, 0, 0, 65, -1), "again");
+		ip->v[0].lastins = 0;
+		CHECK(!key(p, 0, 0, 65, -1) && v->lastins == 0, "mode %d: a last number of 0 becomes %d", instruments, v->lastins);
+		/* and the flag is nothing without the other */
+		for (k = 0; k < 2; k++) {
+			struct tabby_note n;
+			uint32_t id;
+
+			memset(&n, 0, sizeof(n));
+			n.size = sizeof(n);
+			n.channel = 2;
+			n.cell.note = 61;
+			n.cell.instrument = 1;
+			n.flags = k ? TABBY_NOTE_LAST_NUMBER : 0;
+			tabby_player_note_on(k ? q : p, &n, &id);
+			CHECK(!(id & IT_KEY_ID), "the flag alone");
+		}
+		key_flags = 0;
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
 }
 
 /* What the song's later cells do on the channel */
@@ -2397,6 +2452,7 @@ static void tracker_key(int n, char **files)
 	(void)n;
 	(void)files;
 	key_channel();
+	key_numbers();
 	key_after();
 	key_release();
 	key_states();

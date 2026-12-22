@@ -1074,7 +1074,7 @@ static void random_call(tabby_player *p, const struct tabby_song *song, uint32_t
 		if (draw() % 8 == 0)
 			note.cell.note = 0;
 		note.start = (int)(draw() & 1);
-		note.flags = draw() % 3 ? 0 : TABBY_NOTE_TRACKER_KEY;
+		note.flags = draw() % 3 ? 0 : TABBY_NOTE_TRACKER_KEY | (draw() & 1 ? TABBY_NOTE_LAST_NUMBER : 0);
 		tabby_player_note_on(p, &note, &ids[draw() % 8]);
 		break;
 	}

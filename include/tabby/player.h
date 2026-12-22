@@ -192,8 +192,11 @@ enum { TABBY_NOTE_RELEASE = 0, TABBY_NOTE_STOP, TABBY_NOTE_FADE_OUT };
 
 /* A note's flags. TRACKER_KEY makes a recorded note the one Schism plays for a key
  * pressed on a channel, which isn't quite the cell it writes: see
- * tabby_player_note_on(). The BASS rule sets and previews ignore it. */
-enum { TABBY_NOTE_TRACKER_KEY = 0x1 };
+ * tabby_player_note_on(). With it, a note that names neither an instrument nor a
+ * sample plays nothing, or with LAST_NUMBER the channel's last one, as typing a note
+ * in Schism's pattern editor does. The BASS rule sets and previews ignore both, and
+ * LAST_NUMBER does nothing by itself. */
+enum { TABBY_NOTE_TRACKER_KEY = 0x1, TABBY_NOTE_LAST_NUMBER = 0x2 };
 
 /* A note is a pattern cell played now: the note map, new note action,
  * duplicate check and default volume and pan come from the code that plays a row.
@@ -215,7 +218,7 @@ struct tabby_note {
 	/* previews only, NULL for a recorded note */
 	tabby_song_instruments *instruments;  /* NULL: the followed song's */
 	tabby_song_bank *bank;     /* NULL: the instrument set's, or the song's */
-	uint32_t flags;            /* TABBY_NOTE_TRACKER_KEY or 0 */
+	uint32_t flags;            /* TABBY_NOTE_TRACKER_KEY, TABBY_NOTE_LAST_NUMBER */
 };
 
 /* Records a note onto a song channel: it plays there as a cell would, with the
@@ -237,8 +240,8 @@ struct tabby_note {
  * sets or none; an instrument with a chosen sample plays the one it maps; slot 0
  * counts only as a set volume; and the effect acts as on a row's later ticks, until the
  * song's next row. All of that stays on the channel for the song's next notes, and
- * after a sample alone in an instrument-mode song, the song's cells there without an
- * instrument number play no note. The note can also be a note off, cut or fade, or
+ * after a sample alone, or a note that names nothing, in an instrument-mode song, the
+ * song's cells there without an instrument number play no note. The note can also be a note off, cut or fade, or
  * none. Releasing it acts on whatever the channel plays by then, unless another note
  * has been recorded there.
  *

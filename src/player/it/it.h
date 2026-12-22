@@ -117,7 +117,7 @@ struct it_voice {
 	int macro;                 /* active macro, SFx */
 	/* row slots */
 	int r_note, r_ins, r_vt, r_vp, r_ft, r_fp;
-	int lastins;               /* IT_NO_LAST after a sample alone was played like a tracker key */
+	int lastins;               /* IT_NO_LAST after a tracker key that named no instrument */
 	int rowcmd;
 	int32_t tail[2];
 	int owner;                 /* 1 + the channel a background voice came from, 0 none */
