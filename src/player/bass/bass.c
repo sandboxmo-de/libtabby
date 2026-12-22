@@ -53,6 +53,11 @@ struct bass_player {
 	struct bass_records rec_old;
 	struct bass_edit *edit; /* what an open edit has derived, or NULL */
 	int gain_nch;           /* the channel count the gain is for */
+	/* after an edit, the effect flags and macros that count until the next row, and
+	 * whether the gain is to be worked out again at the next tick */
+	int held, new_level;
+	uint32_t held_flags;
+	uint8_t held_sfx[16], held_zxx[128][2];
 	tabby_song_bank *rec_bank;
 	tabby_song_instruments *rec_ins;
 
@@ -671,6 +676,9 @@ found:
 }
 
 /* Gives the engine the song's values and records as they are now */
+/* The ones an edit changes from the next row on */
+#define ROW_FLAGS ((uint32_t)BASS_FMT_GXXSHARES | BASS_FMT_ITNEW | BASS_FMT_EXTFILTER)
+
 static void take_song(struct bass_player *bp)
 {
 	struct bass_engine *en = &bp->en;
@@ -680,12 +688,23 @@ static void take_song(struct bass_player *bp)
 	en->separation = bs->separation;
 	en->sfx_macro = bs->sfx_macro;
 	en->zxx_macro = (const uint8_t (*)[2])bs->zxx_macro;
+	if (bp->held) {
+		en->flags = (bs->flags & ~ROW_FLAGS) | (bp->held_flags & ROW_FLAGS);
+		en->sfx_macro = bp->held_sfx;
+		en->zxx_macro = (const uint8_t (*)[2])bp->held_zxx;
+	}
 	en->instruments = bs->instruments;
 	en->ninstruments = bs->ninstruments;
 	en->samples = bs->samples;
 	en->nsamples = bs->nsamples;
 	en->smp = bp->smp;
 	en->nsmp = bp->nsmp;
+}
+
+static void take_row_settings(struct bass_player *bp)
+{
+	bp->held = 0;
+	take_song(bp);
 }
 
 static int empty_cell(const struct bass_cell *c)
@@ -786,6 +805,10 @@ static void run_tick(struct bass_player *bp)
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
+	if (bp->new_level) {
+		bp->new_level = 0;
+		compute_gain(bp);
+	}
 	bp->chan_top = MAX(bp->chan_top, nchan);
 	for (c = 0; c < voice_count(bp); c++)
 		bass_tick_begin(voice_at(bp, c));
@@ -806,6 +829,8 @@ static void run_tick(struct bass_player *bp)
 			bp->rep = 0;
 			bp->en.reps = 0;
 			bp->extra_ticks = 0;
+			if (bp->held)
+				take_row_settings(bp);
 			if (bp->mode <= TABBY_MODE_PATTERN) {
 				if (!next_row(bp)) {
 					if (!bp->ended)
@@ -1052,6 +1077,8 @@ static void full_reset(struct bass_player *bp)
 	const struct bass_song *bs = bp->bs;
 	int c;
 
+	if (bp->held)
+		take_row_settings(bp);
 	bp->en.speed = bs->speed ? bs->speed : 6;
 	bp->en.tempo = bs->tempo ? bs->tempo : 125;
 	bp->en.gvol = bs->global_volume;
@@ -1329,7 +1356,6 @@ static int sounding(const struct bass_player *bp)
 	return 0;
 }
 
-static void read_kind(const struct bass_player *bp, struct tabby_bass_kind *kind);
 
 /* Whether the song has a sample or instrument. The player's own records can be
  * fewer: the derivation leaves out empty ones at the end. */
@@ -1355,7 +1381,7 @@ int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint
 	int plays;
 
 	memset(&lv, 0, sizeof(lv));
-	read_kind(bp, &kind);
+	bass_player_kind(bp, &kind);
 	tabby_bass_note_cell(&kind, &n->cell, &cell);
 	bass_copy_cell(&cell, &lv.cell);
 	lv.sample = n->sample > 0xFFFF ? 0x10000 : (int)n->sample;
@@ -1437,7 +1463,7 @@ void bass_player_note_off(struct bass_player *bp, uint32_t id, int how)
 /* ------------------------------------------------------------------------ */
 /* For a preview pool */
 
-static void read_kind(const struct bass_player *bp, struct tabby_bass_kind *kind)
+void bass_player_kind(const struct bass_player *bp, struct tabby_bass_kind *kind)
 {
 	kind->flags = bp->bs->flags;
 	kind->source = bp->bs->model.source;
@@ -1459,7 +1485,7 @@ void bass_player_lend(const struct bass_player *bp, struct bass_engine *en, stru
 	en->multiplier = bp->en.multiplier;
 	en->lin_table = bp->en.lin_table;
 	en->pow_bits = bp->en.pow_bits;
-	read_kind(bp, kind);
+	bass_player_kind(bp, kind);
 }
 
 int bass_player_insmode(const struct bass_player *bp)
@@ -1603,7 +1629,7 @@ int bass_player_snapshot(const struct bass_player *bp, struct tabby_player_snaps
 	struct tabby_bass_kind kind;
 	int c, n = 0;
 
-	read_kind(bp, &kind);
+	bass_player_kind(bp, &kind);
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 		const struct bass_chan *ch = c < 64 ? &bp->ch[c] : &bp->bg[c - 64];
 
@@ -1831,7 +1857,7 @@ struct bass_edit_records {
 };
 
 struct bass_edit {
-	int own;                        /* the song's patterns or orders changed */
+	int own;                        /* the song's patterns, orders or settings changed */
 	struct bass_song_update song;   /* after the commit, what was replaced */
 	struct bass_edit_records records[2];
 	int done;                       /* committed */
@@ -1960,7 +1986,7 @@ static int samples_prepare(struct bass_player *bp, struct bass_edit_records *er,
 		}
 		er->made[n] = 1;
 		edge = tabby_song_edge_bass(&c->now, (uint32_t)n);
-		if (!edge || !bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->en.flags, edge->ov, edge->count))
+		if (!edge || !bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->bs->flags, edge->ov, edge->count))
 			continue;
 		s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
 		if (!s->win)
@@ -1996,7 +2022,7 @@ static int records_prepare(struct bass_player *bp, int i, const struct tabby_son
 	get_records(bp, i, &old);
 	set = change->set && change->set->insset == old.ins;
 	r->nsamples = old.nsamples;
-	read_kind(bp, &kind);
+	bass_player_kind(bp, &kind);
 	if (c && old.bank == c->bank && old.smp && samples_prepare(bp, er, &old, &kind, c) < 0)
 		return -1;
 	/* an instrument's map leaves out the samples past the count */
@@ -2207,6 +2233,8 @@ static void follow_instruments(struct bass_player *bp, const struct tabby_set_ch
 int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_change *change, int own)
 {
 	struct bass_edit *ed = tabby_song_mem_zalloc(bp->mem, sizeof(*ed));
+	const uint8_t *changed = change->changed;
+	uint8_t all[TABBY_CHANGED_BYTES];
 	struct pair pair;
 
 	if (!ed)
@@ -2218,7 +2246,12 @@ int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_cha
 	}
 	if (!own)
 		return TABBY_SONG_OK;
-	if (bass_song_update_build(&ed->song, bp->bs, change->now, bp->ruleset, change->changed, bp->mem) != 0) {
+	/* an S3M's channel settings decide which cells make a channel used */
+	if (change->settings && change->now->profile.format == TABBY_SONG_FORMAT_S3M) {
+		memset(all, 0xFF, sizeof(all));
+		changed = all;
+	}
+	if (bass_song_update_build(&ed->song, bp->bs, change->now, bp->ruleset, changed, bp->mem) != 0) {
 		bass_player_edit_finish(bp);
 		return TABBY_SONG_ERR_NOMEM;
 	}
@@ -2268,10 +2301,79 @@ static void follow_music(struct bass_player *bp)
 		bp->hist[i].order = moved(bp, bp->hist[i].order);
 }
 
+/* Works out the samples' tuning again, for a song that has the other kind of slides now */
+static void retune(struct bass_player *bp)
+{
+	const int ruleset = bp->en.b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20;
+	struct tabby_bass_kind kind;
+	int i, n;
+
+	bass_player_kind(bp, &kind);
+	for (i = 0; i < 2; i++) {
+		struct bass_records r;
+
+		get_records(bp, i, &r);
+		for (n = 1; r.samples && n <= r.nsamples && n <= (int)tabby_song_bank_count(r.bank); n++) {
+			struct tabby_bass_sample info;
+
+			tabby_bass_sample_record(&kind, ruleset, tabby_song_bank_sample(r.bank, (uint32_t)n), &info);
+			r.samples[n].tune = (uint32_t)info.tune;
+		}
+	}
+}
+
+/* Before an edit's song part goes in: what stops with it, and what stays until a row */
+static void leave_settings(struct bass_player *bp, const struct tabby_bass_song *now, const struct tabby_settings_change *c)
+{
+	const uint32_t units = BASS_FMT_LINEAR | BASS_FMT_INSTRUMENTS;
+	int i;
+
+	for (i = 0; i < 64 + MAX_BG_VOICES; i++) {
+		struct bass_chan *ch = any_voice(bp, i);
+		const int channel = ch->master >= 0 ? ch->master : i;
+		const int muted = channel < 64 && now->dropped[channel] && !bp->bs->model.dropped[channel];
+
+		if (ch->v.on && (muted || ((bp->bs->flags ^ now->flags) & units)))
+			bass_voice_stop(&bp->en, ch, 1);
+		/* an envelope command goes by the channel's instrument */
+		if (bp->bs->flags & ~now->flags & BASS_FMT_INSTRUMENTS)
+			ch->ip = NULL;
+		/* a note that waits for its delay */
+		if (muted && i < 64)
+			ch->cell.note = ch->cell.instr = 0;
+	}
+	if (!bp->held && (c->macros || ((bp->bs->flags ^ now->flags) & ROW_FLAGS))) {
+		bp->held = 1;
+		bp->held_flags = bp->bs->flags;
+		memcpy(bp->held_sfx, bp->bs->sfx_macro, sizeof(bp->held_sfx));
+		memcpy(bp->held_zxx, bp->bs->zxx_macro, sizeof(bp->held_zxx));
+	}
+	bp->new_level |= bp->bs->level != now->level;
+}
+
+/* After it: a playing channel takes its edited volume and pan */
+static void follow_channels(struct bass_player *bp, const struct tabby_settings_change *c)
+{
+	int i;
+
+	for (i = 0; i < 64; i++) {
+		const struct tabby_song_channel *was = &c->channels_were[i], *now = &c->channels[i];
+		struct bass_chan *ch = &bp->ch[i];
+
+		if (was->volume != now->volume)
+			ch->chvol = bp->bs->chn_vol[i];
+		if (was->pan == now->pan && !((was->flags ^ now->flags) & TABBY_CHANNEL_SURROUND))
+			continue;
+		ch->surround = bp->bs->chn_pan[i] == BASS_PAN_SURROUND;
+		ch->pan = ch->chpan = ch->surround ? 128 : bp->bs->chn_pan[i];
+	}
+}
+
 void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_change *change)
 {
 	struct bass_edit *ed = bp->edit;
 	const int extra = is_extra(&bp->bs->model, bp->pattern);
+	uint32_t flags;
 	int i;
 
 	if (!ed)
@@ -2289,8 +2391,15 @@ void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_cha
 		return;
 	if (ed->follow)
 		follow_music(bp);
+	flags = bp->bs->flags;
+	if (change->settings)
+		leave_settings(bp, &ed->song.m, change->settings);
 	bass_song_update_swap(&ed->song, bp->bs);
 	take_song(bp);
+	if ((flags ^ bp->bs->flags) & BASS_FMT_LINEAR)
+		retune(bp);
+	if (change->settings)
+		follow_channels(bp, change->settings);
 	bp->last_row.valid = 0;
 	/* the pattern the song didn't have may be there now */
 	if (extra && bp->mode == TABBY_MODE_SONG)

@@ -350,6 +350,8 @@ void bass_player_set_live(struct bass_player *bp, int what, int value);
 int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint32_t *id);
 void bass_player_note_off(struct bass_player *bp, uint32_t id, int how);
 
+/* How it reads the song */
+void bass_player_kind(const struct bass_player *bp, struct tabby_bass_kind *kind);
 /* What a preview pool takes from the player it follows (SPEC-edit 6.3): the
  * engine's song values and gain, with the song's initial global volume, and how
  * the song reads a cell */
