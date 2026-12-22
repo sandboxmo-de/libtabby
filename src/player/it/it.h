@@ -183,6 +183,7 @@ struct it_player {
 	int channels;
 	int interp, ramping, surround;
 	int ignore_back;
+	int jumped_back;           /* a Bxx went to its own order or one before it since this was cleared */
 	uint32_t seed;
 	int loops;
 	int ramp_up, ramp_down;
@@ -200,7 +201,9 @@ struct it_player {
 	int loop_running;
 	int last_moved;            /* -1 none */
 	uint32_t step_from;        /* UINT32_MAX none */
-	int flow_only;
+	int flow_only;             /* playing only for the order of the rows and their timing */
+	uint8_t flow_list[IT_CHANNELS]; /* then, the channels the current row's ticks look at, ascending */
+	int flow_count;
 	int midi_started;
 	uint32_t rng;
 	uint32_t tick_len, frames_left;
