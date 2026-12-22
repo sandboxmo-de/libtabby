@@ -1802,7 +1802,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				}
 				break;
 			case 9:
-				if (x ? (moving && !(tick % x)) : !tick) {
+				/* an E90 acts once, however often the row repeats */
+				if (x ? (moving && !(tick % x)) : (!tick && first)) {
 					retrigger(en, ch);
 					if (xm) {
 						restart_envelopes(en, ch);
