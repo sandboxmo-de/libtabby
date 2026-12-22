@@ -95,7 +95,7 @@ struct bass_chan {
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
-	int vib_store;          /* 1.x IT: the offset of the last vibrato tick that computed one */
+	int vib_store;          /* 1.x IT and MTM: the offset of the last vibrato tick that computed one */
 	int vc_vib;             /* XM volume column vibrato offset still applied */
 	int av_pos, av_acc, av_sweep; /* autovibrato */
 	int av_on;              /* IT: the channel runs its sample's autovibrato */
@@ -115,6 +115,12 @@ struct bass_chan {
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
+	int has_sample;         /* MTM: the last note start found its sample, still sounding or not */
+	int trem_set;           /* MTM: a tremolo's volume holds until something sets the volume */
+	uint32_t e5_tune;       /* MTM: the tune word an E5x gave the note, else 0 */
+	/* MTM: the period a slide with glissando has come to, 0 for none, and the
+	 * note's period it was rounded to */
+	int gliss_exact, gliss_note;
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;
@@ -211,6 +217,12 @@ static inline int is_xm(const struct bass_engine *en) { return !(en->flags & BAS
 static inline int is_it(const struct bass_engine *en) { return (en->flags & BASS_FMT_IT) != 0; }
 static inline int is_s3m(const struct bass_engine *en) { return (en->flags & BASS_FMT_S3M) != 0; }
 static inline int is_mod(const struct bass_engine *en) { return (en->flags & BASS_FMT_MOD) != 0; }
+/* An MTM, or an MO3 made from one: the format word has not-XM and names no other
+ * format. BASS plays those by rules of their own (SPEC-load-mtm 8.2). */
+static inline int is_mtm(const struct bass_engine *en)
+{
+	return (en->flags & (BASS_FMT_NOTXM | BASS_FMT_IT | BASS_FMT_S3M | BASS_FMT_MOD)) == BASS_FMT_NOTXM;
+}
 static inline int ins_mode(const struct bass_engine *en)
 {
 	return is_xm(en) || (en->flags & BASS_FMT_INSTRUMENTS);
@@ -309,7 +321,7 @@ void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_
 /* The fade a note starts with */
 static inline int bass_full_fade(const struct bass_engine *en)
 {
-	return is_xm(en) || is_mod(en) ? 32500 : 32767;
+	return is_it(en) || is_s3m(en) ? 32767 : 32500;
 }
 
 /* Ends a voice's note as TABBY_NOTE_* says */

@@ -186,16 +186,6 @@ static void pan_table(struct tabby_rd *rd, tabby_song_sequence *q, const struct 
 /* ------------------------------------------------------------------------ */
 /* Samples (5) */
 
-static int blank25(const uint8_t *name)
-{
-	int i;
-
-	for (i = 0; i < 25; i++)
-		if (name[i] != 0 && name[i] != ' ')
-			return 0;
-	return 1;
-}
-
 static size_t until_nul(const uint8_t *p, size_t n)
 {
 	size_t i;
@@ -218,7 +208,7 @@ static uint32_t read_sample_header(struct tabby_import *imp, uint32_t n, unsigne
 	tabby_song_to_utf8(b + 1, until_nul(b + 1, 12), TABBY_SONG_CP437, 0, s->filename,
 		sizeof(s->filename));
 	tabby_song_to_utf8(b + 48, until_nul(b + 48, 25), TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
-	s->name_blank = (uint8_t)blank25(b + 48);
+	s->name_blank = tabby_song_name_blank(b + 48, 25);
 	memseg = ((uint32_t)b[13] << 16) | b[14] | ((uint32_t)b[15] << 8);
 	s->volume = (uint16_t)(b[28] * 4);
 	s->raw_volume = b[28];

@@ -8,8 +8,8 @@
  *
  *   song-test CASE [VECTOR-DIR]
  *
- * Cases: reader, codepage, compat_table, sha256, tune, macro_parse, api, vectors, oom, fuzz.
- * vectors, oom and fuzz read the synthetic IT files and their .expect files from
+ * Cases: reader, codepage, compat_table, sha256, tune, macro_parse, api, vectors, oom, fuzz,
+ * fuzz-short (a tenth of the cuts and damaged copies or fewer). vectors, oom and the fuzz cases read the synthetic IT files and their .expect files from
  * tests/song/vectors/it (written by tools/gen-it-vectors.py); see that script for the
  * .expect format. */
 
@@ -394,6 +394,9 @@ static int case_api(void)
 
 	CHECK(tabby_song_import(f, n, &opt, &song) == TABBY_SONG_OK);
 	CHECK(tabby_song_sequence_profile(song.sequence)->ruleset == TABBY_SONG_RULES_IT);
+	CHECK(tabby_song_sequence_rulesets(song.sequence) == (1u << TABBY_SONG_RULES_IT
+		| 1u << TABBY_SONG_RULES_BASS20 | 1u << TABBY_SONG_RULES_BASS18));
+	CHECK(tabby_song_sequence_rulesets(NULL) == 0);
 	CHECK(tabby_song_bank_count(song.bank) == 1);
 	s = tabby_song_bank_sample(song.bank, 1);
 	CHECK(s && s->length == 4 && s->c5speed == 8364 && ((const int8_t *)s->data)[3] == 4);
@@ -475,6 +478,27 @@ static int case_api(void)
 		c.fail_at = 0;
 		c.fail_only_one = 0;
 		opt.out_of_memory = TABBY_SONG_OOM_FAIL;
+	}
+	{
+		/* the shortest 669 file, one pattern cut off whole: BASS doesn't load
+		 * the format, so whatever is asked for, the IT rules read and play it */
+		uint8_t g[113];
+		struct tabby_song m;
+
+		memset(g, 0, sizeof(g));
+		memcpy(g, "JN", 2);
+		g[111] = 1;
+		opt.ruleset = TABBY_SONG_RULES_BASS18;
+		CHECK(tabby_song_import(g, sizeof(g), &opt, &m) == TABBY_SONG_OK);
+		CHECK(tabby_song_sequence_profile(m.sequence)->format == TABBY_SONG_FORMAT_669
+			&& tabby_song_sequence_profile(m.sequence)->ruleset == TABBY_SONG_RULES_IT);
+		CHECK(tabby_song_sequence_rulesets(m.sequence) == 1u << TABBY_SONG_RULES_IT);
+		CHECK(tabby_song_edge_it(m.bank, 1) == NULL && tabby_song_pattern_rows(m.sequence, 0) == 1);
+		tabby_song_release(&m);
+		opt.formats = TABBY_FMT_ALL & ~TABBY_FMT_669;
+		CHECK(tabby_song_import(g, sizeof(g), &opt, &m) == TABBY_SONG_ERR_UNSUPPORTED);
+		opt.formats = 0;
+		opt.ruleset = TABBY_SONG_RULES_DEFAULT;
 	}
 	CHECK(strcmp(tabby_song_command_name(TABBY_CMD_IT_LETTER('Q')), "Q") == 0);
 	CHECK(strcmp(tabby_song_command_name(TABBY_CMD_IT_VIBRATO_DEPTH), "h") == 0);
@@ -1023,7 +1047,7 @@ static int case_oom(const char *dir)
  * the allocator refuses anything over 16 MB to keep each run short; those
  * imports end in NOMEM. */
 #define FUZZ_CEILING ((size_t)16 << 20)
-static int fuzz_one(const char *name, const unsigned char *data, size_t size, unsigned long *runs)
+static int fuzz_one(const char *name, const unsigned char *data, size_t size, int quick, unsigned long *runs)
 {
 	struct counting c;
 	struct tabby_song_allocator a;
@@ -1035,6 +1059,8 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	if (!copy)
 		return 1;
 	step = size > 4000 ? size / 1000 : 1;
+	if (quick)
+		step = size > 100 ? size / 100 : 1;
 	for (cut = 0; cut < size && !bad; cut += step) {
 		int r, k;
 
@@ -1058,7 +1084,7 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	}
 	/* a damaged byte in a big MO3 file can turn into tens of thousands of
 	 * patterns, so those get fewer damaged runs */
-	damaged = size > 100000 && memcmp(data, "MO3", 3) == 0 ? 30 : 300;
+	damaged = size > 100000 && memcmp(data, "MO3", 3) == 0 ? 30 : quick ? 24 : 300;
 	for (i = 0; i < damaged && !bad && size; i++) {
 		int m, r;
 		char *text;
@@ -1085,7 +1111,7 @@ static int fuzz_one(const char *name, const unsigned char *data, size_t size, un
 	return bad;
 }
 
-static int case_fuzz(const char *dir)
+static int case_fuzz(const char *dir, int quick)
 {
 	struct vector *v;
 	int n = load_manifest(dir, &v), i, bad = 0, files = 0;
@@ -1104,7 +1130,7 @@ static int case_fuzz(const char *dir)
 			continue;
 		if (getenv("SONG_TEST_SHOW"))
 			printf("fuzz %s\n", v[i].name), fflush(stdout);
-		bad += fuzz_one(v[i].name, d, size, &runs);
+		bad += fuzz_one(v[i].name, d, size, quick, &runs);
 		files++;
 		free(d);
 	}
@@ -1145,7 +1171,9 @@ int main(int argc, char **argv)
 	else if (strcmp(c, "oom") == 0)
 		case_oom(dir);
 	else if (strcmp(c, "fuzz") == 0)
-		case_fuzz(dir);
+		case_fuzz(dir, 0);
+	else if (strcmp(c, "fuzz-short") == 0)
+		case_fuzz(dir, 1);
 	else {
 		printf("unknown case %s\n", c);
 		return 2;

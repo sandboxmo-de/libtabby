@@ -198,21 +198,10 @@ static uint32_t schism_compat_flags(const struct it_header *h, int bero)
 /* ------------------------------------------------------------------------ */
 /* Instruments (SPEC-load-it 5) */
 
-/* The blank-name test of SPEC-song 16: the first 25 bytes of the field */
-static int blank25(const uint8_t *name)
-{
-	int i;
-
-	for (i = 0; i < 25; i++)
-		if (name[i] != 0 && name[i] != ' ')
-			return 0;
-	return 1;
-}
-
 static void set_names(struct tabby_song_instrument *ins, const uint8_t *name, size_t namelen,
 	const uint8_t *file, int cp)
 {
-	ins->name_blank = (uint8_t)blank25(name);
+	ins->name_blank = tabby_song_name_blank(name, 25);
 	tabby_song_to_utf8(name, until_nul(name, namelen), cp, 0, ins->name, sizeof(ins->name));
 	tabby_song_to_utf8(file, until_nul(file, 12), cp, 0, ins->filename, sizeof(ins->filename));
 }
@@ -413,7 +402,7 @@ static void read_sample(struct tabby_import *imp, uint32_t n, const struct it_he
 	if (h->cwtv < 0x214)
 		flg &= (uint8_t)~4u;
 	tabby_song_to_utf8(name, until_nul(name, 26), cp, 0, s->name, sizeof(s->name));
-	s->name_blank = (uint8_t)blank25(name);
+	s->name_blank = tabby_song_name_blank(name, 25);
 	tabby_song_to_utf8(file, until_nul(file, 12), cp, 0, s->filename, sizeof(s->filename));
 	s->volume = (uint16_t)(vol * 4);
 	s->raw_volume = vol;

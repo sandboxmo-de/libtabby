@@ -61,6 +61,9 @@ void tabby_rd_set_limit(struct tabby_rd *r, int64_t n);
 void tabby_rd_clear_limit(struct tabby_rd *r);
 void tabby_rd_clear_limit_seek(struct tabby_rd *r);
 
+/* Reads n bytes and drops them, leaving the reader as one read of n bytes
+ * would */
+void tabby_rd_skip(struct tabby_rd *rd, uint64_t n);
 /* Little-endian fields; short reads give the zero-filled value */
 uint32_t tabby_rd_u16le(struct tabby_rd *r);
 uint32_t tabby_rd_u32le(struct tabby_rd *r);
@@ -147,8 +150,8 @@ struct tabby_mo3_tracks {
 /* Instrument n's stored name and file name from an MO3 file, or NULL */
 const char *tabby_mo3_instrument_name(const tabby_song_instruments *s, uint32_t n, int file);
 
-/* The longest format facts: MO3's header */
-#define TABBY_FACTS_MAX 422
+/* The longest format facts: OKT's four channel flags and 255 mode words */
+#define TABBY_FACTS_MAX 514
 
 /* Importer warning counters, for the dump's [info] section */
 enum {
@@ -182,6 +185,9 @@ struct tabby_song_sequence {
 	 * at 950 (0 when the file is shorter) */
 	uint64_t file_length;
 	uint8_t mod_byte950;
+	/* MTM: how many rows of its patterns play under the IT rules, 0..64. The
+	 * patterns themselves have at least 32. */
+	uint8_t mtm_rows;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
@@ -234,6 +240,9 @@ static inline int tabby_changed(const uint8_t *set, uint32_t p)
 	return p < 65536 && ((set[p >> 3] >> (p & 7)) & 1);
 }
 
+/* 1 for a TABBY_SONG_RULES_* value this build has */
+int tabby_song_ruleset_built(int ruleset);
+
 /* Defaults of SPEC-song 8.1 and 10.1 */
 void tabby_song_sample_defaults(struct tabby_song_sample *s);
 void tabby_song_instrument_defaults(struct tabby_song_instrument *ins);
@@ -272,6 +281,13 @@ uint32_t tabby_song_instrument_count_rule(const tabby_song_instruments *s);
  * message set, 0x0D and 0x0A become LF. */
 size_t tabby_song_to_utf8(const uint8_t *src, size_t n, int codepage, int message, char *out,
 	size_t outsize);
+/* A line of a message stored in fields of n bytes: the bytes up to the first
+ * NUL without the spaces, tabs and line breaks at their end, then a line
+ * feed. out has room for n + 1 bytes. Returns how many it wrote. */
+size_t tabby_song_message_line(const uint8_t *src, size_t n, uint8_t *out);
+/* The blank-name test of SPEC-song 16 on a name field of n bytes: 1 when
+ * its first 25 (or all, if it's shorter) are NULs and spaces */
+uint8_t tabby_song_name_blank(const uint8_t *name, size_t n);
 /* The code point a byte maps to */
 uint32_t tabby_song_codepoint(uint8_t b, int codepage);
 
@@ -325,6 +341,19 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 	uint32_t width);
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
+/* A CP437 message at the reader's position, n bytes in lines of width bytes,
+ * at most 40. It ends before a line that could make it 8000 bytes, by the
+ * line's width before anything is cut from it, and the reader moves past the
+ * rest. Returns as tabby_import_message does. */
+int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t width);
+
+/* Channels 0..count - 1 on the left and right in turn, the rest muted */
+void tabby_import_alternate_pans(tabby_song_sequence *q, int count);
+
+/* For a format without header fields of its own for them: the raw speed,
+ * tempo, global volume and mixing volume repeat the stored ones
+ * (SPEC-song 7.1) */
+void tabby_import_repeat_raw(tabby_song_sequence *q);
 
 /* The shared sample reader (SPEC-song 8.5) */
 enum { TABBY_SR_MONO = 0, TABBY_SR_STEREO_INTERLEAVED, TABBY_SR_STEREO_SPLIT };
@@ -345,6 +374,7 @@ void tabby_song_loop_fixup(struct tabby_song_sample *s);
 /* Gives sample n the one-point AdLib placeholder */
 int tabby_import_adlib_placeholder(struct tabby_import *imp, uint32_t n);
 
+int tabby_import_669(struct tabby_import *imp);
 int tabby_import_it(struct tabby_import *imp);
 int tabby_import_xm(struct tabby_import *imp);
 int tabby_import_s3m(struct tabby_import *imp);
@@ -352,11 +382,22 @@ int tabby_import_mod(struct tabby_import *imp);     /* tagged */
 int tabby_import_mod15(struct tabby_import *imp);   /* untagged allowed */
 /* 1 when the importer would claim the file: its header reads in full and
  * passes the format's tests. Detection asks before allocating anything. */
+int tabby_probe_669(const void *data, size_t size);
 int tabby_probe_it(const void *data, size_t size);
 int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_okt(struct tabby_import *imp);
+int tabby_probe_okt(const void *data, size_t size);
+int tabby_import_ult(struct tabby_import *imp);
+int tabby_probe_ult(const void *data, size_t size);
+int tabby_import_stm(struct tabby_import *imp);
+int tabby_probe_stm(const void *data, size_t size);
+/* The tempo in BPM of a Scream Tracker 2 tempo byte (SPEC-load-stm 2.1) */
+int tabby_stm_tempo(unsigned t);
+int tabby_import_mtm(struct tabby_import *imp);
+int tabby_probe_mtm(const void *data, size_t size);
 int tabby_import_mo3(struct tabby_import *imp);
 int tabby_probe_mo3(const void *data, size_t size);
 /* How far a MOD, XM or S3M pattern's notes sit above the MO3 track's */
@@ -384,6 +425,8 @@ int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned by
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
+/* OKT's 7-bit points, a byte each, are doubled and clamped */
+#define TABBY_SR_7BIT 6
 
 /* ------------------------------------------------------------------------ */
 /* The IT-rules form (SPEC-song 14.1) */
@@ -461,7 +504,7 @@ int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct ta
 	struct tabby_itr_pattern *out);
 void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern *pat);
 /* An IT-rules cell as a stored one in the IT form. Commands IT has no
- * letter for take the XM types that mean the same. */
+ * letter for take the types of tabby/song.h that mean the same. */
 void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out);
 int tabby_itr_cell_empty(const struct tabby_itr_cell *c);
 /* A cell in the IT form as the IT rules read it */
@@ -605,6 +648,7 @@ struct tabby_bass_song {
 	uint32_t past_rows;
 	uint32_t *rows;          /* rows_count entries, 0 where an order's pattern is skipped */
 	uint32_t rows_count;     /* at least pattern_count and 256 */
+	int end_marker;          /* MTM on 1.x: an order entry of 255 ends the song, and isn't only skipped */
 	int it_orders;           /* the order list is in the IT form: 254 and 255 are markers */
 	/* IT and S3M: per pattern slot, the channels the used-channel scan finds */
 	struct tabby_bass_scan {
@@ -622,9 +666,9 @@ struct tabby_bass_song {
 	struct tabby_bass_instrument *instruments;
 };
 
-/* 1 when the BASS player can start on the content (TESTPLAN 3.1,
- * "unavailable") */
-int tabby_bass_available(const tabby_song_sequence *q);
+/* 1 when the BASS player can start on the content under a BASS rule set
+ * (TESTPLAN 3.1, "unavailable") */
+int tabby_bass_available(const tabby_song_sequence *q, int ruleset);
 /* Derives into out (which keeps a pointer to mem for the free), by the
  * sequence's source format. 0, TABBY_SONG_ERR_NOMEM, or
  * TABBY_SONG_ERR_UNSUPPORTED for a format without a derivation, with nothing

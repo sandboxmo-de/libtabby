@@ -109,7 +109,7 @@ endif()
 
 if(TABBY_SONG)
 	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
-		src/song/samples.c src/song/edges.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mo3.c src/song/derive-bass.c
+		src/song/samples.c src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c
 		src/song/derive-it.c src/song/edit.c)
 endif()
 
@@ -329,6 +329,12 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		target_link_libraries(tabby-player-test PRIVATE tabby)
 		add_test(NAME player-renders COMMAND tabby-player-test renders
 			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
+		file(GLOB TABBY_MTM_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mtm-*.mtm
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mtm-*.mo3)
+		list(SORT TABBY_MTM_FILES)
+		list(SORT TABBY_MTM_FILES)
+		add_test(NAME player-mtm-rules COMMAND tabby-player-test mtm-rules
+			${PROJECT_SOURCE_DIR}/tests/player/mtm-renders.txt ${TABBY_MTM_FILES})
 		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-options COMMAND tabby-player-test options
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
@@ -338,7 +344,11 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/it/*.it ${PROJECT_SOURCE_DIR}/tests/song/vectors/xm/*.xm
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/s3m/*.s3m)
 		file(GLOB TABBY_PLAYER_MORE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mod/*.mod
-			${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/*.mo3)
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/*.mo3
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/669/*.669 ${PROJECT_SOURCE_DIR}/tests/song/vectors/mtm/*.mtm
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/stm/*.stm
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/ult/*.ult
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/okt/*.okt)
 		list(SORT TABBY_PLAYER_FILES)
 		list(SORT TABBY_PLAYER_MORE_FILES)
 		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES})
@@ -371,7 +381,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)
 		target_link_libraries(tabby-live-test PRIVATE tabby)
-		foreach(c transport loop rows states record notes note-fuzz preview beside pool snapshot played oom pool-fuzz)
+		foreach(c transport loop rows states record notes note-fuzz preview beside pool snapshot formats played oom pool-fuzz)
 			add_test(NAME live-${c} COMMAND tabby-live-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()
@@ -440,10 +450,17 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		foreach(c reader codepage compat_table sha256 tune macro_parse counting api vectors oom fuzz)
 			add_test(NAME song-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/it)
 		endforeach()
-		foreach(v xm s3m mod mo3)
-			foreach(c vectors oom fuzz)
+		foreach(v xm s3m mod mo3 669 mtm stm okt ult)
+			foreach(c vectors oom)
 				add_test(NAME song-${v}-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
 			endforeach()
+		endforeach()
+		foreach(v xm s3m mod mo3)
+			add_test(NAME song-${v}-fuzz COMMAND tabby-song-test fuzz ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
+		endforeach()
+		# make check-song-fuzz-long runs these in full
+		foreach(v 669 mtm stm okt ult)
+			add_test(NAME song-${v}-fuzz COMMAND tabby-song-test fuzz-short ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
 		endforeach()
 	endif()
 

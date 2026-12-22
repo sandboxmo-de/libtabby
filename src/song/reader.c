@@ -132,3 +132,15 @@ uint32_t tabby_rd_u32le(struct tabby_rd *r)
 	tabby_rd_read(r, b, 4);
 	return (uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
 }
+
+void tabby_rd_skip(struct tabby_rd *rd, uint64_t n)
+{
+	uint8_t buf[256];
+
+	do {
+		size_t k = n > sizeof(buf) ? sizeof(buf) : (size_t)n;
+
+		tabby_rd_read(rd, buf, k);
+		n -= k;
+	} while (n > 0 && !rd->end);
+}
