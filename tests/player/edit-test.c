@@ -986,11 +986,104 @@ static unsigned long differing(const struct tabby_song *a, const struct tabby_so
 	return count;
 }
 
+/* Defined with the tests that made them */
+static void instrument_song(struct tabby_song *song, int ruleset);
+static int voice_after(tabby_player *p, size_t frames, struct tabby_player_voice *v);
+
+/* The six commands an IT song's cells can have with XM's types (SPEC-edit 3.2) */
+static void xm_commands(int ruleset, const char *r)
+{
+	static const struct { int slot; unsigned type; int param; int ok; } tries[] = {
+		{ 0, TABBY_CMD_XM_VIBRATO_SPEED, 9, 1 }, { 0, TABBY_CMD_XM_PAN_SLIDE_LEFT, 3, 1 },
+		{ 0, TABBY_CMD_XM_PAN_SLIDE_RIGHT, 3, 1 }, { 1, TABBY_CMD_XM_EFFECT(12), 200, 1 },
+		{ 1, TABBY_CMD_XM_EFFECT(20), 3, 1 }, { 1, TABBY_CMD_XM_EFFECT(21), 50, 1 },
+		{ 1, TABBY_CMD_XM_VIBRATO_SPEED, 1, 0 }, { 0, TABBY_CMD_XM_EFFECT(12), 1, 0 },
+		{ 0, TABBY_CMD_XM_VOLUME, 1, 0 }, { 0, TABBY_CMD_XM_VIBRATO, 1, 0 }, { 0, TABBY_CMD_XM_TONE_PORTAMENTO, 1, 0 },
+		{ 1, TABBY_CMD_XM_EFFECT(10), 1, 0 }, { 1, TABBY_CMD_IT_NOTE_SLIDE_UP, 0x11, 0 },
+	};
+	const size_t tick = 882, row = 6 * tick;
+	struct tabby_player_voice v, was;
+	size_t i;
+	int form, bass = ruleset != TABBY_SONG_RULES_IT;
+
+	for (i = 0; i < sizeof(tries) / sizeof(tries[0]); i++)
+		for (form = 0; form < 2; form++) {
+			struct tabby_song song;
+			tabby_player *p;
+			tabby_edit *e;
+			struct tabby_song_cell *c;
+			int err, on;
+
+			instrument_song(&song, ruleset);
+			tabby_edit_begin(&e, song.sequence);
+			/* volume 64 down to 0 over 100 ticks, for the envelope position */
+			tabby_edit_instrument(e, 1)->env[0].values[1] = 0;
+			c = tabby_edit_pattern(e, 0, 0, form ? TABBY_FORM_IT : TABBY_FORM_SOURCE);
+			c[64 * 2].type[tries[i].slot] = (uint16_t)tries[i].type;
+			c[64 * 2].param[tries[i].slot] = (uint8_t)tries[i].param;
+			err = tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(err == (tries[i].ok ? TABBY_SONG_OK : TABBY_SONG_ERR_ARGUMENT), "%s: XM command %u gave %d", r,
+				(unsigned)i, err);
+			p = player_on(&song, ruleset, 0, NULL);
+			voice_after(p, 2 * row - 10, &was);
+			on = voice_after(p, row, &v);
+			if (tries[i].type == TABBY_CMD_XM_PAN_SLIDE_LEFT)
+				CHECK(on == 1 && v.pan < was.pan, "%s: a pan slide left goes from %d to %d", r, was.pan, v.pan);
+			else if (tries[i].type == TABBY_CMD_XM_PAN_SLIDE_RIGHT)
+				CHECK(on == 1 && v.pan > was.pan, "%s: a pan slide right goes from %d to %d", r, was.pan, v.pan);
+			else if (tries[i].type == TABBY_CMD_XM_EFFECT(12) && tries[i].slot)
+				CHECK(on == 1 && v.volume == 64, "%s: volume 200 is %d", r, v.volume);
+			else if (tries[i].type == TABBY_CMD_XM_EFFECT(20))
+				CHECK(!on || v.flags & TABBY_VOICE_RELEASED, "%s: key off", r);
+			else if (tries[i].type == TABBY_CMD_XM_EFFECT(21))
+				CHECK(on == 1 && v.envelope[0] >= 50, "%s: the envelope goes to %d", r, v.envelope[0]);
+			tabby_player_destroy(p);
+			tabby_song_release(&song);
+		}
+	/* BASS's numbers for them */
+	{
+		static const uint8_t want[6][2] = { { 0x1F, 9 }, { 0x1B, 0x03 }, { 0x1B, 0x30 }, { 0x0F, 200 }, { 0x18, 3 }, { 0x19, 50 } };
+		struct tabby_bass_kind k;
+		struct tabby_bass_cell out;
+		struct tabby_song_cell in;
+
+		memset(&k, 0, sizeof(k));
+		k.source = TABBY_SONG_FORMAT_IT;
+		k.flags = TABBY_BF_IT | TABBY_BF_NOT_XM;
+		for (i = 0; i < 6; i++) {
+			memset(&in, 0, sizeof(in));
+			in.type[tries[i].slot] = (uint16_t)tries[i].type;
+			in.param[tries[i].slot] = (uint8_t)tries[i].param;
+			tabby_bass_note_cell(&k, &in, &out);
+			CHECK(out.count == 1 && out.cmd[0] == want[i][0] && out.param[0] == want[i][1],
+				"XM command %u is BASS's %02X with %d", (unsigned)i, out.cmd[0], out.param[0]);
+		}
+	}
+	/* key off at tick 0 only counts under the IT rules */
+	{
+		struct tabby_song song;
+		tabby_player *p;
+		tabby_edit *e;
+
+		instrument_song(&song, ruleset);
+		tabby_edit_begin(&e, song.sequence);
+		tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE)[64 * 2].type[1] = TABBY_CMD_XM_EFFECT(20);
+		tabby_edit_apply(e, NULL, NULL, NULL);
+		p = player_on(&song, ruleset, 0, NULL);
+		form = voice_after(p, 4 * row, &v) == 1 && !(v.flags & TABBY_VOICE_RELEASED);
+		CHECK(form == bass, "%s: key off at tick 0", r);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+}
+
 static void it_form(int n, char **files)
 {
 	unsigned long it = 0, bass_same = 0, bass_other = 0;
 	int i, k, m, loops;
 
+	for (k = 0; k < RULES; k++)
+		xm_commands(rules[k].ruleset, rules[k].name);
 	for (i = 0; i < n; i++)
 		for (k = 0; k < RULES; k++)
 			for (loops = -1; loops < 1; loops++) {
@@ -3114,6 +3207,14 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 			c->param[0] = (uint8_t)(draw() % 65);
 		}
 		c->type[1] = (uint16_t)(TABBY_CMD_IT_A + draw() % 26);
+		if (draw() % 8 == 0) {
+			static const uint16_t vol[] = { TABBY_CMD_XM_VIBRATO_SPEED, TABBY_CMD_XM_PAN_SLIDE_LEFT, TABBY_CMD_XM_PAN_SLIDE_RIGHT };
+			static const uint16_t fx[] = { TABBY_CMD_XM_EFFECT(12), TABBY_CMD_XM_EFFECT(20), TABBY_CMD_XM_EFFECT(21) };
+
+			c->type[0] = vol[draw() % 3];
+			c->param[0] = (uint8_t)(draw() % 10);
+			c->type[1] = fx[draw() % 3];
+		}
 	} else if (format == TABBY_SONG_FORMAT_XM) {
 		c->type[0] = (uint16_t)(TABBY_CMD_XM_VOLUME + draw() % 11);
 		c->param[0] = (uint8_t)(draw() % 16);

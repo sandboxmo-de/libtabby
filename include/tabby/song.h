@@ -494,7 +494,8 @@ struct tabby_song_cell {
  * _PAN_SLIDE_RIGHT in slot 0, and XM's effects 12 (set volume), 20 (key off)
  * and 21 (envelope position) in slot 1. Slot 1 can also have
  * TABBY_CMD_IT_NOTE_SLIDE_UP and _DOWN. In an IT song the two forms are the
- * same, and it reports the source form. */
+ * same, and it reports the source form. An edit can give it the six XM types
+ * too. An IT file has no code for them, so a program that saves one loses them. */
 enum { TABBY_FORM_SOURCE = 0, TABBY_FORM_IT = 1 };
 int tabby_song_pattern_form(const tabby_song_sequence *q, uint32_t pattern);
 int tabby_song_orders_form(const tabby_song_sequence *q);

@@ -197,6 +197,21 @@ static void add_it_effect(struct tabby_bass_cell *out, unsigned type, int p)
 	}
 }
 
+/* The commands that keep their XM type in an IT song and in the IT form (SPEC-edit 3.2). 1
+ * for one of them. */
+static int add_xm_type(struct tabby_bass_cell *out, unsigned type, int p)
+{
+	switch (type) {
+	case TABBY_CMD_XM_VIBRATO_SPEED: add_cmd(out, 0x1F, p); return 1;
+	case TABBY_CMD_XM_PAN_SLIDE_LEFT: add_cmd(out, 0x1B, p); return 1;
+	case TABBY_CMD_XM_PAN_SLIDE_RIGHT: add_cmd(out, 0x1B, p * 16); return 1;
+	case TABBY_CMD_XM_EFFECT(12): add_cmd(out, TABBY_BASS_SET_VOLUME, p); return 1;
+	case TABBY_CMD_XM_EFFECT(20): add_cmd(out, 0x18, p); return 1;
+	case TABBY_CMD_XM_EFFECT(21): add_cmd(out, 0x19, p); return 1;
+	}
+	return 0;
+}
+
 static void derive_cell(const struct tabby_song_cell *in, int dropped, struct tabby_bass_cell *out)
 {
 	struct tabby_song_cell c = *in;
@@ -216,8 +231,10 @@ static void derive_cell(const struct tabby_song_cell *in, int dropped, struct ta
 		out->note = TABBY_BASS_NOTE_OFF;
 	out->instrument = (uint8_t)c.instrument;
 
-	add_it_volume(out, c.type[0], c.param[0]);
-	add_it_effect(out, c.type[1], c.param[1]);
+	if (!add_xm_type(out, c.type[0], c.param[0]))
+		add_it_volume(out, c.type[0], c.param[0]);
+	if (!add_xm_type(out, c.type[1], c.param[1]))
+		add_it_effect(out, c.type[1], c.param[1]);
 }
 
 /* The rows table, with room for every order entry */
@@ -1583,12 +1600,8 @@ static void it_form_cell(const struct tabby_bass_kind *k, const struct tabby_son
 	c.type[0] = c.type[1] = TABBY_CMD_NONE;
 	derive_cell(&c, dropped, out);
 	if (!dropped) {
-		if (vol == TABBY_CMD_XM_VIBRATO_SPEED)
-			add_cmd(out, 0x1F, c.param[0]);
-		else if (vol == TABBY_CMD_XM_PAN_SLIDE_LEFT)
-			add_cmd(out, 0x1B, c.param[0]);
-		else if (vol == TABBY_CMD_XM_PAN_SLIDE_RIGHT)
-			add_cmd(out, 0x1B, c.param[0] * 16);
+		if (add_xm_type(out, vol, c.param[0]))
+			;
 		else if (!xm || !xm_volume_cmd(out, vol, imin(c.param[0], vol == TABBY_CMD_IT_PAN ? 64 : 9)))
 			add_it_volume(out, vol, c.param[0]);
 	}
