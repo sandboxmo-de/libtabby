@@ -1,0 +1,20 @@
+@ it
+[profile]
+xmwalk schism
+[samples]
+count 2
+smp 1 len 4 *
+@ bass20
+[profile]
+xmwalk bass differs
+[samples]
+count 2
+smp 1 len 4 * data 5bc2f9fcf712a6fcf1f5cd371038f32e50c5e4a7e5ebca849dde1bfd018885c0
+smp 2 len 0 *
+@ bass18
+[profile]
+xmwalk bass differs
+[samples]
+count 2
+smp 1 len 4 * data 5bc2f9fcf712a6fcf1f5cd371038f32e50c5e4a7e5ebca849dde1bfd018885c0
+smp 2 len 0 *

@@ -411,7 +411,7 @@ ruleset bass20
 [profile]
 source mtm
 codepage cp437
-mtmwalk bass same
+mtmwalk bass differs
 [orders]
 length 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -435,8 +435,8 @@ pattern 0 rows 64 width 2 hash 0fd4aca0f1c04a4a570e65972555d47c7049d0be2eced5a6f
 pattern 1 rows 64 width 2 hash 94904882e6b695708330eb839e1a17f7f4d79847b06db480b38dfb6181657f8d
 [samples]
 count 2
-smp 1 len 40 loop 8 40 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin mtm data 2c34ce1df23b838c5abf2a7f6437cca3d3067ed509ff25f11df6b11b582b51eb
-smp 2 len 9 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 61ff1c36d8caa3b1ba6914b273cc3e077735b29755c4c900a3e17e0cdd278011
+smp 1 len 40 loop 8 40 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin mtm data 7fcecd306e9c9e20cca3dea4ddf468e5a015259e577b4b6a834b9860b82512d3
+smp 2 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
 [derive it]
 orders 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -654,7 +654,7 @@ pattern 1 rows 64
 63 1 25 63 18:255
 samples 2
 smp 1 256 0 64 -1 64 0 0 0 0
-smp 2 256 0 64 -1 64 0 0 0 0
+smp 2 256 0 64 -1 64 0 0 0 0 silent
 instruments 0
 @ bass18
 [load]
@@ -664,7 +664,7 @@ ruleset bass18
 [profile]
 source mtm
 codepage cp437
-mtmwalk bass same
+mtmwalk bass differs
 [orders]
 length 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -688,8 +688,8 @@ pattern 0 rows 64 width 2 hash 0fd4aca0f1c04a4a570e65972555d47c7049d0be2eced5a6f
 pattern 1 rows 64 width 2 hash 94904882e6b695708330eb839e1a17f7f4d79847b06db480b38dfb6181657f8d
 [samples]
 count 2
-smp 1 len 40 loop 8 40 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin mtm data 2c34ce1df23b838c5abf2a7f6437cca3d3067ed509ff25f11df6b11b582b51eb
-smp 2 len 9 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data 61ff1c36d8caa3b1ba6914b273cc3e077735b29755c4c900a3e17e0cdd278011
+smp 1 len 40 loop 8 40 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin mtm data 7fcecd306e9c9e20cca3dea4ddf468e5a015259e577b4b6a834b9860b82512d3
+smp 2 len 0 loop 0 0 sus 0 0 tune mtm:00:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mtm data -
 [derive it]
 orders 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -773,5 +773,5 @@ pattern 0 rows 64
 pattern 1 rows 64
 samples 2
 smp 1 256 0 64 -1 64 0 0 0 0
-smp 2 256 0 64 -1 64 0 0 0 0
+smp 2 256 0 64 -1 64 0 0 0 0 silent
 instruments 0

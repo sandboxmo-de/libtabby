@@ -12,12 +12,12 @@ smp 2 112 3 40 99 64 0 0 0 0
 [profile]
 xmwalk bass differs
 [samples]
-count 2
-smp 2 len 2 * tune xm:0:0:9873 vol 160 rawvol 0 * rawpan 0 * origin xm *
+count 1
+smp 1 len 100000 * data 556a946a6ac12f07fdbae113498bc58eafbffd539c91c6d574705bf0379c2f74
 [instruments]
-ins 2 fade 300 *
+count 2
+ins 2 fade 0 *
 xmvol 0 0 0 0 0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0 0:0
 autovib 0 0 0 0
 [derive bass]
 ins 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
-smp 2 0 0 0 0 0 0 0 0 0
