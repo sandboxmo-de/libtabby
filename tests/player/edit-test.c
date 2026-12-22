@@ -156,7 +156,8 @@ static uint32_t row_limit(const tabby_song_sequence *q, int form)
 		switch (format) {
 		case TABBY_SONG_FORMAT_669:
 		case TABBY_SONG_FORMAT_MTM:
-		case TABBY_SONG_FORMAT_STM: return 64;
+		case TABBY_SONG_FORMAT_STM:
+		case TABBY_SONG_FORMAT_ULT: return 64;
 		case TABBY_SONG_FORMAT_OKT: return 200;
 		}
 	return 65535;
@@ -170,7 +171,8 @@ static uint32_t channel_limit(const tabby_song_sequence *q, int form)
 		switch (format) {
 		case TABBY_SONG_FORMAT_669:
 		case TABBY_SONG_FORMAT_OKT: return 8;
-		case TABBY_SONG_FORMAT_MTM: return 32;
+		case TABBY_SONG_FORMAT_MTM:
+		case TABBY_SONG_FORMAT_ULT: return 32;
 		case TABBY_SONG_FORMAT_STM: return 4;
 		}
 	return 64;
@@ -1249,6 +1251,10 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 		c->type[0] = TABBY_CMD_IT_VOLUME;
 		c->param[0] = (uint8_t)(draw() % 65);
 		c->type[1] = (uint16_t)(TABBY_CMD_STM_FX + draw() % 16);
+	} else if (format == TABBY_SONG_FORMAT_ULT) {
+		c->type[0] = (uint16_t)(TABBY_CMD_ULT_FX + draw() % 16);
+		c->param[0] = (uint8_t)draw();
+		c->type[1] = (uint16_t)(TABBY_CMD_ULT_FX + draw() % 16);
 	} else if (format == TABBY_SONG_FORMAT_OKT) {
 		c->type[1] = (uint16_t)(TABBY_CMD_OKT_FX + draw() % 40);
 	} else {

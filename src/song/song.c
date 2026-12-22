@@ -138,6 +138,7 @@ const char *tabby_song_command_name(unsigned type)
 		"od0\0" "od1\0" "od2\0" "od3\0" "od4\0" "od5\0" "od6\0" "od7\0" "od8\0" "od9\0" "oda\0" "odb\0" "odc\0" "odd\0" "ode\0" "odf\0"
 		"oe0\0" "oe1\0" "oe2\0" "oe3\0" "oe4\0" "oe5\0" "oe6\0" "oe7\0" "oe8\0" "oe9\0" "oea\0" "oeb\0" "oec\0" "oed\0" "oee\0" "oef\0"
 		"of0\0" "of1\0" "of2\0" "of3\0" "of4\0" "of5\0" "of6\0" "of7\0" "of8\0" "of9\0" "ofa\0" "ofb\0" "ofc\0" "ofd\0" "ofe\0" "off";
+	static const char ultfx[] = "u0\0u1\0u2\0u3\0u4\0u5\0u6\0u7\0u8\0u9\0ua\0ub\0uc\0ud\0ue\0uf";
 	static const char *const s3m[4] = { "sv", "sC", "sV", "sX" };
 	static const char *const letters[26] = {
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
@@ -162,6 +163,8 @@ const char *tabby_song_command_name(unsigned type)
 		return fx669 + 3 * (type - TABBY_CMD_669_FX);
 	if (type >= TABBY_CMD_STM_FX && type <= TABBY_CMD_STM_FX + 15)
 		return stmfx + 3 * (type - TABBY_CMD_STM_FX);
+	if (type >= TABBY_CMD_ULT_FX && type <= TABBY_CMD_ULT_FX + 15)
+		return ultfx + 3 * (type - TABBY_CMD_ULT_FX);
 	if (type >= TABBY_CMD_OKT_FX && type <= TABBY_CMD_OKT_FX + 255)
 		return oktfx + 4 * (type - TABBY_CMD_OKT_FX);
 	if (type >= TABBY_CMD_S3M_VOLUME && type <= TABBY_CMD_S3M_X)
@@ -986,6 +989,25 @@ void tabby_import_alternate_pans(tabby_song_sequence *q, int count)
 	}
 }
 
+int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t width)
+{
+	uint8_t text[8000];
+	size_t len = 0;
+
+	while (n > 0) {
+		uint8_t field[40];
+		const uint32_t part = n < width ? n : width;
+
+		if (len + part + 1 >= sizeof(text))
+			break;
+		tabby_rd_read(&imp->rd, field, part);
+		n -= part;
+		len += tabby_song_message_line(field, part, text + len);
+	}
+	tabby_rd_skip(&imp->rd, n);
+	return len ? tabby_import_message(imp, text, len, TABBY_SONG_CP437) : 0;
+}
+
 void tabby_import_repeat_raw(tabby_song_sequence *q)
 {
 	struct tabby_song_settings *st = &q->settings;
@@ -1093,6 +1115,7 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_MTM, TABBY_SONG_FORMAT_MTM, 0, 0, tabby_probe_mtm, tabby_import_mtm },
 	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, 0, tabby_probe_mo3, tabby_import_mo3 },
 	{ TABBY_FMT_OKT, TABBY_SONG_FORMAT_OKT, 0, 1, tabby_probe_okt, tabby_import_okt },
+	{ TABBY_FMT_ULT, TABBY_SONG_FORMAT_ULT, 0, 1, tabby_probe_ult, tabby_import_ult },
 	{ TABBY_FMT_STM, TABBY_SONG_FORMAT_STM, 0, 1, tabby_probe_stm, tabby_import_stm },
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, 0, tabby_probe_mod15, tabby_import_mod15 },
 };

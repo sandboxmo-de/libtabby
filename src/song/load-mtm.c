@@ -18,26 +18,11 @@
 #include "song-internal.h"
 
 #define TRACK_BYTES (64 * 3)
-#define TEXT_LIMIT  8000
 #define PATTERNS    240    /* the IT rules skip the track lists of later ones */
 
 int tabby_probe_mtm(const void *data, size_t size)
 {
 	return size >= 3 && memcmp(data, "MTM", 3) == 0;
-}
-
-/* Moves past n bytes as reading them would: at the end of the file the end
- * flag goes up and stays up */
-static void skip(struct tabby_rd *rd, uint64_t n)
-{
-	if (rd->end)
-		return;
-	if (tabby_rd_avail(rd, n)) {
-		tabby_rd_seek_rel(rd, (int64_t)n);
-	} else {
-		tabby_rd_seek_end(rd, 0);
-		tabby_rd_byte(rd);
-	}
 }
 
 /* One sample header (3). Returns 1 when BASS and the IT rules disagree on its
@@ -122,27 +107,6 @@ static void make_pattern(struct tabby_import *imp, uint32_t p, const uint32_t li
 	}
 }
 
-/* The comment, n bytes in lines of 40 (6). It stops before a line that could
- * make it 8000 bytes, by the line's width before anything is cut from it. */
-static int read_comment(struct tabby_import *imp, uint32_t n)
-{
-	uint8_t text[TEXT_LIMIT];
-	size_t len = 0;
-
-	while (n > 0) {
-		uint8_t field[40];
-		const uint32_t part = n < 40 ? n : 40;
-
-		if (len + part + 1 >= TEXT_LIMIT)
-			break;
-		tabby_rd_read(&imp->rd, field, part);
-		n -= part;
-		len += tabby_song_message_line(field, part, text + len);
-	}
-	skip(&imp->rd, n);
-	return len ? tabby_import_message(imp, text, len, TABBY_SONG_CP437) : 0;
-}
-
 int tabby_import_mtm(struct tabby_import *imp)
 {
 	int bass, differs = 0;
@@ -211,7 +175,7 @@ int tabby_import_mtm(struct tabby_import *imp)
 
 	/* tracks and patterns (5) */
 	tracks_at = rd->pos;
-	skip(rd, (uint64_t)tracks * TRACK_BYTES);
+	tabby_rd_skip(rd, (uint64_t)tracks * TRACK_BYTES);
 	for (i = 0; i < patterns; i++) {
 		uint32_t list[32];
 
@@ -238,7 +202,8 @@ int tabby_import_mtm(struct tabby_import *imp)
 	q->profile.mtm_walk = !bass ? TABBY_SONG_WALK_SCHISM
 		: differs ? TABBY_SONG_WALK_BASS_DIFFERS : TABBY_SONG_WALK_BASS_SAME;
 
-	if (read_comment(imp, comment) != 0)
+	/* the comment (6) */
+	if (tabby_import_message_lines(imp, comment, 40) != 0)
 		return TABBY_IMPORT_NOMEM;
 	for (i = 0; i < samples && !imp->structure_only; i++) {
 		struct tabby_sr_format f = { 8, TABBY_SR_MONO, 0, TABBY_SR_UNSIGNED };

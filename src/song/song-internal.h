@@ -61,6 +61,9 @@ void tabby_rd_set_limit(struct tabby_rd *r, int64_t n);
 void tabby_rd_clear_limit(struct tabby_rd *r);
 void tabby_rd_clear_limit_seek(struct tabby_rd *r);
 
+/* Reads n bytes and drops them, leaving the reader as one read of n bytes
+ * would */
+void tabby_rd_skip(struct tabby_rd *rd, uint64_t n);
 /* Little-endian fields; short reads give the zero-filled value */
 uint32_t tabby_rd_u16le(struct tabby_rd *r);
 uint32_t tabby_rd_u32le(struct tabby_rd *r);
@@ -338,6 +341,11 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 	uint32_t width);
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
+/* A CP437 message at the reader's position, n bytes in lines of width bytes,
+ * at most 40. It ends before a line that could make it 8000 bytes, by the
+ * line's width before anything is cut from it, and the reader moves past the
+ * rest. Returns as tabby_import_message does. */
+int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t width);
 
 /* Channels 0..count - 1 on the left and right in turn, the rest muted */
 void tabby_import_alternate_pans(tabby_song_sequence *q, int count);
@@ -382,6 +390,8 @@ int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
 int tabby_import_okt(struct tabby_import *imp);
 int tabby_probe_okt(const void *data, size_t size);
+int tabby_import_ult(struct tabby_import *imp);
+int tabby_probe_ult(const void *data, size_t size);
 int tabby_import_stm(struct tabby_import *imp);
 int tabby_probe_stm(const void *data, size_t size);
 /* The tempo in BPM of a Scream Tracker 2 tempo byte (SPEC-load-stm 2.1) */

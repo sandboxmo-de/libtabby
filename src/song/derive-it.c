@@ -339,10 +339,36 @@ static void swap(struct cmd *a, struct cmd *b)
 	*b = t;
 }
 
+/* Puts two commands into a cell, v into the volume column and e into the
+ * effect column, or the other way round if only that fits. When neither does,
+ * the one that ranks lower is lost (10.2, steps 8 and 9). */
+static void place(struct cmd v, struct cmd e, struct tabby_itr_cell *out, int *dropped)
+{
+	int attempt, vt = TABBY_ITR_VOL_NONE, vp = 0;
+
+	for (attempt = 0; attempt < 4; attempt++) {
+		if (fit(&v, attempt >= 2, &vt, &vp))
+			break;
+		swap(&e, &v);
+	}
+	if (attempt == 4) {
+		if (rank(v.c) > rank(e.c))
+			e = v;
+		vt = TABBY_ITR_VOL_NONE;
+		vp = 0;
+		if (dropped)
+			(*dropped)++;
+	}
+	out->vt = (uint8_t)vt;
+	out->vp = (uint8_t)vp;
+	out->ft = (uint8_t)e.c;
+	out->fp = (uint8_t)e.p;
+}
+
 void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out, int *dropped)
 {
 	struct cmd e, v;
-	int note = in->note, ins = in->instrument, vt = 0, vp = 0, attempt;
+	int note = in->note, ins = in->instrument;
 
 	memset(out, 0, sizeof(*out));
 	/* 1 */
@@ -376,27 +402,10 @@ void tabby_itr_xm_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *
 	/* 7 */
 	if (e.c == TABBY_ITR_FX_SET_VOLUME)
 		swap(&e, &v);
-	/* 8: v is the volume column, e the effect */
-	for (attempt = 0; attempt < 4; attempt++) {
-		if (fit(&v, attempt >= 2, &vt, &vp))
-			break;
-		swap(&e, &v);
-	}
-	if (attempt == 4) {
-		/* 9 */
-		if (rank(v.c) > rank(e.c))
-			e = v;
-		vt = TABBY_ITR_VOL_NONE;
-		vp = 0;
-		if (dropped)
-			(*dropped)++;
-	}
+	/* 8, 9 */
+	place(v, e, out, dropped);
 	out->note = (uint16_t)note;
 	out->instrument = (uint16_t)ins;
-	out->vt = (uint8_t)vt;
-	out->vp = (uint8_t)vp;
-	out->ft = (uint8_t)e.c;
-	out->fp = (uint8_t)e.p;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -607,6 +616,85 @@ static void okt_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 	}
 	out->ft = (uint8_t)ft;
 	out->fp = (uint8_t)fp;
+}
+
+/* ------------------------------------------------------------------------ */
+/* ULT cells (SPEC-load-ult 5) */
+
+/* UltraTracker command (c, p) on the effect-column scale */
+static struct cmd ult_effect(int c, int p)
+{
+	static const char letters[17] = "JFEGH--R-ODX-C--";
+	const int x = p >> 4, y = p & 15;
+	struct cmd r;
+
+	r.c = letters[c] == '-' ? TABBY_ITR_FX_NONE : FX(letters[c]);
+	r.p = p;
+	switch (c) {
+	case 0:
+		if (p == 0)
+			r.c = TABBY_ITR_FX_NONE;
+		break;
+	case 3:
+		if (p == 0)
+			r.p = 1;
+		break;
+	case 10:
+		if (x)
+			r.p = p & 0xF0;
+		break;
+	case 11: r.p = 17 * y; break;
+	case 12: r.c = TABBY_ITR_FX_SET_VOLUME; r.p = p >> 2; break;
+	case 13: r.p = 10 * x + y; break;
+	case 14:
+		switch (x) {
+		case 1: r.c = FX('F'); r.p = 0xF0 + y; break;
+		case 2: r.c = FX('E'); r.p = 0xF0 + y; break;
+		case 8: r.c = FX('S'); r.p = 0x60 + y; break;
+		case 9: r.c = FX('Q'); r.p = y; break;
+		case 10: r.c = FX('D'); r.p = 16 * y + 15; break;
+		case 11: r.c = FX('D'); r.p = 0xF0 + y; break;
+		case 12:
+		case 13: r.c = FX('S'); break;
+		}
+		break;
+	case 15: r.c = p >= 0x30 ? FX('T') : FX('A'); break;
+	}
+	return r;
+}
+
+static void ult_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out, int *dropped)
+{
+	struct cmd k[2];
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		k[i].c = TABBY_ITR_FX_NONE;
+		k[i].p = 0;
+		if (in->type[i] >= TABBY_CMD_ULT_FX && in->type[i] <= TABBY_CMD_ULT_FX + 15)
+			k[i] = ult_effect(in->type[i] - TABBY_CMD_ULT_FX, in->param[i]);
+	}
+	/* UltraTracker's offsets are in steps of 1024 points, IT's in steps of
+	 * 256. Two in a cell are the high and low byte of one. */
+	if (k[0].c == FX('O') && k[1].c == FX('O')) {
+		k[1].p = imin((k[0].p * 256 + k[1].p) >> 6, 255);
+		k[0].c = TABBY_ITR_FX_NONE;
+	} else if (k[0].c == FX('O') || k[1].c == FX('O')) {
+		struct cmd *o = k[0].c == FX('O') ? &k[0] : &k[1];
+
+		o->p = imin(4 * o->p, 255);
+	} else if (k[0].c == k[1].c) {
+		k[1].c = TABBY_ITR_FX_NONE;
+	}
+	if (k[1].c == TABBY_ITR_FX_SET_VOLUME
+	    || (k[1].c == TABBY_ITR_FX_NONE && k[0].c != TABBY_ITR_FX_SET_VOLUME))
+		swap(&k[0], &k[1]);
+	for (i = 0; i < 2; i++)
+		if (k[i].c == TABBY_ITR_FX_NONE)
+			k[i].p = 0;
+	out->note = in->note;
+	out->instrument = in->instrument;
+	place(k[0], k[1], out, dropped);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1632,6 +1720,9 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 			break;
 		case TABBY_SONG_FORMAT_OKT:
 			okt_cell(in, out);
+			break;
+		case TABBY_SONG_FORMAT_ULT:
+			ult_cell(in, out, &s->dropped);
 			break;
 		case TABBY_SONG_FORMAT_S3M:
 			tabby_itr_s3m_cell(in, q->channels[k % sp->width].setting, gus, out);
