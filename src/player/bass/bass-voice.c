@@ -1128,8 +1128,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	/* side volume targets and the step, with the ramp */
 	{
 		struct bass_voice *v = &ch->v;
+		/* an S3M's global volume can be up to 255, and then these wrap at 32 bits */
+		const uint32_t vl = (uint32_t)en->multiplier * (uint32_t)vv;
 		int32_t tgt[2];
-		const uint32_t vl = (uint32_t)(en->multiplier * vv);
 		const int r = en->pantab[pan];
 		int len, k;
 
@@ -1167,8 +1168,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 			}
 			if (len < 1)
 				len = 1;
-			v->inc[0] = (tgt[0] - v->cur[0]) / len;
-			v->inc[1] = (tgt[1] - v->cur[1]) / len;
+			v->inc[0] = (int32_t)((uint32_t)tgt[0] - (uint32_t)v->cur[0]) / len;
+			v->inc[1] = (int32_t)((uint32_t)tgt[1] - (uint32_t)v->cur[1]) / len;
 			v->ramp_left = (v->inc[0] || v->inc[1]) ? len : 0;
 		}
 	}
