@@ -118,9 +118,9 @@ struct bass_chan {
 	int has_sample;         /* MTM: the last note start found its sample, still sounding or not */
 	int trem_set;           /* MTM: a tremolo's volume holds until something sets the volume */
 	uint32_t e5_tune;       /* MTM: the tune word an E5x gave the note, else 0 */
-	/* MTM: the period a slide with glissando has come to, 0 for none, and the
-	 * note's period it was rounded to */
-	int gliss_exact, gliss_note;
+	/* MTM: where slides with glissando have come to since the note started, before
+	 * rounding; 0 for none. Nothing else moves it. */
+	int gliss_exact;
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;

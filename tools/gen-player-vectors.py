@@ -313,7 +313,8 @@ def mtm_song(channels, orders=(0,), last_order=None, tracks=None):
 
 def mtm_in_mo3(channels):
     """The song of mtm_song(channels) as an MO3 made from it, with what BASS takes from the MTM
-    (SPEC-load-mtm 8.1). An instrument has the sample of its number."""
+    (SPEC-load-mtm 8.1). An instrument has the sample of its number. BASS 1.8 loads versions up to 3,
+    and flag 0x20000 is in every real MO3."""
     tracks = []
     for cells in channels:
         t = b''
@@ -326,14 +327,14 @@ def mtm_in_mo3(channels):
         tracks.append(t)
     smps = mtm_samples()
     pans = [17 * p for p in (4, 11, 8, 0)] * 16
-    hdr = mo3_file.header(channels=len(channels), tracks=len(tracks), ninst=len(smps), nsmp=len(smps), flags=mo3_file.F_NOTXM,
+    hdr = mo3_file.header(channels=len(channels), tracks=len(tracks), ninst=len(smps), nsmp=len(smps), flags=mo3_file.F_NOTXM | 0x20000,
                           gvol=64, chpan=pans)
     ins = [(b'', b'', mo3_file.ins_record(pairs=[(n, i) for n in range(120)])) for i in range(len(smps))]
     recs = [(b'', b'', mo3_file.smp_record(word=(((f ^ 8) & 15) + 8) * 16, vol=min(vol, 64), length=len(pts),
                                          loop=(8, len(pts)) if looped else (0, 0), flags=0x10 if looped else 0), None)
             for pts, looped, f, vol in smps]
     m = mo3_file.music(hdr=hdr, table=list(range(len(tracks))), tracks=tracks, instruments=ins, samples=recs)
-    return mo3_file.container(m, samples=b''.join(bytes(p ^ 128 for p in s[0]) for s in smps))
+    return mo3_file.container(m, version=3, samples=b''.join(bytes(p ^ 128 for p in s[0]) for s in smps))
 
 
 def cells_at(*cells):
@@ -410,6 +411,11 @@ def mtm_rules():
     add('glissando', cells_at((0, (24, 2, 0, 0)), (1, (0, 0, 14, 0x31)), (2, (36, 0, 3, 7)), *[(i, (0, 0, 3, 0)) for i in range(3, 6)], (6, (0, 0, 1, 3)), (7, (0, 0, 3, 0)),
                            (8, (0, 0, 0, 0x37)), (9, (0, 0, 5, 1)), (10, (0, 0, 14, 0x30)), (11, (20, 0, 3, 5)), (12, (0, 0, 14, 0x3F)), (13, (0, 0, 3, 0)),
                            (14, (0, 0, 4, 0x44)), (15, (0, 0, 3, 0)), (16, (25, 6, 0, 0)), (17, (30, 0, 3, 2)), (18, (0, 0, 3, 0))))
+    # 18: rows an EEx on the last channel repeats
+    fx = [(3, 6), (4, 0x48), (5, 0x02), (6, 0x01), (7, 0x4A), (1, 2), (14, 0x92), (14, 0xD2), (14, 0xD0), (14, 0x90)]
+    add('repeat', cells_at(*[(2 * i + k, ((24, 2, 12, 40), (31 if e == 3 else 0, 0, e, p))[k]) for i, (e, p) in enumerate(fx) for k in (0, 1)]),
+        cells_at((0, (28, 2, 0, 0)), (3, (0, 6, 14, 0xD3)), (7, (33, 1, 14, 0xD1)), (13, (0, 2, 14, 0xD0))),
+        cells_at(*[(2 * i + 1, (0, 0, 14, 0xE2)) for i in range(len(fx))]))
     # 12, and the orders of 8.1: nothing to play, 255 in the list, a jump back
     note = [{0: (24, 2, 0, 0), 15: (0, 0, 13, 0)}]
     high = [{0: (36, 2, 0, 0), 15: (0, 0, 13, 0)}]
