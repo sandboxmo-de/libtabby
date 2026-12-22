@@ -926,7 +926,7 @@ static void instrument_pan(struct it_engine *en, struct it_voice *v, const struc
 		return;
 	if (compat(en, TABBY_COMPAT_IT_DO_NOT_OVERRIDE_CHANNEL_PAN))
 		v->span = (uint16_t)(((v->pan + 1) & 0x7FFF) | ((v->flags & IT_F_SURROUND) ? 0x8000 : 0));
-	else
+	else if (en->tracker_compat)
 		v->span = 0;
 	v->pan = p;
 	v->flags &= ~IT_F_SURROUND;

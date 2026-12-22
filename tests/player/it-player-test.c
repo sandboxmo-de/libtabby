@@ -2371,10 +2371,52 @@ static void compat_previews(void)
 	tabby_song_release(&empty);
 }
 
+/* C-6 with instrument 1, and later the instrument without a note */
+static void pan_cells(struct tabby_song_cell *cells)
+{
+	cells[0].note = 73;
+	cells[0].instrument = 1;
+	cells[64 * 4].instrument = 1;
+}
+
+/* Without kITDoNotOverrideChannelPan an instrument's pan leaves the saved pan, and
+ * clears it with the option (control 3.2.2) */
+static void compat_saved_pan(void)
+{
+	static int32_t buf[2 * 4 * ROW];
+	struct tabby_song song;
+	struct tabby_song_instrument *I;
+	tabby_edit *e;
+	int k;
+
+	if (!compat_song(&song, 0, TABBY_COMPAT_ALL & ~(1ul << TABBY_COMPAT_IT_DO_NOT_OVERRIDE_CHANNEL_PAN
+		| 1ul << TABBY_COMPAT_IT_PANNING_RESET), pan_cells))
+		return;
+	tabby_edit_begin(&e, song.sequence);
+	I = tabby_edit_instrument(e, 1);
+	I->flags |= TABBY_INS_SET_PAN;
+	I->pan = 64;
+	I->pps = 32;
+	I->ppc = 60;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "saved pan: the edit");
+	for (k = 0; k < 2; k++) {
+		tabby_player *p = compat_player(&song, k);
+		const struct it_voice *v = &tabby_player_it_of(p)->v[0];
+
+		tabby_player_render(p, buf, ROW, TABBY_PLAYER_S32);
+		CHECK(v->pan == 256 && v->span == 65, "option %d: pan %d, saved %d after the note", k, v->pan, v->span);
+		tabby_player_render(p, buf, 4 * ROW, TABBY_PLAYER_S32);
+		CHECK(v->pan == 64 && v->span == (k ? 0 : 65), "option %d: pan %d, saved %d after the instrument", k, v->pan, v->span);
+		tabby_player_destroy(p);
+	}
+	tabby_song_release(&song);
+}
+
 static void tracker_compat(int n, char **files)
 {
 	(void)n;
 	(void)files;
+	compat_saved_pan();
 	compat_states();
 	compat_flags();
 	compat_previews();
