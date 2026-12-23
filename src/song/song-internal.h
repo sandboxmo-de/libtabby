@@ -147,7 +147,8 @@ struct tabby_mo3_tracks {
 	size_t block_bytes;
 	uint32_t count;       /* tracks */
 	uint32_t *start;      /* count + 1 offsets into data */
-	uint16_t *map;        /* pattern_slots * width track numbers */
+	uint16_t *map;        /* slots * width track numbers */
+	uint32_t slots;       /* the patterns the file has room for; edits can add more */
 	uint32_t width;       /* channels kept per pattern, min(channels, 64) */
 	uint8_t *data;
 };
@@ -528,6 +529,9 @@ void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
  * commands the track holds in full (fewer when it's cut short). */
 int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
 	const uint8_t **cmds, unsigned *declared, unsigned *whole);
+/* Whether the file's track for a channel of a pattern has ended before a row, in an
+ * edited pattern too */
+int tabby_mo3_track_ended(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch);
 /* XM's envelope fix-ups (SPEC-load-xm 5.3) and auto-vibrato conversion
  * (5.2), shared with MO3 files made from XM */
 void tabby_xm_fix_envelopes(struct tabby_song_instrument *ins);

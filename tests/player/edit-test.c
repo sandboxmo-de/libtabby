@@ -673,7 +673,9 @@ static void same(int n, char **files)
 		for (k = 0; k < RULES; k++)
 			for (form = 0; form < 2; form++) {
 				struct tabby_song a, b;
-				tabby_player *pa = open_song(files[i], rules[k].ruleset, form ? -1 : 0, &a), *pb;
+				/* notes past the highest one a cell has aren't in a copy */
+				tabby_player *pa = strstr(files[i], "p-mo3-s3m-") && strstr(files[i], "-notes-60.") ? NULL
+					: open_song(files[i], rules[k].ruleset, form ? -1 : 0, &a), *pb;
 				const size_t call = call_sizes[songs % CALL_SIZES];
 				const int calls = call < 512 ? 3000 : 120;
 
@@ -3961,13 +3963,15 @@ static void tuning(int n, char **files)
 			for (channel = 0; channel < 63 && (tabby_song_sequence_channel(song.sequence, channel)->flags
 			    & TABBY_CHANNEL_MUTED); channel++)
 				;
-			/* BASS 2 plays MODs on the PAL clock. It has MO3s made from S3Ms and MTMs at
-			 * other octaves than the IT rules, with their own samples too. */
+			/* BASS 2 plays MODs on the PAL clock. It has MO3s made from MTMs at
+			 * another octave than the IT rules, with their own samples too. */
 			from = tabby_song_sequence_profile(song.sequence)->format;
 			if (from == TABBY_SONG_FORMAT_MO3) {
 				from = tabby_song_sequence_profile(song.sequence)->made_from;
-				/* nor is there a right one for a file marked as an IT and as a MOD or XM at once */
-				octaves = k && (from == TABBY_SONG_FORMAT_S3M || from == TABBY_SONG_FORMAT_MTM
+				/* nor is there a right one for a file marked as an IT and as a MOD or XM at once,
+				 * or as an S3M and as a MOD */
+				octaves = k && (from == TABBY_SONG_FORMAT_MTM
+					|| (from == TABBY_SONG_FORMAT_S3M && (song.sequence->facts[15] & 0x80))
 					|| (song.sequence->facts[16] & 1 && (song.sequence->facts[15] & 0x88) != 8));
 			}
 			/* BASS switches an S3M's AdLib channels off */
@@ -3979,7 +3983,8 @@ static void tuning(int n, char **files)
 			if (k == 1 && from == TABBY_SONG_FORMAT_MOD)
 				want *= 8287.14 / 8363.42;
 			/* with Amiga limits BASS plays no period of an S3M below 453 */
-			if (k && from == TABBY_SONG_FORMAT_S3M && (song.sequence->facts[0] & 0x10) && want > 14317056.0 / 453)
+			if (k && from == TABBY_SONG_FORMAT_S3M && (song.sequence->facts[tabby_song_sequence_profile(song.sequence)->format
+			    == TABBY_SONG_FORMAT_MO3 ? 15 : 0] & 0x10) && want > 14317056.0 / 453)
 				want = 14317056.0 / 453;
 			numbers[0] = 1;
 			numbers[1] = tabby_song_bank_count(song.bank) + 1;

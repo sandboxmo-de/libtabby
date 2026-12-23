@@ -861,13 +861,10 @@ static void bass_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, ui
 	}
 }
 
-/* What a cell has in an MO3 made from an S3M (10.6): the S3M's own pan, and whether the
- * channel's track goes on to its row */
-static void s3m_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch, int rule1x,
-	struct tabby_bass_cell *out)
+/* An MO3 made from an S3M has the S3M's own pan in its cells (10.6) */
+static void s3m_mo3_pan(struct tabby_bass_cell *out, int rule1x)
 {
-	const uint8_t *c;
-	unsigned declared, whole, i;
+	unsigned i;
 
 	for (i = 0; i < out->count; i++) {
 		if (out->cmd[i] != TABBY_BASS_SET_PAN)
@@ -879,7 +876,18 @@ static void s3m_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row,
 			out->param[i] = (uint8_t)imin(2 * out->param[i], 255);
 		}
 	}
-	out->past_track = !q->patterns[p].edited && !tabby_mo3_entry(q, p, row, ch, &c, &declared, &whole);
+}
+
+/* Its empty cells past the ends of the channels' tracks, which 1.x plays without the
+ * Amiga limits */
+static void s3m_mo3_track_ends(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p, uint32_t r,
+	struct tabby_bass_cell *out)
+{
+	uint32_t c;
+
+	for (c = 0; c < bs->width; c++)
+		if (!out[c].note && !out[c].instrument && !out[c].count)
+			out[c].past_track = (uint8_t)tabby_mo3_track_ended(q, p, r, c);
 }
 
 /* A sample's record in an MO3 song with the format word flags (10.5) */
@@ -1843,6 +1851,7 @@ int tabby_bass_instrument_record(const struct tabby_bass_kind *k, const tabby_so
 void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p,
 	uint32_t r, struct tabby_bass_cell out[64])
 {
+	const int s3m_mo3 = bs->source == TABBY_SONG_FORMAT_MO3 && (bs->flags & TABBY_BF_S3M);
 	struct tabby_song_cell cell;
 	uint32_t c;
 
@@ -1851,6 +1860,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 		return;
 	if (bs->source != TABBY_SONG_FORMAT_IT && p < q->pattern_slots && q->patterns[p].form == TABBY_FORM_IT) {
 		it_form_row(bs, q, p, r, out);
+		if (s3m_mo3)
+			s3m_mo3_track_ends(bs, q, p, r, out);
 		return;
 	}
 	switch (bs->source) {
@@ -1904,11 +1915,13 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 	case TABBY_SONG_FORMAT_MO3:
 		for (c = 0; c < bs->width; c++) {
 			bass_cell(q, p, r, c, &out[c]);
-			if (bs->flags & TABBY_BF_S3M)
-				s3m_mo3_cell(q, p, r, c, bs->rule1x, &out[c]);
+			if (s3m_mo3)
+				s3m_mo3_pan(&out[c], bs->rule1x);
 			if (bs->dropped[c])
 				out[c].note = out[c].instrument = 0;
 		}
+		if (s3m_mo3)
+			s3m_mo3_track_ends(bs, q, p, r, out);
 		break;
 	case TABBY_SONG_FORMAT_MOD:
 	case TABBY_SONG_FORMAT_MTM:

@@ -835,6 +835,16 @@ static void close_rings(void)
 	tabby_event_ring_destroy(rings[1]);
 }
 
+/* Whether 1.8 plays a song's rows without the Amiga limits past the ends of their tracks,
+ * as in an MO3 made from an S3M. A note with the song stopped is on no row and has them. */
+static int limits_end(const struct tabby_song *song, int ruleset)
+{
+	const struct tabby_song_profile *p = tabby_song_sequence_profile(song->sequence);
+
+	return ruleset == TABBY_SONG_RULES_BASS18 && p->format == TABBY_SONG_FORMAT_MO3
+		&& p->made_from == TABBY_SONG_FORMAT_S3M && (song->sequence->facts[15] & 0x10);
+}
+
 /* SPEC-edit 11, check 3 */
 static void record(int n, char **files)
 {
@@ -862,7 +872,7 @@ static void record(int n, char **files)
 			po.channels = 1 + (i & 1);
 			po.midi_events = 1;
 			po.events = rings[0];
-			if (only_cell(&song, &cell, channel) == TABBY_SONG_OK && (a = player_on(&song, &po)) != NULL) {
+			if (!limits_end(&song, r) && only_cell(&song, &cell, channel) == TABBY_SONG_OK && (a = player_on(&song, &po)) != NULL) {
 				unsigned long before;
 				float peak = 0;
 

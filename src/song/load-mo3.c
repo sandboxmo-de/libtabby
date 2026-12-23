@@ -266,19 +266,24 @@ unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint
 /* ------------------------------------------------------------------------ */
 /* Tracks (5) */
 
-int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
-	const uint8_t **cmds, unsigned *declared, unsigned *whole)
+/* The number of the file's track for a channel of a pattern, or -1 */
+static int32_t track_of(const struct tabby_mo3_tracks *t, uint32_t p, uint32_t ch)
 {
-	const struct tabby_mo3_tracks *t = &q->tracks;
-	const uint8_t *d;
-	uint32_t tn, len, pos = 0, r = 0;
+	uint32_t tn;
 
-	if (!t->block || p >= q->pattern_slots || q->patterns[p].edited || ch >= t->width || q->patterns[p].rows < 0
-	    || row >= (uint32_t)q->patterns[p].rows)
-		return 0;
+	if (!t->block || p >= t->slots || ch >= t->width)
+		return -1;
 	tn = t->map[(size_t)p * t->width + ch];
-	if (tn >= t->count)
-		return 0;
+	return tn < t->count ? (int32_t)tn : -1;
+}
+
+/* tabby_mo3_entry() for a track */
+static int track_entry(const struct tabby_mo3_tracks *t, int32_t tn, uint32_t row, const uint8_t **cmds,
+	unsigned *declared, unsigned *whole)
+{
+	const uint8_t *d;
+	uint32_t len, pos = 0, r = 0;
+
 	d = t->data + t->start[tn];
 	len = t->start[tn + 1] - t->start[tn];
 	while (pos < len) {
@@ -299,6 +304,29 @@ int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
 		pos += 1 + 2 * k;
 	}
 	return 0;
+}
+
+int tabby_mo3_entry(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
+	const uint8_t **cmds, unsigned *declared, unsigned *whole)
+{
+	const int32_t tn = track_of(&q->tracks, p, ch);
+
+	if (tn < 0 || p >= q->pattern_slots || q->patterns[p].edited || q->patterns[p].rows < 0
+	    || row >= (uint32_t)q->patterns[p].rows)
+		return 0;
+	return track_entry(&q->tracks, tn, row, cmds, declared, whole);
+}
+
+int tabby_mo3_track_ended(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch)
+{
+	const int32_t tn = track_of(&q->tracks, p, ch);
+	const uint8_t *cmds;
+	unsigned declared, whole;
+
+	/* a pattern that an edit added has no tracks to end */
+	if (tn < 0)
+		return p < q->pattern_slots && !q->patterns[p].edited;
+	return !track_entry(&q->tracks, tn, row, &cmds, &declared, &whole);
 }
 
 void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch,
@@ -427,6 +455,7 @@ static int read_tracks(struct mo3 *m, struct mr *r)
 	t->map = (uint16_t *)((uint8_t *)block + map_at);
 	t->data = (uint8_t *)block + data_at;
 	t->width = width;
+	t->slots = q->pattern_slots;
 
 	/* the track bytes */
 	r->pos = tracks_at;
