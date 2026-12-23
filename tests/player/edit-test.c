@@ -2901,6 +2901,7 @@ static void xm_waiting(int ruleset, const char *r, int move)
 		c[64 * 2].note = 61;
 		c[64 * 2].type[1] = TABBY_CMD_XM_EFFECT(12);
 		c[64 * 2].param[1] = 64;
+		c[64 * 12] = c[64 * 2];
 		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: waiting cells", r);
 	}
 #define NEW_ENVELOPE(s) EDIT_INSTRUMENT(s, 1, (in->env[0].values[0] = 40, in->env[0].ticks[1] = 7, in->env[1].values[0] = 9))
@@ -2925,15 +2926,21 @@ static void xm_waiting(int ruleset, const char *r, int move)
 		same = same_call(p[0], p[1], 1024);
 	CHECK(same, "%s: an edit %d before the instrument starts differs in call %d", r, move, m);
 	CHECK(look(p[1], &v, 1) && v.final_volume > 0, "%s: the number doesn't start the instrument", r);
-	/* a seek past the note that keeps the voices finds the same state on row 10, and one that
-	 * cuts them leaves a channel that no note has started */
-	for (j = 0; j < 2; j++) {
-		tabby_player_seek(p[j], 0, 0, TABBY_SEEK_RESET);
-		xm_ticks(p[j], 4 * 6, &v);
-		tabby_player_seek(p[j], 0, 9, j ? TABBY_SEEK_CUT : TABBY_SEEK_KEEP);
-		xm_ticks(p[j], 2 * 6, &v);
-		CHECK(j ? !look(p[j], &v, 1) : look(p[j], &v, 1) && v.final_volume > 0, "%s: a seek that %s", r,
-			j ? "cuts" : "keeps");
+	/* A seek keeps the instrument named and not started, whether or not it cuts the voice: the note
+	 * on row 2 is silent after a seek to row 1. After one to row 9 the number on row 10 starts it
+	 * for the note on row 12, and so does the number on row 0 after one to row 0 that keeps the
+	 * voice. One that cuts it there is a full reset, and the song begins as it did at first. */
+	for (m = 0; m < 6; m++) {
+		static const int rows[3] = { 1, 9, 0 };
+		tabby_player *q = p[m & 1];
+		const int cut = m & 1, to = rows[m / 2];
+
+		tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+		xm_ticks(q, 4 * 6, &v);
+		tabby_player_seek(q, 0, to, cut ? TABBY_SEEK_CUT : TABBY_SEEK_KEEP);
+		xm_ticks(q, 4 * 6, &v);
+		CHECK(look(q, &v, 1) && !v.final_volume == (to == 1 || (cut && !to)), "%s: a seek to row %d that %s", r,
+			to, cut ? "cuts" : "keeps");
 	}
 	for (j = 0; j < 2; j++) {
 		tabby_player_destroy(p[j]);

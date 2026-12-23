@@ -2480,8 +2480,9 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (c->instr)
 			number_defaults(en, ch, -1);
 		/* a delayed key off starts an XM instrument again when it has a volume
-		 * envelope, so the key is down after all */
-		if (xm && late && has_vol_env(ch) && ch->ins_started) {
+		 * envelope, so the key is down after all. Before the channel's first note
+		 * it starts nothing. */
+		if (xm && late && has_vol_env(ch) && (ch->ins_started || ch->has_sample)) {
 			restart_instrument(en, ch, c->instr != 0);
 			ch->short_ramp = 1;
 			restart_tremolo(ch);
