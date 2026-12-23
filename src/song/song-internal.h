@@ -198,6 +198,9 @@ struct tabby_song_sequence {
 	/* MO3: 1 when an edit gave the song the other kind of pitch slides than the file's, which
 	 * its samples' tuning words are for */
 	uint8_t mo3_slides_turned;
+	/* S3M and MTM: the channels without a cell in the file, which an edit can add under the
+	 * BASS rules (SPEC-edit 8.2) */
+	uint64_t empty_channels;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
@@ -776,16 +779,17 @@ struct tabby_bass_song {
 	uint32_t rows_count;     /* at least pattern_count and 256 */
 	int end_marker;          /* MTM on 1.x: an order entry of 255 ends the song, and isn't only skipped */
 	int it_orders;           /* the order list is in the IT form: 254 and 255 are markers */
-	/* IT and S3M: per pattern slot, the channels the used-channel scan finds */
+	/* IT, S3M and MTM: per pattern slot, the channels the used-channel scan finds, and in an
+	 * S3M or MTM those an edited pattern has cells on that can add a channel */
 	struct tabby_bass_scan {
-		uint64_t used;
+		uint64_t used, typed;
 	} *scan;
 	uint32_t scan_count;
 	/* what tabby_bass_row() needs: the format and the channels it reads */
 	int source;              /* TABBY_SONG_FORMAT_* */
 	uint32_t width;
 	int rule1x;              /* BASS 1.x's rules: S3M's channels, IT's patterns */
-	int first_used;          /* S3M: the first used channel */
+	int first_used;          /* S3M: the first used channel, not counting those an edit added */
 	uint32_t sample_count;
 	struct tabby_bass_sample *samples;
 	uint32_t instrument_count;
@@ -795,6 +799,11 @@ struct tabby_bass_song {
 /* 1 when the BASS player can start on the content under a BASS rule set
  * (TESTPLAN 3.1, "unavailable") */
 int tabby_bass_available(const tabby_song_sequence *q, int ruleset);
+/* 1 for a channel of an S3M or MTM that's silent under the BASS rules whatever is typed on it.
+ * ch is the channel, or what an edit makes of it. */
+int tabby_bass_stays_off(const tabby_song_sequence *q, const struct tabby_song_channel *ch, uint32_t n);
+/* The pan of an S3M's channel by its header (SPEC-load-s3m 8.2), with the setting byte setting */
+int tabby_bass_s3m_pan(const tabby_song_sequence *q, int channel, int setting);
 /* Derives into out (which keeps a pointer to mem for the free), by the
  * sequence's source format. 0, TABBY_SONG_ERR_NOMEM, or
  * TABBY_SONG_ERR_UNSUPPORTED for a format without a derivation, with nothing

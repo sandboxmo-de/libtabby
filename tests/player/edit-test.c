@@ -17,6 +17,7 @@
  *                                    command there and back, and random cells among others
  *   edit-test it-cell-all FILE...    the same with all pairs of commands, which takes minutes
  *   edit-test it-cell-sound FILE... renders of songs edited that way, under the BASS rules
+ *   edit-test add-channel FILE...   cells on channels an S3M or MTM doesn't have, under the BASS rules
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -6261,11 +6262,337 @@ static void it_cell_sound(int n, char **files)
 		free(x[how]);
 }
 
+/* ------------------------------------------------------------------------ */
+/* Channels that edits add to an S3M or MTM under the BASS rules (SPEC-edit 8.2)
+ *
+ * The modules come in pairs: in -file a channel is off and empty, and -declared is the same song with the
+ * channel declared and some cells on it. s3m-renders.txt and mtm-renders.txt have what retail BASS plays
+ * for both, so here an edited -file only has to play as the other module does. */
+
+struct cell_at {
+	uint32_t row, channel;
+	struct tabby_song_cell source, it;
+};
+
+/* The cells b's pattern 0 has and a's hasn't, or all on a channel when a is NULL, in both forms */
+static int cells_to_type(const tabby_song_sequence *a, const tabby_song_sequence *b, uint32_t only, struct cell_at *out, int most)
+{
+	struct tabby_song_cell was;
+	tabby_edit *e;
+	struct tabby_song_cell *it;
+	uint32_t r, c;
+	int n = 0;
+
+	tabby_edit_begin(&e, (tabby_song_sequence *)b);
+	it = tabby_edit_pattern(e, 0, 0, TABBY_FORM_IT);
+	for (r = 0; it && r < 64; r++)
+		for (c = 0; c < 64 && n < most; c++) {
+			tabby_song_cell_get(b, 0, r, c, &out[n].source);
+			if (a)
+				tabby_song_cell_get(a, 0, r, c, &was);
+			if (tabby_song_cell_empty(&out[n].source) || (a ? !tabby_song_cell_empty(&was) : c != only))
+				continue;
+			out[n].row = r;
+			out[n].channel = c;
+			out[n++].it = it[(size_t)r * 64 + c];
+		}
+	tabby_edit_end(e);
+	return n;
+}
+
+/* Types the cells into pattern 0, or takes them out again. Every call has to give want. */
+static void type_cells(const char *name, tabby_song_sequence *q, const struct cell_at *cells, int n, int form, int in, int want)
+{
+	const struct tabby_song_cell none = make_cell(0, 0, 0, 0, 0, 0);
+	tabby_edit *e;
+	int i, r;
+
+	tabby_edit_begin(&e, q);
+	CHECK(tabby_edit_pattern(e, 0, 0, form) != NULL, "%s: staging", name);
+	for (i = 0; i < n; i++) {
+		r = tabby_edit_it_cell(e, 0, cells[i].row, cells[i].channel, in ? &cells[i].it : &none);
+		CHECK(r == (in ? want : TABBY_CELL_SAME), "%s: cell %d gives %d", name, i, r);
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the edit", name);
+}
+
+/* Whether two players give the same from here to the end of the song, or for 10 seconds */
+static int same_rest(tabby_player *a, tabby_player *b)
+{
+	int k;
+
+	for (k = 0; k < 150; k++)
+		if (!same_call(a, b, 3000))
+			return 0;
+	return 1;
+}
+
+/* Whether a new player on a song and one on another play the same */
+static int same_songs(const struct tabby_song *a, const struct tabby_song *b, int ruleset)
+{
+	tabby_player *p = player_on(a, ruleset, 0, NULL), *q = player_on(b, ruleset, 0, NULL);
+	const int same = p && q && same_rest(p, q);
+
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	return same;
+}
+
+static void set_channel(const char *r, tabby_song_sequence *q, uint32_t channel, const struct tabby_song_channel *to, int muted)
+{
+	tabby_edit *e;
+	struct tabby_song_channel *c;
+
+	tabby_edit_begin(&e, q);
+	c = tabby_edit_channel(e, (int)channel);
+	if (to)
+		*c = *to;
+	else
+		c->flags = (uint8_t)((c->flags & ~TABBY_CHANNEL_MUTED) | (muted ? TABBY_CHANNEL_MUTED : 0));
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the channel", r);
+}
+
+/* Lets a player play for a while */
+static void play_on(tabby_player *p, size_t frames)
+{
+	static float x[2 * 1000];
+
+	for (; frames >= 1000; frames -= 1000)
+		tabby_player_render(p, x, 1000, TABBY_PLAYER_FLOAT);
+	tabby_player_render(p, x, frames, TABBY_PLAYER_FLOAT);
+}
+
+/* The three songs of a test: one to edit, one it's compared with once the cells are typed, and one as
+ * it was. n is the number of cells to type. */
+struct add_songs {
+	const char *name;
+	int ruleset, n;
+	struct tabby_song a, typed, clean;
+	struct cell_at cells[8];
+};
+
+static void add_while_playing(struct add_songs *s)
+{
+	static const int modes[] = { TABBY_SEEK_RESET, TABBY_SEEK_PLAYTHROUGH, TABBY_SEEK_CUT, TABBY_SEEK_KEEP };
+	tabby_song_sequence *q = s->a.sequence;
+	const int row = (int)s->cells[0].row;
+	tabby_player *p = player_on(&s->a, s->ruleset, 0, NULL), *other = player_on(&s->clean, s->ruleset, 0, NULL);
+	int k;
+
+	/* typed and undone before their rows come: the song goes on as if nothing had been */
+	CHECK(same_call(p, other, 3000), "%s: the first row", s->name);
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+	CHECK(!tabby_player_save_state(p, NULL, 0), "%s: a saved state under the BASS rules", s->name);
+	CHECK(same_call(p, other, 1000), "%s: typed while it plays", s->name);
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 0, 0);
+	CHECK(same_rest(p, other), "%s: undone while it plays", s->name);
+	tabby_player_destroy(other);
+
+	for (k = 0; k < 4; k++) {
+		/* a seek after the edit, on a player from before it */
+		tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+		play_on(p, 3000);
+		type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+		other = player_on(&s->typed, s->ruleset, 0, NULL);
+		play_on(other, 3000);
+		if (modes[k] == TABBY_SEEK_CUT || modes[k] == TABBY_SEEK_KEEP) {
+			/* these keep the gain, which goes by the number of channels */
+			tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+			play_on(p, 3000);
+		}
+		CHECK(tabby_player_seek(p, 0, row, modes[k]) == TABBY_PLAYER_OK && tabby_player_seek(other, 0, row, modes[k]) == TABBY_PLAYER_OK
+			&& same_rest(p, other), "%s: seek mode %d after the edit", s->name, modes[k]);
+		tabby_player_destroy(other);
+		/* undone while the channel sounds, and a seek back */
+		tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+		play_on(p, 20000);
+		type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 0, 0);
+		play_on(p, 3000);
+		other = player_on(&s->clean, s->ruleset, 0, NULL);
+		play_on(other, 23000);
+		if (modes[k] == TABBY_SEEK_CUT || modes[k] == TABBY_SEEK_KEEP)
+			tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+		else
+			CHECK(tabby_player_seek(p, 0, row, modes[k]) == TABBY_PLAYER_OK && tabby_player_seek(other, 0, row, modes[k]) == TABBY_PLAYER_OK
+				&& same_rest(p, other), "%s: seek mode %d after the undo", s->name, modes[k]);
+		tabby_player_destroy(other);
+	}
+	tabby_player_destroy(p);
+}
+
+/* The muted flag counts once an edit has changed it, and an undo takes that back */
+static void add_and_mute(struct add_songs *s)
+{
+	tabby_song_sequence *q = s->a.sequence;
+	const uint32_t channel = s->cells[0].channel;
+	const struct tabby_song_channel was = *tabby_song_sequence_channel(q, (int)channel);
+	/* an S3M's channel that's off still plays its effects under the 2.0 rules */
+	const int silent = s->a.sequence->profile.format == TABBY_SONG_FORMAT_MTM || s->ruleset == TABBY_SONG_RULES_BASS18;
+	struct tabby_song_channel *c;
+	tabby_edit *e;
+	int k;
+
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+	CHECK(tabby_song_sequence_channel(q, (int)channel)->flags == was.flags && !was.mute_edited, "%s: the muted flag changed", s->name);
+	for (k = 0; k < 2; k++) {
+		set_channel(s->name, q, channel, NULL, 0);
+		type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+		CHECK(!same_songs(&s->a, &s->clean, s->ruleset), "%s: unmuted, and silent", s->name);
+		/* the call goes by the flag this edit gives the channel */
+		tabby_edit_begin(&e, q);
+		tabby_edit_channel(e, (int)channel)->flags |= TABBY_CHANNEL_MUTED;
+		tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		CHECK(tabby_edit_it_cell(e, 0, s->cells[0].row, channel, &s->cells[0].it) == TABBY_CELL_DIFFERS, "%s: muted in the same edit", s->name);
+		tabby_edit_end(e);
+		set_channel(s->name, q, channel, NULL, 1);
+		type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 1, TABBY_CELL_DIFFERS);
+		CHECK(silent ? same_songs(&s->a, &s->clean, s->ruleset) : s->n == 1 || !same_songs(&s->a, &s->typed, s->ruleset),
+			"%s: muted, and heard", s->name);
+	}
+	set_channel(s->name, q, channel, &was, 0);
+	c = (struct tabby_song_channel *)tabby_song_sequence_channel(q, (int)channel);
+	CHECK(!memcmp(c, &was, sizeof(was)), "%s: the undo left the channel different", s->name);
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+	CHECK(same_songs(&s->a, &s->typed, s->ruleset), "%s: after the undo", s->name);
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 0, 0);
+}
+
+static void add_pair(struct add_songs *s)
+{
+	tabby_song_sequence *q = s->a.sequence;
+	const struct cell_at far[1] = { { 3, 40, { 0 }, make_cell(61, 1, 0, 0, 0, 0) } };
+	int k;
+
+	s->n = cells_to_type(q, s->typed.sequence, 0, s->cells, 8);
+	CHECK(s->n > 0 && !same_songs(&s->a, &s->typed, s->ruleset), "%s: %d cells, or the same song", s->name, s->n);
+	if (s->n <= 0)
+		return;
+	for (k = 0; k < 2; k++) {
+		const int form = k ? TABBY_FORM_IT : TABBY_FORM_SOURCE;
+
+		type_cells(s->name, q, s->cells, s->n, form, 1, TABBY_CELL_SAME);
+		CHECK(same_songs(&s->a, &s->typed, s->ruleset), "%s: typed in form %d", s->name, k);
+		type_cells(s->name, q, s->cells, s->n, form, 0, 0);
+		CHECK(same_songs(&s->a, &s->clean, s->ruleset), "%s: taken out in form %d", s->name, k);
+		if (!k) {
+			/* the pattern is in the source form up to here */
+			add_while_playing(s);
+			add_and_mute(s);
+			if (q->profile.format == TABBY_SONG_FORMAT_S3M) {
+				/* a header has 32 channels */
+				type_cells(s->name, q, far, 1, form, 1, TABBY_CELL_DIFFERS);
+				CHECK(same_songs(&s->a, &s->clean, s->ruleset), "%s: channel 40", s->name);
+				type_cells(s->name, q, far, 1, form, 0, 0);
+			}
+		}
+	}
+	if (q->profile.format == TABBY_SONG_FORMAT_MTM) {
+		/* in the IT form an MTM has 64 */
+		type_cells(s->name, q, far, 1, TABBY_FORM_IT, 1, TABBY_CELL_SAME);
+		CHECK(!same_songs(&s->a, &s->clean, s->ruleset), "%s: channel 40", s->name);
+	}
+}
+
+/* The file has cells on the channel, so it stays off, whatever is typed or taken out */
+static void add_kept(struct add_songs *s)
+{
+	tabby_song_sequence *q = s->a.sequence;
+	const int mtm = q->profile.format == TABBY_SONG_FORMAT_MTM;
+	int k, off;
+
+	s->n = cells_to_type(NULL, q, 2, s->cells, 8);
+	CHECK(s->n == 4, "%s: %d cells", s->name, s->n);
+	if (mtm) {
+		/* another channel past it takes it in, but not its effects */
+		const struct cell_at tempo[1] = { { 1, 2, { 0 }, make_cell(0, 0, 0, 0, TABBY_CMD_IT_LETTER('T'), 0x60) } };
+		const struct cell_at past[1] = { { 1, 3, { 0 }, make_cell(61, 1, 0, 0, 0, 0) } };
+
+		type_cells(s->name, q, past, 1, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+		type_cells(s->name, s->clean.sequence, past, 1, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+		type_cells(s->name, q, tempo, 1, TABBY_FORM_SOURCE, 1, TABBY_CELL_DIFFERS);
+		CHECK(same_songs(&s->a, &s->clean, s->ruleset) && !same_songs(&s->a, &s->typed, s->ruleset), "%s: a channel past it", s->name);
+		type_cells(s->name, q, past, 1, TABBY_FORM_SOURCE, 0, 0);
+		type_cells(s->name, s->clean.sequence, past, 1, TABBY_FORM_SOURCE, 0, 0);
+		type_cells(s->name, q, tempo, 1, TABBY_FORM_SOURCE, 0, 0);
+	}
+	for (k = 0; k < 4; k++) {
+		const int form = k < 2 ? TABBY_FORM_SOURCE : TABBY_FORM_IT;
+
+		type_cells(s->name, q, s->cells, k ? s->n : 1, form, 1, TABBY_CELL_DIFFERS);
+		CHECK(same_songs(&s->a, &s->clean, s->ruleset), "%s: stored again, round %d", s->name, k);
+		if (k & 1)
+			type_cells(s->name, q, s->cells, s->n, form, 0, 0);
+	}
+	/* an S3M's flag is in its header, unless it's an AdLib channel's, and an MTM's isn't */
+	set_channel(s->name, q, 2, NULL, 1);
+	set_channel(s->name, q, 2, NULL, 0);
+	off = mtm || tabby_song_sequence_channel(q, 2)->setting == 16;
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_IT, 1, off ? TABBY_CELL_DIFFERS : TABBY_CELL_SAME);
+	CHECK(same_songs(&s->a, &s->clean, s->ruleset) == off, "%s: unmuted", s->name);
+}
+
+/* BASS 1.8 plays the volumes of channel 1, which has nothing else, on the first channel that's used. An
+ * added channel below it doesn't take them. */
+static void add_below(struct add_songs *s)
+{
+	tabby_song_sequence *q = s->a.sequence;
+	/* no such instrument, so it isn't heard itself */
+	const struct cell_at cell[1] = { { 1, 0, { 0 }, make_cell(61, 99, 0, 0, 0, 0) } };
+
+	type_cells(s->name, q, cell, 1, TABBY_FORM_SOURCE, 1, TABBY_CELL_SAME);
+	CHECK(same_songs(&s->a, &s->clean, s->ruleset), "%s: the volumes moved", s->name);
+	s->n = cells_to_type(NULL, q, 1, s->cells, 8);
+	type_cells(s->name, q, s->cells, s->n, TABBY_FORM_SOURCE, 0, 0);
+	CHECK(s->n > 0 && !same_songs(&s->a, &s->clean, s->ruleset), "%s: the volumes do nothing", s->name);
+}
+
+static void add_channel(int n, char **files)
+{
+	int pairs = 0, kept = 0, below = 0, i, k;
+
+	for (i = 0; i < n; i++)
+		for (k = 1; k < RULES && bad < 20; k++) {
+			struct add_songs s;
+			char other[1024];
+			char *dash;
+			const int is_kept = strstr(files[i], "-kept.") != NULL, volumes = strstr(files[i], "-volumes.") != NULL;
+
+			if (!strstr(files[i], "-file.") && !is_kept && !(volumes && rules[k].ruleset == TABBY_SONG_RULES_BASS18))
+				continue;
+			memset(&s, 0, sizeof(s));
+			s.name = files[i];
+			s.ruleset = rules[k].ruleset;
+			snprintf(other, sizeof(other), "%s", files[i]);
+			if (!is_kept && !volumes) {
+				dash = strrchr(other, '-');
+				snprintf(dash, sizeof(other) - (size_t)(dash - other), "-declared%s", strrchr(files[i], '.'));
+			}
+			if (import(files[i], s.ruleset, NULL, &s.a) != TABBY_SONG_OK || import(other, s.ruleset, NULL, &s.typed) != TABBY_SONG_OK
+			    || import(files[i], s.ruleset, NULL, &s.clean) != TABBY_SONG_OK) {
+				CHECK(0, "%s: no songs", files[i]);
+			} else if (is_kept) {
+				add_kept(&s);
+				kept++;
+			} else if (volumes) {
+				add_below(&s);
+				below++;
+			} else {
+				add_pair(&s);
+				pairs++;
+			}
+			tabby_song_release(&s.a);
+			tabby_song_release(&s.typed);
+			tabby_song_release(&s.clean);
+		}
+	CHECK(bad || (pairs && kept && below), "%d pairs, %d kept, %d below", pairs, kept, below);
+	printf("     %d pairs, %d with a channel that stays off\n", pairs, kept);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },

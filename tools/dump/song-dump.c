@@ -778,7 +778,9 @@ static int dump_derive_bass(struct out *o, const tabby_song_sequence *q,
 		if (bs.chn_pan[c] < 0)
 			pf(o, "chn %d s", c);
 		else
-			pf(o, "chn %d %d", c, bs.chn_pan[c]);
+			/* the header's own pan, where an S3M channel that an edit adds could get another */
+			pf(o, "chn %d %d", c, q->profile.format == TABBY_SONG_FORMAT_S3M && c < 32
+				? tabby_bass_s3m_pan(q, c, q->channels[c].setting) : bs.chn_pan[c]);
 		pf(o, " %d %d %d %d\n", bs.chn_vol[c], bs.used[c], bs.dropped[c], bs.dropfx[c]);
 	}
 	for (c = 0; c < 16; c++) {

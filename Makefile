@@ -334,6 +334,8 @@ $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c
 MTM_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mtm-*.mtm) $(wildcard tests/player/vectors/p-mtm-*.mo3))
 XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wildcard tests/player/vectors/p-xm-*.xm) \
 	$(wildcard tests/player/vectors/p-xma-*.xm))
+# p-s3m-add-volumes is only for the edit test
+S3M_RENDER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort $(wildcard tests/player/vectors/p-s3m-add-*.s3m)))
 # The results in the lists are retail BASS's. p-xm-gvol is off from it by 1 in a few frames.
 XM_MOD_RENDER_FILES = $(filter-out %/p-xm-gvol.xm,$(XM_MOD_PLAYER_FILES))
 PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MOD_PLAYER_FILES) \
@@ -366,6 +368,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/xm-mod-renders.txt $(XM_MOD_RENDER_FILES)
+	$(TESTDIR)/player-test rules tests/player/s3m-renders.txt $(S3M_RENDER_FILES)
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
 	$(TESTDIR)/player-test formats tests/player/vectors
@@ -381,6 +384,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # damaged songs and states
 # Songs for the edit tests, with the reference player's renders in edit-renders.txt
 EDIT_VECTORS = $(sort $(wildcard tests/player/edit-vectors/*))
+ADD_CHANNEL_FILES = $(sort $(wildcard tests/player/vectors/p-*-add-*))
 IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
 	tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
@@ -410,6 +414,7 @@ $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR
 
 check-edit: $(TESTDIR)/edit-test
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
@@ -417,6 +422,7 @@ $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTD
 
 check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

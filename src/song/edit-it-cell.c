@@ -915,6 +915,20 @@ static int copy_pattern(struct job *j, const struct tabby_staged_pattern *s)
 	return 0;
 }
 
+/* 1 for a cell with something in it on a channel that BASS leaves out, by the channel's muted flag
+ * as this edit has it */
+static int on_silent_channel(const tabby_edit *e, uint32_t channel, const struct tabby_song_cell *it)
+{
+	const unsigned bass = 1u << TABBY_SONG_RULES_BASS20 | 1u << TABBY_SONG_RULES_BASS18;
+	struct tabby_song_channel ch = e->q->channels[channel];
+
+	if (tabby_song_cell_empty(it) || !(tabby_song_sequence_rulesets(e->q) & bass))
+		return 0;
+	if (e->song)
+		tabby_edit_new_channel(e->q, (int)channel, &e->song->channels[channel], &ch);
+	return tabby_bass_stays_off(e->q, &ch, channel);
+}
+
 int tabby_edit_it_cell(tabby_edit *e, uint32_t pattern, uint32_t row, uint32_t channel, const struct tabby_song_cell *it)
 {
 	struct tabby_staged_pattern *s;
@@ -933,7 +947,7 @@ int tabby_edit_it_cell(tabby_edit *e, uint32_t pattern, uint32_t row, uint32_t c
 	place = &s->grid[(size_t)row * GRID + channel];
 	if (s->form == TABBY_FORM_IT || e->q->profile.format == TABBY_SONG_FORMAT_IT) {
 		*place = *it;
-		return TABBY_CELL_SAME;
+		return on_silent_channel(e, channel, it) ? TABBY_CELL_DIFFERS : TABBY_CELL_SAME;
 	}
 
 	memset(&j, 0, sizeof(j));
@@ -971,5 +985,5 @@ int tabby_edit_it_cell(tabby_edit *e, uint32_t pattern, uint32_t row, uint32_t c
 		tabby_song_mem_free(&e->mem, j.stored.cells, sizeof(*s->grid) * s->rows * j.stored.width);
 	if (r == TABBY_CELL_SAME || r == TABBY_CELL_DIFFERS)
 		*place = out;
-	return r;
+	return r == TABBY_CELL_SAME && on_silent_channel(e, channel, &j.want) ? TABBY_CELL_DIFFERS : r;
 }

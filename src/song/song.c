@@ -1167,6 +1167,23 @@ static uint64_t file_identity(const void *data, size_t size)
 	return h ? h : 1;
 }
 
+/* The channels no stored pattern has a cell on */
+static uint64_t empty_channels(const tabby_song_sequence *q)
+{
+	uint64_t full = 0;
+	uint32_t p, r, c;
+
+	for (p = 0; p < q->pattern_slots; p++) {
+		const struct tabby_song_pattern *pat = &q->patterns[p];
+
+		for (r = 0; pat->cells && (int32_t)r < pat->rows; r++)
+			for (c = 0; c < pat->width; c++)
+				if (!tabby_song_cell_empty(&pat->cells[(size_t)r * pat->width + c]))
+					full |= (uint64_t)1 << c;
+	}
+	return ~full;
+}
+
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out)
 {
@@ -1250,6 +1267,8 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		imp.bank->codepage = imp.ins->codepage = imp.q->profile.codepage;
 		imp.q->file_length = size;
 		imp.q->settings.identity = file_identity(data, size);
+		if (im->format == TABBY_SONG_FORMAT_S3M || im->format == TABBY_SONG_FORMAT_MTM)
+			imp.q->empty_channels = empty_channels(imp.q);
 		/* SPEC-song 8.1: every record 1..N carries the importing format,
 		 * whether its header was read or not */
 		{

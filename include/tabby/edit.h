@@ -110,7 +110,7 @@ int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern);
 /* What tabby_edit_it_cell() did */
 enum {
 	TABBY_CELL_SAME = 0,       /* written; BASS plays it as it would the IT cell */
-	TABBY_CELL_DIFFERS = 1,    /* written; BASS plays something else */
+	TABBY_CELL_DIFFERS = 1,    /* written; BASS plays something else, or nothing */
 	TABBY_CELL_NO_SOURCE = 2   /* not written: the format has no such cell */
 };
 
@@ -119,13 +119,18 @@ enum {
  * tracker that shows IT commands can change a cell this way without
  * converting the pattern, which can change how its other cells play under
  * BASS. In a pattern staged in the IT form, and in an IT song, it stores the
- * cell as it is.
+ * cell as it is, and gives TABBY_CELL_SAME but for the channels below.
  *
  * Parts that already read as the cell's are kept as they're stored, and count
  * as TABBY_CELL_SAME. TABBY_CELL_DIFFERS is for a command the format has and
  * BASS doesn't play, or plays in its own way, such as XM's M. It's never
  * given for a song BASS doesn't load. After TABBY_CELL_NO_SOURCE the program
  * can end the edit and stage the pattern in the IT form in a new one.
+ *
+ * In an S3M or MTM, any cell with something in it also gives TABBY_CELL_DIFFERS
+ * on a channel that stays off under the BASS rules, in both forms: one the file
+ * has off but has cells on, one off that an edit has muted, or an S3M's from the
+ * 33rd on. tabby_edit_channel() below has more on such channels.
  *
  * In 669 and STM patterns, and in short ones of an MTM, a command can change
  * what other cells read as. A cell that would do that has no source either.
@@ -222,9 +227,9 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
  *
  * Of the settings an edit takes the title, flags, compat, speed (1..255), tempo (31..255),
  * global_volume, mixing_volume and pan_separation (0..128), restart (0..255) and the
- * highlights, and of a channel pan, volume and flags. The rest is ignored: the raw fields
- * are the file's header, which prepare brings along for what changed. The BASS rules play
- * from it, so what a format's header has no field for, such as an XM's global volume or a
+ * highlights, and of a channel pan, volume, flags and mute_edited. The rest is ignored: the
+ * raw fields are the file's header, which prepare brings along for what changed. The BASS
+ * rules play from it, so what a format's header has no field for, such as an XM's global volume or a
  * MOD's speed, only reaches the IT rules. The message is UTF-8 without NULs, and CR LF and
  * CR become LF.
  *
@@ -236,6 +241,12 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
  * note. A channel takes an edited volume, pan or muted flag at once, whatever effects had
  * set, and with the tracker_mute option the flag acts as tabby_player_mute(). The mono flag
  * is for players made later.
+ *
+ * Under the BASS rules an S3M or MTM plays the channels its file declares, and those that edits
+ * add: a cell in an edited pattern on a channel the file has off, and has no cells on, turns the
+ * channel on until the last such cell goes away. The import's muted flag doesn't count for that,
+ * but one that an edit has set does. The edit also sets the channel's mute_edited. An undo that
+ * writes back the whole channel as it was, mute_edited included, takes that back too.
  *
  * A saved state has the running speed, tempo and global volume, and each channel's volume,
  * pan and muted flag, as they were when it was saved. The other settings and the macros are

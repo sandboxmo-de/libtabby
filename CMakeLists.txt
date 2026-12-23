@@ -348,6 +348,12 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_XM_MOD_FILES)
 		add_test(NAME player-xm-mod-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/xm-mod-renders.txt ${TABBY_XM_MOD_FILES})
+		file(GLOB TABBY_S3M_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-add-*.s3m)
+		# only for the edit test
+		list(FILTER TABBY_S3M_FILES EXCLUDE REGEX "/p-s3m-add-volumes\\.s3m$")
+		list(SORT TABBY_S3M_FILES)
+		add_test(NAME player-s3m-rules COMMAND tabby-player-test rules
+			${PROJECT_SOURCE_DIR}/tests/player/s3m-renders.txt ${TABBY_S3M_FILES})
 		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-options COMMAND tabby-player-test options
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
@@ -398,6 +404,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_VECTORS})
 		endforeach()
+		file(GLOB TABBY_ADD_CHANNEL_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-*-add-*)
+		add_test(NAME edit-add-channel COMMAND tabby-edit-test add-channel ${TABBY_ADD_CHANNEL_FILES})
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)

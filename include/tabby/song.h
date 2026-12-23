@@ -392,6 +392,7 @@ struct tabby_song_channel {
 	uint8_t raw_pan;     /* the header's bytes; MTM's and ULT's pan is 0..15 */
 	uint8_t raw_volume;
 	uint8_t setting;     /* S3M's channel setting; 0 for other formats */
+	uint8_t mute_edited; /* 1 once an edit has changed the muted flag, as for a sample's edited */
 };
 
 #define TABBY_SONG_CHANNELS 64
