@@ -1428,10 +1428,17 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	if (ch->restart_late)
 		restart_late(en, ch);
 
+	if (is_s3m(en) && (en->flags & BASS_FMT_AMIGALIMITS)) {
+		/* only what sounds is limited, and 2.x leaves it alone on an empty cell */
+		if ((en->b & BASS_B_EFFECTS_1X) || ch->cell.note || ch->cell.instr || ch->cell.ncmd)
+			period = CLAMP(period, 453, 3424);
+		else
+			period = MAX(period, 1);
+	}
 	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1
 	    && !(en->flags & BASS_FMT_MODPLUG) && !(ch->from_zero && ch->new_note)) {
-		bass_voice_stop(en, ch, ch->from_zero);
+		bass_voice_stop(en, ch, ch->from_zero || is_s3m(en));
 		return;
 	}
 	if (period >= 1)
