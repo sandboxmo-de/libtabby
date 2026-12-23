@@ -1596,6 +1596,15 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
 }
 
+/* An XM volume column's Bx. moving is the tick for slides, as in channel_effects. */
+static void vc_vibrato(struct bass_engine *en, struct bass_chan *ch, int p, int tick, int moving)
+{
+	if (!tick && p)
+		ch->vib_depth = 4 * p;
+	ch->vc_vib = 1;
+	do_vibrato(en, ch, moving, 1);
+}
+
 static void do_tremolo(struct bass_engine *en, struct bass_chan *ch, int tick)
 {
 	const int it = is_it(en);
@@ -1735,16 +1744,10 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		case BC_XMVCVIBSPEED:
 			if (!tick && p)
 				ch->vib_speed = 4 * p;
-			has_vib = 1;
-			ch->vc_vib = 1;
-			do_vibrato(en, ch, moving, first);
 			break;
 		case BC_XMVCVIBDEPTH:
-			if (!tick && p)
-				ch->vib_depth = 4 * p;
 			has_vib = 1;
-			ch->vc_vib = 1;
-			do_vibrato(en, ch, moving, first);
+			vc_vibrato(en, ch, p, tick, moving);
 			break;
 		case BC_TONEPORTAVOL:
 			if (moving)
@@ -2310,6 +2313,12 @@ static void restart_tremor(struct bass_chan *ch)
 	ch->tremor_state = TREMOR_RESET;
 }
 
+static void restart_vibrato(struct bass_chan *ch)
+{
+	if (!(ch->vib_wave & 4))
+		ch->vib_store = ch->vib_ofs = ch->vib_pos = 0;
+}
+
 /* The note and instrument of an XM, MOD or MTM cell (SPEC-player-bass 6.11 and
  * SPEC-load-mtm 8.2).
  * A note without a number plays the number the channel named last. What a slide
@@ -2362,8 +2371,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * ramp. IT and S3M numbers never do. */
 		if (c->note != BASS_NOTE_OFF)
 			ch->short_ramp = 1;
-		if (!(ch->vib_wave & 4))
-			ch->vib_store = ch->vib_ofs = ch->vib_pos = 0;
+		restart_vibrato(ch);
 		volume_set(en, ch);
 		if (c->note != BASS_NOTE_OFF)
 			restart_tremor(ch);
@@ -2374,6 +2382,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	/* a tick's delay restarts the tremolo as a number does */
 	if ((late || c->instr) && c->note != BASS_NOTE_OFF)
 		restart_tremolo(ch);
+	if (late && !mtm && c->note != BASS_NOTE_OFF)
+		restart_vibrato(ch);
 	if (n >= 0 && n < 120) {
 		ch->vc_vib = 0;
 		ch->vib_ofs = 0;
@@ -2492,6 +2502,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (xm && late && has_vol_env(ch) && (ch->ins_started || ch->has_sample)) {
 			restart_instrument(en, ch, c->instr != 0);
 			ch->short_ramp = 1;
+			restart_vibrato(ch);
 			restart_tremolo(ch);
 			restart_tremor(ch);
 			volume_set(en, ch);
@@ -2712,7 +2723,7 @@ static int cell_delay(const struct bass_chan *ch, const struct bass_cell *c)
 
 static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
 {
-	int et = tick;
+	int et = tick, i;
 
 	if (ch->delayed) {
 		/* A delayed cell does its tick-0 work on tick x of every
@@ -2721,12 +2732,17 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * ticks are numbered speed - x up to speed - 1, so a delay
 		 * landing on one acts there again. A delay of the speed or
 		 * more never acts. On the first play nothing runs before
-		 * tick x; on the repeats the effects run on those ticks
-		 * as on any tick but 0. */
+		 * tick x but an XM volume column's Bx, which vibrates from
+		 * tick 0 on; on the repeats the effects run on those ticks as
+		 * on any tick but 0. */
 		const int t = tick >= en->speed ? tick - extra_ticks : tick;
 
-		if (ch->delay >= en->speed || (first && tick < ch->delay))
+		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
+			for (i = 0; is_xm(en) && i < ch->cell.ncmd; i++)
+				if (ch->cell.cmd[i][0] == BC_XMVCVIBDEPTH)
+					vc_vibrato(en, ch, ch->cell.cmd[i][1], tick, 1);
 			return;
+		}
 		if (t == ch->delay) {
 			channel_row(en, ch, &ch->cell, first);
 			et = 0;
