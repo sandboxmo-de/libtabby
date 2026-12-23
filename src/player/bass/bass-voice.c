@@ -411,9 +411,10 @@ static void voice_set_loop(struct bass_chan *ch)
 
 /* The fade-out of a voice that's about to be replaced or stopped: 220
  * frames down from where it is, mixed now into the frames about to be
- * output. */
-static void fade_ahead(struct bass_engine *en, struct bass_chan *ch)
+ * output. With goes_on the voice itself plays on from where the fade ends. */
+static void fade_out(struct bass_engine *en, struct bass_chan *ch, int goes_on)
 {
+	const int muted = bass_chan_muted(en, ch);
 	struct bass_voice t;
 	const int len = RAMP_FRAMES(en->rate);
 	int n;
@@ -424,7 +425,7 @@ static void fade_ahead(struct bass_engine *en, struct bass_chan *ch)
 		return;
 	/* the fade mixes a copy of the voice, so a muted one changes nothing
 	 * by leaving it out */
-	if (bass_chan_muted(en, ch))
+	if (muted && !goes_on)
 		return;
 	t = ch->v;
 	t.inc[0] = -(t.cur[0] / len);
@@ -432,8 +433,29 @@ static void fade_ahead(struct bass_engine *en, struct bass_chan *ch)
 	t.ramp_left = len;
 	/* past the frames that wait to be delivered */
 	n = MIN(len, en->acc_frames - en->pending);
-	bass_mix_voice(en, &t, en->acc + en->pending * en->chans, n);
-	en->acc_used = MAX(en->acc_used, en->pending + n);
+	bass_mix_voice(en, &t, (muted ? en->drop : en->acc) + en->pending * en->chans, n);
+	if (!muted)
+		en->acc_used = MAX(en->acc_used, en->pending + n);
+	if (goes_on)
+		ch->v = t;
+}
+
+static void fade_ahead(struct bass_engine *en, struct bass_chan *ch)
+{
+	fade_out(en, ch, 0);
+}
+
+/* A note of an XM instrument with "mute computer" leaves the voice's sample, position
+ * and loop alone: a sounding voice carries on at the new pitch and volume, with the
+ * note-on ramp. A silent one stays silent. */
+static void carry_on(struct bass_chan *ch)
+{
+	if (!ch->v.on)
+		return;
+	ch->v.cur[0] = ch->v.cur[1] = 0;
+	ch->v.inc[0] = ch->v.inc[1] = 0;
+	ch->v.ramp_left = 0;
+	ch->new_note = 1;
 }
 
 void bass_voice_stop(struct bass_engine *en, struct bass_chan *ch, int fade)
@@ -745,7 +767,7 @@ static void old_note_action(struct bass_engine *en, struct bass_chan *ch, int gx
 	nna = (it_ins_mode(en) && ch->voice_ip && !gxx_restart) ? ch->nna : 0;
 	if (nna == 0) {
 		/* the voice itself is restarted by the new note */
-		fade_ahead(en, ch);
+		fade_out(en, ch, is_xm(en) && ch->ip && ch->ip->mute);
 	} else if (CLAMP(ch->row_vol + ch->trem_ofs, 0, 64) && ch->chvol && ch->sgv && ch->v.smp) {
 		move_to_background(en, ch, nna);
 	} else {
@@ -912,16 +934,8 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 			ch->resonance = ch->ip->resonance & 0x7F;
 	}
 
-	/* An XM instrument with "mute computer" leaves the voice's sample,
-	 * position and loop alone: a sounding voice carries on at the new
-	 * pitch and volume, with the note-on ramp. */
 	if (is_xm(en) && ch->ip && ch->ip->mute) {
-		if (ch->v.on) {
-			ch->v.cur[0] = ch->v.cur[1] = 0;
-			ch->v.inc[0] = ch->v.inc[1] = 0;
-			ch->v.ramp_left = 0;
-			ch->new_note = 1;
-		}
+		carry_on(ch);
 		return 1;
 	}
 	if (offset == 0xFFFFFFFF) {
@@ -1712,12 +1726,11 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 			ch->av_ip = NULL;
 		return 0;
 	}
-	fade_ahead(en, ch);
+	fade_out(en, ch, ip && ip->mute);
 	if (before)
 		ch->id = en->live ? en->live->id : 0;
-	/* an E5x tuned the sample the note started with */
-	if (s != ch->smpnum)
-		ch->e5_on = 0;
+	/* an E5x tuned only the note */
+	ch->e5_on = 0;
 	/* another instrument doesn't play at the last envelope's level */
 	if (ip != ch->ip)
 		ch->env_level = 64;
@@ -1728,10 +1741,14 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 	ch->last_note = ch->start_note;
 	ch->note = note;
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
-	start_voice(en, ch, s, 0);
-	ch->voice_ip = ch->ip;
-	ch->voice_ins = ch->ins;
-	mark_played(en, ch);
+	if (ip && ip->mute) {
+		carry_on(ch);
+	} else {
+		start_voice(en, ch, s, 0);
+		ch->voice_ip = ch->ip;
+		ch->voice_ins = ch->ins;
+		mark_played(en, ch);
+	}
 	ch->has_sample = 1;
 	ch->failed = 0;
 	ch->gliss_pos = ch->period;
