@@ -82,8 +82,11 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * set, or to the last one an MO3 file had.
  *
  * With TABBY_FORM_IT a source-form pattern is converted as the IT rules read
- * it. The other direction, and staging a pattern twice with a different form
- * or row count, are the argument error.
+ * it. With rows 0 it gets the rows they play, which can be more than
+ * tabby_song_pattern_rows() gave: a 669 pattern has at least 32. Asking for fewer
+ * rows cuts the pattern. The other direction, and staging a pattern twice with a
+ * different form or row count, are the argument error. To get a pattern back into the
+ * song's own form, remove it first (see tabby_edit_pattern_remove()).
  *
  * A source-form pattern holds what the format can: at most 64 rows of 8
  * channels in a 669 song, of 32 in an MTM or ULT and of 4 in an STM, and 200 rows
@@ -104,8 +107,54 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * BASS rules it's the larger of that and the highest pattern there is, and
  * an order that names an absent pattern below it plays 64 blank rows. */
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form);
-/* Makes a pattern absent */
+/* Makes a pattern absent. It can be staged again later in the same edit, in either
+ * form: the grid then starts empty, with the rows asked for (64 for 0), and the edit
+ * changes the pattern as a whole, without it ever being absent for a player.
+ *
+ * That's how a program undoes a conversion to the IT form. It keeps the grid and
+ * tabby_song_pattern_rows() from before the conversion, which can make the pattern
+ * longer. To go back it removes the pattern, stages it with that row count and
+ * TABBY_FORM_SOURCE, and fills in the grid it kept. The song then has the same cells and
+ * plays as before under every rule set. A 669 pattern stored with 0 rows goes back with
+ * 32, which play the same. An MO3 pattern with more than four commands in a cell can't
+ * come back whole, since a grid keeps the first four. */
 int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern);
+
+/* What tabby_edit_it_cell() did */
+enum {
+	TABBY_CELL_SAME = 0,       /* written; BASS plays it as it would the IT cell */
+	TABBY_CELL_DIFFERS = 1,    /* written; BASS plays something else, or nothing */
+	TABBY_CELL_NO_SOURCE = 2   /* not written: the format has no such cell */
+};
+
+/* Writes an IT cell, as TABBY_FORM_IT has them, into a pattern that's staged in
+ * the song's own form: the source cell that the IT rules read as this one. A
+ * tracker that shows IT commands can change a cell this way without
+ * converting the pattern, which can change how its other cells play under
+ * BASS. In a pattern staged in the IT form, and in an IT song, it stores the
+ * cell as it is, and gives TABBY_CELL_SAME but for the channels below.
+ *
+ * Parts that already read as the cell's are kept as they're stored, and count
+ * as TABBY_CELL_SAME. TABBY_CELL_DIFFERS is for a command the format has and
+ * BASS doesn't play, or plays in its own way, such as XM's M. It's never
+ * given for a song BASS doesn't load. After TABBY_CELL_NO_SOURCE the program
+ * can end the edit and stage the pattern in the IT form in a new one.
+ *
+ * In an S3M or MTM, any cell with something in it also gives TABBY_CELL_DIFFERS
+ * on a channel that stays off under the BASS rules, in both forms: one the file
+ * has off but has cells on, one off that an edit has muted, or an S3M's from the
+ * 33rd on. tabby_edit_channel() below has more on such channels.
+ *
+ * In 669 and STM patterns, and in short ones of an MTM, a command can change
+ * what other cells read as. A cell that would do that has no source either.
+ * A parameter without an effect is dropped where the format can't keep it.
+ *
+ * A negative result is an error, for a pattern that isn't staged, a place outside it, a
+ * cell that isn't valid in the IT form, or no memory. The grid is as it was after
+ * one, and after TABBY_CELL_NO_SOURCE. No result keeps the edit from being
+ * prepared. */
+int tabby_edit_it_cell(tabby_edit *e, uint32_t pattern, uint32_t row, uint32_t channel,
+	const struct tabby_song_cell *it);
 
 /* What an order list change does to the playing position */
 enum {
@@ -121,7 +170,28 @@ int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int 
  * as a jump they add to the last pattern. This stages that jump into the song
  * itself, with a copy of the pattern and its order when the pattern is used
  * more than once, and sets the restart order to 0. Nothing is staged when the
- * IT rules add no jump. It has to come before anything else in the edit. */
+ * IT rules add no jump. It has to come before anything else in the edit.
+ *
+ * The pattern stays in the song's own form if that can have the jump where the IT
+ * rules put it, and otherwise it's staged in the IT form, which can change how its
+ * other cells play under BASS. The result says which; a negative one is an error.
+ * tabby_edit_pattern() in the same edit takes either form for that pattern: asked for
+ * the IT form, it converts it with the jump in it.
+ *
+ * In its own form the song plays under BASS as before, up to its end, with three
+ * exceptions. Under the 2.0 rules it's quieter when the jump needs a new channel,
+ * because all of them have an effect on that row. A pattern loop that ends on the
+ * jump's row may not be repeated. And when BASS plays orders after the one where the
+ * song ends for the IT rules, the jump comes before them.
+ *
+ * From there BASS doesn't always go on as it did from the restart order. It can start
+ * on another row when the last row also has a pattern delay or a pattern loop, and in
+ * an XM when a loop jumped back anywhere in the last pattern, or when the last row has
+ * a Dxx to a row above 0 to the left of the jump. */
+enum {
+	TABBY_RESTART_OWN_FORM = 0,   /* the song's own form, or nothing staged */
+	TABBY_RESTART_IT_FORM = 1     /* the pattern is staged in the IT form */
+};
 int tabby_edit_restart_rewrite(tabby_edit *e);
 
 /* A sample's record to change, valid until prepare. A number past the bank's count, up
@@ -191,9 +261,9 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
  *
  * Of the settings an edit takes the title, flags, compat, speed (1..255), tempo (31..255),
  * global_volume, mixing_volume and pan_separation (0..128), restart (0..255) and the
- * highlights, and of a channel pan, volume and flags. The rest is ignored: the raw fields
- * are the file's header, which prepare brings along for what changed. The BASS rules play
- * from it, so what a format's header has no field for, such as an XM's global volume or a
+ * highlights, and of a channel pan, volume, flags and mute_edited. The rest is ignored: the
+ * raw fields are the file's header, which prepare brings along for what changed. The BASS
+ * rules play from it, so what a format's header has no field for, such as an XM's global volume or a
  * MOD's speed, only reaches the IT rules. The message is UTF-8 without NULs, and CR LF and
  * CR become LF.
  *
@@ -205,6 +275,12 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
  * note. A channel takes an edited volume, pan or muted flag at once, whatever effects had
  * set, and with the tracker_mute option the flag acts as tabby_player_mute(). The mono flag
  * is for players made later.
+ *
+ * Under the BASS rules an S3M or MTM plays the channels its file declares, and those that edits
+ * add: a cell in an edited pattern on a channel the file has off, and has no cells on, turns the
+ * channel on until the last such cell goes away. The import's muted flag doesn't count for that,
+ * but one that an edit has set does. The edit also sets the channel's mute_edited. An undo that
+ * writes back the whole channel as it was, mute_edited included, takes that back too.
  *
  * A saved state has the running speed, tempo and global volume, and each channel's volume,
  * pan and muted flag, as they were when it was saved. The other settings and the macros are

@@ -22,6 +22,7 @@ struct tabby_staged_pattern {
 	uint32_t rows;
 	int form;
 	int removed;
+	int from_restart;               /* the restart rewrite staged it in the source form */
 	struct tabby_song_cell *grid;   /* rows * 64 cells, or NULL */
 	/* built by prepare: the cells the sequence gets, no wider than needed */
 	uint32_t width;
@@ -114,6 +115,14 @@ struct tabby_edit {
 
 /* Keeps the first staging error, and returns this one */
 int tabby_edit_fail(tabby_edit *e, int error);
+/* What's staged for a pattern, or NULL */
+struct tabby_staged_pattern *tabby_edit_find_pattern(tabby_edit *e, uint32_t pattern);
+/* The most channels a pattern can have in the own form of a song of the format */
+uint32_t tabby_edit_source_channels(int format);
+/* What an edit that writes in makes of channel n, its header bytes with it. out starts as the
+ * channel is now. Returns 1 when an S3M's header gets a pan byte. */
+int tabby_edit_new_channel(const tabby_song_sequence *q, int n, const struct tabby_song_channel *in,
+	struct tabby_song_channel *out);
 
 /* edit-samples.c. build makes bank_build from what's staged; swap puts it in the
  * bank, in the commit; drop frees it, or after a commit what it replaced; end frees

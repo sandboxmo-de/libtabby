@@ -139,7 +139,7 @@ static int tidy_settings(const struct tabby_song_settings *was, const struct tab
 
 static int same_channel(const struct tabby_song_channel *a, const struct tabby_song_channel *b)
 {
-	return a->pan == b->pan && a->volume == b->volume && a->flags == b->flags;
+	return a->pan == b->pan && a->volume == b->volume && a->flags == b->flags && !a->mute_edited == !b->mute_edited;
 }
 
 /* The header's fields for the settings that changed */
@@ -164,22 +164,22 @@ static void raw_settings(tabby_song_sequence *now, const struct tabby_song_setti
 }
 
 /* A channel's bytes in the header. Its muted flag is part of the pan byte in an IT file and of
- * the channel setting in an S3M. */
-static void raw_channel(tabby_song_sequence *now, int n, const struct tabby_song_channel *was,
+ * the channel setting in an S3M. Returns 1 when an S3M got a pan byte. */
+static int raw_channel(const tabby_song_sequence *q, int n, const struct tabby_song_channel *was,
 	struct tabby_song_channel *c)
 {
 	const int muted = (c->flags & TABBY_CHANNEL_MUTED) != 0;
 	const int turned = ((c->flags ^ was->flags) & TABBY_CHANNEL_MUTED) != 0;
 	const int panned = c->pan != was->pan || ((c->flags ^ was->flags) & TABBY_CHANNEL_SURROUND);
 
-	switch (now->profile.format) {
+	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_MTM:
 		if (panned && n < 32)
 			c->raw_pan = (uint8_t)(c->pan > 255 ? 15 : (c->pan + 8) / 17);
 		break;
 	case TABBY_SONG_FORMAT_ULT:
 		/* there are pan bytes from version 3 on */
-		if (panned && now->facts[0] >= 3)
+		if (panned && q->facts[0] >= 3)
 			c->raw_pan = (uint8_t)(c->pan > 255 ? 15 : c->pan / 16);
 		break;
 	case TABBY_SONG_FORMAT_IT:
@@ -202,12 +202,30 @@ static void raw_channel(tabby_song_sequence *now, int n, const struct tabby_song
 			const int p = (c->pan * 15 + 128) / 256;
 
 			c->raw_pan = (uint8_t)(0x20 | p);
-			/* the header says that it has the pan bytes */
-			now->facts[5] = 0xFC;
+			return 1;
 		}
 		break;
 	}
 	}
+	return 0;
+}
+
+int tabby_edit_new_channel(const tabby_song_sequence *q, int n, const struct tabby_song_channel *in, struct tabby_song_channel *out)
+{
+	const struct tabby_song_channel *was = &q->channels[n];
+
+	out->pan = in->pan;
+	out->volume = in->volume;
+	out->flags = in->flags;
+	if (was->mute_edited && !in->mute_edited) {
+		/* the whole channel as it was before its flag changed, header and all */
+		out->mute_edited = 0;
+		out->setting = in->setting;
+		out->raw_pan = in->raw_pan;
+	} else if (((in->flags ^ was->flags) & TABBY_CHANNEL_MUTED) || in->mute_edited) {
+		out->mute_edited = 1;
+	}
+	return raw_channel(q, n, was, out);
 }
 
 static void put32(uint8_t *p, uint32_t v)
@@ -305,10 +323,9 @@ int tabby_edit_song_build(tabby_edit *e)
 		if (same_channel(in, was))
 			continue;
 		changed = 1;
-		out->pan = in->pan;
-		out->volume = in->volume;
-		out->flags = in->flags;
-		raw_channel(now, n, was, out);
+		/* the header says that it has the pan bytes */
+		if (tabby_edit_new_channel(q, n, in, out))
+			now->facts[5] = 0xFC;
 	}
 	memcpy(now->macros, st->macros, sizeof(now->macros));
 	if (now->profile.format == TABBY_SONG_FORMAT_MO3)

@@ -1312,9 +1312,8 @@ static int free_669(const struct tabby_itr_cell *row, int stop)
  * IT rules get as 32, a break on its last row. Channel 8 is one the format
  * doesn't have, so the two always find room unless an A comes first. */
 static int pattern_669(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
-	struct tabby_itr_pattern *dp)
+	const struct tabby_song_pattern *sp, struct tabby_itr_pattern *dp)
 {
-	const struct tabby_song_pattern *sp = &q->patterns[p];
 	const uint32_t rows = (uint32_t)sp->rows, width = sp->width > 9 ? sp->width : 9;
 	uint32_t r, c;
 	int k;
@@ -1401,10 +1400,9 @@ static struct cmd stm_effect(int n, int p)
 
 /* An A sets the tempo too. The T for it goes to the row's first channel
  * without an effect, which may be one the format doesn't have. */
-static int pattern_stm(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+static int pattern_stm(struct tabby_itr_song *s, const struct tabby_song_pattern *sp,
 	struct tabby_itr_pattern *dp)
 {
-	const struct tabby_song_pattern *sp = &q->patterns[p];
 	const uint32_t rows = (uint32_t)sp->rows, width = 2 * 4;
 	uint32_t r, c, k;
 
@@ -1648,13 +1646,13 @@ static uint32_t rewrite_order(const tabby_song_sequence *q)
 static int mtm_break(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
 	struct tabby_itr_pattern *dp)
 {
-	const uint32_t rows = q->mtm_rows;
+	const int at = tabby_itr_mtm_break_row(q, p, (uint32_t)dp->rows);
 	struct tabby_itr_cell *row;
 	uint32_t c = 0;
 
-	if (rows < 1 || rows >= 32 || dp->rows != 32 || p >= q->settings.raw_pattern_count)
+	if (at < 0)
 		return 0;
-	row = dp->cells + (size_t)(rows - 1) * dp->width;
+	row = dp->cells + (size_t)at * dp->width;
 	while (c < dp->width && (row[c].ft != TABBY_ITR_FX_NONE || row[c].fp != 0))
 		c++;
 	if (c >= dp->width) {
@@ -1662,35 +1660,77 @@ static int mtm_break(const tabby_song_sequence *q, struct tabby_itr_song *s, uin
 			return 0;
 		if (widen(s, dp) != 0)
 			return -1;
-		row = dp->cells + (size_t)(rows - 1) * dp->width;
+		row = dp->cells + (size_t)at * dp->width;
 	}
 	row[c].ft = FX('C');
 	return 0;
 }
 
-/* One pattern's cells into dp, from the stored form; absent when the
- * sequence doesn't have it. s takes the memory and the counts. */
-static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
-	struct tabby_itr_pattern *dp)
+/* One source-form cell on its own. A 669 or STM pattern is converted as a
+ * whole, by its own function. */
+static void source_cell(const tabby_song_sequence *q, unsigned gus, const struct tabby_song_cell *in,
+	uint32_t channel, struct tabby_itr_song *s, struct tabby_itr_cell *out)
+{
+	switch (q->profile.format) {
+	case TABBY_SONG_FORMAT_XM:
+		tabby_itr_xm_cell(in, out, &s->dropped);
+		break;
+	case TABBY_SONG_FORMAT_MOD:
+		tabby_itr_mod_cell(in, out);
+		break;
+	case TABBY_SONG_FORMAT_MTM:
+		mtm_cell(in, out);
+		break;
+	case TABBY_SONG_FORMAT_OKT:
+		okt_cell(in, out);
+		break;
+	case TABBY_SONG_FORMAT_ULT:
+		ult_cell(in, out, &s->dropped);
+		break;
+	case TABBY_SONG_FORMAT_S3M:
+		tabby_itr_s3m_cell(in, q->channels[channel].setting, gus, out);
+		break;
+	case TABBY_SONG_FORMAT_MO3: {
+		uint8_t cmds[12];
+		const unsigned count = tabby_mo3_commands(in, q->profile.made_from, cmds);
+
+		mo3_entry_cell(cmds, count, count, q->profile.made_from, s, out);
+		break;
+	}
+	default:
+		tabby_itr_it_cell(in, out);
+		break;
+	}
+}
+
+void tabby_itr_source_cell(const tabby_song_sequence *q, const struct tabby_song_cell *in, uint32_t channel,
+	struct tabby_itr_cell *out)
+{
+	struct tabby_itr_song counts;
+
+	memset(&counts, 0, sizeof(counts));
+	source_cell(q, q->profile.format == TABBY_SONG_FORMAT_S3M ? tabby_s3m_gus(q) : 0, in, channel, &counts, out);
+}
+
+/* The cells of pattern p into dp, from the stored form sp. s takes the
+ * memory and the counts. */
+static int derive_stored(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	const struct tabby_song_pattern *sp, struct tabby_itr_pattern *dp)
 {
 	const int format = q->profile.format;
 	int mtm = 0;
 	const unsigned gus = format == TABBY_SONG_FORMAT_S3M ? tabby_s3m_gus(q) : 0;
-	const struct tabby_song_pattern *sp;
 	size_t k, n;
 
 	dp->rows = -1;
 	dp->width = 0;
 	dp->cells = NULL;
-	if (p >= q->pattern_slots || q->patterns[p].rows < 0)
-		return 0;
-	sp = &q->patterns[p];
 	if (format == TABBY_SONG_FORMAT_MO3 && !sp->edited)
 		return mo3_pattern(q, s, p, dp);
 	if (format == TABBY_SONG_FORMAT_669 && sp->form == TABBY_FORM_SOURCE)
-		return pattern_669(q, s, p, dp);
+		return pattern_669(q, s, p, sp, dp);
 	if (format == TABBY_SONG_FORMAT_STM && sp->form == TABBY_FORM_SOURCE)
-		return pattern_stm(q, s, p, dp);
+		return pattern_stm(s, sp, dp);
 	dp->rows = sp->rows;
 	mtm = format == TABBY_SONG_FORMAT_MTM && sp->form == TABBY_FORM_SOURCE;
 	if (!sp->cells || sp->width == 0 || sp->rows == 0)
@@ -1704,42 +1744,24 @@ static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s
 		const struct tabby_song_cell *in = &sp->cells[k];
 		struct tabby_itr_cell *out = &dp->cells[k];
 
-		if (sp->form == TABBY_FORM_IT) {
+		if (sp->form == TABBY_FORM_IT)
 			tabby_itr_it_cell(in, out);
-			continue;
-		}
-		switch (format) {
-		case TABBY_SONG_FORMAT_XM:
-			tabby_itr_xm_cell(in, out, &s->dropped);
-			break;
-		case TABBY_SONG_FORMAT_MOD:
-			tabby_itr_mod_cell(in, out);
-			break;
-		case TABBY_SONG_FORMAT_MTM:
-			mtm_cell(in, out);
-			break;
-		case TABBY_SONG_FORMAT_OKT:
-			okt_cell(in, out);
-			break;
-		case TABBY_SONG_FORMAT_ULT:
-			ult_cell(in, out, &s->dropped);
-			break;
-		case TABBY_SONG_FORMAT_S3M:
-			tabby_itr_s3m_cell(in, q->channels[k % sp->width].setting, gus, out);
-			break;
-		case TABBY_SONG_FORMAT_MO3: {
-			uint8_t cmds[12];
-			const unsigned count = tabby_mo3_commands(in, q->profile.made_from, cmds);
-
-			mo3_entry_cell(cmds, count, count, q->profile.made_from, s, out);
-			break;
-		}
-		default:
-			tabby_itr_it_cell(in, out);
-			break;
-		}
+		else
+			source_cell(q, gus, in, (uint32_t)(k % sp->width), s, out);
 	}
 	return mtm ? mtm_break(q, s, p, dp) : 0;
+}
+
+/* The same for the pattern the sequence has; absent when it doesn't */
+static int derive_pattern(const tabby_song_sequence *q, struct tabby_itr_song *s, uint32_t p,
+	struct tabby_itr_pattern *dp)
+{
+	if (p < q->pattern_slots && q->patterns[p].rows >= 0)
+		return derive_stored(q, s, p, &q->patterns[p], dp);
+	dp->rows = -1;
+	dp->width = 0;
+	dp->cells = NULL;
+	return 0;
 }
 
 static void itr_init(struct tabby_itr_song *s, struct tabby_song_mem *mem)
@@ -1751,6 +1773,22 @@ static void itr_init(struct tabby_itr_song *s, struct tabby_song_mem *mem)
 	s->jump_pattern = s->copy_of = s->final_order = -1;
 	for (p = 0; p < 240; p++)
 		s->pat[p].rows = -1;
+}
+
+int tabby_itr_derive_stored(const tabby_song_sequence *q, uint32_t p, const struct tabby_song_pattern *stored,
+	struct tabby_song_mem *mem, struct tabby_itr_pattern *out)
+{
+	struct tabby_itr_song s;
+
+	memset(&s, 0, sizeof(s));
+	s.mem = mem;
+	return derive_stored(q, &s, p, stored, out) != 0 ? TABBY_SONG_ERR_NOMEM : TABBY_SONG_OK;
+}
+
+int tabby_itr_mtm_break_row(const tabby_song_sequence *q, uint32_t p, uint32_t rows)
+{
+	return q->mtm_rows < 1 || q->mtm_rows >= 32 || rows != 32 || p >= q->settings.raw_pattern_count ? -1
+		: q->mtm_rows - 1;
 }
 
 int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct tabby_song_mem *mem,
