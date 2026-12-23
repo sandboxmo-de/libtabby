@@ -276,6 +276,16 @@ static int count_loop(struct bass_loop *l, int passes)
 	return 1;
 }
 
+/* An S3M's loops start at row 0 again when an order starts, though their counts go on. */
+static void reset_loop_starts(struct bass_player *bp)
+{
+	int c;
+
+	bp->loop.row = 0;
+	for (c = 0; c < 64; c++)
+		bp->ch[c].loop.row = 0;
+}
+
 /* An E6x in an XM, MOD or MTM. Its jump is lost beside a Bxx or Dxx, on either side,
  * but it counts all the same. */
 static void ft_loop(struct bass_player *bp, struct bass_chan *ch, int passes)
@@ -599,8 +609,11 @@ static int next_row(struct bass_player *bp)
 			return 0;
 		}
 		if (r != STEER_ON) {
-			if (!stays(bp))
+			if (!stays(bp)) {
 				bp->break_row = 0;
+				if (is_s3m(&bp->en))
+					reset_loop_starts(bp);
+			}
 			bp->row = r;
 			bp->jump_pending = 0;
 			bp->end_after_row = 0;
@@ -668,6 +681,8 @@ static int next_row(struct bass_player *bp)
 	bp->order = o;
 	if (!same)
 		bp->pattern = bp->bs->orders[o];
+	if (!same && is_s3m(&bp->en))
+		reset_loop_starts(bp);
 	bp->in_pattern = 1;
 	if (r >= bp->bs->rows[bp->pattern])
 		r = 0;
