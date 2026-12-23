@@ -83,7 +83,8 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  *
  * With TABBY_FORM_IT a source-form pattern is converted as the IT rules read
  * it. The other direction, and staging a pattern twice with a different form
- * or row count, are the argument error.
+ * or row count, are the argument error. To get a pattern back into the song's own
+ * form, remove it first (see tabby_edit_pattern_remove()).
  *
  * A source-form pattern holds what the format can: at most 64 rows of 8
  * channels in a 669 song, of 32 in an MTM or ULT and of 4 in an STM, and 200 rows
@@ -104,7 +105,15 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * BASS rules it's the larger of that and the highest pattern there is, and
  * an order that names an absent pattern below it plays 64 blank rows. */
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form);
-/* Makes a pattern absent */
+/* Makes a pattern absent. It can be staged again later in the same edit, in either
+ * form: the grid then starts empty, with the rows asked for (64 for 0), and the edit
+ * changes the pattern as a whole, without it ever being absent for a player.
+ *
+ * That's how a program undoes a conversion to the IT form. It keeps the grid and the
+ * row count from before in the song's own form, removes the pattern, stages it with
+ * that row count and TABBY_FORM_SOURCE, and fills in the grid it kept. The song then
+ * has the same cells and plays as before under every rule set. The exception is an MO3
+ * pattern with more than four commands in a cell, since a grid keeps the first four. */
 int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern);
 
 /* What tabby_edit_it_cell() did */
