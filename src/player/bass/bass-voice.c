@@ -2519,12 +2519,13 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			tuned = 1;
 			tune = (uint32_t)(xm ? extra & 15 : ((extra & 15) ^ 8) + (mtm ? 8 : 0)) * 16;
 		}
-		if (extra >> 4 == 13 && (extra & 15))
+		/* a delay of 0 ticks counts as one only when the row repeats */
+		if (extra >> 4 == 13 && ((extra & 15) || !first)) {
 			late = 1;
-		/* a delay with no note in the cell plays the last one again, one of 0
-		 * ticks only when the row repeats */
-		if (extra >> 4 == 13 && !c->note && ((extra & 15) || !first))
-			n = ch->start_note;
+			/* with no note in the cell it plays the last one again */
+			if (!c->note)
+				n = ch->start_note;
+		}
 		if (c->cmd[i][0] == BC_TONEPORTA || c->cmd[i][0] == BC_TONEPORTAVOL)
 			porta = 1;
 		if (c->cmd[i][0] == BC_OFFSET) {
@@ -2558,7 +2559,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (xm)
 			ch->retrig = 1;
 	}
-	/* a tick's delay restarts the tremolo as a number does */
+	/* a delay restarts the tremolo as a number does */
 	if ((late || c->instr) && c->note != BASS_NOTE_OFF)
 		restart_tremolo(ch);
 	if (late && c->note != BASS_NOTE_OFF)
@@ -3076,7 +3077,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		if (t == ch->delay) {
 			channel_row(en, ch, &ch->cell, first);
 			et = 0;
-			late = !first && ch->delay;
+			late = !first;
 		} else if (tick > ch->delay) {
 			et = tick - ch->delay;
 		} else {
