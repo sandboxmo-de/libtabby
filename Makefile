@@ -377,7 +377,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # Songs for the edit tests, with the reference player's renders in edit-renders.txt
 EDIT_VECTORS = $(sort $(wildcard tests/player/edit-vectors/*))
 IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
-	tracker-mute mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi
+	tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/it-player-test.c tools/dump/sha256.c \
 		libtabby.a -lm

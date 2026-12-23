@@ -1581,6 +1581,53 @@ static void solo_steps(tabby_player *p, const char *name)
 #undef IS
 }
 
+static int32_t decay_step(int32_t t)
+{
+	return t > 0 ? (int32_t)(((int64_t)t + 255) >> 8) : t >> 8;
+}
+
+/* Renders n frames with every sounding channel muted, and returns how many samples were heard. In
+ * the first tick's first frame, for which first is set, that's a step of the shared tail's decay
+ * and one of the tail of each voice that stopped there, which joins the shared one. After it
+ * there's only the shared tail, which left keeps from call to call. */
+static unsigned long muted_call(tabby_player *p, int32_t left[2], int first, size_t n, const char *name)
+{
+	static int32_t buf[2 * 4096], tail[IT_VOICES][2];
+	struct it_player *ip = tabby_player_it_of(p);
+	unsigned long heard = 0;
+	size_t got, f;
+	int k, v;
+
+	if (first) {
+		n = 1;
+		left[0] = ip->en.dry[0];
+		left[1] = ip->en.dry[1];
+		for (v = 0; v < IT_VOICES; v++)
+			memcpy(tail[v], ip->v[v].tail, sizeof(tail[v]));
+	}
+	got = tabby_player_render(p, buf, n, TABBY_PLAYER_S32);
+	for (f = 0; f < got; f++)
+		for (k = 0; k < 2; k++) {
+			uint32_t want = (uint32_t)decay_step(left[k]);
+
+			left[k] -= decay_step(left[k]);
+			for (v = 0; first && v < IT_VOICES; v++)
+				if (!ip->v[v].plen) {
+					want += (uint32_t)decay_step(tail[v][k]);
+					left[k] = (int32_t)((uint32_t)left[k] + (uint32_t)tail[v][k]
+						- (uint32_t)decay_step(tail[v][k]));
+				}
+			if (buf[2 * f + (size_t)k] != (int32_t)(want * 32)) {
+				CHECK(0, "%s: %ld heard while muted%s, frame %d, not %ld", name, (long)buf[2 * f + (size_t)k],
+					first ? ", as the mute takes effect" : "", (int)f, (long)(int32_t)(want * 32));
+				return heard;
+			}
+			heard += want != 0;
+		}
+	CHECK(!got || (ip->en.dry[0] == left[0] && ip->en.dry[1] == left[1]), "%s: the shared tail", name);
+	return heard;
+}
+
 static void tracker_mute(int n, char **files)
 {
 	static const int modes[] = { TABBY_SEEK_RESET, TABBY_SEEK_KEEP, TABBY_SEEK_CUT, TABBY_SEEK_PLAYTHROUGH };
@@ -1594,6 +1641,7 @@ static void tracker_mute(int n, char **files)
 		uint8_t *s, *t;
 		size_t size = 0, other = 0, got;
 		uint64_t mutes;
+		int32_t left[2] = { 0, 0 };
 
 		defaults(&po);
 		po.loops = -1;
@@ -1633,7 +1681,7 @@ static void tracker_mute(int n, char **files)
 				break;
 		}
 
-		/* everything muted: the tick plays out, then only the shared tail is left */
+		/* everything muted: the tick plays out, then only tails are left */
 		for (c = 0; c < 64; c++)
 			tabby_player_mute(q, c, 1);
 		CHECK(iq->mutes == ALL && flags_follow(iq), "%s: flags", files[i]);
@@ -1644,19 +1692,11 @@ static void tracker_mute(int n, char **files)
 			tabby_player_render(q, b, part, TABBY_PLAYER_S32);
 			CHECK(!memcmp(a, b, part * 8), "%s: the tick doesn't play out", files[i]);
 		}
-		for (k = 0; k < 30; k++) {
-			const int32_t dry0 = iq->en.dry[0], dry1 = iq->en.dry[1];
-			size_t f;
-			int loud = 0;
+		for (k = 0; k < 31; k++) {
+			const size_t part = k ? 512 : 1;
 
-			got = tabby_player_render(q, b, 512, TABBY_PLAYER_S32);
-			tabby_player_render(p, a, 512, TABBY_PLAYER_S32);
-			if (!dry0 && !dry1) {
-				for (f = 0; f < 2 * got; f++)
-					loud += b[f] != 0;
-				CHECK(!loud, "%s: %d samples heard while muted", files[i], loud);
-				silent++;
-			}
+			silent += !muted_call(q, left, !k, part, files[i]);
+			tabby_player_render(p, a, part, TABBY_PLAYER_S32);
 			CHECK(ip->cur_order == iq->cur_order && ip->cur_row == iq->cur_row && ip->frames_left == iq->frames_left
 				&& ip->en.t.speed == iq->en.t.speed && ip->en.tempo == iq->en.tempo, "%s: the song moves differently",
 				files[i]);
@@ -1707,7 +1747,181 @@ static void tracker_mute(int n, char **files)
 	}
 	CHECK(silent && within, "nothing tested");
 	if (!bad)
-		printf("     %d mutes within a tick, %d calls with everything muted\n", within, silent);
+		printf("     %d mutes within a tick, %d silent calls with everything muted\n", within, silent);
+}
+
+/* A mute just before a voice stops (SPEC-player-it-control 9.7). A looped note on row 0 meets a
+ * cell on row 4 that stops its voice, or one that doesn't. The first leaves the voice's tail to
+ * be heard, if the mute takes effect on that very tick; nothing else is. */
+
+enum { IN_SAMPLES = 1, IN_INSTRUMENTS = 2, IN_S3M = 4, IN_ANY = 7, BACKGROUND = 8, RUNS_OUT = 16 };
+#define EVENT_TICK 24
+
+struct mute_case {
+	const char *name;
+	int where, tail;               /* IN_*; whether the voice stops */
+	int note, instr, type, param;  /* type: 0, 'V' for a volume or an IT letter */
+	int dca;
+};
+
+static const struct mute_case mute_cases[] = {
+	{ "a note on an empty sample", IN_ANY, 1, 61, 3, 0, 0, 0 },
+	{ "an empty sample's number", IN_ANY, 1, 0, 3, 0, 0, 0 },
+	{ "a note on a missing sample", IN_SAMPLES | IN_S3M, 1, 61, 9, 0, 0, 0 },
+	{ "a missing sample's number", IN_SAMPLES | IN_S3M, 1, 0, 9, 0, 0, 0 },
+	{ "a sample that runs out", IN_ANY | RUNS_OUT, 1, 0, 0, 0, 0, 0 },
+	{ "a duplicate that's cut", IN_INSTRUMENTS | BACKGROUND, 1, 61, 1, 0, 0, 0 },
+	{ "a note on another sample", IN_ANY, 0, 61, 2, 0, 0, 0 },
+	{ "another sample's number", IN_ANY, 0, 0, 2, 0, 0, 0 },
+	{ "a note without a number", IN_ANY, 0, 64, 0, 0, 0, 0 },
+	{ "a note cut", IN_ANY, 0, TABBY_NOTE_CUT, 0, 0, 0, 0 },
+	{ "a note off", IN_SAMPLES | IN_INSTRUMENTS, 0, TABBY_NOTE_OFF, 0, 0, 0, 0 },
+	{ "SC1", IN_ANY, 0, 0, 0, 'S', 0xC1, 0 },
+	{ "a volume of 0", IN_ANY, 0, 0, 0, 'V', 0, 0 },
+	{ "a note on a missing instrument", IN_INSTRUMENTS, 0, 61, 9, 0, 0, 0 },
+	{ "a missing instrument's number", IN_INSTRUMENTS, 0, 0, 9, 0, 0, 0 },
+	{ "S70", IN_INSTRUMENTS | BACKGROUND, 0, 0, 0, 'S', 0x70, 0 },
+	{ "S72", IN_INSTRUMENTS | BACKGROUND, 0, 0, 0, 'S', 0x72, 0 },
+	{ "a duplicate that's let go", IN_INSTRUMENTS | BACKGROUND, 0, 61, 1, 0, 0, 1 },
+};
+
+/* s3m is any S3M, whose format the song takes */
+static int mute_song(struct tabby_song *song, const struct mute_case *c, int where, const char *s3m)
+{
+	const uint8_t order = 0;
+	struct tabby_song_settings *st;
+	struct tabby_song_cell *cells;
+	tabby_edit *e;
+	uint32_t s, f, rows;
+
+	if (where == IN_S3M) {
+		if (import(s3m, song, 0) != TABBY_SONG_OK)
+			return 0;
+	} else {
+		struct tabby_song_options so;
+
+		tabby_song_options_default(&so);
+		so.ruleset = TABBY_SONG_RULES_IT;
+		if (tabby_song_create_empty(&so, song) != TABBY_SONG_OK)
+			return 0;
+	}
+	if (tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return 0;
+	st = tabby_edit_settings(e);
+	st->speed = 6;
+	st->tempo = 125;
+	st->flags = (st->flags & ~(uint32_t)TABBY_SONG_INSTRUMENTS) | (where == IN_INSTRUMENTS ? TABBY_SONG_INSTRUMENTS : 0);
+	for (s = 1; s <= 3; s++) {
+		const uint32_t frames = s == 3 ? 0 : c->where & RUNS_OUT ? EVENT_TICK * 882 : 3000;
+		struct tabby_song_sample *S = tabby_edit_sample(e, s);
+		int16_t *d = (int16_t *)tabby_edit_sample_data(e, s, frames, TABBY_DATA_16BIT);
+
+		S->volume = 256;
+		S->global_volume = 64;
+		S->c5speed = 44100;
+		S->flags = 0;
+		if (frames && !(c->where & RUNS_OUT)) {
+			S->flags = TABBY_SAMPLE_LOOP;
+			S->loop_start = 0;
+			S->loop_end = frames;
+		}
+		for (f = 0; f < frames; f++)
+			d[f] = (int16_t)(12000 + f % 100);
+		if (where == IN_INSTRUMENTS) {
+			struct tabby_song_instrument *in = tabby_edit_instrument(e, s);
+			int k;
+
+			for (k = 0; k < 120; k++)
+				in->sample_map[k] = (uint16_t)s;
+			in->fadeout = 100;
+			if (c->where & BACKGROUND) {
+				in->nna = 1;          /* goes on */
+				in->dct = 1;          /* by note */
+				in->dca = (uint8_t)c->dca;
+			}
+		}
+	}
+	rows = 64;
+	cells = tabby_edit_pattern(e, 0, rows, TABBY_FORM_SOURCE);
+	if (!cells) {
+		tabby_edit_end(e);
+		return 0;
+	}
+	memset(cells, 0, sizeof(*cells) * 64 * 16);
+	cells[0].note = 61;
+	cells[0].instrument = 1;
+	if (c->where & BACKGROUND) {
+		cells[64 * 2].note = 66;
+		cells[64 * 2].instrument = 1;
+	}
+	cells += 64 * 4;
+	cells->note = (uint16_t)c->note;
+	cells->instrument = (uint8_t)c->instr;
+	if (c->type == 'V') {
+		cells->type[0] = TABBY_CMD_IT_VOLUME;
+		cells->param[0] = (uint8_t)c->param;
+	} else if (c->type) {
+		cells->type[1] = (uint16_t)TABBY_CMD_IT_LETTER(c->type);
+		cells->param[1] = (uint8_t)c->param;
+	}
+	tabby_edit_orders(e, &order, 1, TABBY_FORM_SOURCE, TABBY_KEEP_ORDER_NUMBER);
+	return tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK;
+}
+
+static void mute_tail(int n, char **files)
+{
+	/* in the middle of the tick before the row, before that tick's last frame, on the row's first
+	 * frame, a tick too early, and before the song starts */
+	static const int at[] = { EVENT_TICK * 882 - 441, EVENT_TICK * 882 - 1, EVENT_TICK * 882, EVENT_TICK * 882 - 1300, 0 };
+	static int32_t buf[2 * EVENT_TICK * 882];
+	const char *s3m = NULL;
+	int i, w, m, k, heard = 0, silent = 0;
+
+	for (i = 0; i < n && !s3m; i++) {
+		const size_t l = strlen(files[i]);
+
+		if (l > 15 && !strcmp(files[i] + l - 15, "s00-minimal.s3m"))
+			s3m = files[i];
+	}
+	CHECK(s3m, "no S3M");
+	for (i = 0; s3m && i < (int)(sizeof(mute_cases) / sizeof(mute_cases[0])); i++)
+		for (w = IN_SAMPLES; w <= IN_S3M; w *= 2)
+			for (m = 0; m < 5 && (mute_cases[i].where & w); m++) {
+				const struct mute_case *c = &mute_cases[i];
+				struct tabby_player_options po;
+				struct tabby_song song;
+				tabby_player *p = NULL;
+				struct it_player *ip;
+				unsigned long count = 0;
+				int32_t left[2];
+				char name[96];
+				int first = at[m];
+
+				snprintf(name, sizeof(name), "%s, form %d, mute %d", c->name, w, m);
+				if (!mute_song(&song, c, w, s3m)) {
+					CHECK(0, "%s: the song", name);
+					continue;
+				}
+				defaults(&po);
+				po.tracker_mute = 1;
+				CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: create", name);
+				ip = tabby_player_it_of(p);
+				tabby_player_render(p, buf, (size_t)first, TABBY_PLAYER_S32);
+				CHECK(!first || buf[2 * (first - 1)], "%s: nothing sounds before the mute", name);
+				tabby_player_mute(p, 0, 1);
+				/* the tick plays out */
+				tabby_player_render(p, buf, ip->frames_left, TABBY_PLAYER_S32);
+				for (k = 0; k < 20; k++)
+					count += muted_call(p, left, !k, 1000, name);
+				CHECK(!count == !(c->tail && m < 3), "%s: %lu samples heard", name, count);
+				CHECK(!left[0] && !left[1], "%s: the tail doesn't end", name);
+				heard += count != 0;
+				silent += !count;
+				tabby_player_destroy(p);
+				tabby_song_release(&song);
+			}
+	if (!bad)
+		printf("     %d mutes with a tail, %d without\n", heard, silent);
 }
 
 /* The NNA-mute mark, which only a note played by hand sets, and the free voices a
@@ -3235,6 +3449,7 @@ int main(int argc, char **argv)
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
 		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
+		{ "mute-tail", mute_tail },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
 		{ "restored-pan", restored_pan }, { "tracker-compat", tracker_compat },
 		{ "pitch-range", pitch_range }, { "idle", idle },
