@@ -306,12 +306,18 @@ static inline TABBY_ALWAYS_INLINE void mix_filter_1x(struct bass_voice *v, int32
 	}
 }
 
+static inline TABBY_ALWAYS_INLINE int32_t filtered_i32(double x, const int nan)
+{
+	return nan ? to_i32(x) : clamp_i32(x);
+}
+
 /* A filtered voice under 2.x: every frame interpolated as a tail frame, the
  * IIR summed in double and kept in single, the gain a float. The high-pass
  * keeps y - x as its history, in double for the whole call; only y2 gets it
- * rounded to single, and the voice stores it as single when the call ends. */
+ * rounded to single, and the voice stores it as single when the call ends.
+ * nan is set when a value can be NaN. */
 static inline TABBY_ALWAYS_INLINE void filter_run(struct bass_voice *v, int32_t *restrict acc, int n,
-	const int bits8, const int stereo, const int edge, const int mono, const int highpass, const int ramp)
+	const int bits8, const int stereo, const int edge, const int mono, const int highpass, const int ramp, const int nan)
 {
 	const int8_t *const p8 = bits8 ? (const int8_t *)v->smp->data + (size_t)v->pos * (stereo + 1) : NULL;
 	const int16_t *const p16 = bits8 ? NULL : (const int16_t *)v->smp->data + (size_t)v->pos * (stereo + 1);
@@ -353,8 +359,8 @@ static inline TABBY_ALWAYS_INLINE void filter_run(struct bass_voice *v, int32_t 
 			h2[c] = highpass ? (float)h1[c] : h1[c];
 			h1[c] = highpass ? y[c] - x : y[c];
 		}
-		l = to_i32(nearbyint(y[0] * gl));
-		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : to_i32(nearbyint(y[stereo] * gr));
+		l = filtered_i32(nearbyint(y[0] * gl), nan);
+		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : filtered_i32(nearbyint(y[stereo] * gr), nan);
 		acc_add(acc, k, mono, l, r);
 		if (ramp) {
 			gl = (float)((float)gl + dl);
@@ -375,12 +381,12 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_engine *en, struct 
 		mix_plain(en, v, acc, n, bits8, stereo, edge, mono);
 	else if (en->b & BASS_B_FILTER_1X)
 		mix_filter_1x(v, acc, n, bits8, stereo, edge, mono);
-	else if (edge || v->highpass)
-		filter_run(v, acc, n, bits8, stereo, edge, mono, v->highpass, v->ramp_left > 0);
+	else if (edge || v->highpass || v->fy_nan)
+		filter_run(v, acc, n, bits8, stereo, edge, mono, v->highpass, v->ramp_left > 0, v->fy_nan);
 	else if (v->ramp_left > 0)
-		filter_run(v, acc, n, bits8, stereo, edge, mono, 0, 1);
+		filter_run(v, acc, n, bits8, stereo, edge, mono, 0, 1, 0);
 	else
-		filter_run(v, acc, n, bits8, stereo, edge, mono, 0, 0);
+		filter_run(v, acc, n, bits8, stereo, edge, mono, 0, 0, 0);
 }
 
 #undef PT

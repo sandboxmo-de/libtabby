@@ -51,8 +51,10 @@ struct bass_voice {
 	int filter;
 	int highpass;
 	float fa0, fb1, fb2;
+	int unstable;           /* these make the filter grow without end */
 	uint32_t fkey, frate;   /* what the coefficients were worked out for; fkey 0 for nothing */
 	float fy1[2], fy2[2];
+	int fy_nan;             /* fy can be infinite or NaN: the filter was unstable at some point */
 };
 
 struct env_state {
@@ -250,17 +252,21 @@ static inline int32_t wrap_sub(int32_t a, int32_t b)
 	return (int32_t)((uint32_t)a - (uint32_t)b);
 }
 
-/* A double to int32_t, truncated, with values outside the range going to the
- * nearest end as the reference build's arm64 conversion does */
+/* A double that isn't NaN to int32_t, truncated, with values outside the range
+ * going to the nearest end. The filter does this for every frame, where branches
+ * would cost a lot. */
+static inline int32_t clamp_i32(double x)
+{
+	x = x < 2147483647.0 ? x : 2147483647.0;
+	x = x > -2147483648.0 ? x : -2147483648.0;
+	return (int32_t)x;
+}
+
+/* The same for any double. NaN gives 0, as in the reference build's arm64
+ * conversion. */
 static inline int32_t to_i32(double x)
 {
-	if (x >= 2147483647.0)
-		return INT32_MAX;
-	if (x <= -2147483648.0)
-		return INT32_MIN;
-	if (x != x)
-		return 0;
-	return (int32_t)x;
+	return clamp_i32(x == x ? x : 0);
 }
 
 static inline int is_xm(const struct bass_engine *en) { return !(en->flags & BASS_FMT_NOTXM); }

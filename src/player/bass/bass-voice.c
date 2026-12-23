@@ -787,8 +787,10 @@ static void start_voice(struct bass_engine *en, struct bass_chan *ch, int smpnum
 	v->inc[0] = v->inc[1] = 0;
 	v->ramp_left = 0;
 	/* 1.x keeps the history over new notes in sample mode */
-	if (!(en->b & BASS_B_FILTER_1X) || (en->flags & BASS_FMT_INSTRUMENTS))
+	if (!(en->b & BASS_B_FILTER_1X) || (en->flags & BASS_FMT_INSTRUMENTS)) {
 		v->fy1[0] = v->fy1[1] = v->fy2[0] = v->fy2[1] = 0;
+		v->fy_nan = v->unstable;
+	}
 	voice_set_loop(ch);
 	ch->new_note = 1;
 	ch->from_zero = 0;
@@ -1150,6 +1152,9 @@ static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_
 	v->fa0 = (float)(v->highpass ? 1.0 - g : g);
 	v->fb1 = (float)(B * g);
 	v->fb2 = (float)((1.0 - g) - B * g);
+	/* a high cutoff at a low rate can put the poles outside the unit circle */
+	v->unstable = !(fabs(v->fb2) < 1.0 && fabs(v->fb1) < 1.0 - v->fb2);
+	v->fy_nan |= v->unstable;
 	v->filter = 1;
 }
 

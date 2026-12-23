@@ -353,6 +353,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test tremor-note tests/player/vectors
 	$(TESTDIR)/player-test s3m-effects tests/player/vectors
 	$(TESTDIR)/player-test loud-ramps tests/player/vectors
+	$(TESTDIR)/player-test wild-filter tests/player/vectors
 	$(TESTDIR)/player-test xm-loop tests/player/vectors
 	$(TESTDIR)/player-test note-cut tests/player/vectors
 	$(TESTDIR)/player-test blank-patterns tests/player/vectors
@@ -471,6 +472,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan tremor-note tests/player/vectors
 	$(TESTDIR)/player-test-asan s3m-effects tests/player/vectors
 	$(TESTDIR)/player-test-asan loud-ramps tests/player/vectors
+	$(TESTDIR)/player-test-asan wild-filter tests/player/vectors
 	$(TESTDIR)/player-test-asan xm-loop tests/player/vectors
 	$(TESTDIR)/player-test-asan note-cut tests/player/vectors
 	$(TESTDIR)/player-test-asan blank-patterns tests/player/vectors

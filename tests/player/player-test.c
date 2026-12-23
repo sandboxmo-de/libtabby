@@ -25,6 +25,7 @@
  *   player-test tremor-note DIR     IT tremor across two notes
  *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
  *   player-test loud-ramps DIR      ramps that go over the end of 32 bits
+ *   player-test wild-filter DIR     a filter that grows to infinity and NaN
  *   player-test xm-loop DIR         an XM instrument that starts in the song's second pass
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
@@ -1978,6 +1979,43 @@ static int loud_ramps(const char *dir)
 	return bad != 0;
 }
 
+/* A resonant filter with a high cutoff can be unstable at a low rate. Its output grows to
+ * infinity and then NaN within the first tick, and NaN is silence, until the next note. */
+static int wild_filter(const char *dir)
+{
+	static int32_t buf[2 * 80];
+	struct tabby_player_options po;
+	char path[1024];
+	tabby_player *p;
+	int tick, k, bad = 0;
+
+	snprintf(path, sizeof(path), "%s/p-filter-note.it", dir);
+	p = player_for(path, TABBY_SONG_RULES_BASS20, 0, 0, NULL, NULL);
+	if (!p)
+		return 1;
+	tabby_player_options_default(&po);
+	po.ruleset = TABBY_SONG_RULES_BASS20;
+	po.rate = 4000;
+	if (tabby_player_set_options(p, &po) != TABBY_PLAYER_OK)
+		bad++;
+	for (tick = 0; tick < 26; tick++) {
+		int loud = 0;
+
+		if (tabby_player_render(p, buf, 80, TABBY_PLAYER_S32) != 80)
+			bad++;
+		for (k = 0; k < 2 * 80; k++)
+			loud |= buf[k] != 0;
+		if (loud != (tick == 0 || tick >= 24)) {
+			fprintf(stderr, "FAIL wild filter: tick %d is %s\n", tick, loud ? "heard" : "silent");
+			bad++;
+		}
+	}
+	tabby_player_destroy(p);
+	if (!bad)
+		printf("ok   player wild filter\n");
+	return bad != 0;
+}
+
 /* SC0, from the retail renders of libtabby-specs'
  * traces/bass-blank-patterns.txt (2.0.0.22 and 1.8 alike), at speeds 1 and
  * 3: without a note it cuts at once, and a note with it sounds for one tick,
@@ -2213,6 +2251,8 @@ int main(int argc, char **argv)
 		return xm_loop(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "loud-ramps"))
 		return loud_ramps(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "wild-filter"))
+		return wild_filter(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "s3m-effects"))
 		return s3m_effects(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "note-cut"))
@@ -2247,6 +2287,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | xm-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
