@@ -1621,12 +1621,19 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
 }
 
+/* What takes away the offset that a Bx left on an XM's channel */
+static void end_vc_vibrato(struct bass_chan *ch)
+{
+	if (ch->vc_vib)
+		ch->vc_vib = ch->vib_ofs = 0;
+}
+
 /* An XM volume column's Bx. moving is the tick for slides, as in channel_effects. */
 static void vc_vibrato(struct bass_engine *en, struct bass_chan *ch, int p, int tick, int moving)
 {
 	if (!tick && p)
 		ch->vib_depth = 4 * p;
-	ch->vc_vib = 1;
+	ch->vc_vib = is_xm(en);
 	do_vibrato(en, ch, moving, 1);
 }
 
@@ -1685,6 +1692,7 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 	const int before = !ch->si && !ch->failed;
 	int note, s = map_note(en, ch->ins, ch->start_note, &note);
 
+	end_vc_vibrato(ch);
 	/* A note from outside the song that named a sample leaves the channel without an
 	 * instrument, and so does an edit that removes it. The sample plays again then. */
 	if (!ch->ins) {
@@ -1754,7 +1762,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		ch->arp_ofs = 0;
 		if (!ft || !ch->trem_set)
 			ch->trem_ofs = 0;
-		if (!tick && !(xm && ch->vc_vib))
+		if (!tick && !ch->vc_vib)
 			ch->vib_ofs = 0;
 		return;
 	}
@@ -1812,6 +1820,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 						ch->mem_g = p;
 				}
 			}
+			end_vc_vibrato(ch);
 			if (moving) {
 				porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
 			}
@@ -1825,6 +1834,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 					ch->vib_depth = (cmd == BC_FINEVIBRATO) ? (p & 15) : 4 * (p & 15);
 			}
 			has_vib = 1;
+			ch->vc_vib = 0;
 			do_vibrato(en, ch, moving, first);
 			break;
 		case BC_XMVCVIBSPEED:
@@ -1836,11 +1846,13 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			vc_vibrato(en, ch, p, tick, moving);
 			break;
 		case BC_TONEPORTAVOL:
+			end_vc_vibrato(ch);
 			if (moving)
 				porta_to(en, ch, 4 * ch->mem_g);
 			goto xm_volslide;
 		case BC_VIBRATOVOL:
 			has_vib = 1;
+			ch->vc_vib = 0;
 			do_vibrato(en, ch, moving, first);
 			goto xm_volslide;
 		case BC_XMVOLSLIDE:
@@ -1921,6 +1933,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		case BC_PORTAUP:
 		case BC_PORTADOWN: {
 			int *mem = (cmd == BC_PORTAUP) ? &ch->mem_1 : &ch->mem_2;
+			end_vc_vibrato(ch);
 			if (!tick && p)
 				*mem = p;
 			if (tick || !first)
@@ -1931,6 +1944,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		case BC_XFINEDOWN: {
 			int *mem = (cmd == BC_XFINEUP) ? &ch->mem_x1 : &ch->mem_x2;
 			if (!tick) {
+				end_vc_vibrato(ch);
 				if (p & 15)
 					*mem = p & 15;
 				ch->period += ((cmd == BC_XFINEUP) ? -1 : 1) * *mem;
@@ -1949,6 +1963,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			}
 			if (!p)
 				break;
+			if (tick)
+				end_vc_vibrato(ch);
 			x = p >> 4;
 			y = p & 15;
 			/* an XM's steps count down to the row's end, but its first tick
@@ -2147,6 +2163,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			break;
 		case BC_XMEXTRA: {
 			const int x = p & 15;
+			if (!tick && (p >> 4 == 1 || p >> 4 == 2))
+				end_vc_vibrato(ch);
 			switch (p >> 4) {
 			case 1:
 				if (!tick && (first || !xm)) {
@@ -2288,8 +2306,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 	}
 
 	/* without vibrato on the row the offset goes, except an XM volume
-	 * column vibrato's, which stays until a note or a pitch effect */
-	if (!has_vib && !tick && !(xm && ch->vc_vib))
+	 * column's */
+	if (!has_vib && !tick && !ch->vc_vib)
 		ch->vib_ofs = 0;
 }
 
@@ -2408,7 +2426,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, tuned = 0, slides = 0, late = 0, n = c->note - 1, note, smpnum, i;
+	int porta = 0, has_offset = 0, tuned = 0, late = 0, n = c->note - 1, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
@@ -2431,10 +2449,6 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 				ch->mem_o = c->cmd[i][1];
 			has_offset = 1;
 		}
-		/* these take over from an XM's volume column vibrato */
-		if (c->cmd[i][0] == BC_PORTAUP || c->cmd[i][0] == BC_PORTADOWN || c->cmd[i][0] == BC_VIBRATO
-		    || c->cmd[i][0] == BC_ARPEGGIO)
-			slides = 1;
 	}
 	offset = (uint32_t)ch->mem_o * 256;
 	/* The effect column has the delay, so the slide is an XM's volume column's. It
@@ -2451,7 +2465,9 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * ramp. IT and S3M numbers never do. */
 		if (c->note != BASS_NOTE_OFF)
 			ch->short_ramp = 1;
-		restart_vibrato(ch);
+		/* the number of a key off leaves the vibrato of a Bx alone */
+		if (c->note != BASS_NOTE_OFF || !ch->vc_vib)
+			restart_vibrato(ch);
 		volume_set(en, ch);
 		if (c->note != BASS_NOTE_OFF)
 			restart_tremor(ch);
@@ -2464,12 +2480,10 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		restart_tremolo(ch);
 	if (late && c->note != BASS_NOTE_OFF)
 		restart_vibrato(ch);
-	if (n >= 0 && n < 120) {
-		ch->vc_vib = 0;
-		ch->vib_ofs = 0;
-	} else if (slides && !c->note) {
-		ch->vc_vib = 0;
-	}
+	if (n >= 0 && n < 120)
+		ch->vc_vib = ch->vib_ofs = 0;
+	else if (late || (c->instr && c->note != BASS_NOTE_OFF))
+		end_vc_vibrato(ch);
 
 	if (n >= 0 && n < 120) {
 		int past, other, period = 0, last = 0;
@@ -2833,6 +2847,7 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 			vc_vibrato(en, ch, p, tick, 1);
 			break;
 		case BC_TONEPORTA:
+			end_vc_vibrato(ch);
 			if (!tick && p)
 				ch->mem_g = p;
 			if (tick || !first)
@@ -2893,11 +2908,39 @@ static void hear_global_volume(struct bass_engine *en, struct bass_chan *ch)
 	ch->vol_set = 0;
 }
 
+/* Whether an XM's cell does nothing at all */
+static int blank_cell(const struct bass_cell *c)
+{
+	int i;
+
+	for (i = 0; i < c->ncmd; i++)
+		switch (c->cmd[i][0]) {
+		case BC_ARPEGGIO: case BC_XMVCSLIDE: case BC_XMVCFINE: case BC_XMVCPANSLIDE: case BC_XMVCVIBSPEED:
+			if (!c->cmd[i][1])
+				break;
+			/* fall through */
+		default:
+			return 0;
+		}
+	return !c->note && !c->instr;
+}
+
 void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
 {
+	if (!is_xm(en)) {
+		channel_cell_tick(en, ch, tick, first, extra_ticks);
+		return;
+	}
+	if (ch->vc_vib)
+		ch->vib_ofs = ch->vc_ofs;
 	channel_cell_tick(en, ch, tick, first, extra_ticks);
-	if (is_xm(en))
-		hear_global_volume(en, ch);
+	if (ch->vc_vib) {
+		ch->vc_ofs = ch->vib_ofs;
+		/* 2.0 plays a blank cell at the plain pitch, and the next one has the offset back */
+		if (!(en->b & BASS_B_EFFECTS_1X) && blank_cell(&ch->cell))
+			ch->vib_ofs = 0;
+	}
+	hear_global_volume(en, ch);
 }
 
 /* ------------------------------------------------------------------------ */

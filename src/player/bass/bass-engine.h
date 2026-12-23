@@ -108,7 +108,8 @@ struct bass_chan {
 	int env_off[3];         /* S77/S79/S7B */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
 	int vib_store;          /* 1.x IT, XM, MOD and MTM: the offset of the last vibrato tick that computed one */
-	int vc_vib;             /* XM volume column vibrato offset still applied */
+	int vc_vib;             /* XM: the offset of a volume column's Bx is there, until something ends it */
+	int vc_ofs;             /* and what it is, on a row that plays without it too */
 	int av_pos, av_acc, av_sweep; /* autovibrato */
 	int av_on;              /* IT: the channel runs its sample's autovibrato */
 	int av_ofs;             /* IT: the autovibrato's last period offset */
