@@ -1806,588 +1806,586 @@ static void s3m_backward(struct bass_voice *v)
 	v->step = v->step ? -v->step : -1;
 }
 
-/* the effects of a cell on one tick; tick 0 is the row's first */
-static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
-	int first)
+/* One command of a cell, on one tick; tick 0 is the row's first */
+static void run_command(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int cmd, int p,
+	int tick, int first)
 {
 	const int it = is_it(en), xm = is_xm(en), ft = is_ft(en);
 	const uint32_t fl = en->flags;
 	/* the tick for slides: when a row repeats, its tick 0 is one of them, but not in
 	 * an IT */
 	const int moving = tick ? tick : !it && !first;
-	int i, has_vib = 0;
 
-	if (!c->ncmd) {
-		ch->arp_ofs = 0;
-		if (it || !ch->trem_set)
-			ch->trem_ofs = 0;
-		if (!tick && !ch->vc_vib)
-			ch->vib_ofs = 0;
-		return;
+	switch (cmd) {
+	case BC_VOLUME:
+		if (!tick && first) {
+			ch->vol = MIN(p, 64);
+			ch->short_ramp = 1;
+			volume_set(en, ch);
+		}
+		break;
+	case BC_PAN:
+		if (!tick && first && !(fl & BASS_FMT_PT)) {
+			ch->pan = ch->chpan = p;
+			ch->surround = 0;
+		}
+		break;
+	case BC_VCSLIDE: {
+		const int kind = p / 10;
+		int amt = p % 10;
+		if (amt)
+			ch->mem_vc = amt;
+		else
+			amt = ch->mem_vc;
+		if (!first)
+			break;
+		if (kind == 0 && !tick) ch->vol += amt;
+		else if (kind == 1 && !tick) ch->vol -= amt;
+		else if (kind == 2 && tick) ch->vol += amt;
+		else if (kind == 3 && tick) ch->vol -= amt;
+		ch->vol = CLAMP(ch->vol, 0, 64);
+		break;
 	}
-
-	/* arpeggio, tremolo and tremor act on one tick at a time */
-	ch->arp_ofs = 0;
-	if (it || !ch->trem_set)
-		ch->trem_ofs = 0;
-
-	for (i = 0; i < c->ncmd; i++) {
-		int cmd = c->cmd[i][0], p = c->cmd[i][1];
-		switch (cmd) {
-		case BC_VOLUME:
-			if (!tick && first) {
-				ch->vol = MIN(p, 64);
-				ch->short_ramp = 1;
+	case BC_VCPORTADOWN:
+	case BC_VCPORTAUP:
+		if (!tick && p)
+			ch->mem_ef = 4 * p;
+		if (tick)
+			ch->period += (cmd == BC_VCPORTADOWN ? 4 : -4) * ch->mem_ef;
+		break;
+	case BC_TONEPORTA:
+		if (!tick) {
+			if (p) {
+				if (fl & BASS_FMT_GXXSHARES)
+					ch->mem_ef = p;
+				else
+					ch->mem_g = p;
+			}
+		}
+		end_vc_vibrato(ch);
+		if (moving) {
+			porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
+		}
+		break;
+	case BC_VIBRATO:
+	case BC_FINEVIBRATO:
+		if (!tick) {
+			if (p >> 4)
+				ch->vib_speed = 4 * (p >> 4);
+			if (p & 15)
+				ch->vib_depth = (cmd == BC_FINEVIBRATO) ? (p & 15) : 4 * (p & 15);
+		}
+		ch->vc_vib = 0;
+		do_vibrato(en, ch, moving, first);
+		break;
+	case BC_XMVCVIBSPEED:
+		if (!tick && p)
+			ch->vib_speed = 4 * p;
+		break;
+	case BC_XMVCVIBDEPTH:
+		vc_vibrato(en, ch, p, tick, moving);
+		break;
+	case BC_TONEPORTAVOL:
+		end_vc_vibrato(ch);
+		if (moving)
+			porta_to(en, ch, 4 * ch->mem_g);
+		goto xm_volslide;
+	case BC_VIBRATOVOL:
+		ch->vc_vib = 0;
+		do_vibrato(en, ch, moving, first);
+		goto xm_volslide;
+	case BC_XMVOLSLIDE:
+	xm_volslide:
+		if (!tick && p)
+			ch->mem_a = p;
+		if (tick || !first) {
+			const int m = ch->mem_a;
+			if (m >> 4)
+				ch->vol += m >> 4;
+			else
+				ch->vol -= m & 15;
+			ch->vol = CLAMP(ch->vol, 0, 64);
+			volume_set(en, ch);
+		}
+		break;
+	case BC_TREMOLO:
+		if (!tick) {
+			if (p >> 4) ch->trem_speed = 4 * (p >> 4);
+			if (p & 15) ch->trem_depth = p & 15;
+		}
+		ch->trem_here = 1;
+		do_tremolo(en, ch, moving);
+		break;
+	case BC_VOLSLIDE: {
+		int d;
+		if (!tick && p)
+			ch->mem_d = p;
+		d = it_slide(en, ch->mem_d, tick);
+		if (d)
+			ch->vol = CLAMP(ch->vol + d, 0, 64);
+		/* an S3M's works the volume out on every tick */
+		volume_set(en, ch);
+		break;
+	}
+	case BC_CHANVOLSLIDE: {
+		int d;
+		if (!tick && p)
+			ch->mem_n = p;
+		d = it_slide(en, ch->mem_n, tick);
+		ch->chvol = CLAMP(ch->chvol + d, 0, 64);
+		break;
+	}
+	case BC_GLOBALSLIDE: {
+		int d;
+		if (!tick && p)
+			ch->mem_w = p;
+		d = it ? it_slide(en, ch->mem_w, tick) : s3m_global_slide(en, ch->mem_w, tick);
+		if (!en->live)
+			en->gvol = CLAMP(en->gvol + d, 0, 128);
+		break;
+	}
+	case BC_XMGLOBALSLIDE:
+		if (!tick && p)
+			ch->mem_h = p;
+		if (moving && !en->live) {
+			const int m = ch->mem_h;
+			en->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
+			en->gvol = CLAMP(en->gvol, 0, 64);
+		}
+		break;
+	case BC_PORTADOWNIT:
+	case BC_PORTAUPIT: {
+		const int dir = (cmd == BC_PORTADOWNIT) ? 1 : -1;
+		int m;
+		if (!tick && p)
+			ch->mem_ef = p;
+		m = ch->mem_ef;
+		if (m >= 0xF0) {
+			if (!tick)
+				ch->period += dir * 4 * (m & 15);
+		} else if (m >= 0xE0) {
+			if (!tick)
+				ch->period += dir * (m & 15);
+		} else if (tick) {
+			ch->period += dir * 4 * m;
+		}
+		break;
+	}
+	case BC_PORTAUP:
+	case BC_PORTADOWN: {
+		int *mem = (cmd == BC_PORTAUP) ? &ch->mem_1 : &ch->mem_2;
+		end_vc_vibrato(ch);
+		if (!tick && p)
+			*mem = p;
+		if (tick || !first)
+			ch->period += ((cmd == BC_PORTAUP) ? -4 : 4) * *mem;
+		break;
+	}
+	case BC_XFINEUP:
+	case BC_XFINEDOWN: {
+		int *mem = (cmd == BC_XFINEUP) ? &ch->mem_x1 : &ch->mem_x2;
+		if (!tick) {
+			end_vc_vibrato(ch);
+			if (p & 15)
+				*mem = p & 15;
+			ch->period += ((cmd == BC_XFINEUP) ? -1 : 1) * *mem;
+		}
+		break;
+	}
+	case BC_ARPEGGIO: {
+		int k, x, y;
+		/* every tick of the row but tick 0 ramps short, J00 too */
+		if (tick)
+			ch->short_ramp = 1;
+		if (it || is_s3m(en)) {
+			if (!tick && p)
+				ch->mem_j = p;
+			p = ch->mem_j;
+		}
+		if (!p)
+			break;
+		if (tick)
+			end_vc_vibrato(ch);
+		x = p >> 4;
+		y = p & 15;
+		/* an XM's steps count down to the row's end, but its first tick
+		 * plays the note */
+		k = xm && tick ? (en->speed - tick) % 3 : tick % 3;
+		if (k < 0)
+			k += 3;
+		k = (k == 0) ? 0 : (k == 1) ? x : y;
+		if (fl & BASS_FMT_LINEAR) {
+			ch->arp_ofs = -64 * k;
+		} else {
+			ch->arp_ofs = (int)((double)ch->period * arp_factor(en, k)) - ch->period;
+			/* 2.0's factor for an octave is a little under a half */
+			if (!it && k == 12 && !(en->b & BASS_B_PITCH_1X))
+				ch->arp_ofs = (ch->period - 1) / 2 - ch->period;
+		}
+		break;
+	}
+	case BC_OFFSET:
+		break; /* with the note */
+	case BC_SPEED:
+	case BC_TEMPO:
+	case BC_XMSPEED:
+	case BC_JUMP:
+	case BC_BREAK:
+		break; /* global, see row_globals() */
+	case BC_GLOBALVOL:
+		/* an XM's acts in its channel's turn, the others' in row_globals() */
+		if (xm && !tick && first && !en->live)
+			en->gvol = MIN(p, 64);
+		break;
+	case BC_RETRIG: {
+		int y;
+		if (!tick && p && it)
+			ch->mem_q = p;
+		else if (!tick)
+			ch->mem_q = keep_digits(ch->mem_q, p);
+		y = ch->mem_q & 15;
+		if (it) {
+			if (!y)
+				y = 1;
+			/* The count only moves on Qxy rows: a note starting on
+			 * one sets it to y, and every other tick of a Qxy row
+			 * counts down while the voice sounds. */
+			if (ch->new_note) {
+				ch->retrig = y;
+			} else if (ch->v.on && --ch->retrig <= 0) {
+				ch->retrig = y;
+				retrig_volume(ch, ch->mem_q >> 4);
+				retrigger(en, ch);
+			}
+		} else if (y && moving && !(tick % y) && ch->v.on) {
+			retrig_volume(ch, ch->mem_q >> 4);
+			volume_set(en, ch);
+			retrigger(en, ch);
+		}
+		break;
+	}
+	case BC_XMRETRIG: {
+		int y, k, others = 0;
+		if (!tick)
+			ch->mem_r = keep_digits(ch->mem_r, p);
+		/* tick 0 counts only when the row has nothing else */
+		for (k = 0; k < c->ncmd; k++)
+			if (c->cmd[k][0] != BC_XMRETRIG)
+				others = 1;
+		if (!tick && others)
+			break;
+		/* compare, then count */
+		y = ch->mem_r & 15;
+		if (ch->retrig >= y) {
+			ch->retrig = 0;
+			if ((ch->mem_r >> 4) & 7) {
+				retrig_volume(ch, ch->mem_r >> 4);
 				volume_set(en, ch);
 			}
+			retrigger(en, ch);
+			ch->vol_set = 1;
+			for (k = 0; k < c->ncmd; k++)
+				if (c->cmd[k][0] == BC_VOLUME) {
+					ch->vol = MIN(c->cmd[k][1], 64);
+					volume_set(en, ch);
+				}
+		}
+		ch->retrig++;
+		break;
+	}
+	case BC_XMTREMOR:
+	ft_tremor:
+		if (!tick && p)
+			ch->mem_i = p;
+		/* The volume switches on and off, each for one tick more than its
+		 * digit. A new parameter counts from the next switch. Tick 0 leaves
+		 * the state alone and goes by it, except in an S3M. */
+		if (moving || !ft) {
+			if (ch->tremor) {
+				ch->tremor--;
+			} else {
+				ch->tremor_state = ch->tremor_state == TREMOR_OPEN ? TREMOR_CLOSED : TREMOR_OPEN;
+				ch->tremor = ch->tremor_state == TREMOR_OPEN ? ch->mem_i >> 4 : ch->mem_i & 15;
+			}
+		}
+		/* the silence holds as a tremolo's volume does, and takes its place */
+		ch->trem_set = ch->tremor_state == TREMOR_CLOSED;
+		ch->trem_ofs = ch->trem_set ? -64 : 0;
+		ch->vol_set = 1;
+		ch->short_ramp = 1;
+		ch->trem_here = 1;
+		break;
+	case BC_TREMOR: {
+		int on, off;
+		if (!it)
+			goto ft_tremor;
+		if (!tick && p)
+			ch->mem_i = p;
+		on = ch->mem_i >> 4;
+		off = ch->mem_i & 15;
+		if (!(fl & BASS_FMT_ITNEW)) {
+			on++;
+			off++;
+		}
+		if (!on) on = 1;
+		if (!off) off = 1;
+		ch->trem_ofs = ch->tremor++ % (on + off) >= on ? -64 : 0;
+		ch->short_ramp = 1;
+		break;
+	}
+	case BC_CHANVOL:
+		if (!tick)
+			ch->chvol = MIN(p, 64);
+		break;
+	case BC_PANSLIDE: {
+		int hi, lo;
+		if (!tick && p)
+			ch->mem_p = p;
+		hi = ch->mem_p >> 4;
+		lo = ch->mem_p & 15;
+		if (lo == 15 && hi) {
+			if (!tick) ch->pan -= 4 * hi;
+		} else if (hi == 15 && lo) {
+			if (!tick) ch->pan += 4 * lo;
+		} else if (!hi) {
+			if (tick) ch->pan += 4 * lo;
+		} else if (!lo) {
+			if (tick) ch->pan -= 4 * hi;
+		}
+		ch->pan = ch->chpan = CLAMP(ch->pan, 0, 255);
+		break;
+	}
+	case BC_XMPANSLIDE:
+	case BC_XMVCPANSLIDE:
+		if (cmd == BC_XMPANSLIDE && !tick && p)
+			ch->mem_xp = p;
+		if (cmd == BC_XMPANSLIDE)
+			p = ch->mem_xp;
+		if (moving)
+			xm_pan_slide(ch, p);
+		break;
+	case BC_PANBRELLO:
+		ch->panbr_on = 1;
+		if (p >> 4) ch->panbr_speed = p >> 4;
+		if (p & 15) ch->panbr_depth = p & 15;
+		if ((ch->panbr_wave & 3) == 3) {
+			/* the position byte counts ticks between draws, and the
+			 * offset holds from one draw to the next */
+			if (ch->panbr_pos >= ch->panbr_speed) {
+				ch->panbr_ofs = (ch->panbr_depth * (bass_rand(en) % 513 - 256)) >> 5;
+				ch->panbr_pos = 0;
+			}
+			ch->panbr_pos = (ch->panbr_pos + 1) & 255;
+		} else {
+			const int w = waveform(en, ch->panbr_wave, ch->panbr_pos, 0, 0, 0);
+			const int v = (ch->panbr_depth * abs(w)) >> 5;
+			ch->panbr_ofs = (w < 0) ? -v : v;
+			ch->panbr_pos = (ch->panbr_pos + ch->panbr_speed) & 255;
+		}
+		break;
+	case BC_KEYOFF:
+		if (!tick)
+			ch->keyoff_tick = p;
+		/* An XM's K00 comes after the cell's note, number and volume column,
+		 * and does nothing before the first note. No Kxx acts when the row
+		 * repeats. */
+		if (tick == ch->keyoff_tick && (!xm || first) && (tick || (xm && ch->si)))
+			note_off(en, ch, 0);
+		break;
+	case BC_ENVPOS:
+		if (!tick && ch->ip) {
+			xm_env_seek(&ch->env[0], &ch->ip->env[0], p);
+			ch->vol_env_started = 1;
+		}
+		break;
+	case BC_XMVCSLIDE:
+		if (moving)
+			vc_slide(en, ch, p);
+		break;
+	case BC_XMVCFINE:
+		/* beside EDx too, only on the row's first play */
+		if (!tick && !ch->again && p) {
+			ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
+			ch->vol = CLAMP(ch->vol, 0, 64);
+			volume_set(en, ch);
+		}
+		break;
+	case BC_XMEXTRA: {
+		const int x = p & 15;
+		if (!tick && (p >> 4 == 1 || p >> 4 == 2))
+			end_vc_vibrato(ch);
+		switch (p >> 4) {
+		case 1:
+			if (!tick && (first || !xm)) {
+				if (x) ch->mem_e1 = x;
+				if (x || !(fl & BASS_FMT_PT)) ch->period -= 4 * ch->mem_e1;
+			}
 			break;
-		case BC_PAN:
-			if (!tick && first && !(fl & BASS_FMT_PT)) {
-				ch->pan = ch->chpan = p;
+		case 2:
+			if (!tick && (first || !xm)) {
+				if (x) ch->mem_e2 = x;
+				if (x || !(fl & BASS_FMT_PT)) ch->period += 4 * ch->mem_e2;
+			}
+			break;
+		case 3: if (!tick) ch->glissando = x; break;
+		case 4: if (!tick) ch->vib_wave = pick_wave(en, x); break;
+		case 7: if (!tick) ch->trem_wave = pick_wave(en, x); break;
+		case 8:
+			if (!tick && ft) {
+				ch->pan = ch->chpan = 16 * x;
 				ch->surround = 0;
 			}
 			break;
-		case BC_VCSLIDE: {
-			const int kind = p / 10;
-			int amt = p % 10;
-			if (amt)
-				ch->mem_vc = amt;
-			else
-				amt = ch->mem_vc;
-			if (!first)
-				break;
-			if (kind == 0 && !tick) ch->vol += amt;
-			else if (kind == 1 && !tick) ch->vol -= amt;
-			else if (kind == 2 && tick) ch->vol += amt;
-			else if (kind == 3 && tick) ch->vol -= amt;
-			ch->vol = CLAMP(ch->vol, 0, 64);
-			break;
-		}
-		case BC_VCPORTADOWN:
-		case BC_VCPORTAUP:
-			if (!tick && p)
-				ch->mem_ef = 4 * p;
-			if (tick)
-				ch->period += (cmd == BC_VCPORTADOWN ? 4 : -4) * ch->mem_ef;
-			break;
-		case BC_TONEPORTA:
-			if (!tick) {
-				if (p) {
-					if (fl & BASS_FMT_GXXSHARES)
-						ch->mem_ef = p;
-					else
-						ch->mem_g = p;
-				}
-			}
-			end_vc_vibrato(ch);
-			if (moving) {
-				porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
-			}
-			break;
-		case BC_VIBRATO:
-		case BC_FINEVIBRATO:
-			if (!tick) {
-				if (p >> 4)
-					ch->vib_speed = 4 * (p >> 4);
-				if (p & 15)
-					ch->vib_depth = (cmd == BC_FINEVIBRATO) ? (p & 15) : 4 * (p & 15);
-			}
-			has_vib = 1;
-			ch->vc_vib = 0;
-			do_vibrato(en, ch, moving, first);
-			break;
-		case BC_XMVCVIBSPEED:
-			if (!tick && p)
-				ch->vib_speed = 4 * p;
-			break;
-		case BC_XMVCVIBDEPTH:
-			has_vib = 1;
-			vc_vibrato(en, ch, p, tick, moving);
-			break;
-		case BC_TONEPORTAVOL:
-			end_vc_vibrato(ch);
-			if (moving)
-				porta_to(en, ch, 4 * ch->mem_g);
-			goto xm_volslide;
-		case BC_VIBRATOVOL:
-			has_vib = 1;
-			ch->vc_vib = 0;
-			do_vibrato(en, ch, moving, first);
-			goto xm_volslide;
-		case BC_XMVOLSLIDE:
-		xm_volslide:
-			if (!tick && p)
-				ch->mem_a = p;
-			if (tick || !first) {
-				const int m = ch->mem_a;
-				if (m >> 4)
-					ch->vol += m >> 4;
-				else
-					ch->vol -= m & 15;
-				ch->vol = CLAMP(ch->vol, 0, 64);
-				volume_set(en, ch);
-			}
-			break;
-		case BC_TREMOLO:
-			if (!tick) {
-				if (p >> 4) ch->trem_speed = 4 * (p >> 4);
-				if (p & 15) ch->trem_depth = p & 15;
-			}
-			ch->trem_here = 1;
-			do_tremolo(en, ch, moving);
-			break;
-		case BC_VOLSLIDE: {
-			int d;
-			if (!tick && p)
-				ch->mem_d = p;
-			d = it_slide(en, ch->mem_d, tick);
-			if (d)
-				ch->vol = CLAMP(ch->vol + d, 0, 64);
-			/* an S3M's works the volume out on every tick */
-			volume_set(en, ch);
-			break;
-		}
-		case BC_CHANVOLSLIDE: {
-			int d;
-			if (!tick && p)
-				ch->mem_n = p;
-			d = it_slide(en, ch->mem_n, tick);
-			ch->chvol = CLAMP(ch->chvol + d, 0, 64);
-			break;
-		}
-		case BC_GLOBALSLIDE: {
-			int d;
-			if (!tick && p)
-				ch->mem_w = p;
-			d = it ? it_slide(en, ch->mem_w, tick) : s3m_global_slide(en, ch->mem_w, tick);
-			if (!en->live)
-				en->gvol = CLAMP(en->gvol + d, 0, 128);
-			break;
-		}
-		case BC_XMGLOBALSLIDE:
-			if (!tick && p)
-				ch->mem_h = p;
-			if (moving && !en->live) {
-				const int m = ch->mem_h;
-				en->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
-				en->gvol = CLAMP(en->gvol, 0, 64);
-			}
-			break;
-		case BC_PORTADOWNIT:
-		case BC_PORTAUPIT: {
-			const int dir = (cmd == BC_PORTADOWNIT) ? 1 : -1;
-			int m;
-			if (!tick && p)
-				ch->mem_ef = p;
-			m = ch->mem_ef;
-			if (m >= 0xF0) {
-				if (!tick)
-					ch->period += dir * 4 * (m & 15);
-			} else if (m >= 0xE0) {
-				if (!tick)
-					ch->period += dir * (m & 15);
-			} else if (tick) {
-				ch->period += dir * 4 * m;
-			}
-			break;
-		}
-		case BC_PORTAUP:
-		case BC_PORTADOWN: {
-			int *mem = (cmd == BC_PORTAUP) ? &ch->mem_1 : &ch->mem_2;
-			end_vc_vibrato(ch);
-			if (!tick && p)
-				*mem = p;
-			if (tick || !first)
-				ch->period += ((cmd == BC_PORTAUP) ? -4 : 4) * *mem;
-			break;
-		}
-		case BC_XFINEUP:
-		case BC_XFINEDOWN: {
-			int *mem = (cmd == BC_XFINEUP) ? &ch->mem_x1 : &ch->mem_x2;
-			if (!tick) {
-				end_vc_vibrato(ch);
-				if (p & 15)
-					*mem = p & 15;
-				ch->period += ((cmd == BC_XFINEUP) ? -1 : 1) * *mem;
-			}
-			break;
-		}
-		case BC_ARPEGGIO: {
-			int k, x, y;
-			/* every tick of the row but tick 0 ramps short, J00 too */
-			if (tick)
-				ch->short_ramp = 1;
-			if (it || is_s3m(en)) {
-				if (!tick && p)
-					ch->mem_j = p;
-				p = ch->mem_j;
-			}
-			if (!p)
-				break;
-			if (tick)
-				end_vc_vibrato(ch);
-			x = p >> 4;
-			y = p & 15;
-			/* an XM's steps count down to the row's end, but its first tick
-			 * plays the note */
-			k = xm && tick ? (en->speed - tick) % 3 : tick % 3;
-			if (k < 0)
-				k += 3;
-			k = (k == 0) ? 0 : (k == 1) ? x : y;
-			if (fl & BASS_FMT_LINEAR) {
-				ch->arp_ofs = -64 * k;
-			} else {
-				ch->arp_ofs = (int)((double)ch->period * arp_factor(en, k)) - ch->period;
-				/* 2.0's factor for an octave is a little under a half */
-				if (!it && k == 12 && !(en->b & BASS_B_PITCH_1X))
-					ch->arp_ofs = (ch->period - 1) / 2 - ch->period;
-			}
-			break;
-		}
-		case BC_OFFSET:
-			break; /* with the note */
-		case BC_SPEED:
-		case BC_TEMPO:
-		case BC_XMSPEED:
-		case BC_JUMP:
-		case BC_BREAK:
-			break; /* global, see row_globals() */
-		case BC_GLOBALVOL:
-			/* an XM's acts in its channel's turn, the others' in row_globals() */
-			if (xm && !tick && first && !en->live)
-				en->gvol = MIN(p, 64);
-			break;
-		case BC_RETRIG: {
-			int y;
-			if (!tick && p && it)
-				ch->mem_q = p;
-			else if (!tick)
-				ch->mem_q = keep_digits(ch->mem_q, p);
-			y = ch->mem_q & 15;
-			if (it) {
-				if (!y)
-					y = 1;
-				/* The count only moves on Qxy rows: a note starting on
-				 * one sets it to y, and every other tick of a Qxy row
-				 * counts down while the voice sounds. */
-				if (ch->new_note) {
-					ch->retrig = y;
-				} else if (ch->v.on && --ch->retrig <= 0) {
-					ch->retrig = y;
-					retrig_volume(ch, ch->mem_q >> 4);
-					retrigger(en, ch);
-				}
-			} else if (y && moving && !(tick % y) && ch->v.on) {
-				retrig_volume(ch, ch->mem_q >> 4);
-				volume_set(en, ch);
-				retrigger(en, ch);
-			}
-			break;
-		}
-		case BC_XMRETRIG: {
-			int y, k, others = 0;
-			if (!tick)
-				ch->mem_r = keep_digits(ch->mem_r, p);
-			/* tick 0 counts only when the row has nothing else */
-			for (k = 0; k < c->ncmd; k++)
-				if (c->cmd[k][0] != BC_XMRETRIG)
-					others = 1;
-			if (!tick && others)
-				break;
-			/* compare, then count */
-			y = ch->mem_r & 15;
-			if (ch->retrig >= y) {
-				ch->retrig = 0;
-				if ((ch->mem_r >> 4) & 7) {
-					retrig_volume(ch, ch->mem_r >> 4);
-					volume_set(en, ch);
-				}
-				retrigger(en, ch);
-				ch->vol_set = 1;
-				for (k = 0; k < c->ncmd; k++)
-					if (c->cmd[k][0] == BC_VOLUME) {
-						ch->vol = MIN(c->cmd[k][1], 64);
-						volume_set(en, ch);
-					}
-			}
-			ch->retrig++;
-			break;
-		}
-		case BC_XMTREMOR:
-		ft_tremor:
-			if (!tick && p)
-				ch->mem_i = p;
-			/* The volume switches on and off, each for one tick more than its
-			 * digit. A new parameter counts from the next switch. Tick 0 leaves
-			 * the state alone and goes by it, except in an S3M. */
-			if (moving || !ft) {
-				if (ch->tremor) {
-					ch->tremor--;
-				} else {
-					ch->tremor_state = ch->tremor_state == TREMOR_OPEN ? TREMOR_CLOSED : TREMOR_OPEN;
-					ch->tremor = ch->tremor_state == TREMOR_OPEN ? ch->mem_i >> 4 : ch->mem_i & 15;
-				}
-			}
-			/* the silence holds as a tremolo's volume does, and takes its place */
-			ch->trem_set = ch->tremor_state == TREMOR_CLOSED;
-			ch->trem_ofs = ch->trem_set ? -64 : 0;
-			ch->vol_set = 1;
-			ch->short_ramp = 1;
-			ch->trem_here = 1;
-			break;
-		case BC_TREMOR: {
-			int on, off;
-			if (!it)
-				goto ft_tremor;
-			if (!tick && p)
-				ch->mem_i = p;
-			on = ch->mem_i >> 4;
-			off = ch->mem_i & 15;
-			if (!(fl & BASS_FMT_ITNEW)) {
-				on++;
-				off++;
-			}
-			if (!on) on = 1;
-			if (!off) off = 1;
-			ch->trem_ofs = ch->tremor++ % (on + off) >= on ? -64 : 0;
-			ch->short_ramp = 1;
-			break;
-		}
-		case BC_CHANVOL:
-			if (!tick)
-				ch->chvol = MIN(p, 64);
-			break;
-		case BC_PANSLIDE: {
-			int hi, lo;
-			if (!tick && p)
-				ch->mem_p = p;
-			hi = ch->mem_p >> 4;
-			lo = ch->mem_p & 15;
-			if (lo == 15 && hi) {
-				if (!tick) ch->pan -= 4 * hi;
-			} else if (hi == 15 && lo) {
-				if (!tick) ch->pan += 4 * lo;
-			} else if (!hi) {
-				if (tick) ch->pan += 4 * lo;
-			} else if (!lo) {
-				if (tick) ch->pan -= 4 * hi;
-			}
-			ch->pan = ch->chpan = CLAMP(ch->pan, 0, 255);
-			break;
-		}
-		case BC_XMPANSLIDE:
-		case BC_XMVCPANSLIDE:
-			if (cmd == BC_XMPANSLIDE && !tick && p)
-				ch->mem_xp = p;
-			if (cmd == BC_XMPANSLIDE)
-				p = ch->mem_xp;
-			if (moving)
-				xm_pan_slide(ch, p);
-			break;
-		case BC_PANBRELLO:
-			ch->panbr_on = 1;
-			if (p >> 4) ch->panbr_speed = p >> 4;
-			if (p & 15) ch->panbr_depth = p & 15;
-			if ((ch->panbr_wave & 3) == 3) {
-				/* the position byte counts ticks between draws, and the
-				 * offset holds from one draw to the next */
-				if (ch->panbr_pos >= ch->panbr_speed) {
-					ch->panbr_ofs = (ch->panbr_depth * (bass_rand(en) % 513 - 256)) >> 5;
-					ch->panbr_pos = 0;
-				}
-				ch->panbr_pos = (ch->panbr_pos + 1) & 255;
-			} else {
-				const int w = waveform(en, ch->panbr_wave, ch->panbr_pos, 0, 0, 0);
-				const int v = (ch->panbr_depth * abs(w)) >> 5;
-				ch->panbr_ofs = (w < 0) ? -v : v;
-				ch->panbr_pos = (ch->panbr_pos + ch->panbr_speed) & 255;
-			}
-			break;
-		case BC_KEYOFF:
-			if (!tick)
-				ch->keyoff_tick = p;
-			/* An XM's K00 comes after the cell's note, number and volume column,
-			 * and does nothing before the first note. No Kxx acts when the row
-			 * repeats. */
-			if (tick == ch->keyoff_tick && (!xm || first) && (tick || (xm && ch->si)))
-				note_off(en, ch, 0);
-			break;
-		case BC_ENVPOS:
-			if (!tick && ch->ip) {
-				xm_env_seek(&ch->env[0], &ch->ip->env[0], p);
-				ch->vol_env_started = 1;
-			}
-			break;
-		case BC_XMVCSLIDE:
-			if (moving)
-				vc_slide(en, ch, p);
-			break;
-		case BC_XMVCFINE:
-			/* beside EDx too, only on the row's first play */
-			if (!tick && !ch->again && p) {
-				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
-				ch->vol = CLAMP(ch->vol, 0, 64);
-				volume_set(en, ch);
-			}
-			break;
-		case BC_XMEXTRA: {
-			const int x = p & 15;
-			if (!tick && (p >> 4 == 1 || p >> 4 == 2))
-				end_vc_vibrato(ch);
-			switch (p >> 4) {
-			case 1:
-				if (!tick && (first || !xm)) {
-					if (x) ch->mem_e1 = x;
-					if (x || !(fl & BASS_FMT_PT)) ch->period -= 4 * ch->mem_e1;
-				}
-				break;
-			case 2:
-				if (!tick && (first || !xm)) {
-					if (x) ch->mem_e2 = x;
-					if (x || !(fl & BASS_FMT_PT)) ch->period += 4 * ch->mem_e2;
-				}
-				break;
-			case 3: if (!tick) ch->glissando = x; break;
-			case 4: if (!tick) ch->vib_wave = pick_wave(en, x); break;
-			case 7: if (!tick) ch->trem_wave = pick_wave(en, x); break;
-			case 8:
-				if (!tick && ft) {
-					ch->pan = ch->chpan = 16 * x;
-					ch->surround = 0;
-				}
-				break;
-			case 9:
-				/* an E90 acts once, however often the row repeats */
-				if (x ? (moving && !(tick % x)) : (!tick && first)) {
-					if (!retrigger(en, ch))
-						break;
-					if (ft) {
-						restart_vibrato(ch);
-						restart_tremolo(ch);
-					}
-					if (xm) {
-						restart_envelopes(ch);
-						ch->restart_late = 1;
-					}
-				}
-				break;
-			case 0xA:
-				if (!tick && (first || !xm)) {
-					if (x) ch->mem_ea = x;
-					ch->vol = MIN(ch->vol + ch->mem_ea, 64);
-					volume_set(en, ch);
-				}
-				break;
-			case 0xB:
-				if (!tick && (first || !xm)) {
-					if (x) ch->mem_eb = x;
-					ch->vol = CLAMP(ch->vol - ch->mem_eb, 0, 64);
-					volume_set(en, ch);
-				}
-				break;
-			case 0xC:
-				if (tick == x) {
-					ch->vol = 0;
-					/* a slide over the whole tick */
-					if (!ft)
-						ch->short_ramp = 1;
-					volume_set(en, ch);
-				}
-				break;
-			/* EFx does nothing. 1.8 plays it in a MOD or MTM as ProTracker's
-			 * invert loop, which rewrites the sample; that isn't done here,
-			 * since the player never writes to samples. */
-			}
-			break;
-		}
-		case BC_SPECIAL: {
-			int x;
-			if (!tick) {
-				if (p)
-					ch->mem_s = p;
-				else
-					p = ch->mem_s;
-			} else if (!p) {
-				p = ch->mem_s;
-			}
-			x = p & 15;
-			switch (p >> 4) {
-			case 1: if (!tick && !it) ch->glissando = x; break;
-			case 3: if (!tick) ch->vib_wave = pick_wave(en, x); break;
-			case 4: if (!tick) ch->trem_wave = pick_wave(en, x); break;
-			case 5: if (!tick) ch->panbr_wave = x; break;
-			case 7:
-				if (tick)
+		case 9:
+			/* an E90 acts once, however often the row repeats */
+			if (x ? (moving && !(tick % x)) : (!tick && first)) {
+				if (!retrigger(en, ch))
 					break;
-				switch (x) {
-				case 0: case 1: case 2: {
-					int k;
-					for (k = 0; k < en->bg_top; k++) {
-						struct bass_chan *b = &en->bg[k];
-						if (!b->v.on || b->master != ch->num)
-							continue;
-						if (x == 0) bass_voice_stop(en, b, 1);
-						else if (x == 1) { b->keyon = 0; voice_set_loop(b); }
-						else b->fading = 1;
-					}
-					break;
+				if (ft) {
+					restart_vibrato(ch);
+					restart_tremolo(ch);
 				}
-				case 3: case 4: case 5: case 6: ch->nna = x - 3; break;
-				case 7: ch->env_off[0] = 1; break;
-				case 8: ch->env_off[0] = 0; break;
-				case 9: ch->env_off[1] = 1; break;
-				case 10: ch->env_off[1] = 0; break;
-				case 11: ch->env_off[2] = 1; break;
-				case 12: ch->env_off[2] = 0; break;
+				if (xm) {
+					restart_envelopes(ch);
+					ch->restart_late = 1;
 				}
-				break;
-			case 8:
-				if (!tick) {
-					ch->pan = ch->chpan = 16 * x;
-					ch->surround = 0;
-					/* 1.x keeps the pitch-pan offset */
-					if (!(en->b & BASS_B_EFFECTS_1X))
-						ch->ppan = 0;
-				}
-				break;
-			case 9:
-				if (!tick && x == 1)
-					ch->surround = 1;
-				if (!tick && x == 0xE && ch->v.step < 0 && !(en->b & BASS_B_EFFECTS_1X))
-					ch->v.step = -ch->v.step;
-				if (!tick && x == 0xF && !(en->b & BASS_B_EFFECTS_1X)) {
-					if (it)
-						ch->v.step = -abs(ch->v.step);
-					else if (ch->v.on)
-						s3m_backward(&ch->v);
-				}
-				break;
-			/* only IT offsets read it; in an S3M SAx is just the S command
-			 * a later S00 repeats */
-			case 0xA: if (!tick) ch->mem_ohigh = x; break;
-			case 0xC:
-				/* SCx cuts on every tick from x on. SC0's cut on tick 0
-				 * comes before the cell's own note starts, so that note
-				 * sounds for one tick (SPEC-player-bass 6.10). */
-				if (tick >= x && !(ch->new_note && !tick)) {
-					if (!it) {
-						/* a later note has the volume back */
-						bass_voice_stop(en, ch, 1);
-						break;
-					}
-					ch->vol = 0;
+			}
+			break;
+		case 0xA:
+			if (!tick && (first || !xm)) {
+				if (x) ch->mem_ea = x;
+				ch->vol = MIN(ch->vol + ch->mem_ea, 64);
+				volume_set(en, ch);
+			}
+			break;
+		case 0xB:
+			if (!tick && (first || !xm)) {
+				if (x) ch->mem_eb = x;
+				ch->vol = CLAMP(ch->vol - ch->mem_eb, 0, 64);
+				volume_set(en, ch);
+			}
+			break;
+		case 0xC:
+			if (tick == x) {
+				ch->vol = 0;
+				/* a slide over the whole tick */
+				if (!ft)
 					ch->short_ramp = 1;
-				}
-				break;
-			case 0xF: if (!tick) ch->sfx = x; break;
+				volume_set(en, ch);
 			}
 			break;
+		/* EFx does nothing. 1.8 plays it in a MOD or MTM as ProTracker's
+		 * invert loop, which rewrites the sample; that isn't done here,
+		 * since the player never writes to samples. */
 		}
-		case BC_MIDI:
-			if (!tick && it)
-				apply_zxx(en, ch, p);
+		break;
+	}
+	case BC_SPECIAL: {
+		int x;
+		if (!tick) {
+			if (p)
+				ch->mem_s = p;
+			else
+				p = ch->mem_s;
+		} else if (!p) {
+			p = ch->mem_s;
+		}
+		x = p & 15;
+		switch (p >> 4) {
+		case 1: if (!tick && !it) ch->glissando = x; break;
+		case 3: if (!tick) ch->vib_wave = pick_wave(en, x); break;
+		case 4: if (!tick) ch->trem_wave = pick_wave(en, x); break;
+		case 5: if (!tick) ch->panbr_wave = x; break;
+		case 7:
+			if (tick)
+				break;
+			switch (x) {
+			case 0: case 1: case 2: {
+				int k;
+				for (k = 0; k < en->bg_top; k++) {
+					struct bass_chan *b = &en->bg[k];
+					if (!b->v.on || b->master != ch->num)
+						continue;
+					if (x == 0) bass_voice_stop(en, b, 1);
+					else if (x == 1) { b->keyon = 0; voice_set_loop(b); }
+					else b->fading = 1;
+				}
+				break;
+			}
+			case 3: case 4: case 5: case 6: ch->nna = x - 3; break;
+			case 7: ch->env_off[0] = 1; break;
+			case 8: ch->env_off[0] = 0; break;
+			case 9: ch->env_off[1] = 1; break;
+			case 10: ch->env_off[1] = 0; break;
+			case 11: ch->env_off[2] = 1; break;
+			case 12: ch->env_off[2] = 0; break;
+			}
 			break;
+		case 8:
+			if (!tick) {
+				ch->pan = ch->chpan = 16 * x;
+				ch->surround = 0;
+				/* 1.x keeps the pitch-pan offset */
+				if (!(en->b & BASS_B_EFFECTS_1X))
+					ch->ppan = 0;
+			}
+			break;
+		case 9:
+			if (!tick && x == 1)
+				ch->surround = 1;
+			if (!tick && x == 0xE && ch->v.step < 0 && !(en->b & BASS_B_EFFECTS_1X))
+				ch->v.step = -ch->v.step;
+			if (!tick && x == 0xF && !(en->b & BASS_B_EFFECTS_1X)) {
+				if (it)
+					ch->v.step = -abs(ch->v.step);
+				else if (ch->v.on)
+					s3m_backward(&ch->v);
+			}
+			break;
+		/* only IT offsets read it; in an S3M SAx is just the S command
+		 * a later S00 repeats */
+		case 0xA: if (!tick) ch->mem_ohigh = x; break;
+		case 0xC:
+			/* SCx cuts on every tick from x on. SC0's cut on tick 0
+			 * comes before the cell's own note starts, so that note
+			 * sounds for one tick (SPEC-player-bass 6.10). */
+			if (tick >= x && !(ch->new_note && !tick)) {
+				if (!it) {
+					/* a later note has the volume back */
+					bass_voice_stop(en, ch, 1);
+					break;
+				}
+				ch->vol = 0;
+				ch->short_ramp = 1;
+			}
+			break;
+		case 0xF: if (!tick) ch->sfx = x; break;
 		}
+		break;
+	}
+	case BC_MIDI:
+		if (!tick && it)
+			apply_zxx(en, ch, p);
+		break;
+	}
+}
+
+/* the effects of a cell on one tick */
+static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
+	int first)
+{
+	int i, has_vib = 0;
+
+	/* arpeggio, tremolo and tremor act on one tick at a time */
+	ch->arp_ofs = 0;
+	if (is_it(en) || !ch->trem_set)
+		ch->trem_ofs = 0;
+
+	for (i = 0; i < c->ncmd; i++) {
+		const int cmd = c->cmd[i][0];
+
+		has_vib |= cmd == BC_VIBRATO || cmd == BC_FINEVIBRATO || cmd == BC_VIBRATOVOL || cmd == BC_XMVCVIBDEPTH;
+		run_command(en, ch, c, cmd, c->cmd[i][1], tick, first);
 	}
 
 	/* without vibrato on the row the offset goes, except an XM volume
