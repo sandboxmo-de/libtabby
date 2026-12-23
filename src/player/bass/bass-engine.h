@@ -140,6 +140,7 @@ struct bass_chan {
 	int ins_started;        /* a number, an E9x or an EDx has started an instrument here. Until then
 	                         * one that a number alone named has envelopes that give 0, and nothing
 	                         * of it runs. */
+	int vol_env_started;    /* the same for just the volume envelope, which an Lxx starts too */
 	int vol_set;            /* something set the volume on this tick */
 	int gvol;               /* the global volume the channel plays at */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */

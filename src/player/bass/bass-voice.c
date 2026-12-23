@@ -978,7 +978,7 @@ static void restart_envelopes(struct bass_chan *ch)
 	ch->keyon = 1;
 	ch->fading = 0;
 	if (ch->ip)
-		ch->ins_started = 1;
+		ch->ins_started = ch->vol_env_started = 1;
 	for (i = 0; ch->ip && i < 3; i++)
 		if (ch->ip->env[i].flags & BASS_ENV_ON)
 			xm_env_restart(&ch->env[i], &ch->ip->env[i]);
@@ -1264,12 +1264,12 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 
-	if (ip && !ch->failed && ch->ins_started) {
-		if (ch->fading)
+	if (ip && !ch->failed) {
+		if (ch->fading && ch->ins_started)
 			ch->fade = MAX(ch->fade - (int32_t)ip->fadeout, 0);
-		if (ip->env[0].flags & BASS_ENV_ON)
+		if ((ip->env[0].flags & BASS_ENV_ON) && ch->vol_env_started)
 			ch->env_level = xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon);
-		if (ip->env[1].flags & BASS_ENV_ON)
+		if ((ip->env[1].flags & BASS_ENV_ON) && ch->ins_started)
 			xm_env_tick(&ch->env[1], &ip->env[1], ch->keyon);
 	}
 	xm_autovibrato(ch);
@@ -1312,9 +1312,11 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		vv = (int)((gvol * (uint32_t)vol * (uint32_t)ch->fade) >> 13);
 	}
 	if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
-		e = waits ? 0 : env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm);
+		const int runs = !waits || ch->vol_env_started;
+
+		e = runs ? env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm) : 0;
 		vv = e * vv >> 6;
-		if (!waits)
+		if (runs)
 			ch->env_level = e;
 		if (it && ch->env[0].ended) {
 			ch->fading = 1;
@@ -2039,9 +2041,10 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			break;
 		case BC_ENVPOS:
 			if (!tick && ch->ip) {
-				int k;
-				for (k = 0; k < 2; k++)
-					xm_env_seek(&ch->env[k], &ch->ip->env[k], p);
+				xm_env_seek(&ch->env[0], &ch->ip->env[0], p);
+				ch->vol_env_started = 1;
+				if (ch->ins_started)
+					xm_env_seek(&ch->env[1], &ch->ip->env[1], p);
 			}
 			break;
 		case BC_XMVCSLIDE:
