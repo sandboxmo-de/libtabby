@@ -113,10 +113,10 @@ if(TABBY_SONG)
 		src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c)
 endif()
 
-# The BASS player's ln, sin and powers of two come from geom's f64 module (geom 1.0.0,
-# github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to libtabby.
-# GEOM_F64_REVISION names the module's results, bit for bit, so another revision is refused.
-set(GEOM_DIR "" CACHE PATH "geom's source folder (1.0.0); empty means a geom folder next to libtabby")
+# The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
+# github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to libtabby.
+# SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
+set(SAMEBITS_DIR "" CACHE PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
 	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c
 		src/player/bass/bass-mix.c src/player/bass/bass-model.c
@@ -125,18 +125,21 @@ if(TABBY_SONG AND TABBY_PLAYER)
 		src/player/it/it-edit.c src/player/it/it-preview.c src/player/it/it-snapshot.c
 		src/player/bass/bass-preview.c src/player/bass/bass-snapshot.c
 		src/player/preview.c)
-	set(TABBY_GEOM_DIR "${GEOM_DIR}")
-	if(NOT TABBY_GEOM_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../geom")
-		get_filename_component(TABBY_GEOM_DIR "${PROJECT_SOURCE_DIR}/../geom" ABSOLUTE)
+	if(GEOM_DIR AND NOT SAMEBITS_DIR)
+		message(FATAL_ERROR "tabby: the player needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR")
 	endif()
-	if(NOT EXISTS "${TABBY_GEOM_DIR}/include/geom/f64/f64.h")
-		message(FATAL_ERROR "tabby: the player needs geom 1.0.0: set GEOM_DIR, or put geom next to libtabby")
+	set(TABBY_SAMEBITS_DIR "${SAMEBITS_DIR}")
+	if(NOT TABBY_SAMEBITS_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../samebits")
+		get_filename_component(TABBY_SAMEBITS_DIR "${PROJECT_SOURCE_DIR}/../samebits" ABSOLUTE)
 	endif()
-	file(STRINGS "${TABBY_GEOM_DIR}/include/geom/f64/f64.h" TABBY_GEOM_REVISION REGEX "^#define GEOM_F64_REVISION 2$")
-	if(NOT TABBY_GEOM_REVISION)
-		message(FATAL_ERROR "tabby: ${TABBY_GEOM_DIR} isn't geom 1.0.0 (its f64 module isn't revision 2)")
+	if(NOT EXISTS "${TABBY_SAMEBITS_DIR}/include/samebits/f64.h")
+		message(FATAL_ERROR "tabby: the player needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby")
 	endif()
-	list(APPEND TABBY_SOURCES ${TABBY_GEOM_DIR}/src/f64/f64_exp.c ${TABBY_GEOM_DIR}/src/f64/f64_trig.c)
+	file(STRINGS "${TABBY_SAMEBITS_DIR}/include/samebits/f64.h" TABBY_SAMEBITS_REVISION REGEX "^#define SB_F64_REVISION 2$")
+	if(NOT TABBY_SAMEBITS_REVISION)
+		message(FATAL_ERROR "tabby: ${TABBY_SAMEBITS_DIR} isn't samebits 1.0.0 (its f64 module isn't revision 2)")
+	endif()
+	list(APPEND TABBY_SOURCES ${TABBY_SAMEBITS_DIR}/src/f64/f64_exp.c ${TABBY_SAMEBITS_DIR}/src/f64/f64_trig.c)
 endif()
 
 if(TABBY_DECODER_NAMES)
@@ -162,7 +165,7 @@ target_include_directories(tabby PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
 if(TABBY_SONG AND TABBY_PLAYER)
-	target_include_directories(tabby PRIVATE ${TABBY_GEOM_DIR}/include)
+	target_include_directories(tabby PRIVATE ${TABBY_SAMEBITS_DIR}/include)
 endif()
 # A player's events go on the effects pool's event ring; without the pool
 # there's no ring, and asking for events is an argument error.
@@ -316,7 +319,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 	if(TABBY_SONG AND TABBY_PLAYER)
 		add_executable(tabby-player-test tests/player/player-test.c tools/dump/sha256.c)
 		set_target_properties(tabby-player-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
-		target_include_directories(tabby-player-test PRIVATE src tools/dump ${TABBY_GEOM_DIR}/include)
+		target_include_directories(tabby-player-test PRIVATE src tools/dump ${TABBY_SAMEBITS_DIR}/include)
 		add_test(NAME player-math COMMAND tabby-player-test math)
 		add_test(NAME player-stopback COMMAND tabby-player-test stopback ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-delay-repeat COMMAND tabby-player-test delay-repeat ${PROJECT_SOURCE_DIR}/tests/player/vectors)

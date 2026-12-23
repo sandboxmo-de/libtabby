@@ -10,19 +10,24 @@ CFLAGS ?= -O2
 # A project header that sets the build masks (see include/tabby/config.h).
 TABBY_CONFIG ?=
 
-# The BASS player's ln, sin and powers of two come from geom's f64 module (geom 1.0.0,
-# github.com/sandboxmo-de/geom), found through GEOM_DIR or a geom folder next to this one.
-# GEOM_F64_REVISION names the module's results, bit for bit, so another revision is refused.
-GEOM_DIR ?= $(firstword $(wildcard ../geom))
-ifeq ($(GEOM_DIR),)
-$(error libtabby's player needs geom 1.0.0: set GEOM_DIR, or put geom next to libtabby)
+# The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
+# github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to this one.
+# SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
+ifeq ($(SAMEBITS_DIR),)
+ifneq ($(GEOM_DIR),)
+$(error libtabby's player needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR)
 endif
-ifeq ($(shell grep -c '^.define GEOM_F64_REVISION 2$$' $(GEOM_DIR)/include/geom/f64/f64.h 2>/dev/null),1)
+endif
+SAMEBITS_DIR ?= $(firstword $(wildcard ../samebits))
+ifeq ($(SAMEBITS_DIR),)
+$(error libtabby's player needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby)
+endif
+ifeq ($(shell grep -c '^.define SB_F64_REVISION 2$$' $(SAMEBITS_DIR)/include/samebits/f64.h 2>/dev/null),1)
 else
-$(error GEOM_DIR=$(GEOM_DIR) isn't geom 1.0.0 (its f64 module isn't revision 2))
+$(error SAMEBITS_DIR=$(SAMEBITS_DIR) isn't samebits 1.0.0 (its f64 module isn't revision 2))
 endif
-GEOM_CFLAGS = -I$(GEOM_DIR)/include
-GEOM_SRCS = $(GEOM_DIR)/src/f64/f64_exp.c $(GEOM_DIR)/src/f64/f64_trig.c
+SAMEBITS_CFLAGS = -I$(SAMEBITS_DIR)/include
+SAMEBITS_SRCS = $(SAMEBITS_DIR)/src/f64/f64_exp.c $(SAMEBITS_DIR)/src/f64/f64_trig.c
 
 TABBY_CFLAGS = -std=c99 -Wall -Wextra -pedantic -ffp-contract=off -Iinclude
 ifneq ($(TABBY_CONFIG),)
@@ -44,8 +49,8 @@ PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-vo
 	src/player/preview.c
 SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SRCS) $(STREAM_SRCS) $(SONG_SRCS) \
 	$(PLAYER_SRCS)
-GEOM_OBJS = src/player/geom-f64_exp.o src/player/geom-f64_trig.o
-OBJS = $(SRCS:.c=.o) $(GEOM_OBJS)
+SAMEBITS_OBJS = src/player/samebits-f64_exp.o src/player/samebits-f64_trig.o
+OBJS = $(SRCS:.c=.o) $(SAMEBITS_OBJS)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/edit.h include/tabby/player.h include/tabby/preview.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
@@ -75,17 +80,17 @@ src/player/player.o src/player/preview.o src/player/it/it-preview.o src/player/i
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/it/it-mix.o: src/player/it/it-interp.h
-src/player/bass/bass-voice.o: TABBY_CFLAGS += $(GEOM_CFLAGS)
-src/player/bass/bass-voice.o: src/player/bass/bass_tables.h build/geom-config
+src/player/bass/bass-voice.o: TABBY_CFLAGS += $(SAMEBITS_CFLAGS)
+src/player/bass/bass-voice.o: src/player/bass/bass_tables.h build/samebits-config
 src/player/bass/bass.o: src/player/bass/bass_tables.h
 
-# geom's f64 module, compiled into libtabby.a. build/geom-config holds the folder it came from, so
-# a new GEOM_DIR rebuilds what depends on it.
-build/geom-config: FORCE
+# samebits' f64 module, compiled into libtabby.a. build/samebits-config holds the folder it came from, so
+# a new SAMEBITS_DIR rebuilds what depends on it.
+build/samebits-config: FORCE
 	@mkdir -p build
-	@echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" | cmp -s - $@ || echo "$(abspath $(GEOM_DIR)) $(GEOM_CFLAGS)" > $@
-src/player/geom-%.o: $(GEOM_DIR)/src/f64/%.c $(wildcard $(GEOM_DIR)/src/f64/*.h) $(GEOM_DIR)/include/geom/f64/f64.h build/geom-config
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -c -o $@ $<
+	@echo "$(abspath $(SAMEBITS_DIR)) $(SAMEBITS_CFLAGS)" | cmp -s - $@ || echo "$(abspath $(SAMEBITS_DIR)) $(SAMEBITS_CFLAGS)" > $@
+src/player/samebits-%.o: $(SAMEBITS_DIR)/src/f64/%.c $(wildcard $(SAMEBITS_DIR)/src/f64/*.h) $(SAMEBITS_DIR)/include/samebits/f64.h build/samebits-config
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) $(CFLAGS) -c -o $@ $<
 FORCE:
 
 # The structural dump of a module (TESTPLAN-song-loaders section 3), for comparing an import
@@ -223,8 +228,8 @@ check-ring: $(TESTDIR)/ring-test
 # compiler and platform with TSan, so it isn't part of check.
 TSAN_CFLAGS = -O1 -g -fsanitize=thread
 $(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) -Wno-unused-function -Isrc -DRT_THREADS $(TSAN_CFLAGS) -pthread -o $@ \
-		tests/stream/ring-test.c $(SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Wno-unused-function -Isrc -DRT_THREADS $(TSAN_CFLAGS) -pthread -o $@ \
+		tests/stream/ring-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
@@ -317,8 +322,8 @@ check-sfx-tables: | $(TESTDIR)
 	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
 	@echo "ok   src/sfx tables match their generator"
 
-$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a build/geom-config | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
+$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a build/samebits-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
 		libtabby.a -lm
 
 $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
@@ -393,8 +398,8 @@ check-it-player: $(TESTDIR)/it-player-test
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
 
 $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
-		tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
@@ -412,15 +417,15 @@ check-edit: $(TESTDIR)/edit-test
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
-		tests/player/edit-test.c $(SRCS) $(GEOM_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
+		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
-		tests/player/edit-test.c $(SRCS) $(GEOM_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
+		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 # Only a few files: making a player takes minutes on some of the others this way
 check-edit-tsan: $(TESTDIR)/edit-test-tsan
@@ -449,15 +454,15 @@ bench-live: $(TESTDIR)/live-test
 	$(TESTDIR)/live-test bench $(firstword $(wildcard tests/player/vectors/p16-stereo.it))
 
 $(TESTDIR)/live-test-asan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc $(SAN_CFLAGS) -Wno-unused-function -o $@ \
-		tests/player/live-test.c $(SRCS) $(GEOM_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/live-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-live-asan: $(TESTDIR)/live-test-asan
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test-asan $$c $(PLAYER_FILES) || exit 1; done
 
 $(TESTDIR)/live-test-tsan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
-		tests/player/live-test.c $(SRCS) $(GEOM_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
+		tests/player/live-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-live-tsan: $(TESTDIR)/live-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan threads $(LIVE_THREAD_FILES)
@@ -465,8 +470,8 @@ check-live-tsan: $(TESTDIR)/live-test-tsan
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
 $(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(GEOM_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
-		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(GEOM_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan math

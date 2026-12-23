@@ -15,7 +15,7 @@
 
 #include <math.h>
 
-#include "geom/f64/f64.h"
+#include "samebits/f64.h"
 
 /* No fused multiply-adds, so the filter and step come out the same on every
  * platform. */
@@ -37,32 +37,32 @@ static int bass_rand(struct bass_engine *en)
 /* ------------------------------------------------------------------------ */
 /* the math library (SPEC-player-bass 10)
  *
- * ln, sin and the powers of two come from geom's f64 module, which gives
+ * ln, sin and the powers of two come from samebits' f64 module, which gives
  * the same bits on every platform. The arguments are formed in double the
  * way BASS forms them. */
 
-static double m_ln(int n) { return geom_f64_log((double)n); }
-static double m_sin(int i) { return geom_f64_sin(i * 0.024736950028266088); }
+static double m_ln(int n) { return sb_f64_log((double)n); }
+static double m_sin(int i) { return sb_f64_sin(i * 0.024736950028266088); }
 
 /* 2^(-k / 12) */
-static double m_arp(int k) { return geom_f64_exp2(-k / 12.0); }
+static double m_arp(int k) { return sb_f64_exp2(-k / 12.0); }
 
 /* 2^(-(pe - 1024) / 768) */
-static double m_penv(int pe) { return geom_f64_exp2(-(double)(pe - 1024) / 768.0); }
+static double m_penv(int pe) { return sb_f64_exp2(-(double)(pe - 1024) / 768.0); }
 
 /* 2^(r * C1), C1 a float; 2.x resonance */
-static double m_res_c1(int r) { return geom_f64_exp2((double)r * (double)-0.031143074855208397f); }
+static double m_res_c1(int r) { return sb_f64_exp2((double)r * (double)-0.031143074855208397f); }
 
 /* 2^(-r * C); 1.x resonance */
-static double m_res_c(int r) { return geom_f64_exp2(-(double)r * 0.031143076087580063); }
+static double m_res_c(int r) { return sb_f64_exp2(-(double)r * 0.031143076087580063); }
 
 /* 2^(x * C2) and 2^(x * C3), C2 and C3 floats; 2.x cutoff */
-static double m_cut_c2(int x) { return geom_f64_exp2((double)x * (double)-0.0416666679084301f); }
-static double m_cut_c3(int x) { return geom_f64_exp2((double)x * (double)-0.05000000074505806f); }
+static double m_cut_c2(int x) { return sb_f64_exp2((double)x * (double)-0.0416666679084301f); }
+static double m_cut_c3(int x) { return sb_f64_exp2((double)x * (double)-0.05000000074505806f); }
 
 /* 2^(-x / 24) and 2^(-x / 120); 1.x cutoff */
-static double m_cut_24(int x) { return geom_f64_exp2(-(double)x / 24.0); }
-static double m_cut_120(int x) { return geom_f64_exp2(-(double)x / 120.0); }
+static double m_cut_24(int x) { return sb_f64_exp2(-(double)x / 24.0); }
+static double m_cut_120(int x) { return sb_f64_exp2(-(double)x / 120.0); }
 
 /* The two that a note asks for every tick, kept for the next one: a pitch
  * envelope is often on a level stretch, and an arpeggio has 16 offsets */

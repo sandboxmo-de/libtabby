@@ -18,7 +18,7 @@
  *   player-test events FILE...      row, wrap and end events
  *   player-test mute FILE...        mute and solo keep the channels running
  *   player-test rebind FILE...      rebinding to equal assets changes nothing
- *   player-test math                geom's ln, sin and exp2 against libtabby's pins
+ *   player-test math                samebits' ln, sin and exp2 against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test delay-repeat DIR    a delayed note under a pattern delay
  *   player-test gslide-delay DIR    an XM global volume slide under a pattern delay
@@ -49,7 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "geom/f64/f64.h"
+#include "samebits/f64.h"
 #include "player/bass/bass.h"
 #include "tabby/asset.h"
 #include "tabby/player.h"
@@ -938,18 +938,18 @@ static int rebind(int nfiles, char **files)
 	return bad != 0;
 }
 
-/* The sha256 of the values the player can ask geom for, as little-endian
+/* The sha256 of the values the player can ask samebits for, as little-endian
  * doubles, one run of integer inputs at a time (SPEC-player-bass 10.5) */
-static double v_ln(int n) { return geom_f64_log((double)n); }
-static double v_sin(int i) { return geom_f64_sin(i * 0.024736950028266088); }
-static double v_arp(int k) { return geom_f64_exp2(-k / 12.0); }
-static double v_penv(int pe) { return geom_f64_exp2(-(double)(pe - 1024) / 768.0); }
-static double v_res_c1(int r) { return geom_f64_exp2((double)r * (double)-0.031143074855208397f); }
-static double v_res_c(int r) { return geom_f64_exp2(-(double)r * 0.031143076087580063); }
-static double v_cut_c2(int x) { return geom_f64_exp2((double)x * (double)-0.0416666679084301f); }
-static double v_cut_c3(int x) { return geom_f64_exp2((double)x * (double)-0.05000000074505806f); }
-static double v_cut_24(int x) { return geom_f64_exp2(-(double)x / 24.0); }
-static double v_cut_120(int x) { return geom_f64_exp2(-(double)x / 120.0); }
+static double v_ln(int n) { return sb_f64_log((double)n); }
+static double v_sin(int i) { return sb_f64_sin(i * 0.024736950028266088); }
+static double v_arp(int k) { return sb_f64_exp2(-k / 12.0); }
+static double v_penv(int pe) { return sb_f64_exp2(-(double)(pe - 1024) / 768.0); }
+static double v_res_c1(int r) { return sb_f64_exp2((double)r * (double)-0.031143074855208397f); }
+static double v_res_c(int r) { return sb_f64_exp2(-(double)r * 0.031143076087580063); }
+static double v_cut_c2(int x) { return sb_f64_exp2((double)x * (double)-0.0416666679084301f); }
+static double v_cut_c3(int x) { return sb_f64_exp2((double)x * (double)-0.05000000074505806f); }
+static double v_cut_24(int x) { return sb_f64_exp2(-(double)x / 24.0); }
+static double v_cut_120(int x) { return sb_f64_exp2(-(double)x / 120.0); }
 
 static const struct { const char *name; double (*fn)(int); int first, last; const char *sha256; } math_pins[] = {
 	{ "ln", v_ln, 1, 67, "545e4f5659bb05e679e910a6b8b3066dca3033a9582a0827d83d37f9370eb358" },
@@ -998,7 +998,7 @@ static int math(void)
 		}
 	}
 	if (!bad)
-		printf("ok   player math: %d values from geom %s match their pins\n", values, "f64");
+		printf("ok   player math: %d values from samebits %s match their pins\n", values, "f64");
 	return bad != 0;
 }
 
