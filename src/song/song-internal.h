@@ -620,6 +620,15 @@ void tabby_itr_free_patterns(struct tabby_itr_song *s, const uint8_t own[30]);
 int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct tabby_song_mem *mem,
 	struct tabby_itr_pattern *out);
 void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern *pat);
+/* The same for stored, as if it were pattern p of the sequence */
+int tabby_itr_derive_stored(const tabby_song_sequence *q, uint32_t p, const struct tabby_song_pattern *stored,
+	struct tabby_song_mem *mem, struct tabby_itr_pattern *out);
+/* One source-form cell on its own, in any format but 669 and STM */
+void tabby_itr_source_cell(const tabby_song_sequence *q, const struct tabby_song_cell *in, uint32_t channel,
+	struct tabby_itr_cell *out);
+/* The row of an MTM's pattern p, with so many rows, that gets a break for being
+ * the last one that counts; -1 for none */
+int tabby_itr_mtm_break_row(const tabby_song_sequence *q, uint32_t p, uint32_t rows);
 /* An IT-rules cell as a stored one in the IT form. Commands IT has no
  * letter for take the types of tabby/song.h that mean the same. */
 void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out);
@@ -821,6 +830,13 @@ int tabby_bass_note_shift(const struct tabby_bass_kind *k);
 /* An IT-form cell as the player reads it in such a song */
 void tabby_bass_note_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
 	struct tabby_bass_cell *out);
+/* And one in the song's own form, in a format BASS loads. An S3M's X is read
+ * as 2.0 does. */
+void tabby_bass_source_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
+	struct tabby_bass_cell *out);
+/* The kind of a sequence whose BASS form hasn't been derived; flags only has
+ * TABBY_BF_IT, or for an MO3 its header's word */
+void tabby_bass_kind_of(const tabby_song_sequence *q, struct tabby_bass_kind *k);
 /* The records of a sample or an instrument from anywhere, for a note in such
  * a song. One of the song's own format gives what the derivation gives; any
  * other is converted from its C5 speed and IT-rules values. In a MOD song the
