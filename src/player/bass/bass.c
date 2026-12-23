@@ -642,21 +642,23 @@ static int row_stops(struct bass_player *bp, int p, int r)
 	return 0;
 }
 
-/* Whether the row after this one holds an XM F00. BASS reads the next row
- * as the last tick of the current one starts, so F00 acts a tick early. */
-static int next_row_stops(struct bass_player *bp)
+/* The pattern and row that play after this row, or 0 at the end of the song. BASS
+ * reads them as the last tick of the current row starts, so what a row does to the
+ * whole song can act a tick early. */
+static int row_ahead(struct bass_player *bp, int *pattern, int *row)
 {
 	int o = bp->order, r = bp->row + 1, p;
 
+	*pattern = bp->pattern;
 	if (bp->steered && stays(bp)) {
-		p = bp->pattern;
-		r = bp->jump_pending ? bp->next_row : r;
-		goto found;
+		*row = bp->jump_pending ? bp->next_row : r;
+		return 1;
 	}
 	if (bp->steered && bp->queued < 0) {
-		p = bp->mode == TABBY_MODE_SONG && order_playable(bp, o) ? bp->bs->orders[o] : bp->pattern;
-		r = first_row(bp);
-		goto found;
+		if (bp->mode == TABBY_MODE_SONG && order_playable(bp, o))
+			*pattern = bp->bs->orders[o];
+		*row = first_row(bp);
+		return 1;
 	}
 	if (bp->steered) {
 		o = bp->queued;
@@ -676,10 +678,47 @@ static int next_row_stops(struct bass_player *bp)
 			return 0;
 		p = bp->bs->orders[o];
 	}
-	if (r >= bp->bs->rows[p])
-		r = 0;
-found:
-	return row_stops(bp, p, r);
+	*pattern = p;
+	*row = r < bp->bs->rows[p] ? r : 0;
+	return 1;
+}
+
+/* The same where the song goes on from its restart position after the end */
+static int row_ahead_or_first(struct bass_player *bp, int *pattern, int *row)
+{
+	int o;
+
+	if (row_ahead(bp, pattern, row))
+		return 1;
+	o = find_order(bp, bp->bs->restart);
+	if (o < 0)
+		o = find_order(bp, 0);
+	if (o < 0)
+		return 0;
+	*pattern = bp->bs->orders[o];
+	*row = bp->jump_pending && bp->next_row < bp->bs->rows[*pattern] ? bp->next_row : 0;
+	return 1;
+}
+
+/* An E0x in a MOD on 1.8 switches a low-pass filter on (x even) or off for the whole
+ * song. It acts on the last tick before its row, and the last one in the row counts. */
+static void switch_lowpass(struct bass_player *bp)
+{
+	int c, i, p, r;
+
+	if (!row_ahead_or_first(bp, &p, &r))
+		return;
+	for (c = 0; c < bp->bs->channels; c++) {
+		struct bass_cell cell;
+
+		bass_song_cell(bp->bs, &bp->last_row, p, r, c, &cell);
+		for (i = 0; i < cell.ncmd; i++) {
+			if (cell.cmd[i][0] != BC_XMEXTRA || cell.cmd[i][1] >> 4)
+				continue;
+			bp->en.lowpass = !(cell.cmd[i][1] & 1);
+			bp->en.lowpass_y[0] = bp->en.lowpass_y[1] = 0;
+		}
+	}
 }
 
 /* The song's flags that an edit changes from the next row on */
@@ -829,7 +868,7 @@ static int global_volume_acts(const struct bass_player *bp)
 
 static void run_tick(struct bass_player *bp)
 {
-	int c;
+	int c, p, r;
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
@@ -845,7 +884,8 @@ static void run_tick(struct bass_player *bp)
 	bp->tick++;
 	if (f00_stops(bp) && (bp->loops || bp->mode == TABBY_MODE_PATTERN)
 	    && bp->mode <= TABBY_MODE_PATTERN
-	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps && next_row_stops(bp)) {
+	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps && row_ahead(bp, &p, &r)
+	    && row_stops(bp, p, r)) {
 		speed_zero(bp);
 		return;
 	}
@@ -893,6 +933,9 @@ static void run_tick(struct bass_player *bp)
 	if (bp->live_set)
 		live_tick(bp);
 	row_globals(bp, bp->tick);
+	if (bp->ruleset == TABBY_SONG_RULES_BASS18 && is_mod(&bp->en) && bp->mode <= TABBY_MODE_PATTERN
+	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps)
+		switch_lowpass(bp);
 	bp->en.gvol_acts = is_xm(&bp->en) && global_volume_acts(bp);
 	for (c = 0; c < nchan; c++) {
 		if (is_live(bp, c))
@@ -980,6 +1023,8 @@ static void mix_piece(struct bass_player *bp, int n)
 
 	for (c = 0; c < voice_count(bp); c++)
 		bass_mix_chan(&bp->en, voice_at(bp, c), n);
+	if (bp->en.lowpass)
+		bass_lowpass(&bp->en, n);
 }
 
 /* Mixes n frames of the current tick (n at most what's left of it) in
@@ -1121,6 +1166,7 @@ static void full_reset(struct bass_player *bp)
 	bp->live_set = 0;
 	bp->live_channels = 0;
 	bp->peak = 0;
+	bp->en.lowpass = 0;
 	memset(bp->bg, 0, sizeof(bp->bg));
 	for (c = 0; c < 64; c++)
 		bass_chan_init(&bp->en, &bp->ch[c], c, bs->chn_vol[c], bs->chn_pan[c]);
@@ -1252,6 +1298,7 @@ static void leave_tick(struct bass_player *bp, int cut)
 	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->seek_base = bp->delivered;
 	bp->peak = 0;
+	bp->en.lowpass = 0;
 }
 
 int bass_player_seek(struct bass_player *bp, int order, int row, int cut)

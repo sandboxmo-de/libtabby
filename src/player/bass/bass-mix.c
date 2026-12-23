@@ -528,6 +528,32 @@ void bass_set_piece(struct bass_engine *en)
 	en->piece = units * (3 - en->chans);
 }
 
+void bass_lowpass(struct bass_engine *en, int n)
+{
+	static const struct { unsigned rate; float a, d; } law[] = {
+		{ 48000, 0.864301f, 5.0f }, { 44100, 0.853226f, 3.7f }, { 22050, 0.727955f, 1.973f }, { 0, 0.529977f, 1.121f },
+	};
+	int i = 0, c, k;
+
+	while (en->rate < law[i].rate)
+		i++;
+	for (c = 0; c < en->chans; c++) {
+		const double a = law[i].a, d = law[i].d;
+		int32_t *acc = en->acc + c;
+		double y = en->lowpass_y[c];
+
+		/* too small to count beside any value that isn't 0, and slow to go on with */
+		if (fabs(y) < 1e-30)
+			y = 0;
+		for (k = 0; k < n; k++, acc += en->chans) {
+			y = a * y + *acc / d;
+			*acc = clamp_i32(y);
+		}
+		en->lowpass_y[c] = y;
+	}
+	en->acc_used = MAX(en->acc_used, n);
+}
+
 /* drops the first n frames of the accumulator */
 void bass_acc_shift(struct bass_engine *en, int n)
 {

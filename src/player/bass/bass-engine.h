@@ -242,6 +242,9 @@ struct bass_engine {
 	 * render_mono in bass.c) */
 	int pending;
 	uint64_t muted;         /* channels left out of the output */
+	/* 1.8's low-pass filter on the sum of the voices, which a MOD's E0x switches */
+	int lowpass;
+	double lowpass_y[2];    /* its last output for each side, before rounding */
 };
 
 /* BASS's 32-bit sum and difference, for what can go past the range: a damaged file's node values,
@@ -418,6 +421,10 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 void bass_voice_level(const struct bass_chan *ch, const struct tabby_song_sample *s, struct tabby_player_voice *out);
 
 /* bass-mix.c */
+
+/* Runs the next n frames of the accumulator through the low-pass filter, once every voice
+ * is in them */
+void bass_lowpass(struct bass_engine *en, int n);
 
 /* A sample as the mixer reads it. setup fills everything but the window from
  * the sample, the flags and the sample's edge values, and returns 0 for one
