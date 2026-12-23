@@ -1682,6 +1682,12 @@ static void do_tremolo(struct bass_engine *en, struct bass_chan *ch, int tick)
 	ch->trem_pos = (ch->trem_pos + ch->trem_speed) & 255;
 }
 
+/* A parameter whose digits are remembered on their own: a 0 leaves the old one */
+static int keep_digits(int was, int p)
+{
+	return (p >> 4 ? p & 0xF0 : was & 0xF0) | (p & 15 ? p & 15 : was & 15);
+}
+
 static void retrig_volume(struct bass_chan *ch, int x)
 {
 	int v = ch->vol;
@@ -1773,9 +1779,9 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 {
 	const int it = is_it(en), xm = is_xm(en), ft = is_ft(en);
 	const uint32_t fl = en->flags;
-	/* the tick for slides: when a row of an XM, MOD or MTM repeats, its tick 0 is
-	 * one of them */
-	const int moving = tick ? tick : ft && !first;
+	/* the tick for slides: when a row repeats, its tick 0 is one of them, but not in
+	 * an IT */
+	const int moving = tick ? tick : !it && !first;
 	int i, has_vib = 0;
 
 	if (!c->ncmd) {
@@ -2020,12 +2026,14 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			break;
 		case BC_RETRIG: {
 			int y;
-			if (!tick && p)
+			if (!tick && p && it)
 				ch->mem_q = p;
+			else if (!tick)
+				ch->mem_q = keep_digits(ch->mem_q, p);
 			y = ch->mem_q & 15;
-			if (!y)
-				y = 1;
 			if (it) {
+				if (!y)
+					y = 1;
 				/* The count only moves on Qxy rows: a note starting on
 				 * one sets it to y, and every other tick of a Qxy row
 				 * counts down while the voice sounds. */
@@ -2036,7 +2044,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 					retrig_volume(ch, ch->mem_q >> 4);
 					retrigger(en, ch);
 				}
-			} else if (tick && !(tick % y)) {
+			} else if (y && moving && !(tick % y) && ch->v.on) {
 				retrig_volume(ch, ch->mem_q >> 4);
 				volume_set(en, ch);
 				retrigger(en, ch);
@@ -2045,10 +2053,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		}
 		case BC_XMRETRIG: {
 			int y, k, others = 0;
-			if (!tick && p) {
-				if (p & 15) ch->mem_r = (ch->mem_r & 0xF0) | (p & 15);
-				if (p >> 4) ch->mem_r = (ch->mem_r & 15) | (p & 0xF0);
-			}
+			if (!tick)
+				ch->mem_r = keep_digits(ch->mem_r, p);
 			/* tick 0 counts only when the row has nothing else */
 			for (k = 0; k < c->ncmd; k++)
 				if (c->cmd[k][0] != BC_XMRETRIG)
@@ -2996,13 +3002,13 @@ static void slide_vc(struct bass_engine *en, struct bass_chan *ch, int tick, int
 }
 
 /* A tick of a row before its delayed cell plays, or of one whose cell never
- * does. In XM, MOD and MTM the channel is at its plain pitch: only what's heard
+ * does. In all formats but IT the channel is at its plain pitch: only what's heard
  * of the last row's vibrato and arpeggio goes, not the vibrato's place. An
  * offset from an XM volume column's Bx stays. The column of the waiting cell
  * slides and vibrates already, volume and pan slides from tick 0 on. */
 static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
-	if (!is_ft(en))
+	if (is_it(en))
 		return;
 	ch->arp_ofs = 0;
 	if (!ch->vc_vib)
