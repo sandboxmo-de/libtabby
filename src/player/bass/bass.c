@@ -271,15 +271,11 @@ static void loop_jump(struct bass_player *bp, struct bass_loop *l)
 }
 
 /* An SBx or E6x with x above 0. Returns 0 where the loop is over. */
-static int count_loop(struct bass_player *bp, struct bass_loop *l, int passes)
+static int count_loop(struct bass_loop *l, int passes)
 {
-	if (l->count) {
-		if (!--l->count)
-			return 0;
-	} else {
-		l->count = passes;
-	}
-	loop_jump(bp, l);
+	if (l->count)
+		return --l->count;
+	l->count = passes;
 	return 1;
 }
 
@@ -312,14 +308,48 @@ static int in_song_loop(struct bass_player *bp)
 	return !bp->endless;
 }
 
-/* A Bxx or Dxx takes the place of a pattern loop's jump in the same row. kept is what
- * the break row was before it. */
-static void drop_loop_jump(struct bass_player *bp, int kept)
+/* An E6x in an XM, MOD or MTM. Its jump is lost beside a Bxx or Dxx, on either side,
+ * but it counts all the same. */
+static void ft_loop(struct bass_player *bp, struct bass_chan *ch, int passes)
 {
-	if (!(bp->jump_pending & 4))
+	struct bass_loop *l = &ch->loop;
+	const int left = bp->jump_pending & (1 | 2); /* there's a Bxx or Dxx to its left */
+	int ends;
+
+	if (!passes) {
+		l->row = bp->row;
+		ch->e6x_order = -1;
 		return;
-	bp->jump_pending = 0;
-	bp->break_row = kept;
+	}
+	/* A new count when the channel's last counting E6x sits on another row of this
+	 * order: two loops share a start and never finish, which BASS takes as the end
+	 * of the song. 1.8 takes any E61 that starts a count for it when the channel
+	 * has had one in this order. */
+	ends = !l->count && ch->e6x_order == bp->order
+	    && (bp->ruleset == TABBY_SONG_RULES_BASS18 ? passes == 1 : ch->e6x_row != bp->row);
+	ch->e6x_order = bp->order;
+	ch->e6x_row = bp->row;
+	if (!count_loop(l, passes))
+		return;
+	if (left) {
+		l->order = -1;
+		if (is_xm(&bp->en))
+			bp->next_row = l->row;
+		return;
+	}
+	loop_jump(bp, l);
+	/* the last one in the row that jumps decides */
+	bp->end_after_row = ends;
+	/* in XM and MTM the next order then starts at the loop's row too */
+	if (!is_mod(&bp->en))
+		bp->break_row = l->row;
+}
+
+/* A Bxx or Dxx takes the place of a pattern loop's jump to its left. */
+static void drop_loop_jump(struct bass_player *bp)
+{
+	bp->jump_pending &= ~4;
+	bp->end_after_row = 0;
 }
 
 static int is_live(const struct bass_player *bp, int c)
@@ -334,7 +364,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 	const int it = is_it(&bp->en), xm = is_xm(&bp->en);
 	/* a row played alone goes nowhere and doesn't repeat */
 	const int alone = bp->mode == TABBY_MODE_ROW;
-	const int s3m = is_s3m(&bp->en), kept_row = bp->break_row;
+	const int s3m = is_s3m(&bp->en);
 	int c, i;
 
 	for (c = 0; c < bp->bs->channels && c < 64; c++) {
@@ -403,10 +433,12 @@ static void row_globals(struct bass_player *bp, int tick_)
 					break;
 				if (!tick && !bp->rep && !alone) {
 					if (!it)
-						drop_loop_jump(bp, kept_row);
+						drop_loop_jump(bp);
 					bp->next_order = p;
 					if (!bp->jump_pending || xm)
 						bp->next_row = 0;
+					/* it takes away the row that an E6x left for the next order */
+					bp->break_row = 0;
 					bp->jump_pending |= 1;
 				}
 				break;
@@ -415,7 +447,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 					if (!it)
 						p = (p >> 4) * 10 + (p & 15);
 					if (!it)
-						drop_loop_jump(bp, kept_row);
+						drop_loop_jump(bp);
 					if (!(bp->jump_pending & 1))
 						bp->next_order = bp->order + 1;
 					bp->next_row = p;
@@ -445,7 +477,9 @@ static void row_globals(struct bass_player *bp, int tick_)
 
 					if (!(p & 15))
 						l->row = bp->row;
-					else if (!count_loop(bp, l, p & 15))
+					else if (count_loop(l, p & 15))
+						loop_jump(bp, l);
+					else
 						l->row = bp->row + 1;
 				}
 				break;
@@ -456,31 +490,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 					/* the last one in the row counts */
 					bp->en.reps = p & 15;
 				} else if ((p >> 4) == 6) {
-					if (bp->jump_pending & (1 | 2)) {
-						/* a Bxx or Dxx to its left wins */
-						if (xm && (p & 15))
-							bp->next_row = 0;
-					} else if (!(p & 15)) {
-						ch->loop.row = bp->row;
-						ch->e6x_order = -1;
-					} else {
-						/* A new count on an E6x when the channel's last
-						 * counting E6x sits on another row of this order:
-						 * two loops share a start and never finish, which
-						 * BASS takes as the end of the song. 1.8 takes any
-						 * E61 that starts a count for it when the channel has
-						 * had one in this order. */
-						if (!ch->loop.count && ch->e6x_order == bp->order
-						    && (bp->ruleset == TABBY_SONG_RULES_BASS18 ? (p & 15) == 1
-						    : ch->e6x_row != bp->row))
-							bp->end_after_row = 1;
-						ch->e6x_order = bp->order;
-						ch->e6x_row = bp->row;
-						/* in XM the next order then starts at the loop's
-						 * row too, until the order changes */
-						if (count_loop(bp, &ch->loop, p & 15) && !is_mod(&bp->en))
-							bp->break_row = ch->loop.row;
-					}
+					ft_loop(bp, ch, p & 15);
 				}
 				break;
 			}
