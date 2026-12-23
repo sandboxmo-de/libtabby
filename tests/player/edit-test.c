@@ -1062,7 +1062,7 @@ static void xm_commands(int ruleset, const char *r)
 				"XM command %u is BASS's %02X with %d", (unsigned)i, out.cmd[0], out.param[0]);
 		}
 	}
-	/* key off at tick 0 only counts under the IT rules */
+	/* in an IT song key off at tick 0 only counts under the IT rules */
 	{
 		struct tabby_song song;
 		tabby_player *p;
