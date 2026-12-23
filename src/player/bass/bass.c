@@ -76,6 +76,10 @@ struct bass_player {
 	int loops;              /* -1 for ever */
 	int break_flag;
 	int break_row;          /* XM: the row the next order starts at after an E6x loop */
+	struct bass_loop loop;  /* an S3M's pattern loop on 2.0 */
+	/* for a seek (in_song_loop): whether that loop's passes are playing, how many have
+	 * started, what one of them started with, and whether they never end */
+	int looping, loop_passes, loop_state, endless;
 	int end_after_row;      /* MOD/XM: an E6x ends the song after this row */
 	/* transport (SPEC-edit 5): with a mode other than the song's, a queued
 	 * order or the order lock, steered is set and the walk to the next row asks
@@ -247,41 +251,75 @@ static void set_tempo_slide(struct bass_player *bp, int p)
 	bp->en.tempo = t;
 }
 
-/* A pattern loop starts to count its passes. */
-static void start_count(const struct bass_player *bp, struct bass_chan *ch, int passes)
+/* The pattern loop that a command in a channel works on: its own, or in an S3M on 2.0
+ * the song's only one */
+static struct bass_loop *loop_of(struct bass_player *bp, struct bass_chan *ch)
 {
-	ch->loop_count = passes;
-	ch->loop_order = bp->order;
-	ch->loop_end = bp->row;
+	return is_s3m(&bp->en) && !(bp->en.b & BASS_B_EFFECTS_1X) ? &bp->loop : &ch->loop;
 }
 
-/* Whether the current row is in a pattern loop that ch is counting. A jump can leave a
- * loop before its count is up. */
-static int in_loop(const struct bass_player *bp, const struct bass_chan *ch)
+/* A pattern loop's command starts another pass. */
+static void loop_jump(struct bass_player *bp, struct bass_loop *l)
 {
-	return ch->loop_count && ch->loop_order == bp->order && bp->row >= ch->loop_row
-		&& bp->row <= ch->loop_end;
+	l->order = bp->order;
+	l->from = l->row;
+	l->to = bp->row;
+	bp->looping = l == &bp->loop;
+	bp->next_order = bp->order;
+	bp->next_row = l->row;
+	bp->jump_pending = 4;
 }
 
-/* A Bxx or Dxx takes the place of an E6x's jump in the same row. kept is what the
- * break row was before it. */
+/* An SBx or E6x with x above 0. Returns 0 where the loop is over. */
+static int count_loop(struct bass_player *bp, struct bass_loop *l, int passes)
+{
+	if (l->count) {
+		if (!--l->count)
+			return 0;
+	} else {
+		l->count = passes;
+	}
+	loop_jump(bp, l);
+	return 1;
+}
+
+/* Whether the current row is in a pattern loop that's counting. A jump can leave a loop
+ * before its count is up. */
+static int in_loop(const struct bass_player *bp, const struct bass_loop *l)
+{
+	return l->count && l->order == bp->order && bp->row >= l->from && bp->row <= l->to;
+}
+
+/* The same for the song's loop, as a seek goes from tick to tick. Two commands in one
+ * row can start the count again as it ends, so a pass can have a count of 0, and the
+ * loop can go on for ever. It does when a pass starts with a loop row and a count that
+ * an earlier one had. Comparing with the passes 1, 2, 4 and so on finds that. */
+static int in_song_loop(struct bass_player *bp)
+{
+	const struct bass_loop *l = &bp->loop;
+	const int state = l->from << 16 | l->row << 4 | l->count;
+
+	if (!bp->looping || l->order != bp->order || bp->row < l->from || bp->row > l->to) {
+		bp->looping = bp->loop_passes = bp->endless = 0;
+		return 0;
+	}
+	if (bp->row_started && bp->row == l->from) {
+		if (bp->loop_passes++ && state == bp->loop_state)
+			bp->endless = 1;
+		if (!(bp->loop_passes & (bp->loop_passes - 1)))
+			bp->loop_state = state;
+	}
+	return !bp->endless;
+}
+
+/* A Bxx or Dxx takes the place of a pattern loop's jump in the same row. kept is what
+ * the break row was before it. */
 static void drop_loop_jump(struct bass_player *bp, int kept)
 {
 	if (!(bp->jump_pending & 4))
 		return;
 	bp->jump_pending = 0;
 	bp->break_row = kept;
-}
-
-/* E6x jumps back to the loop start; in XM the next order then starts at
- * that row too, until the order changes */
-static void xm_loop_jump(struct bass_player *bp, struct bass_chan *ch)
-{
-	bp->next_order = bp->order;
-	bp->next_row = ch->loop_row;
-	bp->jump_pending = 4;
-	if (!is_mod(&bp->en))
-		bp->break_row = ch->loop_row;
 }
 
 static int is_live(const struct bass_player *bp, int c)
@@ -296,7 +334,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 	const int it = is_it(&bp->en), xm = is_xm(&bp->en);
 	/* a row played alone goes nowhere and doesn't repeat */
 	const int alone = bp->mode == TABBY_MODE_ROW;
-	const int ft = is_ft(&bp->en), kept_row = bp->break_row;
+	const int s3m = is_s3m(&bp->en), kept_row = bp->break_row;
 	int c, i;
 
 	for (c = 0; c < bp->bs->channels && c < 64; c++) {
@@ -363,7 +401,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				    && bp->mode == TABBY_MODE_SONG && !bp->locked)
 					break;
 				if (!tick && !bp->rep && !alone) {
-					if (ft)
+					if (!it)
 						drop_loop_jump(bp, kept_row);
 					bp->next_order = p;
 					if (!bp->jump_pending || xm)
@@ -375,7 +413,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				if (!tick && !bp->rep && !alone) {
 					if (!it)
 						p = (p >> 4) * 10 + (p & 15);
-					if (ft)
+					if (!it)
 						drop_loop_jump(bp, kept_row);
 					if (!(bp->jump_pending & 1))
 						bp->next_order = bp->order + 1;
@@ -388,29 +426,26 @@ static void row_globals(struct bass_player *bp, int tick_)
 					p = ch->mem_s;
 				if (tick || bp->rep)
 					break;
-				if ((p >> 4) == 6)
+				if (s3m && ((p >> 4) == 6 || (p >> 4) == 0xE)) {
+					/* a row has one delay, the last one in it, and S60
+					 * is a tick */
+					const int extra = (p >> 4) == 6;
+
+					bp->extra_ticks = extra ? MAX(p & 15, 1) : 0;
+					bp->en.reps = extra || alone ? 0 : p & 15;
+				} else if ((p >> 4) == 6)
 					bp->extra_ticks += p & 15;
 				else if (alone)
 					break;
 				else if ((p >> 4) == 0xE && !bp->en.reps)
 					bp->en.reps = p & 15;
 				else if ((p >> 4) == 0xB) {
-					if (!(p & 15)) {
-						ch->loop_row = bp->row;
-					} else if (ch->loop_count) {
-						if (--ch->loop_count) {
-							bp->next_order = bp->order;
-							bp->next_row = ch->loop_row;
-							bp->jump_pending = 4;
-						} else {
-							ch->loop_row = bp->row + 1;
-						}
-					} else {
-						start_count(bp, ch, p & 15);
-						bp->next_order = bp->order;
-						bp->next_row = ch->loop_row;
-						bp->jump_pending = 4;
-					}
+					struct bass_loop *l = loop_of(bp, ch);
+
+					if (!(p & 15))
+						l->row = bp->row;
+					else if (!count_loop(bp, l, p & 15))
+						l->row = bp->row + 1;
 				}
 				break;
 			case BC_XMEXTRA:
@@ -425,13 +460,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 						if (xm && (p & 15))
 							bp->next_row = 0;
 					} else if (!(p & 15)) {
-						ch->loop_row = bp->row;
+						ch->loop.row = bp->row;
 						ch->e6x_order = -1;
-					} else if (ch->loop_count) {
-						if (--ch->loop_count)
-							xm_loop_jump(bp, ch);
-						ch->e6x_order = bp->order;
-						ch->e6x_row = bp->row;
 					} else {
 						/* A new count on an E6x when the channel's last
 						 * counting E6x sits on another row of this order:
@@ -439,21 +469,24 @@ static void row_globals(struct bass_player *bp, int tick_)
 						 * BASS takes as the end of the song. 1.8 takes any
 						 * E61 that starts a count for it when the channel has
 						 * had one in this order. */
-						if (ch->e6x_order == bp->order && (bp->ruleset == TABBY_SONG_RULES_BASS18
-						    ? (p & 15) == 1 : ch->e6x_row != bp->row))
+						if (!ch->loop.count && ch->e6x_order == bp->order
+						    && (bp->ruleset == TABBY_SONG_RULES_BASS18 ? (p & 15) == 1
+						    : ch->e6x_row != bp->row))
 							bp->end_after_row = 1;
 						ch->e6x_order = bp->order;
 						ch->e6x_row = bp->row;
-						start_count(bp, ch, p & 15);
-						xm_loop_jump(bp, ch);
+						/* in XM the next order then starts at the loop's
+						 * row too, until the order changes */
+						if (count_loop(bp, &ch->loop, p & 15) && !is_mod(&bp->en))
+							bp->break_row = ch->loop.row;
 					}
 				}
 				break;
 			}
 		}
 	}
-	/* a jump out of a row that EEx repeats lands one row further */
-	if (ft && !tick_ && !bp->rep && bp->en.reps && bp->jump_pending)
+	/* a jump out of a row that EEx or SEx repeats, or S6x holds, lands one row further */
+	if (!it && !tick_ && !bp->rep && (bp->en.reps || bp->extra_ticks) && bp->jump_pending)
 		bp->next_row++;
 }
 
@@ -1205,6 +1238,8 @@ static void full_reset(struct bass_player *bp)
 	bp->in_pattern = 0;
 	bp->break_row = 0;
 	bp->end_after_row = 0;
+	memset(&bp->loop, 0, sizeof(bp->loop));
+	bp->looping = bp->loop_passes = bp->endless = 0;
 	bp->live_set = 0;
 	bp->live_channels = 0;
 	bp->peak = 0;
@@ -1631,9 +1666,9 @@ void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)
 	st->row_started = bp->row_started;
 	st->order = bp->order;
 	st->row = bp->row;
-	st->in_loop = 0;
+	st->in_loop = in_song_loop(bp);
 	for (c = 0; c < 64; c++)
-		if (in_loop(bp, &bp->ch[c]))
+		if (in_loop(bp, &bp->ch[c].loop))
 			st->in_loop = 1;
 	if (bp->ended)
 		voices_off(bp);
@@ -2433,10 +2468,11 @@ static void follow_music(struct bass_player *bp)
 	else if (bp->jump_pending)
 		bp->next_order += bp->order - from;     /* a break or a pattern loop counts from the order */
 	bp->start_order = moved(bp, bp->start_order);
+	bp->loop.order = moved(bp, bp->loop.order);
 	bp->queued = moved(bp, bp->queued);
 	for (i = 0; i < 64; i++) {
 		bp->ch[i].e6x_order = moved(bp, bp->ch[i].e6x_order);
-		bp->ch[i].loop_order = moved(bp, bp->ch[i].loop_order);
+		bp->ch[i].loop.order = moved(bp, bp->ch[i].loop.order);
 	}
 	for (i = 0; i < bp->nhist; i++)
 		bp->hist[i].order = moved(bp, bp->hist[i].order);

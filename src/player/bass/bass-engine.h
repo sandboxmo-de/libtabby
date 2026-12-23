@@ -73,6 +73,12 @@ struct env_state {
  * isn't silent yet, and the next switch opens it. */
 enum { TREMOR_RESET, TREMOR_OPEN, TREMOR_CLOSED };
 
+/* A pattern loop */
+struct bass_loop {
+	int row, count;         /* where it starts, and the passes to go */
+	int order, from, to;    /* the rows that the passes play */
+};
+
 struct bass_chan {
 	struct bass_voice v;
 	int num;                /* the channel's number */
@@ -159,8 +165,7 @@ struct bass_chan {
 	int tremor_state;       /* XM: TREMOR_*. tremor counts down to the next switch. */
 	int glissando;
 	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
-	int loop_row, loop_count;
-	int loop_order, loop_end; /* where the command that started the count is */
+	struct bass_loop loop;
 	int e6x_order, e6x_row; /* MOD/XM: the last E6x that started a count */
 	int sfx;                /* SFx macro */
 

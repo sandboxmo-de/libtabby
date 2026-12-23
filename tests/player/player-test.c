@@ -28,7 +28,7 @@
  *   player-test wild-filter DIR     a filter that grows to infinity and NaN
  *   player-test xm-loop DIR         an XM instrument that starts in the song's second pass
  *   player-test rates LIST DIR      BASS 1.8's own renders at other rates and in mono
- *   player-test left-loop DIR       a pattern loop that a jump leaves before its count is up
+ *   player-test left-loop DIR       pattern loops that a jump leaves early, or that never end
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
  *   player-test import-rules DIR    songs imported under one rule set and played under another
@@ -1938,18 +1938,62 @@ static int rates(const char *list, const char *dir)
 	return bad != 0;
 }
 
-/* A Bxx beside an E62 leaves the loop with passes to go, for an order that a second
- * Bxx keeps repeating. The play-through seek records the rows that aren't in a
- * counting loop to notice when the song comes round, so that order's rows have to
- * come back as such. */
+/* Whether the play-through seek would notice that the song has come round: it records
+ * the rows that aren't in a counting loop, so one of those has to come back. The last
+ * order played is in *order. -1 for an error. */
+static int comes_round(const void *d, size_t size, int ruleset, int *order)
+{
+	unsigned char seen[4][64] = {{0}};
+	struct tabby_song_options so;
+	struct tabby_song_mem mem;
+	struct tabby_seek_step st;
+	struct tabby_song song;
+	struct bass_player *bp;
+	int err = 0, back = 0, call_left = 512;
+	long ticks;
+
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	if (tabby_song_import(d, size, &so, &song) != TABBY_SONG_OK)
+		return -1;
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	bp = bass_player_create(song.sequence, ruleset, 0, 8000, &mem, &err);
+	if (!bp) {
+		tabby_song_release(&song);
+		return -1;
+	}
+	bass_player_set_loops(bp, -1);
+	for (ticks = 0; ticks < 1000 && !back; ticks++) {
+		bass_player_step(bp, &st);
+		if (st.row_started && !st.in_loop) {
+			back = seen[st.order & 3][st.row & 63];
+			seen[st.order & 3][st.row & 63] = 1;
+		}
+		bass_player_advance(bp, &call_left, 512);
+	}
+	*order = st.order;
+	bass_player_destroy(bp);
+	tabby_song_release(&song);
+	return back;
+}
+
+/* Pattern loops that a seek mustn't wait for. In the MOD a Bxx beside an E62 leaves the
+ * loop with passes to go, for an order that a second Bxx keeps repeating. The S3M's row
+ * has SB2, SB0 and SB1: on 2.0 they share one count, which the last starts again when the
+ * first ends it, so the row plays for ever with a count that's never 0. */
 static int left_loop(const char *dir)
 {
 	/* row 8 of the second pattern, first channel */
 	const size_t cell = 1084 + 1024 + 8 * 16;
+	/* rows 3 and 4 of the first pattern */
+	const size_t rows = 0xC0 + 19;
+	static const unsigned char was[] = { 0x42, 0x04, 0, 0x80, 0x13, 0xB1, 0x81, 0x13, 0xB1, 0x42, 0x05, 0 };
+	static const unsigned char now[] = { 0, 0x80, 0x13, 0xB2, 0x81, 0x13, 0xB0, 0x82, 0x13, 0xB1, 0, 0 };
 	char path[1024];
 	size_t size = 0;
 	unsigned char *d;
-	int k, bad = 0;
+	int k, order, bad = 0;
 
 	snprintf(path, sizeof(path), "%s/p-mod-rows-2-e60-3-e62-and-b01.mod", dir);
 	d = read_file(path, &size);
@@ -1959,44 +2003,28 @@ static int left_loop(const char *dir)
 	}
 	d[cell + 2] = 0x0B;
 	d[cell + 3] = 1;
-	for (k = 0; k < 2; k++) {
-		unsigned char seen[2][64] = {{0}};
-		struct tabby_song_options so;
-		struct tabby_song_mem mem;
-		struct tabby_seek_step st;
-		struct tabby_song song;
-		struct bass_player *bp;
-		int err = 0, back = 0, call_left = 512;
-		long ticks;
-
-		tabby_song_options_default(&so);
-		so.ruleset = configs[k].ruleset;
-		if (tabby_song_import(d, size, &so, &song) != TABBY_SONG_OK) {
-			free(d);
-			return 1;
-		}
-		mem.a = *tabby_song_libc_allocator();
-		mem.bytes = 0;
-		bp = bass_player_create(song.sequence, configs[k].ruleset, 0, 8000, &mem, &err);
-		if (!bp) {
-			free(d);
-			return 1;
-		}
-		bass_player_set_loops(bp, -1);
-		for (ticks = 0; ticks < 1000 && !back; ticks++) {
-			bass_player_step(bp, &st);
-			if (st.row_started && !st.in_loop) {
-				back = seen[st.order & 1][st.row & 63];
-				seen[st.order & 1][st.row & 63] = 1;
-			}
-			bass_player_advance(bp, &call_left, 512);
-		}
-		if (!back || st.order != 1) {
+	for (k = 0; k < 2; k++)
+		if (comes_round(d, size, configs[k].ruleset, &order) != 1 || order != 1) {
 			fprintf(stderr, "FAIL left loop %s\n", configs[k].name);
 			bad++;
 		}
-		bass_player_destroy(bp);
-		tabby_song_release(&song);
+	free(d);
+
+	snprintf(path, sizeof(path), "%s/p-s3m-rows-2-sb0-and-sb0-4-sb1-and-sb1.s3m", dir);
+	d = read_file(path, &size);
+	if (!d || size < rows + sizeof(was) || memcmp(d + rows, was, sizeof(was)) != 0) {
+		free(d);
+		return 1;
+	}
+	/* this one plays for ever with a count of 0 between the passes */
+	if (comes_round(d, size, TABBY_SONG_RULES_BASS20, &order) != 1 || order != 0) {
+		fprintf(stderr, "FAIL endless loop with a count of 0\n");
+		bad++;
+	}
+	memcpy(d + rows, now, sizeof(now));
+	if (comes_round(d, size, TABBY_SONG_RULES_BASS20, &order) != 1 || order != 0) {
+		fprintf(stderr, "FAIL endless loop\n");
+		bad++;
 	}
 	free(d);
 	if (!bad)
