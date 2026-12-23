@@ -160,6 +160,7 @@ struct bass_chan {
 	int glissando;
 	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
 	int loop_row, loop_count;
+	int loop_order, loop_end; /* where the command that started the count is */
 	int e6x_order, e6x_row; /* MOD/XM: the last E6x that started a count */
 	int sfx;                /* SFx macro */
 

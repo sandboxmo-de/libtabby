@@ -247,6 +247,22 @@ static void set_tempo_slide(struct bass_player *bp, int p)
 	bp->en.tempo = t;
 }
 
+/* A pattern loop starts to count its passes. */
+static void start_count(const struct bass_player *bp, struct bass_chan *ch, int passes)
+{
+	ch->loop_count = passes;
+	ch->loop_order = bp->order;
+	ch->loop_end = bp->row;
+}
+
+/* Whether the current row is in a pattern loop that ch is counting. A jump can leave a
+ * loop before its count is up. */
+static int in_loop(const struct bass_player *bp, const struct bass_chan *ch)
+{
+	return ch->loop_count && ch->loop_order == bp->order && bp->row >= ch->loop_row
+		&& bp->row <= ch->loop_end;
+}
+
 /* A Bxx or Dxx takes the place of an E6x's jump in the same row. kept is what the
  * break row was before it. */
 static void drop_loop_jump(struct bass_player *bp, int kept)
@@ -390,7 +406,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 							ch->loop_row = bp->row + 1;
 						}
 					} else {
-						ch->loop_count = p & 15;
+						start_count(bp, ch, p & 15);
 						bp->next_order = bp->order;
 						bp->next_row = ch->loop_row;
 						bp->jump_pending = 4;
@@ -428,7 +444,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 							bp->end_after_row = 1;
 						ch->e6x_order = bp->order;
 						ch->e6x_row = bp->row;
-						ch->loop_count = p & 15;
+						start_count(bp, ch, p & 15);
 						xm_loop_jump(bp, ch);
 					}
 				}
@@ -1617,7 +1633,7 @@ void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)
 	st->row = bp->row;
 	st->in_loop = 0;
 	for (c = 0; c < 64; c++)
-		if (bp->ch[c].loop_count)
+		if (in_loop(bp, &bp->ch[c]))
 			st->in_loop = 1;
 	if (bp->ended)
 		voices_off(bp);
@@ -2418,8 +2434,10 @@ static void follow_music(struct bass_player *bp)
 		bp->next_order += bp->order - from;     /* a break or a pattern loop counts from the order */
 	bp->start_order = moved(bp, bp->start_order);
 	bp->queued = moved(bp, bp->queued);
-	for (i = 0; i < 64; i++)
+	for (i = 0; i < 64; i++) {
 		bp->ch[i].e6x_order = moved(bp, bp->ch[i].e6x_order);
+		bp->ch[i].loop_order = moved(bp, bp->ch[i].loop_order);
+	}
 	for (i = 0; i < bp->nhist; i++)
 		bp->hist[i].order = moved(bp, bp->hist[i].order);
 }

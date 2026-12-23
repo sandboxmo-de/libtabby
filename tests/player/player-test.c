@@ -27,6 +27,7 @@
  *   player-test loud-ramps DIR      ramps that go over the end of 32 bits
  *   player-test wild-filter DIR     a filter that grows to infinity and NaN
  *   player-test xm-loop DIR         an XM instrument that starts in the song's second pass
+ *   player-test left-loop DIR       a pattern loop that a jump leaves before its count is up
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
  *   player-test import-rules DIR    songs imported under one rule set and played under another
@@ -1874,6 +1875,72 @@ static int s3m_effects(const char *dir)
 	return bad != 0;
 }
 
+/* A Bxx beside an E62 leaves the loop with passes to go, for an order that a second
+ * Bxx keeps repeating. The play-through seek records the rows that aren't in a
+ * counting loop to notice when the song comes round, so that order's rows have to
+ * come back as such. */
+static int left_loop(const char *dir)
+{
+	/* row 8 of the second pattern, first channel */
+	const size_t cell = 1084 + 1024 + 8 * 16;
+	char path[1024];
+	size_t size = 0;
+	unsigned char *d;
+	int k, bad = 0;
+
+	snprintf(path, sizeof(path), "%s/p-mod-rows-2-e60-3-e62-and-b01.mod", dir);
+	d = read_file(path, &size);
+	if (!d || size < cell + 4) {
+		free(d);
+		return 1;
+	}
+	d[cell + 2] = 0x0B;
+	d[cell + 3] = 1;
+	for (k = 0; k < 2; k++) {
+		unsigned char seen[2][64] = {{0}};
+		struct tabby_song_options so;
+		struct tabby_song_mem mem;
+		struct tabby_seek_step st;
+		struct tabby_song song;
+		struct bass_player *bp;
+		int err = 0, back = 0, call_left = 512;
+		long ticks;
+
+		tabby_song_options_default(&so);
+		so.ruleset = configs[k].ruleset;
+		if (tabby_song_import(d, size, &so, &song) != TABBY_SONG_OK) {
+			free(d);
+			return 1;
+		}
+		mem.a = *tabby_song_libc_allocator();
+		mem.bytes = 0;
+		bp = bass_player_create(song.sequence, configs[k].ruleset, 0, 8000, &mem, &err);
+		if (!bp) {
+			free(d);
+			return 1;
+		}
+		bass_player_set_loops(bp, -1);
+		for (ticks = 0; ticks < 1000 && !back; ticks++) {
+			bass_player_step(bp, &st);
+			if (st.row_started && !st.in_loop) {
+				back = seen[st.order & 1][st.row & 63];
+				seen[st.order & 1][st.row & 63] = 1;
+			}
+			bass_player_advance(bp, &call_left, 512);
+		}
+		if (!back || st.order != 1) {
+			fprintf(stderr, "FAIL left loop %s\n", configs[k].name);
+			bad++;
+		}
+		bass_player_destroy(bp);
+		tabby_song_release(&song);
+	}
+	free(d);
+	if (!bad)
+		printf("ok   player left loop\n");
+	return bad != 0;
+}
+
 /* The number alone on row 0 names an instrument that hasn't started in the first pass, and starts
  * it in the second. The hashes are retail BASS's with its LOOP flag. */
 static int xm_loop(const char *dir)
@@ -2249,6 +2316,8 @@ int main(int argc, char **argv)
 		return tremor_note(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "xm-loop"))
 		return xm_loop(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "left-loop"))
+		return left_loop(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "loud-ramps"))
 		return loud_ramps(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "wild-filter"))
@@ -2287,6 +2356,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
