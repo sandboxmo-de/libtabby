@@ -1851,6 +1851,8 @@ void tabby_bass_source_cell(const struct tabby_bass_kind *k, const struct tabby_
 		break;
 	case TABBY_SONG_FORMAT_MO3:
 		mo3_bass_cell(cmds, tabby_mo3_commands(in, k->made_from, cmds), out);
+		if (k->flags & TABBY_BF_S3M)
+			s3m_mo3_pan(out, 0);
 		break;
 	default:
 		derive_cell(in, 0, out);
