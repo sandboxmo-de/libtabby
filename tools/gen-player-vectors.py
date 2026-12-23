@@ -642,7 +642,8 @@ def cut_samples():
     """(name, file) for XMs and MTMs whose second sample the end of the file cuts short (SPEC-load-xm 9, SPEC-load-mtm 8.1)"""
     sine = [int(90 * math.sin(math.pi * (i % 32) / 16)) for i in range(3000)]
     out = []
-    # keep: the bytes that are there. The stereo ones end 1001 points into the right channel.
+    # keep: the bytes that are there. The stereo ones end 1001 points into the right channel. A cut inside
+    # the left channel (p-xm-g-stereo-cut-1001 in libtabby-specs' traces) is a known difference from BASS.
     saw = [i % 120 - 77 for i in range(2000)]
     for name, bits, loop, right, keep in (
             ('cut-0', 8, None, [], 0), ('cut-101', 8, None, [], 101), ('16-cut-101', 16, None, [], 101), ('cut-loop', 8, (0, 2000), [], 301),
