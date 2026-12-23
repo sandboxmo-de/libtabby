@@ -2826,21 +2826,13 @@ static int cell_delay(const struct bass_chan *ch, const struct bass_cell *c)
 	return -1;
 }
 
-/* A tick of a row before its delayed cell plays, or of one whose cell never
- * does. In XM, MOD and MTM the channel is at its plain pitch: only what's heard
- * of the last row's vibrato and arpeggio goes, not the vibrato's place. An
- * offset from an XM volume column's Bx stays. The column of the waiting cell
- * slides and vibrates already, volume and pan slides from tick 0 on. */
-static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
+/* The slides and vibrato of an XM volume column on a tick where its cell doesn't play.
+ * moves is 0 where a slide to note only takes its speed. */
+static void slide_vc(struct bass_engine *en, struct bass_chan *ch, int tick, int moves)
 {
 	int i;
 
-	if (!is_ft(en))
-		return;
-	ch->arp_ofs = 0;
-	if (!ch->vc_vib)
-		ch->vib_ofs = 0;
-	for (i = 0; is_xm(en) && i < ch->cell.ncmd; i++) {
+	for (i = 0; i < ch->cell.ncmd; i++) {
 		const int p = ch->cell.cmd[i][1];
 
 		switch (ch->cell.cmd[i][0]) {
@@ -2861,16 +2853,32 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 			end_vc_vibrato(ch);
 			if (!tick && p)
 				ch->mem_g = p;
-			if (tick || !first)
+			if (moves)
 				porta_to(en, ch, 4 * ch->mem_g);
 			break;
 		}
 	}
 }
 
+/* A tick of a row before its delayed cell plays, or of one whose cell never
+ * does. In XM, MOD and MTM the channel is at its plain pitch: only what's heard
+ * of the last row's vibrato and arpeggio goes, not the vibrato's place. An
+ * offset from an XM volume column's Bx stays. The column of the waiting cell
+ * slides and vibrates already, volume and pan slides from tick 0 on. */
+static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
+{
+	if (!is_ft(en))
+		return;
+	ch->arp_ofs = 0;
+	if (!ch->vc_vib)
+		ch->vib_ofs = 0;
+	if (is_xm(en))
+		slide_vc(en, ch, tick, tick || !first);
+}
+
 static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
 {
-	int et = tick;
+	int et = tick, late = 0;
 
 	if (ch->delayed) {
 		/* A delayed cell does its tick-0 work on tick x of every
@@ -2891,6 +2899,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		if (t == ch->delay) {
 			channel_row(en, ch, &ch->cell, first);
 			et = 0;
+			late = !first && ch->delay;
 		} else if (tick > ch->delay) {
 			et = tick - ch->delay;
 		} else {
@@ -2903,6 +2912,9 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	if (is_it(en))
 		it_autovibrato(en, ch);
 	channel_effects(en, ch, &ch->cell, et, first);
+	/* when the row repeats, the volume column slides on the tick the cell plays too */
+	if (late && is_xm(en))
+		slide_vc(en, ch, tick, 1);
 }
 
 /* When an XM's channel works out its level again, with the global volume as it
