@@ -13,6 +13,9 @@
  *   edit-test it-form FILE...        patterns converted to the IT form: the same under the
  *                                    IT rules, and under BASS but for the cells it-form can't say
  *   edit-test slides FILE...         note slides in IT songs
+ *   edit-test it-cell FILE...        single IT cells in the source form of each format: every
+ *                                    command there and back, and random cells among others
+ *   edit-test it-cell-all FILE...    the same with all pairs of commands, which takes minutes
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -5151,11 +5154,685 @@ static void threads(int n, char **files)
 }
 #endif
 
+/* ------------------------------------------------------------------------ */
+/* One IT cell in the source form (SPEC-edit 3.4) */
+
+static const char *const format_names[] = {
+	"none", "it", "s3m", "xm", "mod", "mo3", "mtm", "669", "stm", "okt", "ult",
+};
+
+/* A pattern staged in the source form, and what the cells read as */
+struct cell_song {
+	struct tabby_song song;
+	tabby_song_sequence *q;
+	int format, from;           /* from: the format whose commands it has */
+	const char *name;
+	tabby_edit *e;
+	struct tabby_song_cell *grid;
+	uint32_t pattern, rows;
+	struct tabby_song_mem mem;
+	unsigned long same, differs, none;
+};
+
+static int whole_pattern(const struct cell_song *s)
+{
+	return s->format == TABBY_SONG_FORMAT_669 || s->format == TABBY_SONG_FORMAT_STM
+		|| (s->format == TABBY_SONG_FORMAT_MTM && tabby_itr_mtm_break_row(s->q, s->pattern, s->rows) >= 0);
+}
+
+/* The grid's IT form, by the conversion the player uses */
+static int read_grid(struct cell_song *s, struct tabby_itr_pattern *out)
+{
+	struct tabby_song_pattern stored;
+
+	memset(&stored, 0, sizeof(stored));
+	stored.rows = (int32_t)s->rows;
+	stored.width = 64;
+	stored.cells = s->grid;
+	stored.edited = 1;
+	return tabby_itr_derive_stored(s->q, s->pattern, &stored, &s->mem, out);
+}
+
+static struct tabby_song_cell read_cell(struct cell_song *s, const struct tabby_song_cell *c, uint32_t row, uint32_t channel)
+{
+	struct tabby_song_cell out;
+	struct tabby_itr_cell cell;
+
+	if (whole_pattern(s)) {
+		struct tabby_song_cell *at = &s->grid[(size_t)row * 64 + channel], was = *at;
+		struct tabby_itr_pattern pat;
+
+		*at = *c;
+		read_grid(s, &pat);
+		*at = was;
+		tabby_itr_to_cell(&pat.cells[(size_t)row * pat.width + channel], &out);
+		tabby_itr_free_pattern(&s->mem, &pat);
+	} else {
+		tabby_itr_source_cell(s->q, c, channel, &cell);
+		tabby_itr_to_cell(&cell, &out);
+	}
+	return out;
+}
+
+/* BASS's cells without the commands it has nothing for. In the source form when source is set. */
+static struct tabby_bass_cell bass_reads(const struct cell_song *s, const struct tabby_song_cell *c, int source)
+{
+	struct tabby_bass_kind kind;
+	struct tabby_bass_cell b;
+	int i, n = 0;
+
+	tabby_bass_kind_of(s->q, &kind);
+	if (source)
+		tabby_bass_source_cell(&kind, c, &b);
+	else
+		tabby_bass_note_cell(&kind, c, &b);
+	for (i = 0; i < b.count; i++)
+		if (b.cmd[i] <= 50) {
+			b.cmd[n] = b.cmd[i];
+			b.param[n++] = b.param[i];
+		}
+	b.count = (uint8_t)n;
+	if (b.note > (s->format == TABBY_SONG_FORMAT_MOD && source ? 120 : 255))
+		b.note = 0;
+	return b;
+}
+
+static int bass_agrees(const struct cell_song *s, const struct tabby_song_cell *source, const struct tabby_song_cell *it)
+{
+	const struct tabby_bass_cell a = bass_reads(s, source, 1), b = bass_reads(s, it, 0);
+
+	return bass_cells_equal(&a, &b);
+}
+
+static int reads_equal(const struct tabby_song_cell *a, const struct tabby_song_cell *b, int effect_param)
+{
+	return a->note == b->note && a->instrument == b->instrument && a->type[0] == b->type[0] && a->type[1] == b->type[1]
+		&& (!a->type[0] || a->param[0] == b->param[0]) && (!effect_param || a->param[1] == b->param[1]);
+}
+
+static void print_cell(const char *what, const struct tabby_song_cell *c)
+{
+	int i;
+
+	fprintf(stderr, "   %s note %d ins %d", what, c->note, c->instrument);
+	for (i = 0; i < 4; i++)
+		if (c->type[i] || c->param[i])
+			fprintf(stderr, "  %x:%02x", c->type[i], c->param[i]);
+	fprintf(stderr, "\n");
+}
+
+static void complain(const struct cell_song *s, const char *what, const struct tabby_song_cell *it, const struct tabby_song_cell *got,
+	const struct tabby_song_cell *from, int r)
+{
+	static int said;
+
+	bad++;
+	if (said++ > 40)
+		return;
+	fprintf(stderr, "FAIL %s: %s, result %d\n", s->name, what, r);
+	print_cell("asked for", it);
+	print_cell("written  ", got);
+	if (from)
+		print_cell("source   ", from);
+}
+
+/* Whether BASS plays something of its own for the source form of this cell: SPEC-edit 3.4's
+ * table of result 1, XM's fastest tone portamento in the volume column, 240 where IT's is 255, and an
+ * e or f without a parameter, which an MO3 made from XM can have beside a G */
+static int may_differ(const struct cell_song *s, const struct tabby_song_cell *it)
+{
+	const unsigned fx = it->type[1];
+	const int p = it->param[1], x = p >> 4;
+
+	if (s->from == TABBY_SONG_FORMAT_XM && it->type[0] == TABBY_CMD_IT_TONE_PORTAMENTO && it->param[0] == 9)
+		return 1;
+	if (s->from == TABBY_SONG_FORMAT_XM && s->format == TABBY_SONG_FORMAT_MO3 && fx == TABBY_CMD_IT_LETTER('G') && !it->param[0]
+	    && (it->type[0] == TABBY_CMD_IT_PITCH_DOWN || it->type[0] == TABBY_CMD_IT_PITCH_UP))
+		return 1;
+	if (s->format == TABBY_SONG_FORMAT_XM)
+		return it->note == TABBY_NOTE_CUT || it->note == TABBY_NOTE_FADE || fx == TABBY_CMD_IT_LETTER('N') || fx == TABBY_CMD_IT_LETTER('Y')
+			|| fx == TABBY_CMD_IT_LETTER('Z') || (fx == TABBY_CMD_IT_LETTER('M') && p <= 64)
+			|| (fx == TABBY_CMD_IT_LETTER('S') && (x == 5 || x == 6 || x == 7 || x == 9 || x == 10));
+	if (s->format == TABBY_SONG_FORMAT_MOD || s->format == TABBY_SONG_FORMAT_MTM)
+		return fx == TABBY_CMD_IT_LETTER('A') && p == 0x20;
+	if (s->format == TABBY_SONG_FORMAT_MO3)
+		return (fx == TABBY_CMD_IT_LETTER('M') && p > 64)
+			|| (s->from == TABBY_SONG_FORMAT_S3M && fx == TABBY_CMD_IT_LETTER('X') && p && p != 255);
+	return 0;
+}
+
+/* Writes it at a place that holds before, and checks what comes of it. from is the source cell it was read
+ * from, or NULL for one made up. */
+static int put_cell(struct cell_song *s, uint32_t row, uint32_t channel, const struct tabby_song_cell *before,
+	const struct tabby_song_cell *it, const struct tabby_song_cell *from)
+{
+	struct tabby_song_cell *at = &s->grid[(size_t)row * 64 + channel], got, read;
+	int r;
+
+	*at = *before;
+	r = tabby_edit_it_cell(s->e, s->pattern, row, channel, it);
+	got = *at;
+	*at = *before;
+	if (r == TABBY_CELL_NO_SOURCE) {
+		s->none++;
+		if (memcmp(&got, before, sizeof(got)))
+			complain(s, "the grid changed", it, &got, from, r);
+		/* an A in a row without one puts a T beside it */
+		if (from && !(s->format == TABBY_SONG_FORMAT_STM && it->type[1] == TABBY_CMD_IT_LETTER('A'))
+		    && (!(tabby_song_sequence_rulesets(s->q) & (1u << TABBY_SONG_RULES_BASS20)) || bass_agrees(s, from, it)))
+			complain(s, "a source cell BASS plays the same", it, &got, from, r);
+		return r;
+	}
+	if (r != TABBY_CELL_SAME && r != TABBY_CELL_DIFFERS) {
+		complain(s, "an error", it, &got, from, r);
+		return r;
+	}
+	if (r == TABBY_CELL_SAME)
+		s->same++;
+	else
+		s->differs++;
+	read = read_cell(s, &got, row, channel);
+	if (!reads_equal(&read, it, it->type[1] || (from && s->format != TABBY_SONG_FORMAT_MO3 && s->format != TABBY_SONG_FORMAT_ULT
+	    && s->format != TABBY_SONG_FORMAT_XM && s->format != TABBY_SONG_FORMAT_669)))
+		complain(s, "it reads as another cell", it, &got, from, r);
+	if (!tabby_song_cell_ok(&got, s->format, TABBY_FORM_SOURCE))
+		complain(s, "not a cell of the format", it, &got, from, r);
+	if (r == TABBY_CELL_DIFFERS && !may_differ(s, it))
+		complain(s, "BASS should play it the same", it, &got, from, r);
+	if (r == TABBY_CELL_SAME && tabby_song_cell_empty(before) && s->format != TABBY_SONG_FORMAT_669
+	    && (tabby_song_sequence_rulesets(s->q) & (1u << TABBY_SONG_RULES_BASS20)) && !bass_agrees(s, &got, it))
+		complain(s, "BASS plays it differently", it, &got, from, r);
+	return r;
+}
+
+/* A source cell: its IT form written into an empty cell, and back over itself */
+static void there_and_back(struct cell_song *s, const struct tabby_song_cell *c)
+{
+	const uint32_t row = s->rows - 1, channel = 1;
+	struct tabby_song_cell *at = &s->grid[(size_t)row * 64 + channel], empty, it;
+	int r, part;
+
+	if (!tabby_song_cell_ok(c, s->format, TABBY_FORM_SOURCE))
+		return;
+	memset(&empty, 0, sizeof(empty));
+	it = read_cell(s, c, row, channel);
+	put_cell(s, row, channel, &empty, &it, c);
+	*at = *c;
+	r = tabby_edit_it_cell(s->e, s->pattern, row, channel, &it);
+	if (r != TABBY_CELL_SAME || memcmp(at, c, sizeof(*c)))
+		complain(s, "its own IT form changed it", &it, at, c, r);
+	/* another note, then another instrument: the commands stay as they're stored */
+	for (part = 0; part < 2; part++) {
+		struct tabby_song_cell want = *c, typed;
+
+		if (part)
+			want.instrument = 7;
+		else
+			want.note = s->format == TABBY_SONG_FORMAT_MOD ? 428 : 61;
+		typed = read_cell(s, &want, row, channel);
+		if (typed.note == it.note && typed.instrument == it.instrument)
+			continue;
+		*at = *c;
+		r = tabby_edit_it_cell(s->e, s->pattern, row, channel, &typed);
+		if (r != TABBY_CELL_SAME || memcmp(at, &want, sizeof(want)))
+			complain(s, part ? "a new instrument changed more" : "a new note changed more", &typed, at, c, r);
+	}
+	memset(at, 0, sizeof(*at));
+}
+
+static struct tabby_song_cell make_cell(int note, int ins, unsigned t0, int p0, unsigned t1, int p1)
+{
+	struct tabby_song_cell c;
+
+	memset(&c, 0, sizeof(c));
+	c.note = (uint16_t)note;
+	c.instrument = (uint16_t)ins;
+	c.type[0] = (uint16_t)t0;
+	c.param[0] = (uint8_t)p0;
+	c.type[1] = (uint16_t)t1;
+	c.param[1] = (uint8_t)p1;
+	return c;
+}
+
+/* Every source cell with one command, and pairs of them: all, or a few of each kind */
+static void source_cells(struct cell_song *s, int all)
+{
+	const int f = s->format;
+	unsigned base = 0, n = 0, v, k;
+	int p, q, i;
+	struct tabby_song_cell c;
+
+	switch (f) {
+	case TABBY_SONG_FORMAT_XM: base = TABBY_CMD_XM_FX; n = 37; break;
+	case TABBY_SONG_FORMAT_MOD:
+	case TABBY_SONG_FORMAT_MTM: base = TABBY_CMD_MOD_FX; n = 16; break;
+	case TABBY_SONG_FORMAT_669: base = TABBY_CMD_669_FX; n = 16; break;
+	case TABBY_SONG_FORMAT_STM: base = TABBY_CMD_STM_FX; n = 16; break;
+	case TABBY_SONG_FORMAT_OKT: base = TABBY_CMD_OKT_FX; n = 36; break;
+	case TABBY_SONG_FORMAT_ULT: base = TABBY_CMD_ULT_FX; n = 16; break;
+	case TABBY_SONG_FORMAT_MO3: base = TABBY_CMD_MO3 + 3; n = 51; break;
+	}
+	if (f == TABBY_SONG_FORMAT_S3M) {
+		for (k = TABBY_CMD_IT_A; k <= TABBY_CMD_S3M_X; k++)
+			for (p = 0; p < 256; p++) {
+				if (k == TABBY_CMD_IT_LETTER('C') || k == TABBY_CMD_IT_LETTER('V') || k == TABBY_CMD_IT_LETTER('X') || k == TABBY_CMD_S3M_VOLUME)
+					continue;
+				for (i = 0; i < (all ? 131 : 3); i++) {
+					const unsigned t = i == 0 ? 0 : i <= 65 ? TABBY_CMD_IT_VOLUME : TABBY_CMD_IT_PAN;
+
+					c = make_cell(0, 0, all || !i ? t : i == 1 ? TABBY_CMD_IT_VOLUME : TABBY_CMD_IT_PAN,
+						i ? (all ? (i - 1) % 65 : p % 65) : 0, k, p);
+					there_and_back(s, &c);
+				}
+			}
+		return;
+	}
+	for (k = 0; k < n; k++)
+		for (p = 0; p < 256; p++) {
+			c = make_cell(0, 0, 0, 0, base + k, p);
+			if (f == TABBY_SONG_FORMAT_MO3) {
+				static const unsigned before[6] = { 0, 52, 6, 7, 11, 15 };
+
+				c = make_cell(0, 0, base + k, p, 0, 0);
+				there_and_back(s, &c);
+				for (v = 0; v < n; v++)
+					for (i = all ? 0 : (int)(draw() % 6); i < 6; i += all ? 1 : 6)
+						for (q = (int)(draw() % (all ? 17 : 211)); q < 256; q += all ? 17 : 211) {
+							/* pairs, alone and after each of these */
+							c = make_cell(0, 0, 0, 0, 0, 0);
+							c.type[0] = (uint16_t)(before[i] ? TABBY_CMD_MO3 + before[i] : base + v);
+							c.param[0] = (uint8_t)(before[i] == 52 ? 223 : before[i] ? p & 0x3F : q);
+							c.type[1] = (uint16_t)(before[i] ? base + v : base + k);
+							c.param[1] = (uint8_t)(before[i] ? q : p);
+							if (before[i]) {
+								c.type[2] = (uint16_t)(base + k);
+								c.param[2] = (uint8_t)p;
+							}
+							there_and_back(s, &c);
+						}
+				continue;
+			}
+			there_and_back(s, &c);
+			if (f == TABBY_SONG_FORMAT_XM) {
+				for (v = TABBY_CMD_XM_VOLUME; v <= TABBY_CMD_XM_TONE_PORTAMENTO; v++)
+					for (q = all ? 0 : (int)(draw() % 11); q < (v == TABBY_CMD_XM_VOLUME ? 65 : 16); q += all ? 1 : 11) {
+						c = make_cell(0, 0, v, q, base + k, p);
+						there_and_back(s, &c);
+					}
+			} else if (f == TABBY_SONG_FORMAT_ULT) {
+				for (v = 0; v < 16; v++)
+					for (q = all ? 0 : (int)(draw() % 61); q < 256; q += all ? 1 : 61) {
+						c = make_cell(0, 0, base + v, q, base + k, p);
+						there_and_back(s, &c);
+					}
+			} else if (f == TABBY_SONG_FORMAT_669 || f == TABBY_SONG_FORMAT_STM) {
+				c = make_cell(0, 0, TABBY_CMD_IT_VOLUME, p % 65, base + k, p);
+				there_and_back(s, &c);
+			}
+		}
+	if (f == TABBY_SONG_FORMAT_XM)
+		for (v = TABBY_CMD_XM_VOLUME; v <= TABBY_CMD_XM_TONE_PORTAMENTO; v++)
+			for (q = 0; q < (v == TABBY_CMD_XM_VOLUME ? 65 : 16); q++) {
+				c = make_cell(0, 0, v, q, 0, 0);
+				there_and_back(s, &c);
+			}
+}
+
+static const uint16_t it_volumes[13] = {
+	TABBY_CMD_IT_VOLUME, TABBY_CMD_IT_PAN, TABBY_CMD_IT_FINE_VOLUME_UP, TABBY_CMD_IT_FINE_VOLUME_DOWN,
+	TABBY_CMD_IT_VOLUME_SLIDE_UP, TABBY_CMD_IT_VOLUME_SLIDE_DOWN, TABBY_CMD_IT_PITCH_DOWN, TABBY_CMD_IT_PITCH_UP,
+	TABBY_CMD_IT_TONE_PORTAMENTO, TABBY_CMD_IT_VIBRATO_DEPTH, TABBY_CMD_XM_VIBRATO_SPEED, TABBY_CMD_XM_PAN_SLIDE_LEFT,
+	TABBY_CMD_XM_PAN_SLIDE_RIGHT,
+};
+
+static unsigned it_effect(unsigned k)
+{
+	return k == 0 ? 0 : k <= 26 ? TABBY_CMD_IT_A + k - 1 : k == 27 ? TABBY_CMD_XM_EFFECT(12) : k == 28 ? TABBY_CMD_XM_EFFECT(20)
+		: k == 29 ? TABBY_CMD_XM_EFFECT(21) : k == 30 ? TABBY_CMD_IT_NOTE_SLIDE_UP : TABBY_CMD_IT_NOTE_SLIDE_DOWN;
+}
+
+/* Every IT command, alone and beside another */
+static void it_cells(struct cell_song *s, int all)
+{
+	struct tabby_song_cell empty, c;
+	const uint32_t row = s->rows - 1;
+	unsigned k, v;
+	int p, q;
+
+	memset(&empty, 0, sizeof(empty));
+	for (v = 0; v < 13; v++)
+		for (q = 0; q <= 64; q++) {
+			c = make_cell(0, 0, it_volumes[v], q, 0, 0);
+			put_cell(s, row, 2, &empty, &c, NULL);
+		}
+	for (k = 0; k < 32; k++)
+		for (p = 0; p < 256; p++) {
+			c = make_cell(0, 0, 0, 0, it_effect(k), p);
+			put_cell(s, row, 2, &empty, &c, NULL);
+			for (v = 0; v < 13; v++)
+				for (q = all ? 0 : (int)(draw() % 41); q <= (v < 2 ? 64 : 9); q += all ? 1 : 41) {
+					c = make_cell(0, 0, it_volumes[v], q, it_effect(k), p);
+					put_cell(s, row, 2, &empty, &c, NULL);
+				}
+		}
+}
+
+/* Notes and instruments, alone and with the commands that take them away */
+static void notes(struct cell_song *s)
+{
+	static const int others[4] = { 0, TABBY_NOTE_OFF, TABBY_NOTE_CUT, TABBY_NOTE_FADE };
+	static const uint16_t instruments[4] = { 0, 1, 31, 255 };
+	const int mod = s->format == TABBY_SONG_FORMAT_MOD;
+	const uint32_t row = s->rows - 1;
+	struct tabby_song_cell empty, c;
+	int n, i, k;
+
+	memset(&empty, 0, sizeof(empty));
+	for (n = 1; n <= TABBY_NOTE_LAST; n++) {
+		const int low = mod ? 22 : s->format != TABBY_SONG_FORMAT_MO3 ? 1 : 1 + tabby_mo3_note_shift(s->from);
+		int r;
+
+		c = make_cell(n, 1, 0, 0, 0, 0);
+		r = put_cell(s, row, 2, &empty, &c, NULL);
+		CHECK(r == (n < low ? TABBY_CELL_NO_SOURCE : TABBY_CELL_SAME), "%s: note %d gives %d", s->name, n, r);
+	}
+	for (i = 0; i < 4; i++)
+		for (k = 0; k < 4; k++) {
+			c = make_cell(others[i], instruments[k], 0, 0, 0, 0);
+			put_cell(s, row, 2, &empty, &c, NULL);
+			c = make_cell(others[i], instruments[k], 0, 0, TABBY_CMD_IT_LETTER('S'), 0xD3);
+			put_cell(s, row, 2, &empty, &c, NULL);
+			c = make_cell(others[i], instruments[k], 0, 0, TABBY_CMD_XM_EFFECT(20), 0);
+			put_cell(s, row, 2, &empty, &c, NULL);
+		}
+	for (n = 0; n < (mod ? 4096 : 121); n++)
+		for (k = 0; k < 4; k++) {
+			c = make_cell(n, instruments[k], 0, 0, 0, 0);
+			there_and_back(s, &c);
+		}
+	if (s->format == TABBY_SONG_FORMAT_XM)
+		for (i = 0; i < 4; i++)
+			for (k = 0; k < 4; k++)
+				for (n = 0; n < 3; n++) {
+					c = make_cell(n ? others[i] : 49, instruments[k], n == 2 ? TABBY_CMD_XM_VOLUME_SLIDE_UP : 0, n == 2 ? 3 : 0,
+						n == 1 ? TABBY_CMD_XM_EFFECT(20) : TABBY_CMD_XM_EFFECT(14), n == 1 ? 0 : 0xD3);
+					there_and_back(s, &c);
+				}
+}
+
+static void random_source_cell(struct cell_song *s, struct tabby_song_cell *c)
+{
+	const int note = draw() % 3 ? 0 : s->format == TABBY_SONG_FORMAT_MOD ? 856 : 40 + (int)(draw() % 50);
+	const int ins = draw() % 3 ? 0 : (int)(draw() % 32), p = draw() % 2 ? (int)(draw() % 256) : (int)(draw() % 16);
+	const unsigned n = draw();
+	int i;
+
+	*c = make_cell(note, ins, 0, 0, 0, 0);
+	if (draw() % 2)
+		return;
+	switch (s->format) {
+	case TABBY_SONG_FORMAT_XM: *c = make_cell(note, ins, draw() % 2 ? TABBY_CMD_XM_VOLUME + n % 11 : 0, p % 16, TABBY_CMD_XM_FX + (n >> 8) % 36, p); break;
+	case TABBY_SONG_FORMAT_MOD:
+	case TABBY_SONG_FORMAT_MTM: *c = make_cell(note, ins, 0, 0, TABBY_CMD_MOD_FX + n % 16, p); break;
+	case TABBY_SONG_FORMAT_669: *c = make_cell(note, ins, 0, 0, TABBY_CMD_669_FX + n % 9, p % 16); break;
+	case TABBY_SONG_FORMAT_STM: *c = make_cell(note, ins, 0, 0, TABBY_CMD_STM_FX + n % 11, p); break;
+	case TABBY_SONG_FORMAT_OKT: *c = make_cell(note, ins, 0, 0, TABBY_CMD_OKT_FX + n % 32, p); break;
+	case TABBY_SONG_FORMAT_ULT: *c = make_cell(note, ins, TABBY_CMD_ULT_FX + n % 16, p, TABBY_CMD_ULT_FX + (n >> 8) % 16, p); break;
+	case TABBY_SONG_FORMAT_S3M: *c = make_cell(note, ins, draw() % 2 ? TABBY_CMD_IT_VOLUME : 0, p % 65, TABBY_CMD_IT_A + n % 23, p); break;
+	default: *c = make_cell(note, ins, TABBY_CMD_MO3 + 3 + n % 50, p, draw() % 2 ? TABBY_CMD_MO3 + 3 + (n >> 8) % 50 : 0, p); break;
+	}
+	for (i = 0; i < 2; i++)
+		if (!c->type[i])
+			c->param[i] = 0;
+}
+
+/* Random cells written into a pattern of random cells: only the one place reads as another */
+static void neighbors(struct cell_song *s, unsigned rounds)
+{
+	const uint32_t channels = channel_limit(s->q, TABBY_FORM_SOURCE) < 6 ? 4 : 6;
+	const int stm = s->format == TABBY_SONG_FORMAT_STM;
+	unsigned long wrote = 0, refused = 0;
+	uint32_t r, c;
+	unsigned n;
+
+	for (n = 0; n < rounds; n++) {
+		struct tabby_itr_pattern before, after;
+		struct tabby_song_cell *copy = malloc(sizeof(*copy) * s->rows * 64), it, seen;
+		const uint32_t row = n % 3 ? draw() % s->rows : draw() % 2 ? 0 : tabby_itr_mtm_break_row(s->q, s->pattern, s->rows) >= 0
+			? (uint32_t)tabby_itr_mtm_break_row(s->q, s->pattern, s->rows) : s->rows - 1;
+		const uint32_t channel = draw() % channels;
+		int e, q = draw() % 2 ? (int)(draw() % 16) : (int)(draw() % 256);
+
+		if (n % 16 == 0)
+			for (r = 0; r < s->rows; r++)
+				for (c = 0; c < channels; c++)
+					random_source_cell(s, &s->grid[(size_t)r * 64 + c]);
+		read_grid(s, &before);
+		tabby_itr_to_cell(&before.cells[(size_t)row * before.width + channel], &it);
+		/* one or more of its parts changed */
+		if (draw() % 3 == 0)
+			it.note = (uint16_t)(draw() % 2 ? 0 : 40 + draw() % 50);
+		if (draw() % 3 == 0)
+			it.instrument = (uint16_t)(draw() % 32);
+		if (draw() % 3 == 0) {
+			it.type[0] = (uint16_t)(draw() % 2 ? 0 : it_volumes[draw() % 10]);
+			it.param[0] = (uint8_t)(q % 10);
+		}
+		if (draw() % 2) {
+			it.type[1] = (uint16_t)it_effect(draw() % (stm ? 11 : 24));
+			it.param[1] = (uint8_t)q;
+		}
+		memcpy(copy, s->grid, sizeof(*copy) * s->rows * 64);
+		e = tabby_edit_it_cell(s->e, s->pattern, row, channel, &it);
+		read_grid(s, &after);
+		CHECK(e >= 0, "%s: an error, %d", s->name, e);
+		if (e == TABBY_CELL_NO_SOURCE) {
+			refused++;
+			CHECK(!memcmp(copy, s->grid, sizeof(*copy) * s->rows * 64), "%s: the grid changed", s->name);
+		} else {
+			wrote++;
+			copy[(size_t)row * 64 + channel] = s->grid[(size_t)row * 64 + channel];
+			CHECK(!memcmp(copy, s->grid, sizeof(*copy) * s->rows * 64), "%s: another cell changed", s->name);
+			tabby_itr_to_cell(&after.cells[(size_t)row * after.width + channel], &seen);
+			if (!reads_equal(&seen, &it, it.type[1] != 0))
+				complain(s, "it reads as another cell", &it, &s->grid[(size_t)row * 64 + channel], &copy[(size_t)row * 64 + channel], e);
+			after.cells[(size_t)row * after.width + channel] = before.cells[(size_t)row * before.width + channel];
+			CHECK(after.rows == before.rows && after.width == before.width
+				&& !memcmp(after.cells, before.cells, sizeof(*after.cells) * (size_t)after.rows * after.width),
+				"%s: row %u channel %u changed another cell", s->name, (unsigned)row, (unsigned)channel);
+		}
+		tabby_itr_free_pattern(&s->mem, &before);
+		tabby_itr_free_pattern(&s->mem, &after);
+		free(copy);
+	}
+	CHECK(wrote > rounds / 20 && refused > 0, "%s: %lu written, %lu refused", s->name, wrote, refused);
+}
+
+/* Stages a new pattern of a format, and runs the tests on it */
+static void cells_of(const char *path, int from, int all)
+{
+	struct cell_song s;
+	struct tabby_song_cell c;
+	int error;
+	char name[32];
+
+	memset(&s, 0, sizeof(s));
+	if (import(path, TABBY_SONG_RULES_BASS20, NULL, &s.song) != TABBY_SONG_OK)
+		return;
+	s.q = s.song.sequence;
+	s.mem.a = *tabby_song_libc_allocator();
+	s.format = s.q->profile.format;
+	s.from = s.format == TABBY_SONG_FORMAT_MO3 ? from : s.format;
+	if (s.format == TABBY_SONG_FORMAT_MO3) {
+		/* any MO3 will do for the cells of all */
+		s.q->profile.made_from = from;
+		s.q->facts[16] = (uint8_t)((s.q->facts[16] & ~1) | (from == TABBY_SONG_FORMAT_IT));
+	}
+	snprintf(name, sizeof(name), "%s%s%s", format_names[s.format], s.format == TABBY_SONG_FORMAT_MO3 ? " from " : "",
+		s.format == TABBY_SONG_FORMAT_MO3 ? format_names[from] : "");
+	s.name = name;
+	s.pattern = s.format == TABBY_SONG_FORMAT_XM || s.format == TABBY_SONG_FORMAT_MOD ? 255 : 239;
+	CHECK(tabby_edit_begin(&s.e, s.q) == TABBY_SONG_OK, "%s", path);
+	s.grid = tabby_edit_pattern(s.e, s.pattern, 32, TABBY_FORM_SOURCE);
+	s.rows = 32;
+	CHECK(s.grid != NULL, "%s: no grid", path);
+	if (s.grid) {
+		notes(&s);
+		source_cells(&s, all);
+		it_cells(&s, all);
+		neighbors(&s, 3000);
+		memset(s.grid, 0, sizeof(*s.grid) * 32 * 64);
+		/* places the format doesn't have, and ones outside the pattern */
+		c = make_cell(60, 1, 0, 0, 0, 0);
+		if (channel_limit(s.q, TABBY_FORM_SOURCE) < 64) {
+			const uint32_t past = channel_limit(s.q, TABBY_FORM_SOURCE);
+
+			CHECK(tabby_edit_it_cell(s.e, s.pattern, 0, past, &c) == TABBY_CELL_NO_SOURCE, "%s: a channel too many", name);
+			c = make_cell(0, 0, 0, 0, 0, 0);
+			CHECK(tabby_edit_it_cell(s.e, s.pattern, 0, past, &c) == TABBY_CELL_SAME, "%s: an empty cell there", name);
+		}
+		CHECK(tabby_edit_it_cell(s.e, s.pattern, 32, 0, &c) == TABBY_SONG_ERR_ARGUMENT
+			&& tabby_edit_it_cell(s.e, s.pattern, 0, 64, &c) == TABBY_SONG_ERR_ARGUMENT
+			&& tabby_edit_it_cell(s.e, s.pattern - 1, 0, 0, &c) == TABBY_SONG_ERR_ARGUMENT, "%s: outside the grid", name);
+		c.type[1] = TABBY_CMD_MOD_FX;
+		CHECK(tabby_edit_it_cell(s.e, s.pattern, 0, 0, &c) == TABBY_SONG_ERR_ARGUMENT, "%s: not an IT cell", name);
+		error = tabby_edit_prepare(s.e);
+		CHECK(error == TABBY_SONG_OK, "%s: prepare gives %d", name, error);
+		c.type[1] = TABBY_CMD_NONE;
+		CHECK(tabby_edit_it_cell(s.e, s.pattern, 0, 0, &c) == TABBY_SONG_ERR_BUSY, "%s: after prepare", name);
+		CHECK(tabby_edit_commit(s.e) == TABBY_SONG_OK && tabby_song_pattern_form(s.q, s.pattern) == TABBY_FORM_SOURCE,
+			"%s: the pattern is in the source form after the commit", name);
+	}
+	tabby_edit_end(s.e);
+	printf("     %-13s same %lu, differs %lu, no source %lu\n", name, s.same, s.differs, s.none);
+	tabby_song_release(&s.song);
+}
+
+/* Every allocation of the call failed in turn: the grid stays as it was, and nothing leaks */
+static void cell_oom(const char *path)
+{
+	struct counting count;
+	struct tabby_song_allocator a;
+	struct tabby_song song;
+	struct tabby_song_cell *grid, *copy, c = make_cell(50, 1, 0, 0, TABBY_CMD_IT_LETTER('B'), 3);
+	tabby_edit *e;
+	unsigned long at, failed = 0;
+
+	memset(&count, 0, sizeof(count));
+	a.alloc = c_alloc;
+	a.free = c_free;
+	a.user = &count;
+	if (import(path, TABBY_SONG_RULES_IT, &a, &song) != TABBY_SONG_OK)
+		return;
+	tabby_edit_begin(&e, song.sequence);
+	grid = tabby_edit_pattern(e, 200, 20, TABBY_FORM_SOURCE);
+	copy = malloc(sizeof(*copy) * 20 * 64);
+	memcpy(copy, grid, sizeof(*copy) * 20 * 64);
+	for (at = 1; ; at++) {
+		const size_t live = count.live;
+		int r;
+
+		count.calls = 0;
+		count.fail_at = at;
+		r = tabby_edit_it_cell(e, 200, 3, 1, &c);
+		CHECK(count.live == live, "%s: allocation %lu leaks", path, at);
+		if (r != TABBY_SONG_ERR_NOMEM)
+			break;
+		failed++;
+		CHECK(!memcmp(grid, copy, sizeof(*copy) * 20 * 64), "%s: allocation %lu changed the grid", path, at);
+	}
+	count.fail_at = 0;
+	CHECK(failed > 2, "%s: %lu allocations", path, failed);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the edit goes on after that", path);
+	free(copy);
+	tabby_song_release(&song);
+	CHECK(count.live == 0, "%s: %lu bytes left", path, (unsigned long)count.live);
+}
+
+/* Short patterns of the MTM and 669 vectors: a break, a speed and commands that run on */
+static void cells_in_place(const char *path, int *short_mtm)
+{
+	struct cell_song s;
+	uint32_t p;
+
+	memset(&s, 0, sizeof(s));
+	if (import(path, TABBY_SONG_RULES_IT, NULL, &s.song) != TABBY_SONG_OK)
+		return;
+	s.q = s.song.sequence;
+	s.mem.a = *tabby_song_libc_allocator();
+	s.format = s.from = s.q->profile.format;
+	s.name = path;
+	for (p = 0; p < 2 && (s.format == TABBY_SONG_FORMAT_669 || s.format == TABBY_SONG_FORMAT_STM
+	                      || tabby_itr_mtm_break_row(s.q, p, 32) >= 0); p++) {
+		if (tabby_song_pattern_rows(s.q, p) <= 0)
+			continue;
+		tabby_edit_begin(&s.e, s.q);
+		s.grid = tabby_edit_pattern(s.e, p, 0, TABBY_FORM_SOURCE);
+		s.pattern = p;
+		s.rows = (uint32_t)tabby_song_pattern_rows(s.q, p);
+		if (s.grid && s.rows > 4) {
+			neighbors(&s, 2000);
+			*short_mtm += s.format == TABBY_SONG_FORMAT_MTM;
+		}
+		tabby_edit_end(s.e);
+	}
+	tabby_song_release(&s.song);
+}
+
+static void it_cell_tests(int n, char **files, int all)
+{
+	static const int from[5] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_MOD, TABBY_SONG_FORMAT_MTM };
+	int seen[16] = { 0 }, tried[16] = { 0 }, short_mtm = 0, i, k;
+
+	for (i = 0; i < n; i++) {
+		struct tabby_song song;
+		unsigned plays;
+		int format;
+
+		if (import(files[i], TABBY_SONG_RULES_BASS20, NULL, &song) != TABBY_SONG_OK)
+			continue;
+		format = song.sequence->profile.format;
+		plays = tabby_song_sequence_rulesets(song.sequence);
+		tabby_song_release(&song);
+		if (format == TABBY_SONG_FORMAT_IT)
+			continue;
+		if (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_STM || format == TABBY_SONG_FORMAT_MTM)
+			if (format == TABBY_SONG_FORMAT_MTM ? short_mtm < 8 : tried[format]++ < 40)
+				cells_in_place(files[i], &short_mtm);
+		/* one song of each format, which BASS plays if it can */
+		if (seen[format] || (!(plays & (1u << TABBY_SONG_RULES_BASS20))
+		    && format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT && format != TABBY_SONG_FORMAT_ULT))
+			continue;
+		seen[format] = 1;
+		if (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_STM)
+			cell_oom(files[i]);
+		if (format != TABBY_SONG_FORMAT_MO3)
+			cells_of(files[i], format, all);
+		for (k = 0; format == TABBY_SONG_FORMAT_MO3 && k < 5; k++)
+			cells_of(files[i], from[k], all);
+	}
+	for (i = TABBY_SONG_FORMAT_S3M, k = 0; i <= TABBY_SONG_FORMAT_ULT; i++)
+		k += seen[i];
+	CHECK(k == 9, "%d of the 9 formats have a song", k);
+	CHECK(short_mtm > 0, "no MTM with a break for its short patterns");
+}
+
+static void it_cell(int n, char **files)
+{
+	it_cell_tests(n, files, 0);
+}
+
+/* Every pair of commands, or for an MO3 every pair with some of the parameters. It takes minutes. */
+static void it_cell_all(int n, char **files)
+{
+	it_cell_tests(n, files, 1);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },

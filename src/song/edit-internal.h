@@ -114,6 +114,10 @@ struct tabby_edit {
 
 /* Keeps the first staging error, and returns this one */
 int tabby_edit_fail(tabby_edit *e, int error);
+/* What's staged for a pattern, or NULL */
+struct tabby_staged_pattern *tabby_edit_find_pattern(tabby_edit *e, uint32_t pattern);
+/* The most channels a pattern can have in the own form of a song of the format */
+uint32_t tabby_edit_source_channels(int format);
 
 /* edit-samples.c. build makes bank_build from what's staged; swap puts it in the
  * bank, in the commit; drop frees it, or after a commit what it replaced; end frees

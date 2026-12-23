@@ -107,6 +107,37 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 /* Makes a pattern absent */
 int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern);
 
+/* What tabby_edit_it_cell() did */
+enum {
+	TABBY_CELL_SAME = 0,       /* written; BASS plays it as it would the IT cell */
+	TABBY_CELL_DIFFERS = 1,    /* written; BASS plays something else */
+	TABBY_CELL_NO_SOURCE = 2   /* not written: the format has no such cell */
+};
+
+/* Writes an IT cell, as TABBY_FORM_IT has them, into a pattern that's staged in
+ * the song's own form: the source cell that the IT rules read as this one. A
+ * tracker that shows IT commands can change a cell this way without
+ * converting the pattern, which can change how its other cells play under
+ * BASS. In a pattern staged in the IT form, and in an IT song, it stores the
+ * cell as it is.
+ *
+ * Parts that already read as the cell's are kept as they're stored, and count
+ * as TABBY_CELL_SAME. TABBY_CELL_DIFFERS is for a command the format has and
+ * BASS doesn't play, or plays in its own way, such as XM's M. It's never
+ * given for a song BASS doesn't load. After TABBY_CELL_NO_SOURCE the program
+ * can end the edit and stage the pattern in the IT form in a new one.
+ *
+ * In 669 and STM patterns, and in short ones of an MTM, a command can change
+ * what other cells read as. A cell that would do that has no source either.
+ * A parameter without an effect is dropped where the format can't keep it.
+ *
+ * A negative result is an error, for a pattern that isn't staged, a place outside it, a
+ * cell that isn't valid in the IT form, or no memory. The grid is as it was after
+ * one, and after TABBY_CELL_NO_SOURCE. No result keeps the edit from being
+ * prepared. */
+int tabby_edit_it_cell(tabby_edit *e, uint32_t pattern, uint32_t row, uint32_t channel,
+	const struct tabby_song_cell *it);
+
 /* What an order list change does to the playing position */
 enum {
 	TABBY_KEEP_ORDER_NUMBER = 0,  /* players stay on their order number */

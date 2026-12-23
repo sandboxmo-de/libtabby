@@ -110,7 +110,7 @@ endif()
 if(TABBY_SONG)
 	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
 		src/song/samples.c src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c
-		src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c)
+		src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c)
 endif()
 
 # The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
@@ -394,7 +394,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-edit-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-edit-test PRIVATE src)
 		target_link_libraries(tabby-edit-test PRIVATE tabby)
-		foreach(c api position same fresh it-form slides samples voices moves instruments envelopes settings tuning previews oom fuzz)
+		foreach(c api position same fresh it-form slides it-cell samples voices moves instruments envelopes settings tuning previews oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_VECTORS})
 		endforeach()

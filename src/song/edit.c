@@ -155,8 +155,7 @@ uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q)
 	return 240;
 }
 
-/* The most channels and rows a pattern can have in the song's own form */
-static uint32_t source_channels(int format)
+uint32_t tabby_edit_source_channels(int format)
 {
 	switch (format) {
 	case TABBY_SONG_FORMAT_669:
@@ -168,6 +167,7 @@ static uint32_t source_channels(int format)
 	return GRID;
 }
 
+/* The same for rows */
 static uint32_t source_rows(int format)
 {
 	switch (format) {
@@ -180,7 +180,7 @@ static uint32_t source_rows(int format)
 	return 65535;
 }
 
-static struct tabby_staged_pattern *find_staged(tabby_edit *e, uint32_t pattern)
+struct tabby_staged_pattern *tabby_edit_find_pattern(tabby_edit *e, uint32_t pattern)
 {
 	struct tabby_staged_pattern *s;
 
@@ -250,7 +250,7 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 		tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
 	}
-	s = find_staged(e, pattern);
+	s = tabby_edit_find_pattern(e, pattern);
 	if (s && !s->removed) {
 		if (form != s->form || (rows && rows != s->rows)) {
 			tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
@@ -288,7 +288,7 @@ int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern)
 		return TABBY_SONG_ERR_BUSY;
 	if (pattern >= tabby_song_pattern_limit(e->q))
 		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
-	s = find_staged(e, pattern);
+	s = tabby_edit_find_pattern(e, pattern);
 	if (!s && !(s = add_staged(e, pattern)))
 		return TABBY_SONG_ERR_NOMEM;
 	s->removed = 1;
@@ -433,7 +433,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 {
 	const int format = e->q->profile.format;
-	const uint32_t channels = s->form == TABBY_FORM_SOURCE ? source_channels(format) : GRID;
+	const uint32_t channels = s->form == TABBY_FORM_SOURCE ? tabby_edit_source_channels(format) : GRID;
 	uint32_t r, c;
 
 	if (s->removed)
