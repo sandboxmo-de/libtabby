@@ -247,6 +247,16 @@ static void set_tempo_slide(struct bass_player *bp, int p)
 	bp->en.tempo = t;
 }
 
+/* A Bxx or Dxx takes the place of an E6x's jump in the same row. kept is what the
+ * break row was before it. */
+static void drop_loop_jump(struct bass_player *bp, int kept)
+{
+	if (!(bp->jump_pending & 4))
+		return;
+	bp->jump_pending = 0;
+	bp->break_row = kept;
+}
+
 /* E6x jumps back to the loop start; in XM the next order then starts at
  * that row too, until the order changes */
 static void xm_loop_jump(struct bass_player *bp, struct bass_chan *ch)
@@ -270,6 +280,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 	const int it = is_it(&bp->en), xm = is_xm(&bp->en);
 	/* a row played alone goes nowhere and doesn't repeat */
 	const int alone = bp->mode == TABBY_MODE_ROW;
+	const int ft = is_ft(&bp->en), kept_row = bp->break_row;
 	int c, i;
 
 	for (c = 0; c < bp->bs->channels && c < 64; c++) {
@@ -336,8 +347,10 @@ static void row_globals(struct bass_player *bp, int tick_)
 				    && bp->mode == TABBY_MODE_SONG && !bp->locked)
 					break;
 				if (!tick && !bp->rep && !alone) {
+					if (ft)
+						drop_loop_jump(bp, kept_row);
 					bp->next_order = p;
-					if (!bp->jump_pending)
+					if (!bp->jump_pending || xm)
 						bp->next_row = 0;
 					bp->jump_pending |= 1;
 				}
@@ -346,6 +359,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 				if (!tick && !bp->rep && !alone) {
 					if (!it)
 						p = (p >> 4) * 10 + (p & 15);
+					if (ft)
+						drop_loop_jump(bp, kept_row);
 					if (!(bp->jump_pending & 1))
 						bp->next_order = bp->order + 1;
 					bp->next_row = p;
@@ -385,10 +400,15 @@ static void row_globals(struct bass_player *bp, int tick_)
 			case BC_XMEXTRA:
 				if (tick || bp->rep || alone)
 					break;
-				if ((p >> 4) == 0xE && !bp->en.reps)
+				if ((p >> 4) == 0xE) {
+					/* the last one in the row counts */
 					bp->en.reps = p & 15;
-				else if ((p >> 4) == 6) {
-					if (!(p & 15)) {
+				} else if ((p >> 4) == 6) {
+					if (bp->jump_pending & (1 | 2)) {
+						/* a Bxx or Dxx to its left wins */
+						if (xm && (p & 15))
+							bp->next_row = 0;
+					} else if (!(p & 15)) {
 						ch->loop_row = bp->row;
 						ch->e6x_order = -1;
 					} else if (ch->loop_count) {
@@ -400,8 +420,11 @@ static void row_globals(struct bass_player *bp, int tick_)
 						/* A new count on an E6x when the channel's last
 						 * counting E6x sits on another row of this order:
 						 * two loops share a start and never finish, which
-						 * BASS takes as the end of the song. */
-						if (ch->e6x_order == bp->order && ch->e6x_row != bp->row)
+						 * BASS takes as the end of the song. 1.8 takes any
+						 * E61 that starts a count for it when the channel has
+						 * had one in this order. */
+						if (ch->e6x_order == bp->order && (bp->ruleset == TABBY_SONG_RULES_BASS18
+						    ? (p & 15) == 1 : ch->e6x_row != bp->row))
 							bp->end_after_row = 1;
 						ch->e6x_order = bp->order;
 						ch->e6x_row = bp->row;
@@ -413,6 +436,9 @@ static void row_globals(struct bass_player *bp, int tick_)
 			}
 		}
 	}
+	/* a jump out of a row that EEx repeats lands one row further */
+	if (ft && !tick_ && !bp->rep && bp->en.reps && bp->jump_pending)
+		bp->next_row++;
 }
 
 static void record_row(struct bass_player *bp)
@@ -627,19 +653,19 @@ static int f00_stops(const struct bass_player *bp)
 	return (is_xm(&bp->en) || is_mtm(&bp->en)) && !(bp->bs->flags & BASS_FMT_VBLANK);
 }
 
-/* Whether a row holds an F00 */
+/* Whether a row's speed is an F00. The last speed in the row counts. */
 static int row_stops(struct bass_player *bp, int p, int r)
 {
-	int c, i;
+	int c, i, stops = 0;
 
 	for (c = 0; c < bp->bs->channels; c++) {
 		struct bass_cell cell;
 		bass_song_cell(bp->bs, &bp->last_row, p, r, c, &cell);
 		for (i = 0; i < cell.ncmd; i++)
-			if (cell.cmd[i][0] == BC_XMSPEED && cell.cmd[i][1] == 0)
-				return 1;
+			if (cell.cmd[i][0] == BC_XMSPEED && cell.cmd[i][1] < 0x20)
+				stops = !cell.cmd[i][1];
 	}
-	return 0;
+	return stops;
 }
 
 /* The pattern and row that play after this row, or 0 at the end of the song. BASS
