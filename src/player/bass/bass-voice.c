@@ -2387,7 +2387,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	/* a tick's delay restarts the tremolo as a number does */
 	if ((late || c->instr) && c->note != BASS_NOTE_OFF)
 		restart_tremolo(ch);
-	if (late && !mtm && c->note != BASS_NOTE_OFF)
+	if (late && c->note != BASS_NOTE_OFF)
 		restart_vibrato(ch);
 	if (n >= 0 && n < 120) {
 		ch->vc_vib = 0;
