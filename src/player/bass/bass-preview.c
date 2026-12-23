@@ -51,6 +51,8 @@ static void format_kind(const struct tabby_song_sample *s, struct tabby_bass_kin
 		break;
 	case TABBY_SONG_FORMAT_S3M:
 		k->flags = BASS_FMT_S3M | BASS_FMT_NOTXM;
+		if (s->origin == TABBY_SONG_FORMAT_MO3)
+			k->flags |= BASS_FMT_S3M_IN_MO3;
 		break;
 	case TABBY_SONG_FORMAT_MOD:
 		k->flags = BASS_FMT_MOD | BASS_FMT_NOTXM;

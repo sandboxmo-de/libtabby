@@ -596,6 +596,9 @@ static int play_note_number(const struct bass_engine *en, const struct bass_chan
 	/* a MOD's or MTM's own samples have none */
 	if ((is_xm(en) || is_mod(en) || is_mtm(en)) && ch->si)
 		n += ch->si->relnote;
+	/* an MO3's notes are an octave below the S3M's they were made from */
+	if (en->flags & BASS_FMT_S3M_IN_MO3)
+		n += 12;
 	return n;
 }
 
@@ -1429,8 +1432,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		restart_late(en, ch);
 
 	if (is_s3m(en) && (en->flags & BASS_FMT_AMIGALIMITS)) {
-		/* only what sounds is limited, and 2.x leaves it alone on an empty cell */
-		if ((en->b & BASS_B_EFFECTS_1X) || ch->cell.note || ch->cell.instr || ch->cell.ncmd)
+		/* Only what sounds is limited. 2.x leaves it alone on an empty cell, and 1.x
+		 * past the end of an MO3's track. */
+		if (((en->b & BASS_B_EFFECTS_1X) && !ch->cell.past_track) || ch->cell.note || ch->cell.instr || ch->cell.ncmd)
 			period = CLAMP(period, 453, 3424);
 		else
 			period = MAX(period, 1);
@@ -2767,7 +2771,7 @@ static void s3m_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		else
 			bass_voice_stop(en, ch, 1);
 		if (c->note == BASS_NOTE_OFF && c->instr)
-			instrument_defaults(en, ch, -1, 1);
+			instrument_defaults(en, ch, -1, sample_plays(en, c->instr));
 		ch->no_note = 1;
 		return;
 	}
@@ -2777,9 +2781,10 @@ static void s3m_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	if ((!note && !c->instr) || ch->no_note)
 		return;
 
-	if (c->instr)
-		instrument_defaults(en, ch, n, 1);
 	smpnum = map_note(en, ch->ins, n, &mapped);
+	/* an MO3 has a pan of 0 for the samples its encoder left out, which isn't taken over */
+	if (c->instr)
+		instrument_defaults(en, ch, n, sample_plays(en, smpnum));
 	other = c->instr && smpnum != ch->smpnum;
 	if (note) {
 		if (porta && playing && !other) {
@@ -3187,7 +3192,7 @@ void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num,
 	ch->chpan = ch->pan;
 	/* BASS's note 0 on a fresh channel: C-0, which for S3M is four
 	 * octaves below the C that plays at the C4speed (our note 60) */
-	ch->last_note = is_s3m(en) ? 12 : 0;
+	ch->last_note = is_s3m(en) && !(en->flags & BASS_FMT_S3M_IN_MO3) ? 12 : 0;
 	ch->start_note = ch->last_note;
 	ch->gvol = en->gvol;
 	ch->env_level = 64;

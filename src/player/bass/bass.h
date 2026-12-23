@@ -37,6 +37,7 @@ enum {
 	BASS_FMT_VBLANK      = 0x80000,
 	BASS_FMT_PLUGINS     = 0x100000,
 	BASS_FMT_EXTFILTER   = 0x200000,
+	BASS_FMT_S3M_IN_MO3  = 0x20000000, /* an MO3 made from an S3M; not from a file */
 	BASS_FMT_PT          = 0x40000000, /* ProTracker mode; never in a file */
 };
 
@@ -54,6 +55,7 @@ struct bass_cell {
 	uint16_t instr;
 	uint8_t ncmd;
 	uint8_t cmd[BASS_CELL_CMDS][2];
+	uint8_t past_track;     /* an MO3 made from an S3M: the channel's track has ended */
 };
 
 /* BASS's commands. The comments give the source format's effect. */

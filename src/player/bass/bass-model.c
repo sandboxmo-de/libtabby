@@ -94,7 +94,9 @@ static void copy_song(struct bass_song *bs, const struct tabby_bass_song *m)
 {
 	uint32_t i;
 
-	bs->flags = m->flags;
+	bs->flags = m->flags & ~(uint32_t)BASS_FMT_S3M_IN_MO3;
+	if (m->source == TABBY_SONG_FORMAT_MO3 && (m->flags & BASS_FMT_S3M))
+		bs->flags |= BASS_FMT_S3M_IN_MO3;
 	bs->level = m->level;
 	bs->nch = m->nch;
 	bs->channels = m->channels;
@@ -218,6 +220,7 @@ void bass_copy_cell(const struct tabby_bass_cell *c, struct bass_cell *out)
 	out->note = c->note;
 	out->instr = c->instrument;
 	out->ncmd = c->count;
+	out->past_track = c->past_track;
 	for (k = 0; k < c->count && k < BASS_CELL_CMDS; k++) {
 		out->cmd[k][0] = (uint8_t)c->cmd[k];
 		out->cmd[k][1] = c->param[k];

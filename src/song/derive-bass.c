@@ -861,6 +861,27 @@ static void bass_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, ui
 	}
 }
 
+/* What a cell has in an MO3 made from an S3M (10.6): the S3M's own pan, and whether the
+ * channel's track goes on to its row */
+static void s3m_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint32_t ch, int rule1x,
+	struct tabby_bass_cell *out)
+{
+	const uint8_t *c;
+	unsigned declared, whole, i;
+
+	for (i = 0; i < out->count; i++) {
+		if (out->cmd[i] != TABBY_BASS_SET_PAN)
+			continue;
+		if (out->param[i] == 0xA4 && !rule1x) {
+			out->cmd[i] = TABBY_BASS_IT_SPECIAL;
+			out->param[i] = 0x91;
+		} else {
+			out->param[i] = (uint8_t)imin(2 * out->param[i], 255);
+		}
+	}
+	out->past_track = !q->patterns[p].edited && !tabby_mo3_entry(q, p, row, ch, &c, &declared, &whole);
+}
+
 /* A sample's record in an MO3 song with the format word flags (10.5) */
 static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, struct tabby_bass_sample *o)
 {
@@ -1401,6 +1422,8 @@ static int derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem, c
 static int derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem, const struct from *from,
 	struct tabby_bass_song *out)
 {
+	int err;
+
 	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_IT:
 		return derive_it(q, ruleset, mem, from, out);
@@ -1412,7 +1435,9 @@ static int derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_m
 	case TABBY_SONG_FORMAT_MTM:
 		return derive_mod(q, ruleset, mem, from, out);
 	case TABBY_SONG_FORMAT_MO3:
-		return derive_mo3(q, mem, from, out);
+		err = derive_mo3(q, mem, from, out);
+		out->rule1x = ruleset == TABBY_SONG_RULES_BASS18;
+		return err;
 	}
 	memset(out, 0, sizeof(*out));
 	return TABBY_SONG_ERR_UNSUPPORTED;
@@ -1879,6 +1904,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 	case TABBY_SONG_FORMAT_MO3:
 		for (c = 0; c < bs->width; c++) {
 			bass_cell(q, p, r, c, &out[c]);
+			if (bs->flags & TABBY_BF_S3M)
+				s3m_mo3_cell(q, p, r, c, bs->rule1x, &out[c]);
 			if (bs->dropped[c])
 				out[c].note = out[c].instrument = 0;
 		}

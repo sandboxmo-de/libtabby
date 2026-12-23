@@ -378,6 +378,9 @@ static void row_globals(struct bass_player *bp, int tick_)
 						bp->en.speed = p;
 				} else {
 					bp->en.tempo = p;
+					/* in an MO3 made from an S3M, for T00 */
+					if (s3m)
+						ch->mem_t = p;
 				}
 				break;
 			case BC_TEMPO:

@@ -355,6 +355,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${kind}-*.s3m)
 			list(APPEND TABBY_S3M_FILES ${files})
 		endforeach()
+		file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*.mo3)
+		list(APPEND TABBY_S3M_FILES ${files})
 		list(SORT TABBY_S3M_FILES)
 		add_test(NAME player-s3m-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/s3m-renders.txt ${TABBY_S3M_FILES})
