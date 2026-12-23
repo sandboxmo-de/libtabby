@@ -407,6 +407,8 @@ struct tabby_import {
 	int structure_only;
 	int cut_samples;      /* keep what's there of sample data the file cuts short */
 	int samples_cut;      /* and there was such a sample */
+	int clamp_adpcm;      /* ModPlug ADPCM stays in the 8-bit range instead of wrapping */
+	int adpcm_clamped;    /* and there was a sample that left it */
 	int nomem;            /* sticky: an allocation failed that ends the import */
 	int partial;          /* TABBY_SONG_OOM_PARTIAL */
 	tabby_song_sequence *q;
@@ -488,6 +490,9 @@ void tabby_import_sample_cut_off(struct tabby_import *imp, struct tabby_song_sam
 /* Moves past a sample's data in a structure-only import. When the data isn't
  * all there the reader stays, or goes to the end with imp->cut_samples. */
 void tabby_import_sample_pass(struct tabby_import *imp, int64_t bytes);
+/* The same for ModPlug ADPCM after its tag, which also sets
+ * imp->adpcm_clamped as reading the data would */
+void tabby_import_adpcm_pass(struct tabby_import *imp, uint32_t frames);
 /* The loop fix-up of SPEC-song 8.8 */
 void tabby_song_loop_fixup(struct tabby_song_sample *s);
 /* Gives sample n the one-point AdLib placeholder */

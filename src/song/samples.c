@@ -92,19 +92,21 @@ static int16_t point16(const uint8_t *b, int big_endian, int encoding, uint16_t 
 }
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4): a 16-step table, then 4-bit codes,
- * low nibble first. data may be NULL. */
-static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len, int cut)
+ * low nibble first. The running value wraps at 8 bits, or with
+ * imp->clamp_adpcm stops at the ends of the range. data may be NULL. */
+static void read_adpcm(struct tabby_import *imp, int8_t *data, uint32_t len)
 {
+	struct tabby_rd *const rd = &imp->rd;
 	const uint64_t n = ((uint64_t)len + 1) / 2;
 	int8_t table[16];
 	uint8_t buf[256];
 	uint64_t done = 0;
 	uint32_t at = 0;
-	int8_t v = 0;
+	int v = 0;
 
-	if (!cut && !tabby_rd_avail(rd, n + 16))
+	if (!imp->cut_samples && !tabby_rd_avail(rd, n + 16))
 		return;
-	if (!data) {
+	if (!data && !imp->clamp_adpcm) {
 		tabby_rd_skip(rd, n + 16);
 		return;
 	}
@@ -114,13 +116,18 @@ static void read_adpcm(struct tabby_rd *rd, int8_t *data, uint32_t len, int cut)
 		size_t i;
 
 		tabby_rd_read(rd, buf, k);
-		for (i = 0; i < k; i++) {
-			v = (int8_t)(uint8_t)((uint8_t)v + (uint8_t)table[buf[i] & 15]);
-			if (at < len)
-				data[at++] = v;
-			v = (int8_t)(uint8_t)((uint8_t)v + (uint8_t)table[buf[i] >> 4]);
-			if (at < len)
-				data[at++] = v;
+		for (i = 0; i < 2 * k && at < len; i++, at++) {
+			v += table[i & 1 ? buf[i / 2] >> 4 : buf[i / 2] & 15];
+			if (v < -128 || v > 127) {
+				if (imp->clamp_adpcm) {
+					v = v < 0 ? -128 : 127;
+					imp->adpcm_clamped = 1;
+				} else {
+					v += v < 0 ? 256 : -256;
+				}
+			}
+			if (data)
+				data[at] = (int8_t)v;
 		}
 		done += k;
 	}
@@ -341,6 +348,11 @@ void tabby_import_sample_pass(struct tabby_import *imp, int64_t bytes)
 		tabby_rd_seek_end(&imp->rd, 0);
 }
 
+void tabby_import_adpcm_pass(struct tabby_import *imp, uint32_t frames)
+{
+	read_adpcm(imp, NULL, frames);
+}
+
 int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f)
 {
 	tabby_song_bank *b = imp->bank;
@@ -387,7 +399,7 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
 		}
 	} else if (f->encoding == TABBY_SR_ADPCM) {
-		read_adpcm(&imp->rd, (int8_t *)data, s->length, imp->cut_samples);
+		read_adpcm(imp, (int8_t *)data, s->length);
 	} else {
 		read_pcm(&imp->rd, data, s->length, f, imp->cut_samples);
 	}

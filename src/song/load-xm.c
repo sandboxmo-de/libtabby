@@ -1028,7 +1028,9 @@ int tabby_import_xm(struct tabby_import *imp)
 		bass_ok = bass_walk(x, 0, NULL) == 0;
 	/* Schism's patterns are only kept when they're the model's */
 	x->store_patterns = !bass_ok;
-	/* data the end of the file cuts short is read as BASS reads it (9) */
+	/* data the end of the file cuts short is read as BASS reads it (9). Known
+	 * difference: in a stereo sample with no data left for the right channel,
+	 * BASS plays the left one's in both, and here the right one is silent. */
 	imp->cut_samples = bass_ok;
 
 	/* orders (3) */
