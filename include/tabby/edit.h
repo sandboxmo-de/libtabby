@@ -157,7 +157,28 @@ int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int 
  * as a jump they add to the last pattern. This stages that jump into the song
  * itself, with a copy of the pattern and its order when the pattern is used
  * more than once, and sets the restart order to 0. Nothing is staged when the
- * IT rules add no jump. It has to come before anything else in the edit. */
+ * IT rules add no jump. It has to come before anything else in the edit.
+ *
+ * The pattern stays in the song's own form if that can have the jump where the IT
+ * rules put it, and otherwise it's staged in the IT form, which can change how its
+ * other cells play under BASS. The result says which; a negative one is an error.
+ * tabby_edit_pattern() in the same edit takes either form for that pattern: asked for
+ * the IT form, it converts it with the jump in it.
+ *
+ * In its own form the song plays under BASS as before, up to its end, with three
+ * exceptions. Under the 2.0 rules it's quieter when the jump needs a new channel,
+ * because all of them have an effect on that row. A pattern loop that ends on the
+ * jump's row may not be repeated. And when BASS plays orders after the one where the
+ * song ends for the IT rules, the jump comes before them.
+ *
+ * From there BASS doesn't always go on as it did from the restart order. It can start
+ * on another row when the last row also has a pattern delay or a pattern loop, and in
+ * an XM when a loop jumped back anywhere in the last pattern, or when the last row has
+ * a Dxx to a row above 0 to the left of the jump. */
+enum {
+	TABBY_RESTART_OWN_FORM = 0,   /* the song's own form, or nothing staged */
+	TABBY_RESTART_IT_FORM = 1     /* the pattern is staged in the IT form */
+};
 int tabby_edit_restart_rewrite(tabby_edit *e);
 
 /* A sample's record to change, valid until prepare. A number past the bank's count, up

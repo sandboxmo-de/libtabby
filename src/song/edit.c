@@ -231,6 +231,37 @@ static int copy_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 	return 0;
 }
 
+/* The IT rules' cells of a pattern staged in the source form, as it stands */
+static int derive_staged(tabby_edit *e, const struct tabby_staged_pattern *s, struct tabby_itr_pattern *out)
+{
+	struct tabby_song_pattern stored;
+
+	memset(&stored, 0, sizeof(stored));
+	stored.rows = (int32_t)s->rows;
+	stored.width = GRID;
+	stored.form = TABBY_FORM_SOURCE;
+	stored.edited = 1;
+	stored.cells = s->grid;
+	return tabby_itr_derive_stored(e->q, s->pattern, &stored, &e->mem, out);
+}
+
+/* Turns a pattern staged in the source form into the IT form, in the same grid */
+static int staged_to_it(tabby_edit *e, struct tabby_staged_pattern *s)
+{
+	struct tabby_itr_pattern pat;
+	uint32_t r, c;
+
+	if (derive_staged(e, s, &pat) != TABBY_SONG_OK)
+		return -1;
+	memset(s->grid, 0, cell_bytes(s->rows, GRID));
+	for (r = 0; r < s->rows; r++)
+		for (c = 0; c < pat.width; c++)
+			tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], &s->grid[(size_t)r * GRID + c]);
+	tabby_itr_free_pattern(&e->mem, &pat);
+	s->form = TABBY_FORM_IT;
+	return 0;
+}
+
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form)
 {
 	const tabby_song_sequence *q;
@@ -252,6 +283,12 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	}
 	s = tabby_edit_find_pattern(e, pattern);
 	if (s && !s->removed) {
+		/* the program didn't choose the form of the restart rewrite's pattern */
+		if (s->from_restart && form == TABBY_FORM_IT && s->form == TABBY_FORM_SOURCE && (!rows || rows == s->rows)
+		    && staged_to_it(e, s) != 0) {
+			tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
+			return NULL;
+		}
 		if (form != s->form || (rows && rows != s->rows)) {
 			tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 			return NULL;
@@ -269,6 +306,7 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	tabby_song_mem_free(&e->mem, s->grid, cell_bytes(s->rows, GRID));
 	s->rows = rows ? rows : have > 0 ? (uint32_t)have : 64;
 	s->form = form;
+	s->from_restart = 0;
 	s->grid = (struct tabby_song_cell *)tabby_song_mem_zalloc(&e->mem, cell_bytes(s->rows, GRID));
 	if (!s->grid || (have > 0 && copy_pattern(e, s) != 0)) {
 		tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
@@ -314,11 +352,103 @@ int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int 
 	return TABBY_SONG_OK;
 }
 
+/* 1 when the IT rules read a pattern staged in the source form as want, and -1 when there's no
+ * memory to find out */
+static int reads_as_pattern(tabby_edit *e, const struct tabby_staged_pattern *s, const struct tabby_itr_pattern *want)
+{
+	struct tabby_itr_pattern got;
+	int same;
+	uint32_t r, c;
+
+	if (derive_staged(e, s, &got) != TABBY_SONG_OK)
+		return -1;
+	same = got.rows == want->rows;
+	for (r = 0; same && r < s->rows; r++)
+		for (c = 0; same && c < GRID; c++) {
+			const struct tabby_itr_cell *a = c < got.width ? &got.cells[(size_t)r * got.width + c] : NULL;
+			const struct tabby_itr_cell *b = c < want->width ? &want->cells[(size_t)r * want->width + c] : NULL;
+
+			same = a && b ? memcmp(a, b, sizeof(*a)) == 0
+				: (!a || tabby_itr_cell_empty(a)) && (!b || tabby_itr_cell_empty(b));
+		}
+	tabby_itr_free_pattern(&e->mem, &got);
+	return same;
+}
+
+/* Stages the pattern the restart rewrite changes, or makes a copy of, in the song's own form, and
+ * writes the jumps into it. Returns 1, 0 when the form can't have it, or a negative error. */
+static int rewrite_in_source(tabby_edit *e, const struct tabby_itr_song *itr)
+{
+	const uint32_t to = (uint32_t)itr->jump_pattern, from = itr->copy_of >= 0 ? (uint32_t)itr->copy_of : to;
+	const struct tabby_itr_pattern *pat = &itr->pat[to];
+	struct tabby_itr_pattern before;
+	struct tabby_song_cell *grid;
+	uint32_t r, c;
+	int done = 1;
+
+	if ((uint32_t)pat->rows > source_rows(e->q->profile.format))
+		return 0;
+	grid = tabby_edit_pattern(e, to, (uint32_t)pat->rows, TABBY_FORM_SOURCE);
+	if (!grid)
+		return e->error;
+	for (r = 0; from != to && r < (uint32_t)pat->rows; r++)
+		for (c = 0; c < GRID; c++)
+			tabby_song_cell_get(e->q, from, r, c, &grid[(size_t)r * GRID + c]);
+	if (tabby_itr_derive_pattern(e->q, from, &e->mem, &before) != TABBY_SONG_OK)
+		return TABBY_SONG_ERR_NOMEM;
+	for (r = 0; done == 1 && r < (uint32_t)pat->rows; r++)
+		for (c = 0; done == 1 && c < pat->width; c++) {
+			const struct tabby_itr_cell *cell = &pat->cells[(size_t)r * pat->width + c];
+			struct tabby_song_cell it;
+			int put;
+
+			if (c < before.width ? !memcmp(cell, &before.cells[(size_t)r * before.width + c], sizeof(*cell))
+			    : tabby_itr_cell_empty(cell))
+				continue;
+			tabby_itr_to_cell(cell, &it);
+			put = tabby_edit_it_cell(e, to, r, c, &it);
+			if (put < 0)
+				done = put;
+			else if (put == TABBY_CELL_NO_SOURCE)
+				done = 0;
+		}
+	tabby_itr_free_pattern(&e->mem, &before);
+	if (done == 1) {
+		/* an MO3's track can have more commands in a cell than a grid does */
+		done = reads_as_pattern(e, tabby_edit_find_pattern(e, to), pat);
+		if (done < 0)
+			done = TABBY_SONG_ERR_NOMEM;
+	}
+	if (done == 1)
+		tabby_edit_find_pattern(e, to)->from_restart = 1;
+	return done;
+}
+
+/* The same in the IT form, in place of what may be staged. Returns 1 or a negative error. */
+static int rewrite_in_it_form(tabby_edit *e, const struct tabby_itr_song *itr)
+{
+	const uint32_t to = (uint32_t)itr->jump_pattern;
+	const struct tabby_itr_pattern *pat = &itr->pat[to];
+	struct tabby_staged_pattern *s = tabby_edit_find_pattern(e, to);
+	struct tabby_song_cell *grid;
+	uint32_t r, c;
+
+	if (s)
+		s->removed = 1;
+	grid = tabby_edit_pattern(e, to, (uint32_t)pat->rows, TABBY_FORM_IT);
+	if (!grid)
+		return e->error;
+	for (r = 0; r < (uint32_t)pat->rows; r++)
+		for (c = 0; c < pat->width; c++)
+			tabby_itr_to_cell(&pat->cells[(size_t)r * pat->width + c], &grid[(size_t)r * GRID + c]);
+	return 1;
+}
+
 int tabby_edit_restart_rewrite(tabby_edit *e)
 {
 	const tabby_song_sequence *q;
 	struct tabby_itr_song itr;
-	int error = TABBY_SONG_OK;
+	int done, result = TABBY_RESTART_OWN_FORM;
 
 	if (!e)
 		return TABBY_SONG_ERR_ARGUMENT;
@@ -330,27 +460,23 @@ int tabby_edit_restart_rewrite(tabby_edit *e)
 	if (tabby_itr_derive(q, &e->mem, &itr) != TABBY_SONG_OK)
 		return tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
 	if (itr.jump_pattern >= 0) {
-		const struct tabby_itr_pattern *pat = &itr.pat[itr.jump_pattern];
-		struct tabby_song_cell *grid = tabby_edit_pattern(e, (uint32_t)itr.jump_pattern, (uint32_t)pat->rows,
-			TABBY_FORM_IT);
-
-		if (grid) {
-			uint32_t r, c;
-
-			for (r = 0; r < (uint32_t)pat->rows; r++)
-				for (c = 0; c < pat->width; c++)
-					tabby_itr_to_cell(&pat->cells[(size_t)r * pat->width + c], &grid[(size_t)r * GRID + c]);
+		done = rewrite_in_source(e, &itr);
+		if (done == 0) {
+			done = rewrite_in_it_form(e, &itr);
+			result = TABBY_RESTART_IT_FORM;
+		}
+		if (done < 0) {
+			result = tabby_edit_fail(e, done);
+		} else {
 			e->restart_staged = 1;
 			if (itr.copy_of >= 0) {
 				tabby_edit_orders(e, q->orders, q->order_length, q->orders_form, TABBY_KEEP_ORDER_NUMBER);
 				e->orders[itr.final_order] = (uint8_t)itr.jump_pattern;
 			}
-		} else {
-			error = e->error;
 		}
 	}
 	tabby_itr_free(&itr);
-	return error;
+	return result;
 }
 
 int tabby_edit_identity(tabby_edit *e, uint64_t identity)

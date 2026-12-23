@@ -18,6 +18,8 @@
  *   edit-test it-cell-all FILE...    the same with all pairs of commands, which takes minutes
  *   edit-test it-cell-sound FILE... renders of songs edited that way, under the BASS rules
  *   edit-test add-channel FILE...   cells on channels an S3M or MTM doesn't have, under the BASS rules
+ *   edit-test restart FILE...       the restart rewrite in XM, MOD and MO3 songs: the same for the IT
+ *                                    rules, and the same sound under BASS up to the song's end
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -6588,11 +6590,312 @@ static void add_channel(int n, char **files)
 	printf("     %d pairs, %d with a channel that stays off\n", pairs, kept);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The restart rewrite (SPEC-edit 3.2) */
+
+/* Whether the IT rules' cells and orders are the same for two songs. a's still have the restart
+ * order, so its jump is one that the conversion adds. */
+static int same_for_it(const struct tabby_song *a, const struct tabby_song *b)
+{
+	struct tabby_song_mem mem;
+	struct tabby_itr_song x, y;
+	int same;
+	uint32_t p, k, c;
+
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (tabby_itr_derive(a->sequence, &mem, &x) != TABBY_SONG_OK || tabby_itr_derive(b->sequence, &mem, &y) != TABBY_SONG_OK)
+		return 0;
+	same = !memcmp(x.orders, y.orders, sizeof(x.orders)) && y.jump_pattern < 0;
+	for (p = 0; p < 240 && same; p++) {
+		same = x.pat[p].rows == y.pat[p].rows;
+		for (k = 0; same && x.pat[p].rows > 0 && k < (uint32_t)x.pat[p].rows; k++)
+			for (c = 0; same && c < 64; c++) {
+				struct tabby_song_cell m = make_cell(TABBY_NOTE_NONE, 0, 0, 0, 0, 0), n = m;
+
+				if (c < x.pat[p].width)
+					tabby_itr_to_cell(&x.pat[p].cells[(size_t)k * x.pat[p].width + c], &m);
+				if (c < y.pat[p].width)
+					tabby_itr_to_cell(&y.pat[p].cells[(size_t)k * y.pat[p].width + c], &n);
+				same = !memcmp(&m, &n, sizeof(m));
+			}
+	}
+	tabby_itr_free(&x);
+	tabby_itr_free(&y);
+	return same;
+}
+
+/* The frame where two songs' output differs, up to the end of a (or for ten minutes), or -1. last gets
+ * whether a ended in its last order. */
+static long first_difference(const struct tabby_song *a, const struct tabby_song *b, int ruleset, long *length, int *last)
+{
+	struct tabby_player_position pos;
+	static float x[2 * 1024], y[2 * 1024];
+	tabby_player *p = player_on(a, ruleset, 0, NULL), *q = player_on(b, ruleset, 0, NULL);
+	long at = 0, found = -1;
+	size_t n, k;
+
+	while (p && q && found < 0 && at < 600L * 44100 && (n = tabby_player_render(p, x, 1024, TABBY_PLAYER_FLOAT)) > 0) {
+		if (tabby_player_render(q, y, n, TABBY_PLAYER_FLOAT) != n || memcmp(x, y, n * 8)) {
+			for (k = 0; k < n && !memcmp(&x[2 * k], &y[2 * k], 8); k++)
+				;
+			found = at + (long)k;
+		}
+		at += (long)n;
+		if (n < 1024)
+			break;
+	}
+	if (p) {
+		tabby_player_position(p, &pos);
+		*last = pos.order + 1 == (int)a->sequence->order_length;
+	}
+	CHECK(p && q && at > 0, "a player to compare");
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	*length = at;
+	return found;
+}
+
+/* What a rewrite did: its result, or -1 when the song has none */
+static int rewrite(struct tabby_song *song, const struct tabby_song *was, const char *name)
+{
+	struct tabby_song_mem mem;
+	struct tabby_itr_song itr;
+	tabby_edit *e;
+	int r, jump, source;
+
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (tabby_itr_derive(was->sequence, &mem, &itr) != TABBY_SONG_OK)
+		return -1;
+	jump = itr.jump_pattern;
+	source = jump >= 0 && was->sequence->patterns[itr.copy_of >= 0 ? itr.copy_of : jump].form == TABBY_FORM_SOURCE;
+	tabby_itr_free(&itr);
+	tabby_edit_begin(&e, song->sequence);
+	r = tabby_edit_restart_rewrite(e);
+	CHECK(r == TABBY_RESTART_OWN_FORM || (r == TABBY_RESTART_IT_FORM && jump >= 0), "%s: the rewrite gives %d", name, r);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the rewrite", name);
+	if (jump < 0) {
+		CHECK(song->sequence->settings.restart == was->sequence->settings.restart, "%s: a restart order gone without a jump", name);
+		return -1;
+	}
+	CHECK(source && song->sequence->settings.restart == 0, "%s: the restart order", name);
+	CHECK(song->sequence->patterns[jump].form == (r ? TABBY_FORM_IT : TABBY_FORM_SOURCE), "%s: %d, and the other form", name, r);
+	CHECK(same_for_it(was, song), "%s: the IT rules read another song", name);
+	return r;
+}
+
+/* A rewrite whose pattern the program then stages in the IT form, in the same edit: the grid has what the
+ * IT rules play. After that, every allocation of the two failed in turn. */
+static void rewrite_to_it_form(struct tabby_song *song, struct counting *c, const char *name)
+{
+	struct tabby_song_mem mem;
+	struct tabby_itr_song itr;
+	const struct tabby_itr_pattern *pat;
+	struct tabby_song_cell *grid;
+	tabby_edit *e;
+	unsigned long total;
+	uint32_t p, k;
+	int r, same = 1;
+
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (tabby_itr_derive(song->sequence, &mem, &itr) != TABBY_SONG_OK)
+		return;
+	if (itr.jump_pattern < 0) {
+		tabby_itr_free(&itr);
+		return;
+	}
+	p = (uint32_t)itr.jump_pattern;
+	pat = &itr.pat[p];
+	c->calls = c->fail_at = 0;
+	tabby_edit_begin(&e, song->sequence);
+	tabby_edit_restart_rewrite(e);
+	grid = tabby_edit_pattern(e, p, 0, TABBY_FORM_IT);
+	for (k = 0; grid && k < (uint32_t)pat->rows * 64; k++) {
+		struct tabby_song_cell want = make_cell(TABBY_NOTE_NONE, 0, 0, 0, 0, 0);
+
+		if (k % 64 < pat->width)
+			tabby_itr_to_cell(&pat->cells[k / 64 * pat->width + k % 64], &want);
+		same &= !memcmp(&want, &grid[k], sizeof(want));
+	}
+	CHECK(grid && same && !tabby_edit_pattern(e, p, 0, TABBY_FORM_SOURCE), "%s: the IT form after the rewrite", name);
+	tabby_itr_free(&itr);
+	tabby_edit_end(e);
+	total = c->calls;
+	for (c->fail_at = 2; c->fail_at <= total && bad < 20; c->fail_at++) {
+		const size_t before = c->live;
+
+		c->calls = 0;
+		if (tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+			continue;
+		r = tabby_edit_restart_rewrite(e);
+		if (r >= 0)
+			r = tabby_edit_pattern(e, p, 0, TABBY_FORM_IT) ? 0 : TABBY_SONG_ERR_NOMEM;
+		CHECK(r == TABBY_SONG_ERR_NOMEM && tabby_edit_prepare(e) == TABBY_SONG_ERR_NOMEM, "%s: allocation %lu gives %d", name, c->fail_at, r);
+		tabby_edit_end(e);
+		CHECK(c->live == before, "%s: allocation %lu leaves memory", name, c->fail_at);
+	}
+	c->fail_at = 0;
+}
+
+/* Gives a song a restart order and an order list that ends with its pattern 0, which is as the file
+ * has it unless full is set */
+enum { END_ONCE, END_TWICE, END_FULL, ENDS };
+
+static int restart_song(tabby_song_sequence *q, int end)
+{
+	static const uint8_t lists[ENDS][4] = { { 1, 2, 0 }, { 0, 1, 2, 0 }, { 1, 2, 0 } };
+	const int xm = q->profile.format == TABBY_SONG_FORMAT_XM, mo3 = q->profile.format == TABBY_SONG_FORMAT_MO3, rows = tabby_song_pattern_rows(q, 0);
+	struct tabby_song_cell *c;
+	tabby_edit *e;
+	int p, r, n;
+
+	tabby_edit_begin(&e, q);
+	for (p = 1; p < 3; p++) {
+		/* the notes of pattern 0's first rows */
+		c = tabby_edit_pattern(e, (uint32_t)p, 64, TABBY_FORM_SOURCE);
+		for (r = 0; c && r < 4 && r < rows; r++)
+			for (n = 0; n < 4; n++) {
+				struct tabby_song_cell *to = &c[64 * r * p + n];
+
+				tabby_song_cell_get(q, 0, (uint32_t)r, (uint32_t)n, to);
+				memset(to->type, 0, sizeof(to->type));
+				memset(to->param, 0, sizeof(to->param));
+			}
+	}
+	if (end == END_FULL) {
+		c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		if (c) {
+			/* The effect is a volume, which the IT rules read as one in the volume column. So they
+			 * put the jump beside it, and the format's effect column has no room. */
+			c += 64 * (rows - 1);
+			memset(c, 0, sizeof(*c));
+			if (xm) {
+				c->type[0] = TABBY_CMD_XM_PAN;
+				c->param[0] = 5;
+			}
+			c->type[mo3 ? 0 : 1] = (uint16_t)(mo3 ? TABBY_CMD_MO3 + 15 : xm ? TABBY_CMD_XM_EFFECT(12) : TABBY_CMD_MOD_FX + 12);
+			c->param[mo3 ? 0 : 1] = 20;
+		}
+	}
+	tabby_edit_orders(e, lists[end], end == END_TWICE ? 4 : 3, TABBY_FORM_SOURCE, TABBY_KEEP_ORDER_NUMBER);
+	tabby_edit_settings(e)->restart = 1;
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+/* Whether pattern 0 can't have the jump in the source form. An MO3's can have cells with more commands
+ * than that form's four. A cell of a MOD, and of an MO3 made from one, has a volume or an effect, so a
+ * volume where the jump goes is in its way. An XM's cells have room for both. */
+static int no_room(const tabby_song_sequence *q)
+{
+	struct tabby_song_mem mem;
+	struct tabby_itr_pattern pat;
+	struct tabby_itr_cell one;
+	struct tabby_song_cell c;
+	const int from = q->profile.format == TABBY_SONG_FORMAT_MO3 ? q->profile.made_from : q->profile.format;
+	int cut = 0;
+	uint32_t k, last;
+
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (tabby_itr_derive_pattern(q, 0, &mem, &pat) != TABBY_SONG_OK)
+		return 0;
+	for (k = 0; pat.rows > 0 && k < (uint32_t)pat.rows * pat.width; k++) {
+		tabby_song_cell_get(q, 0, k / pat.width, k % pat.width, &c);
+		tabby_itr_source_cell(q, &c, k % pat.width, &one);
+		cut |= memcmp(&one, &pat.cells[k], sizeof(one)) != 0;
+	}
+	last = pat.rows > 0 ? ((uint32_t)pat.rows - 1) * pat.width : 0;
+	for (k = 0; k < pat.width && pat.cells[last + k].ft != TABBY_ITR_FX_NONE; k++)
+		;
+	if (k < pat.width && from == TABBY_SONG_FORMAT_MOD)
+		cut |= pat.cells[last + k].vt != 0;
+	tabby_itr_free_pattern(&mem, &pat);
+	return cut;
+}
+
+static void restart(int n, char **files)
+{
+	static const char *const kinds[] = { "XM", "MOD", "MO3 from XM", "MO3 from MOD" };
+	unsigned long songs[4][ENDS][2], own[2] = { 0, 0 }, ends[4] = { 0, 0, 0, 0 };
+	int i, k, end, kind, r, cut, last;
+
+	memset(songs, 0, sizeof(songs));
+	for (i = 0; i < n && bad < 20; i++)
+		for (end = -1; end < ENDS; end++)
+			for (k = 1; k < RULES; k++) {
+				struct tabby_song a, b;
+				struct counting c;
+				struct tabby_song_allocator alloc;
+				const struct tabby_song_profile *pr;
+				tabby_player *p;
+				uint32_t slot;
+				char name[1100];
+				long at, length;
+
+				memset(&c, 0, sizeof(c));
+				alloc.alloc = c_alloc;
+				alloc.free = c_free;
+				alloc.user = &c;
+				if (import(files[i], rules[k].ruleset, NULL, &a) != TABBY_SONG_OK)
+					continue;
+				if (import(files[i], rules[k].ruleset, &alloc, &b) != TABBY_SONG_OK) {
+					tabby_song_release(&a);
+					continue;
+				}
+				pr = &a.sequence->profile;
+				kind = pr->format == TABBY_SONG_FORMAT_XM ? 0 : pr->format == TABBY_SONG_FORMAT_MOD ? 1
+					: pr->format != TABBY_SONG_FORMAT_MO3 ? -1 : pr->made_from == TABBY_SONG_FORMAT_XM ? 2
+					: pr->made_from == TABBY_SONG_FORMAT_MOD ? 3 : -1;
+				snprintf(name, sizeof(name), "%s %s end %d", files[i], rules[k].name, end);
+				/* the file as it is, and then the songs made from it, for a few of each kind */
+				if (kind < 0 || (end >= 0 && (songs[kind][end][0] + songs[kind][end][1] >= 12
+				    || tabby_song_pattern_rows(a.sequence, 0) < 1)))
+					goto next;
+				/* BASS doesn't load every MOD */
+				p = player_on(&a, rules[k].ruleset, 0, NULL);
+				if (!p)
+					goto next;
+				tabby_player_destroy(p);
+				if (end >= 0)
+					CHECK(restart_song(a.sequence, end) == TABBY_SONG_OK && restart_song(b.sequence, end) == TABBY_SONG_OK, "%s: the song", name);
+				cut = no_room(a.sequence);
+				rewrite_to_it_form(&b, &c, name);
+				r = rewrite(&b, &a, name);
+				/* without a free number for the copy there's no jump */
+				for (slot = 3; slot < 240 && tabby_song_pattern_rows(a.sequence, slot) >= 0; slot++)
+					;
+				if (end == END_TWICE && slot == 240)
+					cut = -1;
+				CHECK(end < 0 || r == cut, "%s: %d", name, r);
+				if (r < 0)
+					goto next;
+				if (end < 0)
+					own[r]++;
+				else
+					songs[kind][end][r]++;
+				at = first_difference(&a, &b, rules[k].ruleset, &length, &last);
+				ends[kind] += last;
+				/* in the IT form BASS can play the other cells differently */
+				CHECK(at < 0 || r == TABBY_RESTART_IT_FORM, "%s: result %d, other sound at frame %ld of %ld", name, r, at, length);
+			next:
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+			}
+	for (kind = 0; kind < 4; kind++)
+		printf("     %s: %lu songs that end in a pattern used once, %lu more than once, %lu with a volume there; %lu in the IT form, and %lu played to the last order\n",
+			kinds[kind], songs[kind][END_ONCE][0] + songs[kind][END_ONCE][1], songs[kind][END_TWICE][0] + songs[kind][END_TWICE][1],
+			songs[kind][END_FULL][0] + songs[kind][END_FULL][1], songs[kind][END_ONCE][1] + songs[kind][END_TWICE][1] + songs[kind][END_FULL][1], ends[kind]);
+	CHECK(bad || songs[1][END_FULL][1], "no jump without room");
+	printf("     %lu files with a restart of their own, and %lu in the IT form\n", own[0], own[1]);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },

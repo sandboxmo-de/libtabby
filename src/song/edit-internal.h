@@ -22,6 +22,7 @@ struct tabby_staged_pattern {
 	uint32_t rows;
 	int form;
 	int removed;
+	int from_restart;               /* the restart rewrite staged it in the source form */
 	struct tabby_song_cell *grid;   /* rows * 64 cells, or NULL */
 	/* built by prepare: the cells the sequence gets, no wider than needed */
 	uint32_t width;

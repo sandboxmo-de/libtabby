@@ -408,7 +408,7 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
 # an edited song against an import of it, the IT form, the out-of-memory sweep, random edits, and
 # edits beside two rendering threads (pthreads)
-EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound samples voices moves instruments envelopes settings tuning previews oom fuzz threads
+EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes settings tuning previews oom fuzz threads
 $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
