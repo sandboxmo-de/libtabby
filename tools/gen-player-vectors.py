@@ -20,8 +20,8 @@ BASS plays MTM files by, one or two in each (SPEC-load-mtm 8.2). The p-mod-*.mod
 p-xm-*.xm (linear slides) and p-xma-*.xm (Amiga slides) are the same songs in those formats, which
 share most of the rules, and the p-xm-ins-*.xm and p-xm-gvol.xm have the ones about XM instruments
 and XM's global volume (SPEC-player-bass 6.11). The p-mod-a-*.mod, p-mod-d-*.mod and p-*-g-*
-files have the samples BASS's loader reads its own way: very short ones, 2-byte loops, and data
-the end of the file cuts short (SPEC-load-mod 7.1).
+files have the samples BASS's loader reads its own way: very short ones, 2-byte loops, data
+the end of the file cuts short, and ModPlug ADPCM (SPEC-load-mod 7.1).
 
     python3 tools/gen-player-vectors.py OUTDIR
 """
@@ -618,6 +618,23 @@ def mod_loader_rules():
     # no data, and then its number alone and a note alone
     add('g-cut-0-number', [(2000, 0, 2000), (2000, 0, 1)], sine, {0: (c5, 1), 2: (c5, 2), 4: (0, 1), 5: (30, 0)}, 11)
     add('g-cut-loop', [(3000, 0, 1), (2000, 0, 2000)], first + sine[:100], {0: (c5, 1), 8: (c5, 2)}, 14)
+    # ModPlug ADPCM, beside a plain sample: steps that leave the 8-bit range at the top, the bottom or
+    # both, steps that don't, and every code in turn, whole or cut in the codes, the table or after the tag
+    steps = [0, 1, 2, 4, 8, 16, 32, 64, -1, -2, -4, -8, -16, -32, -64, -128]
+    every = bytes((3 + 7 * i) & 255 for i in range(2000))
+
+    def adpcm(name, codes, first_step=0, left=None, loop=(0, 1), after=True):
+        data = b'ADPCM' + b''.join(map(u8, [first_step] + steps[1:])) + codes
+        smps = [(2000, 0, 1), (2000,) + loop]
+        add('adpcm-' + name, smps, sine + data[:left] if after else data + sine, {0: (c5, 1), 6: (c5, 2)}, 12)
+    for name, codes in (('top', '7757cdee'), ('bottom', 'eede4566'), ('both', '7747ff7c'), ('step-128', 'ff670f56'), ('quiet', '5644cdbb')):
+        adpcm(name, bytes.fromhex(codes) * 500)
+    adpcm('top-loop', bytes.fromhex('7757cdee') * 500, loop=(500, 1000))
+    adpcm('quiet-loop', bytes.fromhex('5644cdbb') * 500, loop=(500, 1000))
+    adpcm('whole', every, 3)
+    adpcm('then', every, after=False)
+    for name, left in (('codes', 5 + 16 + 500), ('table', 5 + 8), ('table-1', 5 + 1), ('tag', 5)):
+        adpcm('cut-' + name, every, 3, left)
     return out
 
 
