@@ -2489,12 +2489,12 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * ramp. IT and S3M numbers never do. */
 		if (c->note != BASS_NOTE_OFF)
 			ch->short_ramp = 1;
-		/* the number of a key off leaves the vibrato of a Bx alone */
-		if (c->note != BASS_NOTE_OFF || !ch->vc_vib)
-			restart_vibrato(ch);
 		volume_set(en, ch);
-		if (c->note != BASS_NOTE_OFF)
+		/* the number of a key off leaves the vibrato and tremor alone */
+		if (c->note != BASS_NOTE_OFF) {
+			restart_vibrato(ch);
 			restart_tremor(ch);
+		}
 		/* a note alone leaves an XM's Rxy count as it is */
 		if (xm)
 			ch->retrig = 1;
