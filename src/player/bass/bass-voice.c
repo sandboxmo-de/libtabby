@@ -295,7 +295,8 @@ static void xm_env_release(struct env_state *e, const struct bass_env *env)
 		e->pos = env->x[e->next] - 1;
 }
 
-/* Lxx: the next tick arrives at place p */
+/* The next tick arrives at place p: for an Lxx, which moves the volume envelope only,
+ * and for an edit */
 static void xm_env_seek(struct env_state *e, const struct bass_env *env, int p)
 {
 	int n = 0;
@@ -2064,8 +2065,6 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick && ch->ip) {
 				xm_env_seek(&ch->env[0], &ch->ip->env[0], p);
 				ch->vol_env_started = 1;
-				if (ch->ins_started)
-					xm_env_seek(&ch->env[1], &ch->ip->env[1], p);
 			}
 			break;
 		case BC_XMVCSLIDE:
