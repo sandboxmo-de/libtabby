@@ -590,6 +590,8 @@ static void xm_env_follow(struct env_state *e, const struct bass_env *was, const
 		xm_env_restart(e, env);
 		return;
 	}
+	if (e->next == XM_ENV_NEVER)
+		return;
 	if (same_points(was, env) && !(waits && (was->flags != env->flags || was->sus_start != env->sus_start
 	    || was->loop_start != env->loop_start || was->loop_end != env->loop_end)))
 		return;
@@ -980,8 +982,10 @@ static void restart_envelopes(struct bass_chan *ch)
 
 	ch->keyon = 1;
 	ch->fading = 0;
-	if (ch->ip)
+	if (ch->ip) {
 		ch->ins_started = ch->vol_env_started = 1;
+		ch->fade_ip = ch->ip;
+	}
 	for (i = 0; ch->ip && i < 3; i++)
 		if (ch->ip->env[i].flags & BASS_ENV_ON)
 			xm_env_restart(&ch->env[i], &ch->ip->env[i]);
@@ -1254,6 +1258,15 @@ static int xm_autovibrato(struct bass_chan *ch)
 	return first ? -d : d;
 }
 
+/* What a tick of the fade takes. An XM channel keeps the rate of the instrument
+ * that started last when a note without a number brings in another one. */
+static int32_t fade_rate(const struct bass_engine *en, const struct bass_chan *ch)
+{
+	const struct bass_instrument *ip = is_xm(en) ? ch->fade_ip : ch->ip;
+
+	return ip ? (int32_t)ip->fadeout : 0;
+}
+
 /* The parts of an E9x's restart that count from the next tick on */
 static void restart_late(const struct bass_engine *en, struct bass_chan *ch)
 {
@@ -1272,7 +1285,7 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 
 	if (ip && !ch->failed) {
 		if (ch->fading && ch->ins_started)
-			ch->fade = MAX(ch->fade - (int32_t)ip->fadeout, 0);
+			ch->fade = MAX(ch->fade - fade_rate(en, ch), 0);
 		if ((ip->env[0].flags & BASS_ENV_ON) && ch->vol_env_started)
 			ch->env_level = xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon);
 		if ((ip->env[1].flags & BASS_ENV_ON) && ch->ins_started)
@@ -1297,7 +1310,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	if (xm)
 		gvol = (uint32_t)heard_global_volume(en, ch);
 	if (ch->fading && ip && ins_mode(en) && !waits) {
-		ch->fade -= (int32_t)ip->fadeout;
+		ch->fade -= fade_rate(en, ch);
 		if (ch->fade <= 0) {
 			/* IT: this tick ramps down to 0 like any other volume
 			 * change, and the voice stops silently when the next tick
@@ -1333,9 +1346,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 				return;
 			}
 		}
-	} else if (xm) {
+	} else if (xm && ch->keyon) {
 		/* a note without a number can bring in an instrument with no volume
-		 * envelope: the level the last one had stays */
+		 * envelope: the level the last one had stays while the key is down */
 		vv = ch->env_level * vv >> 6;
 	}
 	ch->vv = vv;
@@ -2873,6 +2886,7 @@ void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num,
 	ch->start_note = ch->last_note;
 	ch->gvol = en->gvol;
 	ch->env_level = 64;
+	ch->env[0].next = ch->env[1].next = XM_ENV_NEVER;
 	ch->cutoff = 127;
 	ch->e6x_order = -1;
 	ch->keyoff_tick = -1;
@@ -2945,14 +2959,12 @@ void bass_live_step(struct bass_engine *en, struct bass_chan *ch, struct bass_li
 
 void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how)
 {
-	const struct bass_instrument *ip = ins_mode(en) ? ch->ip : NULL;
-
 	if (how == TABBY_NOTE_RELEASE) {
 		if (ch->master >= 0)
 			bg_note_off(ch);
 		else
 			note_off(en, ch, 0);
-	} else if (how == TABBY_NOTE_FADE_OUT && ip && ip->fadeout) {
+	} else if (how == TABBY_NOTE_FADE_OUT && ins_mode(en) && fade_rate(en, ch)) {
 		ch->fading = 1;
 	} else {
 		bass_voice_stop(en, ch, 1);

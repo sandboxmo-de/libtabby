@@ -1789,6 +1789,8 @@ static void free_old_records(struct bass_player *bp)
 			ch->ip = NULL;
 		if (in_block(ch->av_ip, r->instruments, r->instruments_bytes))
 			ch->av_ip = NULL;
+		if (in_block(ch->fade_ip, r->instruments, r->instruments_bytes))
+			ch->fade_ip = NULL;
 		if (old_vip)
 			ch->voice_ip = NULL;
 		if (old_si) {
@@ -2218,6 +2220,10 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 			if (ch->av_ip)
 				bass_voice_follow_autovibrato(ch, from);
 		}
+		if (in_block(ch->fade_ip, old.instruments, old.instruments_bytes)) {
+			n = (int)new_instrument(edit->set, old.ins, ch->fade_ip - old.instruments);
+			ch->fade_ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
+		}
 		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes)) {
 			n = (int)new_instrument(edit->set, old.ins, ch->voice_ip - old.instruments);
 			if (edit->set && edit->set->moved)
@@ -2381,7 +2387,7 @@ static void leave_settings(struct bass_player *bp, const struct tabby_bass_song 
 			bass_voice_stop(&bp->en, ch, 1);
 		/* an envelope command goes by the channel's instrument */
 		if (bp->bs->flags & ~now->flags & BASS_FMT_INSTRUMENTS)
-			ch->ip = ch->av_ip = NULL;
+			ch->ip = ch->av_ip = ch->fade_ip = NULL;
 		/* a note that waits for its delay */
 		if (muted && i < 64)
 			ch->cell.note = ch->cell.instr = 0;

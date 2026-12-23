@@ -57,10 +57,13 @@ struct bass_voice {
 	int fy_nan;             /* fy can be infinite or NaN: the filter was unstable at some point */
 };
 
+enum { XM_ENV_NEVER = 1 << 16 };       /* more than any envelope's nodes */
+
 struct env_state {
 	int pos;                /* where it is, as the nodes' places count */
 	int node;
-	int next;               /* XM: the node ahead, or the one it waits at */
+	int next;               /* XM: the node ahead, or the one it waits at. XM_ENV_NEVER before the
+	                         * envelope's first start: its value is 0, and a key off doesn't start it. */
 	int32_t value;          /* 16.16 */
 	int32_t slope;
 	int ended;
@@ -137,6 +140,7 @@ struct bass_chan {
 	                         * before rounding. A plain slide sets it when it arrives. */
 	/* XM: */
 	const struct bass_instrument *av_ip;    /* the instrument whose autovibrato runs */
+	const struct bass_instrument *fade_ip;  /* the one whose fadeout runs */
 	int restart_late;       /* an E9x restarts it, and the fade level, after this tick */
 	int env_level;          /* the volume envelope's last value, 64 for none */
 	int ins_started;        /* a number, an E9x or an EDx has started an instrument here. Until then
