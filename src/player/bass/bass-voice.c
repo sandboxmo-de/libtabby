@@ -2782,7 +2782,8 @@ static void hear_global_volume(struct bass_engine *en, struct bass_chan *ch)
 void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
 {
 	channel_cell_tick(en, ch, tick, first, extra_ticks);
-	hear_global_volume(en, ch);
+	if (is_xm(en))
+		hear_global_volume(en, ch);
 }
 
 /* ------------------------------------------------------------------------ */
