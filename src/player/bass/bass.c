@@ -1239,6 +1239,12 @@ static void leave_tick(struct bass_player *bp, int cut)
 			struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
 			ch->v.on = 0;
 			ch->stop_next = 0;
+			/* an XM instrument that hasn't started goes back to not being in use */
+			if (is_xm(&bp->en) && ch->ip && !ch->ins_started) {
+				ch->ip = NULL;
+				ch->si = NULL;
+				ch->has_sample = ch->smpnum = 0;
+			}
 		}
 	}
 	/* the rest of the tick goes, ramps start again from 0, and the row

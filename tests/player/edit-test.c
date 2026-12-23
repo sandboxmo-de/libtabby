@@ -2877,6 +2877,70 @@ static void xm_silent_edit(int ruleset, const char *r)
 	}
 }
 
+/* A channel whose first note has no number and plays the instrument named alone before it, which
+ * hasn't started: it's silent until the number on row 10. An edit of the envelopes in between is
+ * as if the song had been like that from the start, and one that moves the instrument isn't heard. */
+static void xm_waiting(int ruleset, const char *r, int move)
+{
+	struct tabby_player_voice v;
+	struct tabby_song song[2];
+	tabby_player *p[2];
+	tabby_edit *e;
+	int j, m, same = 1;
+
+	for (j = 0; j < 2; j++) {
+		struct tabby_song_cell *c;
+
+		xm_song(&song[j], ruleset, 0, 1);
+		xm_from_fields(&song[j], r);
+		tabby_edit_begin(&e, song[j].sequence);
+		c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+		for (m = 0; m < 64; m++)
+			memset(&c[64 * m], 0, sizeof(*c));
+		c[0].instrument = c[64 * 10].instrument = 1;
+		c[64 * 2].note = 61;
+		c[64 * 2].type[1] = TABBY_CMD_XM_EFFECT(12);
+		c[64 * 2].param[1] = 64;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: waiting cells", r);
+	}
+#define NEW_ENVELOPE(s) EDIT_INSTRUMENT(s, 1, (in->env[0].values[0] = 40, in->env[0].ticks[1] = 7, in->env[1].values[0] = 9))
+	if (!move)
+		NEW_ENVELOPE(song[0]);
+	for (j = 0; j < 2; j++) {
+		p[j] = player_on(&song[j], ruleset, 0, NULL);
+		xm_ticks(p[j], 4 * 6, &v);
+		CHECK(look(p[j], &v, 1) && !v.final_volume, "%s: an instrument that hasn't started is heard", r);
+	}
+	if (move) {
+		static const uint32_t from[3] = { 0, 0, 1 };
+
+		tabby_edit_begin(&e, song[1].sequence);
+		tabby_edit_map_instruments(e, from, 3, 1);
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: move", r);
+	} else {
+		NEW_ENVELOPE(song[1]);
+	}
+#undef NEW_ENVELOPE
+	for (m = 0; same && m < 60; m++)
+		same = same_call(p[0], p[1], 1024);
+	CHECK(same, "%s: an edit %d before the instrument starts differs in call %d", r, move, m);
+	CHECK(look(p[1], &v, 1) && v.final_volume > 0, "%s: the number doesn't start the instrument", r);
+	/* a seek past the note that keeps the voices finds the same state on row 10, and one that
+	 * cuts them leaves a channel that no note has started */
+	for (j = 0; j < 2; j++) {
+		tabby_player_seek(p[j], 0, 0, TABBY_SEEK_RESET);
+		xm_ticks(p[j], 4 * 6, &v);
+		tabby_player_seek(p[j], 0, 9, j ? TABBY_SEEK_CUT : TABBY_SEEK_KEEP);
+		xm_ticks(p[j], 2 * 6, &v);
+		CHECK(j ? !look(p[j], &v, 1) : look(p[j], &v, 1) && v.final_volume > 0, "%s: a seek that %s", r,
+			j ? "cuts" : "keeps");
+	}
+	for (j = 0; j < 2; j++) {
+		tabby_player_destroy(p[j]);
+		tabby_song_release(&song[j]);
+	}
+}
+
 /* What an edit of an XM instrument does to its envelopes and its autovibrato */
 static void xm_envelopes(int ruleset, const char *r)
 {
@@ -3394,6 +3458,8 @@ static void instruments(int n, char **files)
 		xm_instruments(rules[k].ruleset, rules[k].name, 0);
 		xm_instruments(rules[k].ruleset, rules[k].name, 1);
 		xm_silent_edit(rules[k].ruleset, rules[k].name);
+		xm_waiting(rules[k].ruleset, rules[k].name, 0);
+		xm_waiting(rules[k].ruleset, rules[k].name, 1);
 		xm_envelopes(rules[k].ruleset, rules[k].name);
 		xm_slides(rules[k].ruleset, rules[k].name);
 		xm_slides_first(rules[k].ruleset, rules[k].name);

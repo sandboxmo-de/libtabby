@@ -339,7 +339,7 @@ PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MO
 	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/ult/*.ult) $(wildcard tests/song/vectors/okt/*.okt)
 PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
-	$(sort $(wildcard tests/player/vectors/p-xm-e-*.xm))
+	$(sort $(wildcard tests/player/vectors/p-xm-e-*.xm) $(wildcard tests/player/vectors/p-xm-c-never-*.xm))
 
 # The BASS player against its own earlier renders of the synthetic modules, the out-of-memory
 # sweep of create, the option errors, tabby-play's command line, the seek modes, events,
@@ -353,6 +353,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test tremor-note tests/player/vectors
 	$(TESTDIR)/player-test s3m-effects tests/player/vectors
 	$(TESTDIR)/player-test loud-ramps tests/player/vectors
+	$(TESTDIR)/player-test xm-loop tests/player/vectors
 	$(TESTDIR)/player-test note-cut tests/player/vectors
 	$(TESTDIR)/player-test blank-patterns tests/player/vectors
 	$(TESTDIR)/player-test import-rules tests/player/vectors
@@ -470,6 +471,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan tremor-note tests/player/vectors
 	$(TESTDIR)/player-test-asan s3m-effects tests/player/vectors
 	$(TESTDIR)/player-test-asan loud-ramps tests/player/vectors
+	$(TESTDIR)/player-test-asan xm-loop tests/player/vectors
 	$(TESTDIR)/player-test-asan note-cut tests/player/vectors
 	$(TESTDIR)/player-test-asan blank-patterns tests/player/vectors
 	$(TESTDIR)/player-test-asan import-rules tests/player/vectors

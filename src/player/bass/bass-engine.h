@@ -137,6 +137,9 @@ struct bass_chan {
 	const struct bass_instrument *av_ip;    /* the instrument whose autovibrato runs */
 	int restart_late;       /* an E9x restarts it, and the fade level, after this tick */
 	int env_level;          /* the volume envelope's last value, 64 for none */
+	int ins_started;        /* a number, an E9x or an EDx has started an instrument here. Until then
+	                         * one that a number alone named has envelopes that give 0, and nothing
+	                         * of it runs. */
 	int vol_set;            /* something set the volume on this tick */
 	int gvol;               /* the global volume the channel plays at */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */

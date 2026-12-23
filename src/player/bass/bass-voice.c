@@ -976,6 +976,8 @@ static void restart_envelopes(struct bass_chan *ch)
 
 	ch->keyon = 1;
 	ch->fading = 0;
+	if (ch->ip)
+		ch->ins_started = 1;
 	for (i = 0; ch->ip && i < 3; i++)
 		if (ch->ip->env[i].flags & BASS_ENV_ON)
 			xm_env_restart(&ch->env[i], &ch->ip->env[i]);
@@ -1010,13 +1012,10 @@ static const struct bass_instrument *instrument_of(const struct bass_engine *en,
 }
 
 /* XM: what a number that starts no note does. Before the first note there's no
- * instrument in use, and the named one's envelopes wait at their start. After a
- * note that found nothing to play the envelopes stay where they are. */
+ * instrument in use to start. After a note that found nothing to play the
+ * envelopes stay where they are. */
 static void restart_by_number(const struct bass_engine *en, struct bass_chan *ch)
 {
-	const struct bass_instrument *named = instrument_of(en, ch->ins);
-	int i;
-
 	if (ch->failed) {
 		ch->keyon = 1;
 		ch->fading = 0;
@@ -1027,8 +1026,6 @@ static void restart_by_number(const struct bass_engine *en, struct bass_chan *ch
 		return;
 	}
 	restart_instrument(en, ch, 1);
-	for (i = 0; !ch->ip && named && i < 3; i++)
-		xm_env_restart(&ch->env[i], &named->env[i]);
 }
 
 static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr)
@@ -1266,7 +1263,7 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 
-	if (ip && !ch->failed) {
+	if (ip && !ch->failed && ch->ins_started) {
 		if (ch->fading)
 			ch->fade = MAX(ch->fade - (int32_t)ip->fadeout, 0);
 		if (ip->env[0].flags & BASS_ENV_ON)
@@ -1282,7 +1279,7 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
-	const int xm = is_xm(en), it = is_it(en);
+	const int xm = is_xm(en), it = is_it(en), waits = xm && !ch->ins_started;
 	uint32_t gvol = (uint32_t)en->gvol;
 	int vol, vv, pan, period, e, sep_surround = 0;
 
@@ -1292,7 +1289,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	/* volume */
 	if (xm)
 		gvol = (uint32_t)heard_global_volume(en, ch);
-	if (ch->fading && ip && ins_mode(en)) {
+	if (ch->fading && ip && ins_mode(en) && !waits) {
 		ch->fade -= (int32_t)ip->fadeout;
 		if (ch->fade <= 0) {
 			/* IT: this tick ramps down to 0 like any other volume
@@ -1314,9 +1311,10 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		vv = (int)((gvol * (uint32_t)vol * (uint32_t)ch->fade) >> 13);
 	}
 	if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
-		e = env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm);
+		e = waits ? 0 : env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm);
 		vv = e * vv >> 6;
-		ch->env_level = e;
+		if (!waits)
+			ch->env_level = e;
 		if (it && ch->env[0].ended) {
 			ch->fading = 1;
 			/* a last value of 0 stops the voice with the 220-frame
@@ -1336,7 +1334,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	/* pan */
 	pan = ch->pan;
 	if (ip && ins_mode(en) && (ip->env[1].flags & BASS_ENV_ON) && !ch->env_off[1]) {
-		const int pe = env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
+		const int pe = waits ? 0 : env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
 		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
 	}
 	if (it) {
@@ -1622,6 +1620,19 @@ static void retrig_volume(struct bass_chan *ch, int x)
 
 static void retrigger(struct bass_engine *en, struct bass_chan *ch)
 {
+	/* an XM's named instrument plays before the first note too, as C-0 */
+	if (is_xm(en) && !ch->si && !ch->failed) {
+		int note;
+		const int s = map_note(en, ch->ins, 0, &note);
+
+		if (!sample_info(en, s) || s > en->nsmp || !en->smp[s].data)
+			return;
+		ch->ip = instrument_of(en, ch->ins);
+		trigger_note(en, ch, 0, 0, 0, 0, 0);
+		ch->has_sample = 1;
+		ch->gliss_pos = ch->period;
+		return;
+	}
 	if (!ch->smpnum || ch->failed)
 		return;
 	fade_ahead(en, ch);
@@ -2470,7 +2481,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			number_defaults(en, ch, -1);
 		/* a delayed key off starts an XM instrument again when it has a volume
 		 * envelope, so the key is down after all */
-		if (xm && late && has_vol_env(ch)) {
+		if (xm && late && has_vol_env(ch) && ch->ins_started) {
 			restart_instrument(en, ch, c->instr != 0);
 			ch->short_ramp = 1;
 			restart_tremolo(ch);

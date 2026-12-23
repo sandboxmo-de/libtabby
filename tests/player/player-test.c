@@ -25,6 +25,7 @@
  *   player-test tremor-note DIR     IT tremor across two notes
  *   player-test s3m-effects DIR     S3M C, V, X and S effects against BASS's traces
  *   player-test loud-ramps DIR      ramps that go over the end of 32 bits
+ *   player-test xm-loop DIR         an XM instrument that starts in the song's second pass
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
  *   player-test import-rules DIR    songs imported under one rule set and played under another
@@ -1872,6 +1873,39 @@ static int s3m_effects(const char *dir)
 	return bad != 0;
 }
 
+/* The number alone on row 0 names an instrument that hasn't started in the first pass, and starts
+ * it in the second. The hashes are retail BASS's with its LOOP flag. */
+static int xm_loop(const char *dir)
+{
+	static const char *const want[2] = {
+		"c766f762e4227e6f127a5c1200bc7494b75fb695c4703937dd567aa57cb767d1",
+		"962b85f9ba7f8f5f914b9060efda739d53bc70bf793b9b4bc02306d508ac2172",
+	};
+	char path[1024], hex[65];
+	int k, bad = 0;
+
+	snprintf(path, sizeof(path), "%s/p-xm-c-never-volcol-both.xm", dir);
+	for (k = 0; k < 2; k++) {
+		struct sha256 h;
+		tabby_player *p = player_for(path, configs[k].ruleset, -1, 0, NULL, NULL);
+
+		if (!p)
+			return 1;
+		sha256_init(&h);
+		if (render_hash(p, 88200, 4096, TABBY_PLAYER_S16, &h) != 88200)
+			bad++;
+		sha256_hex(&h, hex);
+		if (strcmp(hex, want[k])) {
+			fprintf(stderr, "FAIL xm loop %s: %s\n", configs[k].name, hex);
+			bad++;
+		}
+		tabby_player_destroy(p);
+	}
+	if (!bad)
+		printf("ok   player xm loop\n");
+	return bad != 0;
+}
+
 /* p-s3m-pan with a global volume of vol in its header, 0 for its own */
 static tabby_player *loud_player(const char *dir, int vol, int ramps)
 {
@@ -2175,6 +2209,8 @@ int main(int argc, char **argv)
 		return gslide_delay(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "tremor-note"))
 		return tremor_note(argv[2]);
+	if (argc == 3 && !strcmp(argv[1], "xm-loop"))
+		return xm_loop(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "loud-ramps"))
 		return loud_ramps(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "s3m-effects"))
@@ -2211,6 +2247,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | xm-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
