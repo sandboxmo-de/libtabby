@@ -799,6 +799,15 @@ static void start_voice(struct bass_engine *en, struct bass_chan *ch, int smpnum
 	ch->from_zero = 0;
 }
 
+/* Records that the channel's sample and instrument have sounded */
+static void mark_played(struct bass_engine *en, const struct bass_chan *ch)
+{
+	if (!en->played || !ch->v.on)
+		return;
+	tabby_played_mark(en->played, TABBY_PLAYED_SAMPLES, (uint32_t)ch->smpnum);
+	tabby_played_mark(en->played, TABBY_PLAYED_INSTRUMENTS, ch->ip ? (uint32_t)ch->ins : 0);
+}
+
 /* a new note on the channel; returns 0 if it plays nothing */
 static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int with_instr, uint32_t offset,
 	int have_offset, int gxx_restart)
@@ -922,10 +931,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 	start_voice(en, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
 	ch->voice_ins = ch->ins;
-	if (en->played && ch->v.on) {
-		tabby_played_mark(en->played, TABBY_PLAYED_SAMPLES, (uint32_t)smpnum);
-		tabby_played_mark(en->played, TABBY_PLAYED_INSTRUMENTS, ch->ip ? (uint32_t)ch->ins : 0);
-	}
+	mark_played(en, ch);
 	/* 1.x starts an IT channel's tremor count again with each note; 2.x
 	 * keeps counting across notes */
 	if ((en->b & BASS_B_EFFECTS_1X) && is_it(en))
@@ -1666,25 +1672,71 @@ static void retrig_volume(struct bass_chan *ch, int x)
 	ch->vol = CLAMP(v, 0, 64);
 }
 
-static void retrigger(struct bass_engine *en, struct bass_chan *ch)
-{
-	/* an XM's named instrument plays before the first note too, as C-0 */
-	if (is_xm(en) && !ch->si && !ch->failed) {
-		int note;
-		const int s = map_note(en, ch->ins, 0, &note);
+static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr, int smpnum);
 
-		if (!sample_info(en, s) || s > en->nsmp || !en->smp[s].data)
-			return;
-		ch->ip = instrument_of(en, ch->ins);
-		trigger_note(en, ch, 0, 0, 0, 0, 0);
-		ch->has_sample = 1;
-		ch->gliss_pos = ch->period;
-		return;
+/* An XM's E9x or Rxy plays the note that started last again, with the instrument
+ * the channel named last and at the note's own pitch. Before the first note that's
+ * C-0. The instrument comes into use, but starts nothing here. Returns 0 when it
+ * has nothing to play: then a sounding channel is silent as after a note that found
+ * nothing. */
+static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
+{
+	const struct bass_instrument *ip = instrument_of(en, ch->ins);
+	const int before = !ch->si && !ch->failed;
+	int note, s = map_note(en, ch->ins, ch->start_note, &note);
+
+	/* A note from outside the song that named a sample leaves the channel without an
+	 * instrument, and so does an edit that removes it. The sample plays again then. */
+	if (!ch->ins) {
+		ip = ch->ip;
+		s = ch->smpnum;
+		note = ch->note;
 	}
+	if (!sample_info(en, s) || s > en->nsmp || !en->smp[s].data) {
+		if (before)
+			return 0;
+		no_sample(en, ch, 0, s);
+		if (ip)
+			ch->ip = ip;
+		else
+			ch->av_ip = NULL;
+		return 0;
+	}
+	fade_ahead(en, ch);
+	if (before)
+		ch->id = en->live ? en->live->id : 0;
+	/* an E5x tuned the sample the note started with */
+	if (s != ch->smpnum)
+		ch->e5_on = 0;
+	/* another instrument doesn't play at the last envelope's level */
+	if (ip != ch->ip)
+		ch->env_level = 64;
+	ch->ip = ip;
+	ch->smpnum = s;
+	ch->si = sample_info(en, s);
+	ch->sgv = ch->si->global_volume;
+	ch->last_note = ch->start_note;
+	ch->note = note;
+	ch->period = note_period(en, play_note_number(en, ch, note), ch);
+	start_voice(en, ch, s, 0);
+	ch->voice_ip = ch->ip;
+	ch->voice_ins = ch->ins;
+	mark_played(en, ch);
+	ch->has_sample = 1;
+	ch->failed = 0;
+	ch->gliss_pos = ch->period;
+	return 1;
+}
+
+static int retrigger(struct bass_engine *en, struct bass_chan *ch)
+{
+	if (is_xm(en))
+		return xm_retrigger(en, ch);
 	if (!ch->smpnum || ch->failed)
-		return;
+		return 0;
 	fade_ahead(en, ch);
 	start_voice(en, ch, ch->smpnum, 0);
+	return 1;
 }
 
 /* the effects of a cell on one tick; tick 0 is the row's first */
@@ -2118,8 +2170,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			case 9:
 				/* an E90 acts once, however often the row repeats */
 				if (x ? (moving && !(tick % x)) : (!tick && first)) {
-					retrigger(en, ch);
-					if (xm) {
+					if (retrigger(en, ch) && xm) {
 						restart_envelopes(ch);
 						ch->restart_late = 1;
 					}
