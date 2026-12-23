@@ -6919,6 +6919,7 @@ struct kept_pattern {
 
 static void to_it_form(const char *name, tabby_song_sequence *q, int only, struct kept_pattern kept[256])
 {
+	const int is_669 = q->profile.format == TABBY_SONG_FORMAT_669;
 	tabby_edit *e;
 	uint32_t p, r, c;
 
@@ -6927,16 +6928,22 @@ static void to_it_form(const char *name, tabby_song_sequence *q, int only, struc
 	for (p = 0; p < 256 && p < tabby_song_sequence_pattern_slots(q); p++) {
 		const int32_t rows = tabby_song_pattern_rows(q, p);
 
-		if ((only >= 0 && p != (uint32_t)only) || rows <= 0)
+		if ((only >= 0 && p != (uint32_t)only) || rows < 0 || (rows == 0 && !is_669))
 			continue;
-		kept[p].rows = rows;
-		kept[p].cells = malloc((size_t)rows * 64 * sizeof(*kept[p].cells));
+		/* a 669 pattern without rows plays as one with 32 empty ones */
+		kept[p].rows = rows ? rows : 32;
+		kept[p].cells = calloc((size_t)kept[p].rows * 64, sizeof(*kept[p].cells));
 		for (r = 0; r < (uint32_t)rows; r++)
 			for (c = 0; c < 64; c++)
 				tabby_song_cell_get(q, p, r, c, &kept[p].cells[64 * r + c]);
 		CHECK(tabby_edit_pattern(e, p, 0, TABBY_FORM_IT) != NULL, "%s: pattern %u in the IT form", name, p);
 	}
 	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the conversion", name);
+	/* the rows the IT rules play */
+	for (p = 0; p < 256; p++)
+		if (kept[p].cells)
+			CHECK(tabby_song_pattern_rows(q, p) == (is_669 && kept[p].rows < 32 ? 32 : kept[p].rows),
+				"%s: pattern %u has %d rows in the IT form", name, p, (int)tabby_song_pattern_rows(q, p));
 }
 
 static void to_own_form(const char *name, tabby_song_sequence *q, struct kept_pattern kept[256])
@@ -6972,7 +6979,7 @@ static int same_stored(const tabby_song_sequence *a, const tabby_song_sequence *
 	for (p = 0; p < slots; p++) {
 		const int32_t rows = tabby_song_pattern_rows(a, p);
 
-		if (rows != tabby_song_pattern_rows(b, p) || tabby_song_pattern_form(a, p) != tabby_song_pattern_form(b, p))
+		if ((rows != tabby_song_pattern_rows(b, p) && !(rows == 0 && tabby_song_pattern_rows(b, p) == 32)) || tabby_song_pattern_form(a, p) != tabby_song_pattern_form(b, p))
 			return 0;
 		for (r = 0; rows > 0 && r < (uint32_t)rows; r++)
 			for (c = 0; c < 64; c++) {
@@ -7033,8 +7040,7 @@ static void form_back(int n, char **files)
 			struct tabby_song a, b;
 			tabby_player *p, *q;
 			char name[1100];
-			int format, pattern, sound, short_669 = 0;
-			uint32_t s;
+			int format, pattern, sound;
 
 			if (import(files[i], rules[k].ruleset, NULL, &a) != TABBY_SONG_OK)
 				continue;
@@ -7045,8 +7051,6 @@ static void form_back(int n, char **files)
 			pattern = format == TABBY_SONG_FORMAT_IT ? -1 : repeated_pattern(a.sequence, b.sequence);
 			if (pattern < 0)
 				goto next;
-			for (s = 0; format == TABBY_SONG_FORMAT_669 && s < tabby_song_sequence_pattern_slots(a.sequence); s++)
-				short_669 |= tabby_song_pattern_rows(a.sequence, s) > 0 && tabby_song_pattern_rows(a.sequence, s) < 32;
 			if (n > 100 && seen[format][k]++ % 8)
 				sound = 0;    /* one in eight of a long list */
 			else
@@ -7079,10 +7083,7 @@ static void form_back(int n, char **files)
 				CHECK(same_call(p, q, 4000), "%s: the start", name);
 				to_it_form(name, b.sequence, all ? -1 : pattern, kept);
 				to_own_form(name, b.sequence, kept);
-				/* The IT rules play a short 669 pattern with 32 rows, and its IT form has the
-				 * rows it's stored with. The player forgets which rows of a pattern have played
-				 * when its length changes, so the song can end later. */
-				CHECK(same_rest(p, q) || short_669, "%s: there and back while it plays", name);
+				CHECK(same_rest(p, q), "%s: there and back while it plays", name);
 			}
 			/* With some of it played in the IT form. The other player gets as far, since the voices
 			 * a seek cuts fade out under the IT rules. */

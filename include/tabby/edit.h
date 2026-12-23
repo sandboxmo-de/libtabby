@@ -82,9 +82,11 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * set, or to the last one an MO3 file had.
  *
  * With TABBY_FORM_IT a source-form pattern is converted as the IT rules read
- * it. The other direction, and staging a pattern twice with a different form
- * or row count, are the argument error. To get a pattern back into the song's own
- * form, remove it first (see tabby_edit_pattern_remove()).
+ * it. With rows 0 it gets the rows they play, which can be more than
+ * tabby_song_pattern_rows() gave: a 669 pattern has at least 32. Asking for fewer
+ * rows cuts the pattern. The other direction, and staging a pattern twice with a
+ * different form or row count, are the argument error. To get a pattern back into the
+ * song's own form, remove it first (see tabby_edit_pattern_remove()).
  *
  * A source-form pattern holds what the format can: at most 64 rows of 8
  * channels in a 669 song, of 32 in an MTM or ULT and of 4 in an STM, and 200 rows
@@ -109,11 +111,13 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
  * form: the grid then starts empty, with the rows asked for (64 for 0), and the edit
  * changes the pattern as a whole, without it ever being absent for a player.
  *
- * That's how a program undoes a conversion to the IT form. It keeps the grid and the
- * row count from before in the song's own form, removes the pattern, stages it with
- * that row count and TABBY_FORM_SOURCE, and fills in the grid it kept. The song then
- * has the same cells and plays as before under every rule set. The exception is an MO3
- * pattern with more than four commands in a cell, since a grid keeps the first four. */
+ * That's how a program undoes a conversion to the IT form. It keeps the grid and
+ * tabby_song_pattern_rows() from before the conversion, which can make the pattern
+ * longer. To go back it removes the pattern, stages it with that row count and
+ * TABBY_FORM_SOURCE, and fills in the grid it kept. The song then has the same cells and
+ * plays as before under every rule set. A 669 pattern stored with 0 rows goes back with
+ * 32, which play the same. An MO3 pattern with more than four commands in a cell can't
+ * come back whole, since a grid keeps the first four. */
 int tabby_edit_pattern_remove(tabby_edit *e, uint32_t pattern);
 
 /* What tabby_edit_it_cell() did */

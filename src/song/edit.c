@@ -206,29 +206,26 @@ static struct tabby_staged_pattern *add_staged(tabby_edit *e, uint32_t pattern)
 	return s;
 }
 
-/* Copies the pattern as it is into the grid, in the grid's form */
-static int copy_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
+/* The IT rules' cells into the grid */
+static void fill_from_it(struct tabby_staged_pattern *s, const struct tabby_itr_pattern *pat)
 {
-	const tabby_song_sequence *q = e->q;
-	const uint32_t have = (uint32_t)tabby_song_pattern_rows(q, s->pattern);
-	const uint32_t rows = have < s->rows ? have : s->rows;
+	const uint32_t have = pat->rows > 0 ? (uint32_t)pat->rows : 0, rows = have < s->rows ? have : s->rows;
 	uint32_t r, c;
 
-	if (s->form == TABBY_FORM_IT && q->patterns[s->pattern].form == TABBY_FORM_SOURCE) {
-		struct tabby_itr_pattern pat;
+	for (r = 0; r < rows; r++)
+		for (c = 0; c < pat->width; c++)
+			tabby_itr_to_cell(&pat->cells[(size_t)r * pat->width + c], &s->grid[(size_t)r * GRID + c]);
+}
 
-		if (tabby_itr_derive_pattern(q, s->pattern, &e->mem, &pat) != 0)
-			return -1;
-		for (r = 0; r < rows; r++)
-			for (c = 0; c < pat.width; c++)
-				tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], &s->grid[(size_t)r * GRID + c]);
-		tabby_itr_free_pattern(&e->mem, &pat);
-		return 0;
-	}
+/* The stored cells into the grid */
+static void copy_pattern(const tabby_song_sequence *q, struct tabby_staged_pattern *s)
+{
+	const uint32_t have = (uint32_t)tabby_song_pattern_rows(q, s->pattern), rows = have < s->rows ? have : s->rows;
+	uint32_t r, c;
+
 	for (r = 0; r < rows; r++)
 		for (c = 0; c < GRID; c++)
 			tabby_song_cell_get(q, s->pattern, r, c, &s->grid[(size_t)r * GRID + c]);
-	return 0;
 }
 
 /* The IT rules' cells of a pattern staged in the source form, as it stands */
@@ -249,14 +246,11 @@ static int derive_staged(tabby_edit *e, const struct tabby_staged_pattern *s, st
 static int staged_to_it(tabby_edit *e, struct tabby_staged_pattern *s)
 {
 	struct tabby_itr_pattern pat;
-	uint32_t r, c;
 
 	if (derive_staged(e, s, &pat) != TABBY_SONG_OK)
 		return -1;
 	memset(s->grid, 0, cell_bytes(s->rows, GRID));
-	for (r = 0; r < s->rows; r++)
-		for (c = 0; c < pat.width; c++)
-			tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], &s->grid[(size_t)r * GRID + c]);
+	fill_from_it(s, &pat);
 	tabby_itr_free_pattern(&e->mem, &pat);
 	s->form = TABBY_FORM_IT;
 	return 0;
@@ -266,7 +260,9 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 {
 	const tabby_song_sequence *q;
 	struct tabby_staged_pattern *s;
+	struct tabby_itr_pattern pat;
 	int32_t have;
+	int convert;
 
 	if (!e || e->state != TABBY_EDIT_OPEN)
 		return NULL;
@@ -303,12 +299,27 @@ struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint
 	}
 	if (!s && !(s = add_staged(e, pattern)))
 		return NULL;
+	/* a short 669 pattern has more rows for the IT rules than are stored */
+	convert = have >= 0 && form == TABBY_FORM_IT && q->patterns[pattern].form == TABBY_FORM_SOURCE;
+	if (convert) {
+		if (tabby_itr_derive_pattern(q, pattern, &e->mem, &pat) != TABBY_SONG_OK) {
+			tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
+			return NULL;
+		}
+		have = pat.rows;
+	}
 	tabby_song_mem_free(&e->mem, s->grid, cell_bytes(s->rows, GRID));
 	s->rows = rows ? rows : have > 0 ? (uint32_t)have : 64;
 	s->form = form;
 	s->from_restart = 0;
 	s->grid = (struct tabby_song_cell *)tabby_song_mem_zalloc(&e->mem, cell_bytes(s->rows, GRID));
-	if (!s->grid || (have > 0 && copy_pattern(e, s) != 0)) {
+	if (s->grid && convert)
+		fill_from_it(s, &pat);
+	else if (s->grid && have > 0)
+		copy_pattern(q, s);
+	if (convert)
+		tabby_itr_free_pattern(&e->mem, &pat);
+	if (!s->grid) {
 		tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
 		return NULL;
 	}
