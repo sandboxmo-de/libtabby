@@ -1455,7 +1455,8 @@ static void pool(int n, char **files)
 				note.cell.instrument = s <= 255 ? (uint16_t)s : 0;
 				note.sample = s > 255 ? s : 0;
 				CHECK(tabby_preview_note_on(v, &note, &id) == TABBY_PLAYER_OK, "%s, %s: sample %u", name, files[i], s);
-				if (id && pool_hear(v, 1000) > 0.001f && pool_hear(v, 12000) > 0.001f && pool_hear(v, 9000) > 0.001f)
+				/* heard early enough for a tap an octave down, which 1.8 ends after a tick */
+				if (id && pool_hear(v, 400) > 0.001f && pool_hear(v, 12000) > 0.001f && pool_hear(v, 9000) > 0.001f)
 					found = s;
 				tabby_preview_note_off(v, 0, TABBY_NOTE_STOP);
 				CHECK(pool_hear(v, GONE) >= 0 && pool_hear(v, 100) == 0, "%s, %s: stopped", name, files[i]);

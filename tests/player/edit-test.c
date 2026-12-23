@@ -664,6 +664,13 @@ static int has_jump(const tabby_song_sequence *q)
 	return 0;
 }
 
+/* The MO3s whose tracks have notes past the highest one a cell has. A copy of their
+ * patterns doesn't have those. */
+static int past_cells(const char *file)
+{
+	return strstr(file, "p-mo3-s3m-") && strstr(file, "-notes-60.");
+}
+
 static void same(int n, char **files)
 {
 	unsigned long songs = 0, commits = 0;
@@ -673,9 +680,7 @@ static void same(int n, char **files)
 		for (k = 0; k < RULES; k++)
 			for (form = 0; form < 2; form++) {
 				struct tabby_song a, b;
-				/* notes past the highest one a cell has aren't in a copy */
-				tabby_player *pa = strstr(files[i], "p-mo3-s3m-") && strstr(files[i], "-notes-60.") ? NULL
-					: open_song(files[i], rules[k].ruleset, form ? -1 : 0, &a), *pb;
+				tabby_player *pa = past_cells(files[i]) ? NULL : open_song(files[i], rules[k].ruleset, form ? -1 : 0, &a), *pb;
 				const size_t call = call_sizes[songs % CALL_SIZES];
 				const int calls = call < 512 ? 3000 : 120;
 
@@ -3703,7 +3708,7 @@ static void moves(int n, char **files)
 	for (i = 0; i < n && bad < 20; i++)
 		for (k = 0; k < RULES; k++) {
 			struct tabby_song a, b;
-			tabby_player *pa = open_song(files[i], rules[k].ruleset, -1, &a), *pb, *pc;
+			tabby_player *pa = past_cells(files[i]) ? NULL : open_song(files[i], rules[k].ruleset, -1, &a), *pb, *pc;
 			const size_t call = call_sizes[songs % CALL_SIZES];
 			static uint32_t from[4096], at[4096];
 			uint32_t count, s, where;
