@@ -797,7 +797,9 @@ static int events(int nfiles, char **files)
 
 /* The PCM form is linear in the voices, so with channel 0 muted plus with
  * channel 0 soloed sums to the render with nothing muted, as long as a muted
- * channel goes on exactly as if it were heard. */
+ * channel goes on exactly as if it were heard. The low-pass filter that a MOD's E00
+ * switches on under the 1.8 rules rounds its output, so there the sum can be a step
+ * of the mix off, which is 4 here. */
 static int mute(int nfiles, char **files)
 {
 	int i, k, bad = 0;
@@ -809,6 +811,8 @@ static int mute(int nfiles, char **files)
 			tabby_player *b = player_for(files[i], configs[k].ruleset, 0, 0, NULL, NULL);
 			tabby_player *c = player_for(files[i], configs[k].ruleset, 0, 0, NULL, NULL);
 			static int32_t ba[1000 * 2], bb[1000 * 2], bc[1000 * 2];
+			const char *ext = strrchr(files[i], '.');
+			const uint32_t off = configs[k].ruleset == TABBY_SONG_RULES_BASS18 && ext && !strcmp(ext, ".mod") ? 4 : 0;
 			int calls;
 
 			if (!a || !b || !c) {
@@ -832,7 +836,7 @@ static int mute(int nfiles, char **files)
 					break;
 				}
 				for (j = 0; j < 2 * na; j++)
-					if ((uint32_t)ba[j] + (uint32_t)bb[j] != (uint32_t)bc[j])
+					if ((uint32_t)ba[j] + (uint32_t)bb[j] - (uint32_t)bc[j] + off > 2 * off)
 						bad++;
 				frames += na;
 				/* half way, swap: channel 0 heard on a, muted on b */
