@@ -294,12 +294,11 @@ static int visit_mark(tabby_player *p, int order, int row)
 
 /* The play-through seek (SPEC-player 4.2): restart at (0, 0), then run the
  * sequencer a tick at a time, mixing each tick into nothing in 512-frame
- * calls, until the target row starts. The row-visit record stops it when
- * the song comes back to a row it has played (rows inside a counting
- * pattern loop aren't recorded, since a loop's later passes differ); so
- * does the song's end and the tick limit. If no pass reaches the target,
- * the seek starts there as the reset mode does. The loop count is what it
- * was before the seek. */
+ * calls, until the target row starts. It stops when the song goes in
+ * circles, which it can only do at a row that the row-visit record says has
+ * played; so does the song's end and the tick limit. If no pass reaches the
+ * target, the seek starts there as the reset mode does. The loop count is
+ * what it was before the seek. */
 static int playthrough(tabby_player *p, int order, int row)
 {
 	struct bass_player *bp = p->bass;
@@ -324,7 +323,7 @@ static int playthrough(tabby_player *p, int order, int row)
 					bass_player_seek_done(bp);
 					return TABBY_PLAYER_OK;
 				}
-				if (!st.in_loop && visit_mark(p, st.order, st.row))
+				if (visit_mark(p, st.order, st.row) && bass_player_circles(bp))
 					break;
 			}
 			bass_player_advance(bp, &call_left, SEEK_CALL);

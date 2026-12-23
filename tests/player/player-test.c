@@ -1938,8 +1938,7 @@ static int rates(const char *list, const char *dir)
 	return bad != 0;
 }
 
-/* Whether the play-through seek would notice that the song has come round: it records
- * the rows that aren't in a counting loop, so one of those has to come back. The last
+/* Whether the play-through seek would notice that the song goes in circles. The last
  * order played is in *order. -1 for an error. */
 static int comes_round(const void *d, size_t size, int ruleset, int *order)
 {
@@ -1964,10 +1963,10 @@ static int comes_round(const void *d, size_t size, int ruleset, int *order)
 		return -1;
 	}
 	bass_player_set_loops(bp, -1);
-	for (ticks = 0; ticks < 1000 && !back; ticks++) {
+	for (ticks = 0; ticks < 5000 && !back; ticks++) {
 		bass_player_step(bp, &st);
-		if (st.row_started && !st.in_loop) {
-			back = seen[st.order & 3][st.row & 63];
+		if (st.row_started) {
+			back = seen[st.order & 3][st.row & 63] && bass_player_circles(bp);
 			seen[st.order & 3][st.row & 63] = 1;
 		}
 		bass_player_advance(bp, &call_left, 512);

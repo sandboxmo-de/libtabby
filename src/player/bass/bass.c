@@ -77,9 +77,10 @@ struct bass_player {
 	int break_flag;
 	int break_row;          /* XM: the row the next order starts at after an E6x loop */
 	struct bass_loop loop;  /* an S3M's pattern loop on 2.0 */
-	/* for a seek (in_song_loop): whether that loop's passes are playing, how many have
-	 * started, what one of them started with, and whether they never end */
-	int looping, loop_passes, loop_state, endless;
+	/* for a seek (bass_player_circles): whether a pattern loop's command has acted, how many
+	 * rows the seek has asked about, and what one of them started with */
+	int looped, asked;
+	uint64_t asked_state;
 	int end_after_row;      /* MOD/XM: an E6x ends the song after this row */
 	/* transport (SPEC-edit 5): with a mode other than the song's, a queued
 	 * order or the order lock, steered is set and the walk to the next row asks
@@ -259,12 +260,8 @@ static struct bass_loop *loop_of(struct bass_player *bp, struct bass_chan *ch)
 }
 
 /* A pattern loop's command starts another pass. */
-static void loop_jump(struct bass_player *bp, struct bass_loop *l)
+static void loop_jump(struct bass_player *bp, const struct bass_loop *l)
 {
-	l->order = bp->order;
-	l->from = l->row;
-	l->to = bp->row;
-	bp->looping = l == &bp->loop;
 	bp->next_order = bp->order;
 	bp->next_row = l->row;
 	bp->jump_pending = 4;
@@ -279,35 +276,6 @@ static int count_loop(struct bass_loop *l, int passes)
 	return 1;
 }
 
-/* Whether the current row is in a pattern loop that's counting. A jump can leave a loop
- * before its count is up. */
-static int in_loop(const struct bass_player *bp, const struct bass_loop *l)
-{
-	return l->count && l->order == bp->order && bp->row >= l->from && bp->row <= l->to;
-}
-
-/* The same for the song's loop, as a seek goes from tick to tick. Two commands in one
- * row can start the count again as it ends, so a pass can have a count of 0, and the
- * loop can go on for ever. It does when a pass starts with a loop row and a count that
- * an earlier one had. Comparing with the passes 1, 2, 4 and so on finds that. */
-static int in_song_loop(struct bass_player *bp)
-{
-	const struct bass_loop *l = &bp->loop;
-	const int state = l->from << 16 | l->row << 4 | l->count;
-
-	if (!bp->looping || l->order != bp->order || bp->row < l->from || bp->row > l->to) {
-		bp->looping = bp->loop_passes = bp->endless = 0;
-		return 0;
-	}
-	if (bp->row_started && bp->row == l->from) {
-		if (bp->loop_passes++ && state == bp->loop_state)
-			bp->endless = 1;
-		if (!(bp->loop_passes & (bp->loop_passes - 1)))
-			bp->loop_state = state;
-	}
-	return !bp->endless;
-}
-
 /* An E6x in an XM, MOD or MTM. Its jump is lost beside a Bxx or Dxx, on either side,
  * but it counts all the same. */
 static void ft_loop(struct bass_player *bp, struct bass_chan *ch, int passes)
@@ -316,6 +284,7 @@ static void ft_loop(struct bass_player *bp, struct bass_chan *ch, int passes)
 	const int left = bp->jump_pending & (1 | 2); /* there's a Bxx or Dxx to its left */
 	int ends;
 
+	bp->looped = 1;
 	if (!passes) {
 		l->row = bp->row;
 		ch->e6x_order = -1;
@@ -332,7 +301,6 @@ static void ft_loop(struct bass_player *bp, struct bass_chan *ch, int passes)
 	if (!count_loop(l, passes))
 		return;
 	if (left) {
-		l->order = -1;
 		if (is_xm(&bp->en))
 			bp->next_row = l->row;
 		return;
@@ -475,6 +443,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				else if ((p >> 4) == 0xB) {
 					struct bass_loop *l = loop_of(bp, ch);
 
+					bp->looped = 1;
 					if (!(p & 15))
 						l->row = bp->row;
 					else if (count_loop(l, p & 15))
@@ -1274,7 +1243,7 @@ static void full_reset(struct bass_player *bp)
 	bp->break_row = 0;
 	bp->end_after_row = 0;
 	memset(&bp->loop, 0, sizeof(bp->loop));
-	bp->looping = bp->loop_passes = bp->endless = 0;
+	bp->looped = bp->asked = 0;
 	bp->live_set = 0;
 	bp->live_channels = 0;
 	bp->peak = 0;
@@ -1693,20 +1662,52 @@ uint32_t bass_player_next_tick(const struct bass_player *bp)
 
 void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st)
 {
-	int c;
-
 	bp->row_started = bp->wrapped = 0;
 	run_tick(bp);
 	st->ended = bp->ended;
 	st->row_started = bp->row_started;
 	st->order = bp->order;
 	st->row = bp->row;
-	st->in_loop = in_song_loop(bp);
-	for (c = 0; c < 64; c++)
-		if (in_loop(bp, &bp->ch[c].loop))
-			st->in_loop = 1;
 	if (bp->ended)
 		voices_off(bp);
+}
+
+/* What the order of the rows from this one on depends on, as an FNV-1a hash */
+static uint64_t row_state(const struct bass_player *bp)
+{
+	const int song[] = { bp->order, bp->row, bp->break_row, bp->loop.row, bp->loop.count };
+	uint64_t h = 0xCBF29CE484222325u;
+	int c, i;
+
+	for (i = 0; i < 5; i++)
+		h = (h ^ (uint32_t)song[i]) * 0x100000001B3u;
+	for (c = 0; c < 64; c++) {
+		const struct bass_chan *ch = &bp->ch[c];
+		const int own[] = { ch->loop.row, ch->loop.count, ch->e6x_order, ch->e6x_row, ch->mem_s };
+
+		for (i = 0; i < 5; i++)
+			h = (h ^ (uint32_t)own[i]) * 0x100000001B3u;
+	}
+	return h;
+}
+
+/* Whether the song goes in circles. A seek asks it at each row that starts and has
+ * played before. Without pattern loops that's enough. A loop, or a count that a jump has
+ * left behind, can take the song somewhere else the next time, so then a row has to start
+ * with the state that an earlier one had. Comparing with the rows 1, 2, 4 and so on that
+ * were asked about finds that. */
+int bass_player_circles(struct bass_player *bp)
+{
+	uint64_t state;
+
+	if (!bp->looped)
+		return 1;
+	state = row_state(bp);
+	if (bp->asked++ && state == bp->asked_state)
+		return 1;
+	if (!(bp->asked & (bp->asked - 1)))
+		bp->asked_state = state;
+	return 0;
 }
 
 void bass_player_advance(struct bass_player *bp, int *call_left, int call)
@@ -2503,12 +2504,9 @@ static void follow_music(struct bass_player *bp)
 	else if (bp->jump_pending)
 		bp->next_order += bp->order - from;     /* a break or a pattern loop counts from the order */
 	bp->start_order = moved(bp, bp->start_order);
-	bp->loop.order = moved(bp, bp->loop.order);
 	bp->queued = moved(bp, bp->queued);
-	for (i = 0; i < 64; i++) {
+	for (i = 0; i < 64; i++)
 		bp->ch[i].e6x_order = moved(bp, bp->ch[i].e6x_order);
-		bp->ch[i].loop.order = moved(bp, bp->ch[i].loop.order);
-	}
 	for (i = 0; i < bp->nhist; i++)
 		bp->hist[i].order = moved(bp, bp->hist[i].order);
 }

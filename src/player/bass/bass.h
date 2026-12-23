@@ -330,6 +330,7 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut);
  * the current call. seek_done makes the row just started the reported
  * position, with no frames delivered. */
 void bass_player_step(struct bass_player *bp, struct tabby_seek_step *st);
+int bass_player_circles(struct bass_player *bp);
 void bass_player_advance(struct bass_player *bp, int *call_left, int call);
 void bass_player_seek_done(struct bass_player *bp);
 int bass_player_loops(const struct bass_player *bp);

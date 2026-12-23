@@ -26,7 +26,6 @@ struct tabby_seek_step {
 	int ended;              /* the song ended on this tick */
 	int row_started;        /* a row started, at order and row */
 	int order, row;
-	int in_loop;            /* a pattern loop is counting on some channel */
 };
 
 /* What a player's rows come from (SPEC-edit 5.1). A song that has ended is

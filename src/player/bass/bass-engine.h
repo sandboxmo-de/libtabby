@@ -76,7 +76,6 @@ enum { TREMOR_RESET, TREMOR_OPEN, TREMOR_CLOSED };
 /* A pattern loop */
 struct bass_loop {
 	int row, count;         /* where it starts, and the passes to go */
-	int order, from, to;    /* the rows that the passes play */
 };
 
 struct bass_chan {
