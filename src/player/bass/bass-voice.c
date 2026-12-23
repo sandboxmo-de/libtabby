@@ -1490,7 +1490,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 /* ------------------------------------------------------------------------ */
 /* effects */
 
-/* Dxy, Nxy, Wxy: returns the change on this tick */
+/* Dxy, Nxy and IT's Wxy: returns the change on this tick */
 static int it_slide(struct bass_engine *en, int param, int tick)
 {
 	const int hi = param >> 4, lo = param & 15;
@@ -1508,9 +1508,21 @@ static int it_slide(struct bass_engine *en, int param, int tick)
 		return (tick || fast) ? -lo : 0;
 	if (!lo)
 		return (tick || fast) ? hi : 0;
-	if (is_s3m(en))
+	/* 2.x takes an S3M's two digits as a slide down */
+	if (is_s3m(en) && !(en->b & BASS_B_EFFECTS_1X))
 		return (tick || fast) ? -lo : 0;
 	return 0;
+}
+
+/* An S3M's Wxy. Unlike Dxy's, its 0F and F0 are ordinary slides, FF goes down, and two
+ * other digits do nothing. */
+static int s3m_global_slide(const struct bass_engine *en, int param, int tick)
+{
+	const int hi = param >> 4, lo = param & 15;
+
+	if (hi && lo)
+		return tick ? 0 : hi == 15 ? -lo : lo == 15 ? hi : 0;
+	return tick || (en->flags & BASS_FMT_FASTSLIDES) ? hi - lo : 0;
 }
 
 /* The period nearest to this one that a note has. Of two as near it's the
@@ -1926,7 +1938,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			int d;
 			if (!tick && p)
 				ch->mem_w = p;
-			d = it_slide(en, ch->mem_w, tick);
+			d = it ? it_slide(en, ch->mem_w, tick) : s3m_global_slide(en, ch->mem_w, tick);
 			if (!en->live)
 				en->gvol = CLAMP(en->gvol + d, 0, 128);
 			break;

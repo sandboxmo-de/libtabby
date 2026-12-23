@@ -373,7 +373,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_TEMPO:
-				if (!tick && !p)
+				/* an S3M's T00 repeats the last one on every tick */
+				if (!p && (!tick || s3m))
 					p = ch->mem_t;
 				else if (!tick)
 					ch->mem_t = p;
