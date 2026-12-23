@@ -19,6 +19,7 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 	const struct bass_voice *v = &ch->v;
 	const struct bass_instrument *ip = ins_mode(en) ? ch->ip : NULL;
 	struct bass_voice at = *v;      /* where the next frame reads */
+	const int32_t fade = is_xm(en) ? ch->heard_fade : ch->fade;
 	int k;
 
 	if (!bass_voice_bound(en, &at))
@@ -33,7 +34,7 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 	out->final_volume = CLAMP(4 * ch->vv, 0, 65535);
 	out->channel_volume = CLAMP(ch->chvol, 0, 64);
 	/* from what a note starts with */
-	out->fade = (int)((int64_t)CLAMP(ch->fade, 0, bass_full_fade(en)) * 65535 / bass_full_fade(en));
+	out->fade = (int)((int64_t)CLAMP(fade, 0, bass_full_fade(en)) * 65535 / bass_full_fade(en));
 	out->pan = v->surround ? 128 : pan_out(ch->pan);
 	out->final_pan = v->surround ? 128 : pan_out(ch->final_pan);
 	if (v->surround)

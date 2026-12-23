@@ -981,7 +981,7 @@ static void instrument_defaults(struct bass_engine *en, struct bass_chan *ch, in
 
 /* Something worked out the channel's volume. In XM, MOD and MTM that ends a
  * tremolo's, which holds until then; elsewhere a tremolo's lasts one tick. An XM
- * channel also takes the global volume then (hear_global_volume). */
+ * channel also takes the global volume then (hear_level). */
 static void volume_set(const struct bass_engine *en, struct bass_chan *ch)
 {
 	if (is_ft(en))
@@ -1020,17 +1020,13 @@ static void restart_autovibrato(struct bass_chan *ch)
 }
 
 /* XM: what an instrument number does, or an EDx that plays the last note again
- * without one. That leaves the fade level as it is when there's no volume
- * envelope. */
-static void restart_instrument(const struct bass_engine *en, struct bass_chan *ch, int number)
+ * without one. The fade level counts once the channel works out its level. */
+static void restart_instrument(const struct bass_engine *en, struct bass_chan *ch)
 {
 	restart_envelopes(ch);
 	restart_autovibrato(ch);
 	ch->restart_late = 0;
-	if (number)
-		ch->env_level = 64;
-	if (number || has_vol_env(ch))
-		ch->fade = bass_full_fade(en);
+	ch->fade = bass_full_fade(en);
 }
 
 /* The instrument a cell's number names, NULL for none */
@@ -1053,7 +1049,7 @@ static void restart_by_number(const struct bass_engine *en, struct bass_chan *ch
 			restart_autovibrato(ch);
 		return;
 	}
-	restart_instrument(en, ch, 1);
+	restart_instrument(en, ch);
 }
 
 static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr)
@@ -1245,7 +1241,7 @@ static void it_autovibrato(struct bass_engine *en, struct bass_chan *ch)
 	ch->av_pos = (ch->av_pos + si->vib_rate) & 255;
 }
 
-/* The global volume an XM's channel plays at (hear_global_volume). One that's let
+/* The global volume an XM's channel plays at (hear_level). One that's let
  * go and still sounds has the one that all of the tick's cells have left. */
 static int heard_global_volume(const struct bass_engine *en, struct bass_chan *ch)
 {
@@ -1292,8 +1288,7 @@ static void restart_late(const struct bass_engine *en, struct bass_chan *ch)
 {
 	ch->restart_late = 0;
 	restart_autovibrato(ch);
-	if (has_vol_env(ch))
-		ch->fade = bass_full_fade(en);
+	ch->fade = bass_full_fade(en);
 }
 
 /* A tick of an XM channel whose sample is over: the envelopes, the fade and the
@@ -1305,7 +1300,7 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 
 	if (ip && !ch->failed) {
 		if (ch->fading && ch->ins_started)
-			ch->fade = MAX(ch->fade - fade_rate(en, ch), 0);
+			ch->heard_fade = ch->fade = MAX(ch->fade - fade_rate(en, ch), 0);
 		if ((ip->env[0].flags & BASS_ENV_ON) && ch->vol_env_started)
 			ch->env_level = xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon);
 		if ((ip->env[1].flags & BASS_ENV_ON) && ch->ins_started)
@@ -1340,6 +1335,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 				ch->stop_next = 1;
 		}
 	}
+	if (ch->fading)
+		ch->heard_fade = ch->fade;
 	vol = ch->vol + ch->trem_ofs;
 	/* an MTM's sample volume can be above 64, until something works one out */
 	if (!is_mtm(en) || ch->trem_set)
@@ -1348,7 +1345,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		uint32_t u = gvol * (uint32_t)vol * (uint32_t)ch->fade;
 		vv = (int)(((uint32_t)ch->chvol * (uint32_t)ch->sgv * (u >> 9)) >> 17);
 	} else {
-		vv = (int)((gvol * (uint32_t)vol * (uint32_t)ch->fade) >> 13);
+		vv = (int)((gvol * (uint32_t)vol * (uint32_t)(xm ? ch->heard_fade : ch->fade)) >> 13);
 	}
 	if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
 		const int runs = !waits || ch->vol_env_started;
@@ -1366,9 +1363,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 				return;
 			}
 		}
-	} else if (xm && ch->keyon) {
+	} else if (xm) {
 		/* a note without a number can bring in an instrument with no volume
-		 * envelope: the level the last one had stays while the key is down */
+		 * envelope: the level the last one had stays for now */
 		vv = ch->env_level * vv >> 6;
 	}
 	ch->vv = vv;
@@ -2060,6 +2057,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 					volume_set(en, ch);
 				}
 				retrigger(en, ch);
+				ch->vol_set = 1;
 				for (k = 0; k < c->ncmd; k++)
 					if (c->cmd[k][0] == BC_VOLUME) {
 						ch->vol = MIN(c->cmd[k][1], 64);
@@ -2086,7 +2084,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			/* the silence holds as a tremolo's volume does, and takes its place */
 			ch->trem_set = ch->tremor_state == TREMOR_CLOSED;
 			ch->trem_ofs = ch->trem_set ? -64 : 0;
-			ch->vol_set |= moving != 0;
+			ch->vol_set = 1;
 			ch->short_ramp = 1;
 			break;
 		case BC_TREMOR: {
@@ -2527,7 +2525,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 				if (c->instr)
 					number_defaults(en, ch, n);
 				if (xm && c->instr)
-					restart_instrument(en, ch, 1);
+					restart_instrument(en, ch);
 			} else if (xm) {
 				/* before the channel's first note the slide waits for one */
 				if (!ch->si)
@@ -2573,7 +2571,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			} else if (xm) {
 				ch->ip = named;
 				if (c->instr)
-					restart_instrument(en, ch, 1);
+					restart_instrument(en, ch);
 			}
 			return;
 		}
@@ -2589,7 +2587,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			 * a note without a number or a delay */
 			ch->ip = instrument_of(en, ch->ins);
 			if (c->instr || late || !c->note)
-				restart_instrument(en, ch, c->instr != 0);
+				restart_instrument(en, ch);
 		}
 		if (other) {
 			period = ch->period;
@@ -2620,7 +2618,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * envelope, so the key is down after all, and puts the volume and pan back
 		 * as a number does. Before the channel's first note it starts nothing. */
 		if (xm && late && has_vol_env(ch) && (ch->ins_started || ch->has_sample)) {
-			restart_instrument(en, ch, c->instr != 0);
+			restart_instrument(en, ch);
 			if (!c->instr)
 				number_defaults(en, ch, -1);
 			ch->short_ramp = 1;
@@ -2936,15 +2934,20 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 
 /* When an XM's channel works out its level again, with the global volume as it
  * stands at its turn: when any channel's Gxx or Hxy acts on this tick, on an
- * instrument number, and whenever its own volume, fade or volume envelope moves.
- * In between it keeps the old one. A channel that's let go takes it after every
- * cell of the tick (heard_global_volume). */
-static void hear_global_volume(struct bass_engine *en, struct bass_chan *ch)
+ * instrument number, at an Rxy and a Txy, and whenever its own volume, fade or
+ * volume envelope moves. In between it keeps the old one, with the fade level and
+ * the level of another instrument's envelope that were in it. A channel that's let
+ * go takes the global volume after every cell of the tick (heard_global_volume). */
+static void hear_level(struct bass_engine *en, struct bass_chan *ch)
 {
-	const struct bass_instrument *ip = ch->ip;
+	const int env = has_vol_env(ch);
 
-	if (ch->vol_set || en->gvol_acts || (ip && (ch->fading || (ip->env[0].flags & BASS_ENV_ON))))
+	if (ch->vol_set || en->gvol_acts || env || (ch->ip && ch->fading)) {
 		ch->gvol = en->gvol;
+		ch->heard_fade = ch->fade;
+		if (!env)
+			ch->env_level = 64;
+	}
 	ch->vol_set = 0;
 }
 
@@ -2980,7 +2983,7 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		if (!(en->b & BASS_B_EFFECTS_1X) && blank_cell(&ch->cell))
 			ch->vib_ofs = 0;
 	}
-	hear_global_volume(en, ch);
+	hear_level(en, ch);
 }
 
 /* ------------------------------------------------------------------------ */
