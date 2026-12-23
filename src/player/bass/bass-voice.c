@@ -1680,6 +1680,8 @@ static void retrig_volume(struct bass_chan *ch, int x)
 }
 
 static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr, int smpnum);
+static void restart_vibrato(struct bass_chan *ch);
+static void restart_tremolo(struct bass_chan *ch);
 
 /* An XM's E9x or Rxy plays the note that started last again, with the instrument
  * the channel named last and at the note's own pitch. Before the first note that's
@@ -2190,7 +2192,13 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			case 9:
 				/* an E90 acts once, however often the row repeats */
 				if (x ? (moving && !(tick % x)) : (!tick && first)) {
-					if (retrigger(en, ch) && xm) {
+					if (!retrigger(en, ch))
+						break;
+					if (ft) {
+						restart_vibrato(ch);
+						restart_tremolo(ch);
+					}
+					if (xm) {
 						restart_envelopes(ch);
 						ch->restart_late = 1;
 					}
