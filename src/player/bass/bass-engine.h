@@ -134,7 +134,7 @@ struct bass_chan {
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
-	/* XM, MOD and MTM: */
+	/* the formats but IT; has_sample is for XM, MOD and MTM: */
 	int has_sample;         /* a note start has given it one, still sounding or not; in a MOD or MTM
 	                         * also one that's empty or that a 9xx was past the end of */
 	int failed;             /* the last note start found nothing to play */

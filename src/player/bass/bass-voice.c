@@ -1792,6 +1792,20 @@ static int retrigger(struct bass_engine *en, struct bass_chan *ch)
 	return 1;
 }
 
+/* An S3M's S9F turns a voice that plays forward. One at the very start of its sample, which is where a note beside
+ * it is, goes to just before the loop, or without one to the sample's end. */
+static void s3m_backward(struct bass_voice *v)
+{
+	if (v->step < 0)
+		return;
+	if (!v->pos && !v->frac) {
+		v->pos = (v->lmode ? v->lstart : v->smp->length) - 1;
+		v->frac = 32767;
+	}
+	/* only the sign counts, and a note's step isn't worked out yet */
+	v->step = v->step ? -v->step : -1;
+}
+
 /* the effects of a cell on one tick; tick 0 is the row's first */
 static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
 	int first)
@@ -2341,8 +2355,12 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 					ch->surround = 1;
 				if (!tick && x == 0xE && ch->v.step < 0 && !(en->b & BASS_B_EFFECTS_1X))
 					ch->v.step = -ch->v.step;
-				if (!tick && x == 0xF && ch->v.step > 0 && !(en->b & BASS_B_EFFECTS_1X))
-					ch->v.step = -ch->v.step;
+				if (!tick && x == 0xF && !(en->b & BASS_B_EFFECTS_1X)) {
+					if (it)
+						ch->v.step = -abs(ch->v.step);
+					else if (ch->v.on)
+						s3m_backward(&ch->v);
+				}
 				break;
 			/* only IT offsets read it; in an S3M SAx is just the S command
 			 * a later S00 repeats */
