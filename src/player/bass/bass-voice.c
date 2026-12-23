@@ -2142,8 +2142,9 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick)
 				ch->keyoff_tick = p;
 			/* An XM's K00 comes after the cell's note, number and volume column,
-			 * on the row's first play. It does nothing before the first note. */
-			if (tick == ch->keyoff_tick && (tick || (xm && first && ch->si)))
+			 * and does nothing before the first note. No Kxx acts when the row
+			 * repeats. */
+			if (tick == ch->keyoff_tick && (!xm || first) && (tick || (xm && ch->si)))
 				note_off(en, ch, 0);
 			break;
 		case BC_ENVPOS:
