@@ -1610,6 +1610,21 @@ static void vc_vibrato(struct bass_engine *en, struct bass_chan *ch, int p, int 
 	do_vibrato(en, ch, moving, 1);
 }
 
+/* A tick of an XM volume column's volume or pan slide: up or right by the high
+ * digit, or down or left by the low one */
+static void vc_slide(const struct bass_engine *en, struct bass_chan *ch, int p)
+{
+	if (!p)
+		return;
+	ch->vol = CLAMP(ch->vol + ((p >> 4) ? (p >> 4) : -(p & 15)), 0, 64);
+	volume_set(en, ch);
+}
+
+static void xm_pan_slide(struct bass_chan *ch, int p)
+{
+	ch->pan = CLAMP(ch->pan + ((p >> 4) ? (p >> 4) : -(p & 15)), 0, 255);
+}
+
 static void do_tremolo(struct bass_engine *en, struct bass_chan *ch, int tick)
 {
 	const int it = is_it(en);
@@ -2017,10 +2032,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				ch->mem_xp = p;
 			if (cmd == BC_XMPANSLIDE)
 				p = ch->mem_xp;
-			if (moving) {
-				ch->pan += (p >> 4) ? (p >> 4) : -(p & 15);
-				ch->pan = CLAMP(ch->pan, 0, 255);
-			}
+			if (moving)
+				xm_pan_slide(ch, p);
 			break;
 		case BC_PANBRELLO:
 			ch->panbr_on = 1;
@@ -2056,11 +2069,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			}
 			break;
 		case BC_XMVCSLIDE:
-			if (moving && p) {
-				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
-				ch->vol = CLAMP(ch->vol, 0, 64);
-				volume_set(en, ch);
-			}
+			if (moving)
+				vc_slide(en, ch, p);
 			break;
 		case BC_XMVCFINE:
 			if (!tick && first && p) {
@@ -2726,9 +2736,50 @@ static int cell_delay(const struct bass_chan *ch, const struct bass_cell *c)
 	return -1;
 }
 
+/* A tick of a row before its delayed cell plays, or of one whose cell never
+ * does. In XM, MOD and MTM the channel is at its plain pitch: only what's heard
+ * of the last row's vibrato and arpeggio goes, not the vibrato's place. An
+ * offset from an XM volume column's Bx stays. The column of the waiting cell
+ * slides and vibrates already, volume and pan slides from tick 0 on. */
+static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
+{
+	int i;
+
+	if (!is_ft(en))
+		return;
+	ch->arp_ofs = 0;
+	if (!ch->vc_vib)
+		ch->vib_ofs = 0;
+	for (i = 0; is_xm(en) && i < ch->cell.ncmd; i++) {
+		const int p = ch->cell.cmd[i][1];
+
+		switch (ch->cell.cmd[i][0]) {
+		case BC_XMVCSLIDE:
+			vc_slide(en, ch, p);
+			break;
+		case BC_XMVCPANSLIDE:
+			xm_pan_slide(ch, p);
+			break;
+		case BC_XMVCVIBSPEED:
+			if (!tick && p)
+				ch->vib_speed = 4 * p;
+			break;
+		case BC_XMVCVIBDEPTH:
+			vc_vibrato(en, ch, p, tick, 1);
+			break;
+		case BC_TONEPORTA:
+			if (!tick && p)
+				ch->mem_g = p;
+			if (tick || !first)
+				porta_to(en, ch, 4 * ch->mem_g);
+			break;
+		}
+	}
+}
+
 static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
 {
-	int et = tick, i;
+	int et = tick;
 
 	if (ch->delayed) {
 		/* A delayed cell does its tick-0 work on tick x of every
@@ -2736,16 +2787,14 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * included (the decomp's SPEC-formats 4.2). S6x's extra
 		 * ticks are numbered speed - x up to speed - 1, so a delay
 		 * landing on one acts there again. A delay of the speed or
-		 * more never acts. On the first play nothing runs before
-		 * tick x but an XM volume column's Bx, which vibrates from
-		 * tick 0 on; on the repeats the effects run on those ticks as
+		 * more never acts. On the first play the cell's effects
+		 * don't run before tick x (but see before_delayed_cell); on
+		 * the repeats the effects run on those ticks as
 		 * on any tick but 0. */
 		const int t = tick >= en->speed ? tick - extra_ticks : tick;
 
 		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
-			for (i = 0; is_xm(en) && i < ch->cell.ncmd; i++)
-				if (ch->cell.cmd[i][0] == BC_XMVCVIBDEPTH)
-					vc_vibrato(en, ch, ch->cell.cmd[i][1], tick, 1);
+			before_delayed_cell(en, ch, tick, first);
 			return;
 		}
 		if (t == ch->delay) {
