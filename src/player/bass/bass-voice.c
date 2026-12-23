@@ -791,6 +791,7 @@ static void start_voice(struct bass_engine *en, struct bass_chan *ch, int smpnum
 		v->fy1[0] = v->fy1[1] = v->fy2[0] = v->fy2[1] = 0;
 	voice_set_loop(ch);
 	ch->new_note = 1;
+	ch->from_zero = 0;
 }
 
 /* a new note on the channel; returns 0 if it plays nothing */
@@ -1385,10 +1386,12 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1
-	    && !(en->flags & BASS_FMT_MODPLUG)) {
-		bass_voice_stop(en, ch, 0);
+	    && !(en->flags & BASS_FMT_MODPLUG) && !(ch->from_zero && ch->new_note)) {
+		bass_voice_stop(en, ch, ch->from_zero);
 		return;
 	}
+	if (period >= 1)
+		ch->from_zero = 0;
 
 	/* side volume targets and the step, with the ramp */
 	{
@@ -2468,6 +2471,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			const int target = ch->period;
 
 			ch->period = period;
+			ch->from_zero = period < 1;
 			set_target(ch, target);
 			ch->start_note = last;
 		} else if (!xm) {

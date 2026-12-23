@@ -159,6 +159,8 @@ struct bass_chan {
 	int cut_tick;           /* -1 none */
 	int keyoff_tick;        /* XM Kxx, -1 none */
 	int new_note;           /* the voice started this tick */
+	int from_zero;          /* MOD: a slide started the voice while the channel had no period. It
+	                         * sounds for a tick as if from 1, and fades out unless it has slid on. */
 	int short_ramp;         /* a 220-frame ramp event this tick */
 	int vv;                 /* voice volume this tick */
 	int vv_zero;            /* voice volume was 0 last tick */

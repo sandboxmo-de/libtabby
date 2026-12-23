@@ -154,6 +154,8 @@ p-mod-c-porta-n4-5xx-note-other-c20.mod bass20 47628 97b8eab3d64dfd154567a743cb2
 p-mod-c-porta-n4-5xx-note-other-c20.mod bass18 47628 c39e5b1ab234e9470123496ed06c642aae95ad8b6464396391909e4bf5109861
 p-mod-c-porta-n4-first-3xx-note-c20.mod bass20 47628 6701bbe7ecf409028df9192d935dc666b657be05ea1440df5b3d3c03f620c6e4
 p-mod-c-porta-n4-first-3xx-note-c20.mod bass18 47628 c1f34e5855d851564cdc6dd9c0047dd7f7890446bed66e71ca7ad6a66d1e5d32
+p-mod-c-porta-n4-first-5xx-note-c20.mod bass20 47628 57c112b5c5b740bf230ca4560eaf48284ccd4023822319c03c845e588087cc47
+p-mod-c-porta-n4-first-5xx-note-c20.mod bass18 47628 decbebc22ec475b1c9cde20f2a5389e0f3b5517a4daf13d6fc9fa0f4320643d6
 p-mod-c-porta-n60-3xx-note-c20.mod bass20 47628 ce61c9f574a05def9e750eba3980901fe44e65aa96f2c9cad34c2ccaece327be
 p-mod-c-porta-n60-3xx-note-c20.mod bass18 47628 6aae344d7a29b194ce88e6cdcd58984ee6e59ddd04edf48fc606d9e98f4d1ed5
 p-mod-c-porta-n60-3xx-note-other-c20.mod bass20 47628 118198b709a74725af73082cda8297e34817de63d5a51d764372113b2efbf4fa
