@@ -27,6 +27,7 @@
  *   player-test loud-ramps DIR      ramps that go over the end of 32 bits
  *   player-test wild-filter DIR     a filter that grows to infinity and NaN
  *   player-test xm-loop DIR         an XM instrument that starts in the song's second pass
+ *   player-test rates LIST DIR      BASS 1.8's own renders at other rates and in mono
  *   player-test left-loop DIR       a pattern loop that a jump leaves before its count is up
  *   player-test note-cut DIR        SC0 with and without a note
  *   player-test blank-patterns DIR  orders that name blank, absent and missing patterns
@@ -1875,6 +1876,68 @@ static int s3m_effects(const char *dir)
 	return bad != 0;
 }
 
+/* Lines of a module, a rate, the channels, the frames and their hash: 1.8 plays the
+ * module once, in calls of 4096 frames. */
+static int rates(const char *list, const char *dir)
+{
+	FILE *f = fopen(list, "r");
+	char name[256], want[65], hex[65], path[1024];
+	unsigned rate, channels;
+	unsigned long frames;
+	int n = 0, bad = 0;
+
+	if (!f)
+		return 1;
+	while (fscanf(f, "%255s %u %u %lu %64s", name, &rate, &channels, &frames, want) == 5) {
+		struct tabby_player_options po;
+		struct tabby_song song;
+		struct sha256 h;
+		tabby_player *p;
+		int16_t buf[4096 * 2];
+		size_t done = 0;
+
+		snprintf(path, sizeof(path), "%s/%s", dir, name);
+		if (import(path, TABBY_SONG_RULES_BASS18, &song) != TABBY_SONG_OK) {
+			bad++;
+			break;
+		}
+		tabby_player_options_default(&po);
+		po.ruleset = TABBY_SONG_RULES_BASS18;
+		po.rate = rate;
+		po.channels = (int)channels;
+		if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK) {
+			tabby_song_release(&song);
+			bad++;
+			break;
+		}
+		tabby_song_release(&song);
+		sha256_init(&h);
+		while (done < 2 * rate) {
+			const size_t ask = 2 * rate - done < 4096 ? 2 * rate - done : 4096;
+			const size_t got = tabby_player_render(p, buf, ask, TABBY_PLAYER_S16);
+
+			sha256_update(&h, buf, got * 2 * channels);
+			done += got;
+			if (got < ask)
+				break;
+		}
+		sha256_hex(&h, hex);
+		if (done != frames || strcmp(hex, want)) {
+			fprintf(stderr, "FAIL rates %s %u %u: %lu frames %s\n", name, rate, channels,
+				(unsigned long)done, hex);
+			bad++;
+		}
+		tabby_player_destroy(p);
+		n++;
+	}
+	fclose(f);
+	if (!n)
+		bad++;
+	if (!bad)
+		printf("ok   player rates: %d renders\n", n);
+	return bad != 0;
+}
+
 /* A Bxx beside an E62 leaves the loop with passes to go, for an order that a second
  * Bxx keeps repeating. The play-through seek records the rows that aren't in a
  * counting loop to notice when the song comes round, so that order's rows have to
@@ -2316,6 +2379,8 @@ int main(int argc, char **argv)
 		return tremor_note(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "xm-loop"))
 		return xm_loop(argv[2]);
+	if (argc == 4 && !strcmp(argv[1], "rates"))
+		return rates(argv[2], argv[3]);
 	if (argc == 3 && !strcmp(argv[1], "left-loop"))
 		return left_loop(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "loud-ramps"))
@@ -2356,6 +2421,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | rates LIST DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
