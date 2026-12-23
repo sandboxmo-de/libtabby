@@ -2,6 +2,8 @@ p-s3m-r-alone-after-end-with-g.s3m bass20 338688 27de9cf13cc9f53cdf1ec25832696d8
 p-s3m-r-alone-after-end-with-g.s3m bass18 338688 fc1261b8e07ecaf79bfbe8f434150afbbee4fd1052cdc20e040aa53eb0b481dd
 p-s3m-r-alone-after-g-note-cut.s3m bass20 338688 f8fd63557da6533ec1ca569813bb8281e20c4486c21af90c3a4a9530db0b0fdd
 p-s3m-r-alone-after-g-note-cut.s3m bass18 338688 da59e11a6fab729a3f49b8a28366b92f8f9b12d13a9f47ff70baa0cb0db512f4
+p-s3m-r-alone-empty-with-g.s3m bass20 338688 5a7427ccd7234196e4adf6e77c05f727e5e7d3aecfc8957316c8f3198601e2b7
+p-s3m-r-alone-empty-with-g.s3m bass18 338688 5b6214f7d47afa1501d5a490d9f6591c2915525c027b6624a232bef6b01820e8
 p-s3m-r-alone-g-keeps-number.s3m bass20 338688 ab551c20915aefca0196255dd1763122299fe4d81d4218b9009ccc5eaf9708e4
 p-s3m-r-alone-g-keeps-number.s3m bass18 338688 dd32f8584e6d9e921fab2c6f6cdb864a3caf2d2f0edb986e7ddce10678ba10d2
 p-s3m-r-alone-other-sample.s3m bass20 338688 3b19763b9402e116eb9d17c56d7906ad3524289605ceaab32dfc353194900e44

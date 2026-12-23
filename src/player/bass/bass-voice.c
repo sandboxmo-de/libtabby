@@ -2713,6 +2713,9 @@ static void s3m_note(struct bass_engine *en, struct bass_chan *ch, int n, int sl
 
 	if (!sample_plays(en, smpnum)) {
 		no_sample(en, ch, 0, smpnum);
+		/* a number alone can play it later */
+		if (!slides)
+			ch->start_note = n;
 		return;
 	}
 	trigger_note(en, ch, n, 1, offset, has_offset, 0);
@@ -2792,7 +2795,7 @@ static void s3m_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	/* A number alone plays the last note again when it names another sample or nothing
 	 * sounds. Beside a Gxx it leaves a sounding voice alone, but 1.8 has another
 	 * sample slide to the note. */
-	if (playing && (!other || (porta && !(en->b & BASS_B_EFFECTS_1X) && sample_plays(en, smpnum))))
+	if (playing && (!other || (porta && !(en->b & BASS_B_EFFECTS_1X))))
 		return;
 	s3m_note(en, ch, n, porta && playing, offset, has_offset);
 }
