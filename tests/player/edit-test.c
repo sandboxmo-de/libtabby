@@ -645,6 +645,25 @@ static void position(int n, char **files)
 static const size_t call_sizes[] = { 1, 7, 512, 997, 4096 };
 #define CALL_SIZES 5
 
+/* A song with a Bxx in it. Those go to an order by its number, so another order in the
+ * list changes where they go. */
+static int has_jump(const tabby_song_sequence *q)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
+	struct tabby_song_cell cell;
+	uint32_t p, c;
+	int32_t row;
+
+	for (p = 0; p < slots; p++)
+		for (row = 0; row < tabby_song_pattern_rows(q, p); row++)
+			for (c = 0; c < 64; c++) {
+				tabby_song_cell_get(q, p, (uint32_t)row, c, &cell);
+				if (cell.type[1] == TABBY_CMD_IT_A + 1)
+					return 1;
+			}
+	return 0;
+}
+
 static void same(int n, char **files)
 {
 	unsigned long songs = 0, commits = 0;
@@ -712,7 +731,8 @@ static void same(int n, char **files)
 			pb = open_song(files[i], rules[k].ruleset, 0, &b);
 			format = tabby_song_sequence_profile(b.sequence)->format;
 			orders = tabby_song_sequence_orders(b.sequence, &length);
-			if ((format == TABBY_SONG_FORMAT_IT || format == TABBY_SONG_FORMAT_S3M) && length < 200) {
+			if ((format == TABBY_SONG_FORMAT_IT || format == TABBY_SONG_FORMAT_S3M) && length < 200
+			    && !has_jump(b.sequence)) {
 				list[0] = 254;
 				memcpy(list + 1, orders, length);
 				for (m = 0; m < 60; m++) {
@@ -3958,6 +3978,9 @@ static void tuning(int n, char **files)
 			}
 			if (k == 1 && from == TABBY_SONG_FORMAT_MOD)
 				want *= 8287.14 / 8363.42;
+			/* with Amiga limits BASS plays no period of an S3M below 453 */
+			if (k && from == TABBY_SONG_FORMAT_S3M && (song.sequence->facts[0] & 0x10) && want > 14317056.0 / 453)
+				want = 14317056.0 / 453;
 			numbers[0] = 1;
 			numbers[1] = tabby_song_bank_count(song.bank) + 1;
 			tabby_edit_begin(&e, song.sequence);

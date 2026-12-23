@@ -1867,8 +1867,9 @@ static void snapshot(int n, char **files)
 						&& v[w].envelope[0] == -1 && !v[w].background && v[w].channel_volume == 64
 						&& v[w].fade == 65535, "%s, %s: sample %u note %d volume %d flags %x", name,
 						files[i], (unsigned)v[w].sample, v[w].note, v[w].volume, (unsigned)v[w].flags);
-					CHECK(xm || k == 0 ? v[w].step > step * 0.96 && v[w].step < step * 1.04
-						: v[w].step > step * 0.99 && v[w].step < step * 1.01, "%s, %s: step %d for %.0f", name, files[i],
+					/* a step is a whole number, so a very slow sample's is one off at most */
+					CHECK(near(v[w].step, (int)step, 1) || (xm || k == 0 ? v[w].step > step * 0.96 && v[w].step < step * 1.04
+						: v[w].step > step * 0.99 && v[w].step < step * 1.01), "%s, %s: step %d for %.0f", name, files[i],
 						(int)v[w].step, step);
 					/* a preview has the volume the song starts with */
 					const int gvol = tabby_song_sequence_settings(song.sequence)->global_volume;
