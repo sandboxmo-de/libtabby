@@ -228,8 +228,8 @@ check-ring: $(TESTDIR)/ring-test
 # compiler and platform with TSan, so it isn't part of check.
 TSAN_CFLAGS = -O1 -g -fsanitize=thread
 $(TESTDIR)/ring-test-tsan: tests/stream/ring-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) -Wno-unused-function -Isrc -DRT_THREADS $(TSAN_CFLAGS) -pthread -o $@ \
-		tests/stream/ring-test.c $(SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Wno-unused-function -Isrc -DRT_THREADS $(TSAN_CFLAGS) -pthread -o $@ \
+		tests/stream/ring-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
