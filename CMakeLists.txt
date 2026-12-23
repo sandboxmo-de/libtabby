@@ -326,6 +326,9 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME player-loud-ramps COMMAND tabby-player-test loud-ramps ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-wild-filter COMMAND tabby-player-test wild-filter ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-xm-loop COMMAND tabby-player-test xm-loop ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-left-loop COMMAND tabby-player-test left-loop ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-rates COMMAND tabby-player-test rates
+			${PROJECT_SOURCE_DIR}/tests/player/e00-renders.txt ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-note-cut COMMAND tabby-player-test note-cut ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-blank-patterns COMMAND tabby-player-test blank-patterns ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-import-rules COMMAND tabby-player-test import-rules ${PROJECT_SOURCE_DIR}/tests/player/vectors)
@@ -345,6 +348,13 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_XM_MOD_FILES)
 		add_test(NAME player-xm-mod-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/xm-mod-renders.txt ${TABBY_XM_MOD_FILES})
+		foreach(kind r rows s9f s9i tempo time)
+			file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${kind}-*.s3m)
+			list(APPEND TABBY_S3M_FILES ${files})
+		endforeach()
+		list(SORT TABBY_S3M_FILES)
+		add_test(NAME player-s3m-rules COMMAND tabby-player-test rules
+			${PROJECT_SOURCE_DIR}/tests/player/s3m-renders.txt ${TABBY_S3M_FILES})
 		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-options COMMAND tabby-player-test options
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)

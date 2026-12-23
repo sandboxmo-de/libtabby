@@ -1611,10 +1611,8 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		if (tick)
 			ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
 	} else if (!tick) {
-		/* The last offset stays. In XM, MOD and MTM it's the last one a
-		 * vibrato worked out, however many rows back. */
-		if (is_ft(en))
-			ch->vib_ofs = ch->vib_store;
+		/* the last offset a vibrato worked out, however many rows back */
+		ch->vib_ofs = ch->vib_store;
 		return;
 	}
 	w = waveform(en, ch->vib_wave, ch->vib_pos, itnew, it, 0);
@@ -1626,10 +1624,10 @@ static void do_vibrato(struct bass_engine *en, struct bass_chan *ch, int tick, i
 		v = itnew ? -((ch->vib_depth * w) >> 6) : (ch->vib_depth * w) >> 5;
 	}
 	ch->vib_ofs = v >> 2;
-	if (is_ft(en))
+	if (!it) {
 		ch->vib_store = ch->vib_ofs;
-	if (!it)
 		ch->vib_pos = (ch->vib_pos + ch->vib_speed) & 255;
+	}
 }
 
 /* What takes away the offset that a Bx left on an XM's channel */
@@ -1994,7 +1992,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			} else {
 				ch->arp_ofs = (int)((double)ch->period * arp_factor(en, k)) - ch->period;
 				/* 2.0's factor for an octave is a little under a half */
-				if (ft && k == 12 && !(en->b & BASS_B_PITCH_1X))
+				if (!it && k == 12 && !(en->b & BASS_B_PITCH_1X))
 					ch->arp_ofs = (ch->period - 1) / 2 - ch->period;
 			}
 			break;

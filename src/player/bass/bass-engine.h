@@ -107,7 +107,7 @@ struct bass_chan {
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
-	int vib_store;          /* 1.x IT, XM, MOD and MTM: the offset of the last vibrato tick that computed one */
+	int vib_store;          /* the offset of the last vibrato tick that computed one, but not in a 2.x IT */
 	int vc_vib;             /* XM: the offset of a volume column's Bx is there, until something ends it */
 	int vc_ofs;             /* and what it is, on a row that plays without it too */
 	int av_pos, av_acc, av_sweep; /* autovibrato */
