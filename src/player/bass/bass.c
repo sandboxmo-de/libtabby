@@ -941,9 +941,28 @@ static int global_volume_acts(const struct bass_player *bp)
 	return 0;
 }
 
+/* S3M: a Vxx has the volume of every channel worked out again, which ends a tremolo's
+ * held one and opens a closed tremor. It does so in its channel's turn. A channel to
+ * its right keeps what the row before left it. before is 1 ahead of the channels'
+ * turns, and 0 after them. */
+static void volume_acts(struct bass_player *bp, int before)
+{
+	int c, i, first = 64, last = -1;
+
+	for (c = 0; c < bp->bs->channels && c < 64; c++)
+		for (i = 0; i < bp->ch[c].cell.ncmd; i++)
+			if (bp->ch[c].cell.cmd[i][0] == BC_GLOBALVOL && !is_live(bp, c)) {
+				first = MIN(first, c);
+				last = c;
+			}
+	for (c = before ? first + 1 : 0; before ? c < 64 : c <= last; c++)
+		if (!before || !bp->ch[c].trem_before)
+			bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
+}
+
 static void run_tick(struct bass_player *bp)
 {
-	int c, p, r;
+	int c, p, r, vol;
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
@@ -1012,12 +1031,17 @@ static void run_tick(struct bass_player *bp)
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps)
 		switch_lowpass(bp);
 	bp->en.gvol_acts = is_xm(&bp->en) && global_volume_acts(bp);
+	vol = is_s3m(&bp->en) && !bp->tick && !bp->rep;
+	if (vol)
+		volume_acts(bp, 1);
 	for (c = 0; c < nchan; c++) {
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
 		else
 			bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0, bp->extra_ticks);
 	}
+	if (vol)
+		volume_acts(bp, 0);
 	for (c = 0; c < bp->chan_top; c++)
 		bass_period_limits(&bp->en, &bp->ch[c]);
 	bp->en.sounding = 0;

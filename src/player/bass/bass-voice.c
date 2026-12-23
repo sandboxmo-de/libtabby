@@ -821,6 +821,8 @@ static void start_voice(struct bass_engine *en, struct bass_chan *ch, int smpnum
 	ch->from_zero = 0;
 }
 
+static void restart_tremor(struct bass_chan *ch);
+
 /* Records that the channel's sample and instrument have sounded */
 static void mark_played(struct bass_engine *en, const struct bass_chan *ch)
 {
@@ -946,10 +948,14 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, int
 	ch->voice_ip = ch->ip;
 	ch->voice_ins = ch->ins;
 	mark_played(en, ch);
-	/* 1.x starts an IT channel's tremor count again with each note; 2.x
-	 * keeps counting across notes */
-	if ((en->b & BASS_B_EFFECTS_1X) && is_it(en))
-		ch->tremor = 0;
+	/* 1.x starts an IT's or S3M's tremor again with each note; 2.x keeps
+	 * counting across notes */
+	if (en->b & BASS_B_EFFECTS_1X) {
+		if (is_it(en))
+			ch->tremor = 0;
+		else if (is_s3m(en))
+			restart_tremor(ch);
+	}
 	if (ch->v.on && is_it(en))
 		filter_update(en, ch, -1);
 	return 1;
@@ -979,12 +985,12 @@ static void instrument_defaults(struct bass_engine *en, struct bass_chan *ch, in
 	}
 }
 
-/* Something worked out the channel's volume. In XM, MOD and MTM that ends a
- * tremolo's, which holds until then; elsewhere a tremolo's lasts one tick. An XM
- * channel also takes the global volume then (hear_level). */
+/* Something worked out the channel's volume. That ends a tremolo's, which holds
+ * until then; in an IT it lasts one tick. An XM channel also takes the global
+ * volume then (hear_level). */
 static void volume_set(const struct bass_engine *en, struct bass_chan *ch)
 {
-	if (is_ft(en))
+	if (!is_it(en))
 		ch->trem_ofs = ch->trem_set = 0;
 	ch->vol_set = 1;
 }
@@ -1774,7 +1780,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 
 	if (!c->ncmd) {
 		ch->arp_ofs = 0;
-		if (!ft || !ch->trem_set)
+		if (it || !ch->trem_set)
 			ch->trem_ofs = 0;
 		if (!tick && !ch->vc_vib)
 			ch->vib_ofs = 0;
@@ -1783,7 +1789,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 
 	/* arpeggio, tremolo and tremor act on one tick at a time */
 	ch->arp_ofs = 0;
-	if (!ft || !ch->trem_set)
+	if (it || !ch->trem_set)
 		ch->trem_ofs = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
@@ -1888,6 +1894,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				if (p >> 4) ch->trem_speed = 4 * (p >> 4);
 				if (p & 15) ch->trem_depth = p & 15;
 			}
+			ch->trem_here = 1;
 			do_tremolo(en, ch, moving);
 			break;
 		case BC_VOLSLIDE: {
@@ -1895,9 +1902,10 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			if (!tick && p)
 				ch->mem_d = p;
 			d = it_slide(en, ch->mem_d, tick);
-			if (d) {
+			if (d)
 				ch->vol = CLAMP(ch->vol + d, 0, 64);
-			}
+			/* an S3M's works the volume out on every tick */
+			volume_set(en, ch);
 			break;
 		}
 		case BC_CHANVOLSLIDE: {
@@ -2030,6 +2038,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				}
 			} else if (tick && !(tick % y)) {
 				retrig_volume(ch, ch->mem_q >> 4);
+				volume_set(en, ch);
 				retrigger(en, ch);
 			}
 			break;
@@ -2066,12 +2075,13 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			break;
 		}
 		case BC_XMTREMOR:
+		ft_tremor:
 			if (!tick && p)
 				ch->mem_i = p;
 			/* The volume switches on and off, each for one tick more than its
 			 * digit. A new parameter counts from the next switch. Tick 0 leaves
-			 * the state alone and goes by it. */
-			if (moving) {
+			 * the state alone and goes by it, except in an S3M. */
+			if (moving || !ft) {
 				if (ch->tremor) {
 					ch->tremor--;
 				} else {
@@ -2084,9 +2094,12 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			ch->trem_ofs = ch->trem_set ? -64 : 0;
 			ch->vol_set = 1;
 			ch->short_ramp = 1;
+			ch->trem_here = 1;
 			break;
 		case BC_TREMOR: {
 			int on, off;
+			if (!it)
+				goto ft_tremor;
 			if (!tick && p)
 				ch->mem_i = p;
 			on = ch->mem_i >> 4;
@@ -2675,6 +2688,17 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 	ch->row_vol = ch->vol;
 	ch->row_pan = ch->pan;
 
+	if (!it) {
+		const int note = c->note && c->note <= 120;
+
+		/* A note without a number ends a held volume too, but not on the row right
+		 * after the tremolo or tremor, unless a delay holds it back. */
+		if (c->instr || (note && (ch->delay || !ch->trem_before)))
+			volume_set(en, ch);
+		if ((en->b & BASS_B_EFFECTS_1X) && c->instr)
+			restart_tremor(ch);
+	}
+
 	for (i = 0; i < c->ncmd; i++) {
 		const int cmd = c->cmd[i][0], p = c->cmd[i][1];
 		if (cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL)
@@ -3034,6 +3058,8 @@ void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num,
 void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell)
 {
 	ch->cell = *cell;
+	ch->trem_before = ch->trem_here;
+	ch->trem_here = 0;
 	ch->delay = cell_delay(ch, cell);
 	ch->delayed = ch->delay >= 0;
 	if (ch->delay < 0)

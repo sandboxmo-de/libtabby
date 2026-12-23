@@ -138,7 +138,8 @@ struct bass_chan {
 	int has_sample;         /* a note start has given it one, still sounding or not; in a MOD or MTM
 	                         * also one that's empty or that a 9xx was past the end of */
 	int failed;             /* the last note start found nothing to play */
-	int trem_set;           /* a tremolo's volume holds until something sets the volume */
+	int trem_set;           /* a tremolo's volume holds until something sets the volume; in an S3M too */
+	int trem_here, trem_before;     /* S3M: this row and the one before have a tremolo or tremor */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
 	int slide_dir;          /* where the period of the last target set was: 1 above the channel's, -1
@@ -162,7 +163,7 @@ struct bass_chan {
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
 	int retrig;
 	int tremor;
-	int tremor_state;       /* XM: TREMOR_*. tremor counts down to the next switch. */
+	int tremor_state;       /* XM and S3M: TREMOR_*. tremor counts down to the next switch. */
 	int glissando;
 	int nna;                /* the sounding note's NNA: its instrument's, or S73..S76's */
 	struct bass_loop loop;
