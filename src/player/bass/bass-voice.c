@@ -1533,7 +1533,7 @@ static int toward(int from, int to, int by)
 	return from < to ? MIN(from + by, to) : MAX(from - by, to);
 }
 
-/* XM, MOD and MTM: a slide's target. The slide keeps the direction it has now,
+/* A slide's target in the formats but IT. The slide keeps the direction it has now,
  * wherever the pitch goes before it gets there. */
 static void set_target(struct bass_chan *ch, int period)
 {
@@ -1555,7 +1555,7 @@ static int slide_step(struct bass_chan *ch, int from, int speed)
 
 static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int speed)
 {
-	if (!is_ft(en)) {
+	if (is_it(en)) {
 		if (ch->target)
 			ch->period = toward(ch->period, ch->target, speed);
 		return;
@@ -2273,6 +2273,7 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 			}
 			x = p & 15;
 			switch (p >> 4) {
+			case 1: if (!tick && !it) ch->glissando = x; break;
 			case 3: if (!tick) ch->vib_wave = pick_wave(en, x); break;
 			case 4: if (!tick) ch->trem_wave = pick_wave(en, x); break;
 			case 5: if (!tick) ch->panbr_wave = x; break;
@@ -2326,6 +2327,11 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				 * comes before the cell's own note starts, so that note
 				 * sounds for one tick (SPEC-player-bass 6.10). */
 				if (tick >= x && !(ch->new_note && !tick)) {
+					if (!it) {
+						/* a later note has the volume back */
+						bass_voice_stop(en, ch, 1);
+						break;
+					}
 					ch->vol = 0;
 					ch->short_ramp = 1;
 				}
@@ -2650,6 +2656,105 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 }
 
+/* Whether a sample is there and has data */
+static int sample_plays(const struct bass_engine *en, int smpnum)
+{
+	return sample_info(en, smpnum) && smpnum <= en->nsmp && en->smp[smpnum].data;
+}
+
+/* An S3M's note n, from its start or, for a slide to a note of another sample, at the
+ * pitch the channel has. One with nothing to play stops the voice. */
+static void s3m_note(struct bass_engine *en, struct bass_chan *ch, int n, int slides, uint32_t offset, int has_offset)
+{
+	const int period = ch->period, last = ch->start_note;
+	int note, smpnum = map_note(en, ch->ins, n, &note);
+
+	if (!sample_plays(en, smpnum)) {
+		no_sample(en, ch, 0, smpnum);
+		return;
+	}
+	trigger_note(en, ch, n, 1, offset, has_offset, 0);
+	ch->failed = 0;
+	ch->slide_dir = 0;
+	if (slides) {
+		const int target = ch->period;
+
+		ch->period = period;
+		set_target(ch, target);
+		ch->start_note = last;
+	}
+	ch->gliss_pos = ch->period;
+}
+
+/* The note and instrument of an S3M's cell (SPEC-player-bass 6.12) */
+static void s3m_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
+{
+	const int playing = ch->v.on, note = c->note && c->note <= 120;
+	const int n = note ? c->note - 1 : ch->start_note;
+	int porta = 0, has_offset = 0, smpnum, other, mapped, i;
+	uint32_t offset;
+
+	ch->row_vol = ch->vol;
+	ch->row_pan = ch->pan;
+	for (i = 0; i < c->ncmd; i++) {
+		if (c->cmd[i][0] == BC_TONEPORTA)
+			porta = 1;
+		if (c->cmd[i][0] == BC_OFFSET) {
+			if (c->cmd[i][1])
+				ch->mem_o = c->cmd[i][1];
+			has_offset = 1;
+		}
+	}
+	offset = has_offset ? (uint32_t)ch->mem_o * 256 : 0;
+
+	/* A note without a number ends a held volume too, but not on the row right after
+	 * the tremolo or tremor, unless a delay holds it back. */
+	if (c->instr || (note && (ch->delay || !ch->trem_before)))
+		volume_set(en, ch);
+	if (c->instr) {
+		ch->ins = c->instr;
+		if (en->b & BASS_B_EFFECTS_1X)
+			restart_tremor(ch);
+	}
+	if (c->note == BASS_NOTE_OFF || c->note == BASS_NOTE_CUT) {
+		if (c->note == BASS_NOTE_OFF)
+			note_off(en, ch, c->instr != 0);
+		else
+			bass_voice_stop(en, ch, 1);
+		if (c->note == BASS_NOTE_OFF && c->instr)
+			instrument_defaults(en, ch, -1, 1);
+		ch->no_note = 1;
+		return;
+	}
+	if (note)
+		ch->no_note = 0;
+	/* after a note cut or off a number alone does nothing */
+	if ((!note && !c->instr) || ch->no_note)
+		return;
+
+	if (c->instr)
+		instrument_defaults(en, ch, n, 1);
+	smpnum = map_note(en, ch->ins, n, &mapped);
+	other = c->instr && smpnum != ch->smpnum;
+	if (note) {
+		if (porta && playing && !other) {
+			set_target(ch, note_period(en, play_note_number(en, ch, n), ch));
+			ch->last_note = n;
+			if (en->live)
+				ch->id = en->live->id;
+			return;
+		}
+		s3m_note(en, ch, n, porta && playing, offset, has_offset);
+		return;
+	}
+	/* A number alone plays the last note again when it names another sample or nothing
+	 * sounds. Beside a Gxx it leaves a sounding voice alone, but 1.8 has another
+	 * sample slide to the note. */
+	if (playing && (!other || (porta && !(en->b & BASS_B_EFFECTS_1X) && sample_plays(en, smpnum))))
+		return;
+	s3m_note(en, ch, n, porta && playing, offset, has_offset);
+}
+
 /* tick-0 work for a channel's cell: instrument, note, then effects */
 static void channel_row(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int first)
 {
@@ -2657,6 +2762,10 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 
 	if (is_ft(en)) {
 		ft_row_cell(en, ch, c, first);
+		return;
+	}
+	if (is_s3m(en)) {
+		s3m_row_cell(en, ch, c);
 		return;
 	}
 	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
@@ -2675,10 +2784,9 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 	channel_row_cell(en, ch, c);
 }
 
-/* The same for IT and S3M */
+/* The same for IT */
 static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
 {
-	const int it = is_it(en);
 	const uint32_t fl = en->flags;
 	const int playing = ch->v.on;
 	const int same_ins = c->instr && c->instr == ch->ins;
@@ -2687,17 +2795,6 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 
 	ch->row_vol = ch->vol;
 	ch->row_pan = ch->pan;
-
-	if (!it) {
-		const int note = c->note && c->note <= 120;
-
-		/* A note without a number ends a held volume too, but not on the row right
-		 * after the tremolo or tremor, unless a delay holds it back. */
-		if (c->instr || (note && (ch->delay || !ch->trem_before)))
-			volume_set(en, ch);
-		if ((en->b & BASS_B_EFFECTS_1X) && c->instr)
-			restart_tremor(ch);
-	}
 
 	for (i = 0; i < c->ncmd; i++) {
 		const int cmd = c->cmd[i][0], p = c->cmd[i][1];
@@ -2712,11 +2809,11 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 			ch->mem_q = p;
 	}
 	if (has_offset)
-		offset = (uint32_t)ch->mem_o * 256 + (it ? (uint32_t)ch->mem_ohigh * 65536 : 0);
+		offset = (uint32_t)ch->mem_o * 256 + (uint32_t)ch->mem_ohigh * 65536;
 	/* A Zxx takes effect before the cell's note does, so the fade-out the
 	 * note mixes ahead for the voice it replaces already runs through the
 	 * new coefficients. Running it again with the effects changes nothing. */
-	if (it && playing)
+	if (playing)
 		for (i = 0; i < c->ncmd; i++)
 			if (c->cmd[i][0] == BC_MIDI)
 				apply_zxx(en, ch, c->cmd[i][1]);
@@ -2750,7 +2847,7 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 			 * the old pitch and the slide goes on */
 			const int restart = (fl & BASS_FMT_GXXSHARES) && smpnum
 				&& ((c->instr && !same_ins) || ((en->b & BASS_B_EFFECTS_1X) && smpnum != ch->smpnum));
-			if (it && restart) {
+			if (restart) {
 				/* the new sample starts at the old pitch and the slide goes on */
 				const int period = ch->period;
 				trigger_note(en, ch, n, 1, 0, 0, 1);
