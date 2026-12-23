@@ -2173,7 +2173,8 @@ static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const 
 				vc_slide(en, ch, p);
 			break;
 		case BC_XMVCFINE:
-			if (!tick && first && p) {
+			/* beside EDx too, only on the row's first play */
+			if (!tick && !ch->again && p) {
 				ch->vol += (p >> 4) ? (p >> 4) : -(p & 15);
 				ch->vol = CLAMP(ch->vol, 0, 64);
 				volume_set(en, ch);
@@ -2895,6 +2896,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 {
 	int et = tick, late = 0;
 
+	ch->again = !first;
 	if (ch->delayed) {
 		/* A delayed cell does its tick-0 work on tick x of every
 		 * play of the row, repeats under a pattern delay

@@ -168,6 +168,7 @@ struct bass_chan {
 	struct bass_cell cell;
 	int delay;              /* the tick a delayed cell acts on */
 	int delayed;            /* the cell has a note delay (SD0 and ED0 count) */
+	int again;              /* this isn't the row's first play */
 	int cut_tick;           /* -1 none */
 	int keyoff_tick;        /* XM Kxx, -1 none */
 	int new_note;           /* the voice started this tick */
