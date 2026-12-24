@@ -150,7 +150,7 @@ $(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h
 		tests/decode/floor0-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
 
-DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis vorbis_floor0 flac error_string allocator
+DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure wav_no_pad arguments mp3 vorbis vorbis_floor0 flac error_string allocator
 
 # stb_vorbis's setup tables, made with its own value of pi. It includes the decoder's source.
 $(TESTDIR)/vorbis-tables-test: tests/decode/vorbis-tables-test.c src/bundled/stb_vorbis/stb_vorbis.c | $(TESTDIR)
