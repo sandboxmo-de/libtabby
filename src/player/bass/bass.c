@@ -441,9 +441,9 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_GLOBALVOL:
-				/* an XM's acts in its channel's turn (channel_effects) */
-				if (!tick && !xm)
-					bp->en.gvol = MIN(p, it ? 128 : 64);
+				/* an XM's and IT's act in their channel's turn (run_command) */
+				if (!tick && s3m)
+					bp->en.gvol = MIN(p, 64);
 				break;
 			case BC_JUMP:
 				/* 1.x ignores a Bxx on the last order unless the song loops */
@@ -991,6 +991,18 @@ static void volume_acts(struct bass_player *bp, int before)
 			bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
 }
 
+/* IT: a Vxx or Wxy did the same for the channels up to its own, and for the others from
+ * the next tick on */
+static void volumes_worked_out(struct bass_player *bp)
+{
+	int c;
+
+	for (c = 0; c <= bp->en.volumes_until; c++)
+		bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
+	for (; c < 64; c++)
+		bp->ch[c].trem_set = 0;
+}
+
 static void run_tick(struct bass_player *bp)
 {
 	int c, p, r, vol;
@@ -1072,6 +1084,7 @@ static void run_tick(struct bass_player *bp)
 	vol = is_s3m(&bp->en) && !bp->tick && !bp->rep;
 	if (vol)
 		volume_acts(bp, 1);
+	bp->en.volumes_until = -1;
 	for (c = 0; c < nchan; c++) {
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
@@ -1080,6 +1093,8 @@ static void run_tick(struct bass_player *bp)
 	}
 	if (vol)
 		volume_acts(bp, 0);
+	if (bp->en.volumes_until >= 0)
+		volumes_worked_out(bp);
 	for (c = 0; c < bp->chan_top; c++)
 		bass_period_limits(&bp->en, &bp->ch[c]);
 	bp->en.sounding = 0;
@@ -1293,6 +1308,7 @@ static void full_reset(struct bass_player *bp)
 	bp->en.speed = bs->speed ? bs->speed : 6;
 	bp->en.tempo = bs->tempo ? bs->tempo : 125;
 	bp->en.gvol = bs->global_volume;
+	bp->en.mem_w = 0;
 	bp->tick = bp->en.speed;
 	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->ended = 0;
@@ -2630,8 +2646,7 @@ static void follow_channels(struct bass_player *bp, const struct tabby_settings_
 			ch->chvol = bp->bs->chn_vol[i];
 		if (was->pan == now->pan && !((was->flags ^ now->flags) & TABBY_CHANNEL_SURROUND))
 			continue;
-		ch->surround = bp->bs->chn_pan[i] == BASS_PAN_SURROUND;
-		ch->pan = ch->chpan = ch->surround ? 128 : bp->bs->chn_pan[i];
+		bass_chan_pan(&bp->en, ch, bp->bs->chn_pan[i]);
 	}
 }
 

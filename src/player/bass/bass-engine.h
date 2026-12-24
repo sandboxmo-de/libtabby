@@ -223,6 +223,9 @@ struct bass_engine {
 	const uint8_t (*zxx_macro)[2];  /* 128 */
 	int speed, tempo, gvol;
 	int gvol_acts;          /* XM: a Gxx or Hxy acts on this tick */
+	int mem_w;              /* IT: the last Wxy's parameter */
+	int volumes_until;      /* IT: the last channel whose Vxx or Wxy had the volumes worked out on
+	                         * this tick, -1 for none */
 	int reps;               /* repetitions of the row (SEx) */
 	int shift, multiplier;  /* the gain */
 	uint8_t pantab[256];
@@ -316,7 +319,10 @@ static inline int32_t bass_smp_raw(const struct bass_smp *s, int c, uint32_t i)
 /* The gain law: x, and the shift and multiplier the mix uses */
 void bass_gain_law(uint32_t b, uint32_t flags, int amp, int level, int nch, int *x, int *shift, int *multiplier);
 void bass_build_pantab(uint8_t pantab[256], int sep);
-/* A channel as it is at the start; pan can be BASS_PAN_SURROUND */
+/* Sets the channel's own pan, which can be BASS_PAN_SURROUND. An IT keeps that one as
+ * -1: a note with a pan of its own covers it, and a later one without has it again. */
+void bass_chan_pan(const struct bass_engine *en, struct bass_chan *ch, int pan);
+/* A channel as it is at the start; pan as for bass_chan_pan() */
 void bass_chan_init(const struct bass_engine *en, struct bass_chan *ch, int num, int vol, int pan);
 /* Gives a channel a row's cell, with its note delay worked out */
 void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell);

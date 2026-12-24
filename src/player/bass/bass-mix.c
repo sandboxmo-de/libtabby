@@ -449,18 +449,14 @@ static inline TABBY_ALWAYS_INLINE int voice_bound(const struct bass_engine *en, 
 			v->frac = 32767 - v->frac;
 		}
 	} else if (v->lmode == 1) {
-		/* playing backward (S9F) through a forward loop. An S3M's turns around
-		 * at the start and goes on forward. */
-		if ((int32_t)v->pos < (int32_t)v->lstart && is_s3m(en)) {
+		/* playing backward (S9F) through a forward loop: it turns around at
+		 * the start and goes on forward */
+		if ((int32_t)v->pos < (int32_t)v->lstart) {
 			v->pos = 2 * v->lstart - v->pos;
 			v->step = -v->step;
 			v->frac = 32767 - v->frac;
 			if (v->pos >= v->lend)
 				v->pos = v->lstart + (v->pos - v->lstart) % (v->lend - v->lstart);
-		} else if ((int32_t)v->pos < (int32_t)v->lstart) {
-			v->pos += v->lend - v->lstart;
-			if ((int32_t)v->pos < (int32_t)v->lstart)
-				v->pos = v->lend - 1 - (v->lstart - 1 - v->pos) % (v->lend - v->lstart);
 		}
 	} else if ((int32_t)v->pos < 0) {
 		return 0;
