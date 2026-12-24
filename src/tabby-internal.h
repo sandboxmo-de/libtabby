@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 #define TABBY_MIN(a, b) ((a) < (b) ? (a) : (b))
+#define TABBY_MAX(a, b) ((a) > (b) ? (a) : (b))
 
 /* floor(x / 2^n) for 0 <= n < 64, without shifting a negative number (which C leaves to the
  * implementation) */

@@ -541,8 +541,56 @@ check-reach: libtabby.a | $(TESTDIR)
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
 	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-edit check-live check-reach
 
+# The sound back end for the Sandbox app framework (ports/sandbox/README.md), a library of its own beside
+# libtabby.a. It needs the framework's headers: SANDBOX_DIR is the folder that holds include/sbx. The app's
+# SBX_PROFILE goes in CFLAGS.
+SBX_LIB = libtabby-sbx.a
+SBX_HEADERS = ports/sandbox/tabby-sbx.h
+SBX_CFLAGS = -Isrc -Iports/sandbox -I$(SANDBOX_DIR)/include
+SBX_OBJS = ports/sandbox/tabby-sbx.o ports/sandbox/tabby-sbx-files.o
+SBX_TEST_SRCS = tests/sbx/sbx-test.c $(SBX_OBJS:.o=.c) $(SFX_SRCS) $(DECODE_SRCS)
+ifneq ($(SANDBOX_DIR),)
+sbx: $(SBX_LIB)
+
+$(SBX_OBJS): %.o: %.c $(SBX_HEADERS) $(HEADERS) $(TABBY_CONFIG) \
+		$(wildcard $(SANDBOX_DIR)/include/sbx/*.h) build/sandbox-config
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(SBX_LIB): $(SBX_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+build/sandbox-config: FORCE
+	@mkdir -p build
+	@echo "$(abspath $(SANDBOX_DIR)) $(CFLAGS)" | cmp -s - $@ || echo "$(abspath $(SANDBOX_DIR)) $(CFLAGS)" > $@
+
+$(TESTDIR)/sbx-test: tests/sbx/sbx-test.c tests/decode/decode-vectors.h $(SBX_LIB) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) $(CFLAGS) -o $@ $< $(SBX_LIB) libtabby.a -lm
+
+check-sbx: $(TESTDIR)/sbx-test
+	$(TESTDIR)/sbx-test
+
+# Its random calls again beside a rendering thread, under AddressSanitizer and under ThreadSanitizer
+$(TESTDIR)/sbx-test-asan: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) -DSBT_THREADS -Wno-unused-function $(SAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
+
+$(TESTDIR)/sbx-test-tsan: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) -DSBT_THREADS -Wno-unused-function $(TSAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
+
+check-sbx-asan: $(TESTDIR)/sbx-test-asan
+	$(TESTDIR)/sbx-test-asan
+
+check-sbx-tsan: $(TESTDIR)/sbx-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/sbx-test-tsan threads
+
+check: check-sbx
+else
+sbx check-sbx check-sbx-asan check-sbx-tsan:
+	$(error the Sandbox back end needs the framework's headers: set SANDBOX_DIR to the folder that holds include/sbx)
+endif
+
 clean:
-	rm -f $(OBJS) libtabby.a
+	rm -f $(OBJS) libtabby.a $(SBX_OBJS) $(SBX_LIB)
 	rm -rf $(TESTDIR)
 
 .PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-fuzz-long check-song-generated \
@@ -550,4 +598,4 @@ clean:
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
 	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan bench-live \
-	check-reach
+	check-reach sbx check-sbx check-sbx-asan check-sbx-tsan

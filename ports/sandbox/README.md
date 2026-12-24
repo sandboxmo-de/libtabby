@@ -1,0 +1,153 @@
+# The Sandbox sound back end
+
+This is a sound back end for the Sandbox app framework: an `SbxAudio` as its `sbx/audio.h` describes,
+on libtabby's effects pool (`tabby/sfx.h`). It plays the "pcm" bank kind, and it can make such a bank
+out of sound files. It's a library of its own, `libtabby-sbx.a`, and libtabby builds without it unless
+you ask for it. It needs the framework's headers and links none of its code.
+
+## Building
+
+With make, `SANDBOX_DIR` is the folder that holds the framework's `include/sbx`:
+
+```
+make sbx SANDBOX_DIR=../sandbox         # libtabby-sbx.a
+make check-sbx SANDBOX_DIR=../sandbox   # its tests; also check-sbx-asan and check-sbx-tsan
+cc app.c -Ilibtabby/include -Ilibtabby/ports/sandbox -Isandbox/include libtabby-sbx.a libtabby.a -lm
+```
+
+With CMake, set it before adding libtabby and link `tabby::sbx`, which brings `tabby::tabby` along:
+
+```cmake
+set(SANDBOX_DIR ${CMAKE_SOURCE_DIR}/third_party/sandbox)
+set(TABBY_SONG OFF)          # the back end needs only TABBY_SFX and TABBY_DECODE
+add_subdirectory(third_party/libtabby)
+target_link_libraries(app PRIVATE tabby::sbx)
+```
+
+or install libtabby configured with `-DSANDBOX_DIR=...` and find it. The framework's headers aren't
+installed with it, so the app has to have them on its own include path:
+
+```cmake
+find_package(tabby 0.0 REQUIRED COMPONENTS sbx)
+target_link_libraries(app PRIVATE tabby::sbx)
+```
+
+Without `TABBY_SONG` there's no player, and samebits isn't needed (CMake only; the makefile always
+builds all of libtabby).
+
+The framework's `SBX_PROFILE` changes its structs, so the back end has to be built with the app's: in
+`CFLAGS`, or in CMake with `target_compile_definitions(tabby-sbx PUBLIC SBX_PROFILE=...)`. Nothing in
+the back end uses floating point.
+
+## Using it
+
+```c
+#include "tabby-sbx.h"
+
+struct tabby_sbx_options opt;
+SbxAudio *audio;
+tabby_sbx_files *files;
+SbxAudioPart part;
+SbxBank bank;
+SbxVoice voice;
+SbxVoiceParams p = { .struct_size = sizeof(p), .volume = 1024 };
+
+tabby_sbx_options_default(&opt);
+opt.host_event = host_event;   /* the SbxHostEventFn and user the app has, for voices that end and idle banks */
+opt.host_user = host_user;
+tabby_sbx_create(&audio, &opt);
+
+tabby_sbx_files_create(&files, NULL);
+tabby_sbx_files_add(files, sbx_id("jump"), bytes, size, TABBY_SBX_LOOP_NONE);
+tabby_sbx_files_part(files, &part);
+audio->vt->bank_load(audio, sbx_id("pcm"), &part, 1, &bank);
+
+audio->vt->play(audio, bank, sbx_id("jump"), &p, &voice);
+```
+
+The platform's audio thread calls `audio->vt->render`, and the app calls `audio->vt->frame` once a
+frame. Stop the audio thread's calls before `tabby_sbx_destroy()`. Keep `files` until the bank's idle event
+or until after `tabby_sbx_destroy()`.
+
+A bank from another decoder works too: anything that's a valid `SbxPcmBank`. A sound's rate has to be
+100 to 200000 Hz, or `bank_load` returns `SBX_ERR_UNSUPPORTED`.
+
+### Banks from files
+
+`tabby_sbx_files_add()` decodes one file and adds it under an id: any 32-bit number, or `sbx_id()` of a
+name. The bytes say what the format is: WAV, `.au` (mu-law and A-law included), Ogg Vorbis, MP3 or FLAC.
+An error, a duplicate id among them, leaves the bank as it was. All the decoding and allocating is done
+there and in `tabby_sbx_files_part()`. For a moment that call needs up to twice the bank's memory.
+
+## What the settings do
+
+- **Volume** is linear: 1024 is the sound as it is, 512 half its amplitude, 0 silence. A bus's volume
+  multiplies it and works the same way. Every bus starts at 1024.
+- **Pan** leaves the near side alone and lowers the far side in a line, to nothing at 1024 or -1024. At 0
+  both sides are at full volume. For a stereo sound it does the same to its two channels.
+- **Pitch** is in cents, and 0 is the sound's own. The result is rounded to a whole number of Hz and kept
+  within 100 to 200000 Hz.
+- **Priority**: a higher number matters more. 0 is the lowest and a fine default.
+- **Bus** is any of 256; 0 is one like the others.
+
+So a caller that zeroes the struct and sets `struct_size`, `volume` and `pan` hears the sound at its own
+pitch, on bus 0. Volumes and pans out of range count as the nearest end of it. A change applies at the
+start of the next `render`, with no ramp, so a big jump can click. `set` sets everything in the struct,
+the priority and bus too.
+
+### Events
+
+`frame` sends `SBX_EV_VOICE_ENDED` once for every voice, and `SBX_EV_BANK_IDLE` once for every freed bank, after
+its voices' events. They go to `host_event` in the options and nowhere else, and never from `render`. The host
+can call the back end from there. `SBX_EV_BANK_IDLE` has the bank's handle in `data.i[0]`, which is where an
+`SbxBankIdle` in the event's data has it. Without a `host_event`, keep bank memory until after
+`tabby_sbx_destroy()`.
+
+### When every voice is busy
+
+`max_voices` sounds (64 by default) play at once. One more takes the place of the voice with the lowest
+priority, the oldest one if several have it, and that voice ends as `SBX_VOICE_STOLEN`. If every voice has a
+higher priority than the new sound, `play` returns `SBX_ERR_FULL` and nothing changes.
+
+`play` also returns `SBX_ERR_FULL` when the commands since the last `render` fill their queue (1024 by default),
+or when four times `max_voices` handles wait for `frame` to report them. It never waits. `stop`, `set`,
+`bank_free` and `set_bus_volume` aren't lost when the queue is full: the next call that finds room sends
+them, `frame` included.
+
+### Banks
+
+- `bank` 0 looks in the loaded banks in the order they were loaded. A name that isn't found is
+  `SBX_ERR_NOT_FOUND`, and nothing changes. If a bank has a name twice, the first one plays.
+- `SBX_BANK_LET_FINISH` turns off a voice's loop, and it plays on to the end of its data.
+- `SBX_BANK_FADE` lowers the voices in a line over `fade_frames` output frames, in steps of 64.
+- `SBX_BANK_STOP`, a fade over 0 frames and any other policy stop them at the next `render`.
+- A bank with voices is idle once `render` has ended them and `frame` has taken that in. If the device is
+  gone and `render` isn't called, that waits until it is again, or until `tabby_sbx_destroy()`.
+
+### Output
+
+`render` takes any rate and channel count, and both can change with every call. Voices keep their place
+and pitch. Mono gets the mean of the two sides, and channels after the second are silent. Between 4000
+and 192000 Hz the sounds are mixed at the device's rate. Above that each frame is repeated, and below it
+one in several is used. With a rate of 0 it writes silence, and the voices wait. The sum of the voices is
+clipped to 16 bits. Sounds started while there's no device all begin when it arrives.
+
+## Threads
+
+The app's thread calls everything but `render`. The two sides share two queues, each with one writer and
+one reader, and no locks. `host_event` is called on the app's thread. `render` doesn't allocate, free, lock, log or call back. `play` looks the name up
+in an index made by `bank_load` and queues one command; it doesn't decode or allocate.
+
+## What isn't there yet
+
+- Sounds placed in 3D. `play` with `positional` set returns `SBX_ERR_UNSUPPORTED`, `set` with it does
+  nothing, and so does `set_listener`. A caller can work out a volume and pan itself.
+- Music. It would be a second source mixed in `render`, with commands of its own.
+
+## License
+
+libtabby and this back end are under the MIT license (`LICENSE` in libtabby's folder); an app that ships
+them includes that text. An app that uses `tabby_sbx_files_add()` also links the decoders libtabby was built
+with: minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), none of which needs
+a notice. `TABBY_DECODE_MP3`, `TABBY_DECODE_VORBIS` and `TABBY_DECODE_FLAC` leave them out. An app that doesn't call it
+links no decoder.
