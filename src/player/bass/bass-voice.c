@@ -210,7 +210,7 @@ static int period_freq(const struct bass_engine *en, int period, uint32_t tune)
 
 static int32_t freq_step(int freq, unsigned rate)
 {
-	double s = (double)(float)freq * 32768.0 / (double)(float)rate;
+	double s = (double)freq * 32768.0 / (double)(float)rate;
 	s = nearbyint(s);
 	if (s < 0 || s > 2147483647.0)
 		return 0x7FFFFFFF;
@@ -1432,7 +1432,12 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		vol = CLAMP(vol, 0, 64);
 	if (it) {
 		uint32_t u = gvol * (uint32_t)vol * (uint32_t)ch->fade;
-		vv = (int)(((uint32_t)ch->chvol * (uint32_t)ch->sgv * (u >> 9)) >> 17);
+		u = (uint32_t)ch->chvol * (uint32_t)ch->sgv * (u >> 9);
+		/* one that doesn't fit in 31 bits is negative in 1.x, and plays upside down */
+		if ((en->b & BASS_B_EFFECTS_1X) && u > 0x7FFFFFFFu)
+			vv = -(int)((0u - u + 131071u) >> 17);
+		else
+			vv = (int)(u >> 17);
 	} else {
 		vv = (int)((gvol * (uint32_t)vol * (uint32_t)(xm ? ch->heard_fade : ch->fade)) >> 13);
 	}
@@ -1528,7 +1533,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1
 	    && !(en->flags & BASS_FMT_MODPLUG) && !(ch->from_zero && ch->new_note)) {
-		bass_voice_stop(en, ch, ch->from_zero || is_s3m(en));
+		bass_voice_stop(en, ch, ch->from_zero || is_s3m(en) || it);
 		return;
 	}
 	if (period >= 1)
@@ -2222,7 +2227,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	case BC_CHANVOL:
 		if (!tick) {
-			ch->chvol = MIN(p, 64);
+			/* an IT's cells have none above 64, but an MO3's track can */
+			ch->chvol = it ? p : MIN(p, 64);
 			volume_set(ch);
 		}
 		break;
@@ -2452,11 +2458,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 }
 
-/* Arpeggio acts on one tick at a time, and in IT instrument mode tremolo and tremor do too */
+/* Arpeggio acts on one tick at a time. So do tremolo and tremor in IT instrument mode, and
+ * in sample mode while the key is off. */
 static void end_tick_offsets(const struct bass_engine *en, struct bass_chan *ch)
 {
 	ch->arp_ofs = 0;
-	if (!ch->trem_set || it_ins_mode(en))
+	if (!ch->trem_set || it_ins_mode(en) || (is_it(en) && !ch->keyon))
 		ch->trem_ofs = ch->trem_set = 0;
 }
 
@@ -3023,12 +3030,12 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	other = (c->instr || it) && smpnum != ch->smpnum;
 	if (note && slides && it && !ch->keyon) {
 		/* After a key off, another number stops the note when Gxx has its own
-		 * memory. Otherwise 1.x starts the sample again. */
+		 * memory. Otherwise 1.x starts the sample again, when there's a number. */
 		if (!shared && c->instr && other) {
 			bass_voice_stop(en, ch, 1);
 			return;
 		}
-		if (shared && (en->b & BASS_B_EFFECTS_1X))
+		if (shared && c->instr && (en->b & BASS_B_EFFECTS_1X))
 			other = 1;
 	}
 	if (c->instr)
@@ -3373,6 +3380,17 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 		slide_vc(en, ch, tick, tick || !first);
 }
 
+/* Whether an IT's Qxy plays the sample again on this tick */
+static int retriggers(const struct bass_chan *ch)
+{
+	int i;
+
+	for (i = 0; i < ch->cell.ncmd; i++)
+		if (ch->cell.cmd[i][0] == BC_RETRIG)
+			return ch->v.on && !ch->new_note && ch->retrig <= 1;
+	return 0;
+}
+
 static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
 	int et = tick, late = 0;
@@ -3410,8 +3428,10 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	}
 	if (is_it(en)) {
 		/* a voice that has faded out was still there for the row to find */
-		if (ch->stop_next)
-			ch->stop_next = ch->v.on = 0;
+		if (ch->stop_next) {
+			ch->stop_next = 0;
+			ch->v.on = retriggers(ch);
+		}
 		if (ch->av_on)
 			it_autovibrato(en, ch);
 		/* In instrument mode nothing acts beside a note that comes before any number,
