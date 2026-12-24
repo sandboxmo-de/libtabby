@@ -588,6 +588,18 @@ int tabby_sfx_voice_set_pan(tabby_sfx *s, tabby_sfx_voice_id voice, int32_t pan)
 	return TABBY_SFX_OK;
 }
 
+int tabby_sfx_voice_set_gains(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t left, uint32_t right)
+{
+	struct voice *v;
+
+	VOICE_OR_FAIL(v, s, voice);
+	if (left > TABBY_SFX_GAIN_ONE || right > TABBY_SFX_GAIN_ONE || s->sounds[v->sound].bank)
+		return TABBY_SFX_ERR_ARGUMENT;
+	v->gain_l = left;
+	v->gain_r = right;
+	return TABBY_SFX_OK;
+}
+
 int tabby_sfx_voice_set_frequency(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t frequency)
 {
 	struct voice *v;

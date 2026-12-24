@@ -4,8 +4,8 @@
  * Part of libtabby, under the MIT license. The full text is in LICENSE.
  */
 
-/* What the music player needs from the effects pool beyond its public
- * calls. Not installed. */
+/* What the music player and the Sandbox back end (ports/sandbox) need from
+ * the effects pool beyond its public calls. Not installed. */
 
 #ifndef TABBY_SFX_INTERNAL_H_
 #define TABBY_SFX_INTERNAL_H_
@@ -24,5 +24,12 @@ void tabby_event_drop(struct tabby_event_ring *r, uint32_t n);
 
 /* A voice's whole 32.32 position and its step, as the mix uses them */
 int tabby_sfx_voice_fixed_position(const tabby_sfx *s, tabby_sfx_voice_id voice, uint64_t *pos, uint64_t *step);
+
+/* Sets a voice's two gains directly, in 2.30 fixed point up to 2^30 (the
+ * sound's own level), for a volume law that isn't in dB. They hold until the
+ * voice's volume or pan is set. Not for sounds in a bank: a bank's fade works
+ * them out again from the volume and pan. */
+#define TABBY_SFX_GAIN_ONE (UINT32_C(1) << 30)
+int tabby_sfx_voice_set_gains(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t left, uint32_t right);
 
 #endif /* TABBY_SFX_INTERNAL_H_ */
