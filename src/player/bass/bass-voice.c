@@ -185,8 +185,9 @@ static int period_freq(const struct bass_engine *en, int period, uint32_t tune)
 			x = 15360 - period;
 			if (x < 0)
 				return 0;
+			/* far past the top the count goes below 0 and wraps */
 			sh = 28 - x / 768;
-			freq = (sh >= 0) ? (int)(en->lin_table[x % 768] >> MIN(sh, 31)) : 0x7FFFFFFF;
+			freq = (int)(en->lin_table[x % 768] >> (sh & 31));
 		} else {
 			x = 9216 - period;
 			if (x < 0)

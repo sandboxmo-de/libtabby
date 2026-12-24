@@ -10,6 +10,7 @@
 #include "bass-engine.h"
 
 #include <math.h>
+#include <string.h>
 
 /* No fused multiply-adds, so the filter and step come out the same on every
  * platform. */
@@ -253,11 +254,33 @@ static inline TABBY_ALWAYS_INLINE void mix_plain(const struct bass_engine *en, c
 	}
 }
 
+/* A filtered voice's part of the mix wraps at 32 bits as any other's does. What doesn't fit
+ * in 64 is 0, which only a filter that grows without end gets to (nan). */
+static inline TABBY_ALWAYS_INLINE int32_t low_i32(double x, const int nan)
+{
+#if UINTPTR_MAX <= 0xFFFFFFFF
+	/* a 32-bit processor may have no conversion to 64 bits. Adding 1.5 * 2^52 rounds the
+	 * same and leaves the number in the low bits of the double. */
+	if (fabs(x) < 2251799813685248.0) {
+		uint64_t bits;
+
+		x += 6755399441055744.0;
+		memcpy(&bits, &x, sizeof(bits));
+		return (int32_t)(uint32_t)bits;
+	}
+#endif
+	x = nearbyint(x);
+	/* chosen without a branch, since this is for every frame */
+	if (nan)
+		x = fabs(x) < 9223372036854775808.0 ? x : 0;
+	return (int32_t)(uint32_t)(int64_t)x;
+}
+
 /* A filtered voice under 1.x: the IIR summed in double (y2's term before
  * y1's), the history rounded to single but the output from the double sum,
- * and the ramp's gains in double */
+ * and the ramp's gains in double. nan is set when a value can be NaN. */
 static inline TABBY_ALWAYS_INLINE void mix_filter_1x(struct bass_voice *v, int32_t *restrict acc, int n,
-	const int bits8, const int stereo, const int edge, const int mono)
+	const int bits8, const int stereo, const int edge, const int mono, const int nan)
 {
 	const int8_t *const p8 = bits8 ? (const int8_t *)v->smp->data + (size_t)v->pos * (stereo + 1) : NULL;
 	const int16_t *const p16 = bits8 ? NULL : (const int16_t *)v->smp->data + (size_t)v->pos * (stereo + 1);
@@ -293,7 +316,7 @@ static inline TABBY_ALWAYS_INLINE void mix_filter_1x(struct bass_voice *v, int32
 			h2[c] = h1[c];
 			h1[c] = (float)y[c];
 		}
-		acc_add(acc, k, mono, to_i32(nearbyint(y[0] * gl)), mono ? 0 : to_i32(nearbyint(y[stereo] * gr)));
+		acc_add(acc, k, mono, low_i32(y[0] * gl, nan), mono ? 0 : low_i32(y[stereo] * gr, nan));
 		if (ramp) {
 			gl += dl;
 			gr += dr;
@@ -304,11 +327,6 @@ static inline TABBY_ALWAYS_INLINE void mix_filter_1x(struct bass_voice *v, int32
 		v->fy1[c] = (float)h1[c];
 		v->fy2[c] = (float)h2[c];
 	}
-}
-
-static inline TABBY_ALWAYS_INLINE int32_t filtered_i32(double x, const int nan)
-{
-	return nan ? to_i32(x) : clamp_i32(x);
 }
 
 /* A filtered voice under 2.x: every frame interpolated as a tail frame, the
@@ -359,8 +377,8 @@ static inline TABBY_ALWAYS_INLINE void filter_run(struct bass_voice *v, int32_t 
 			h2[c] = highpass ? (float)h1[c] : h1[c];
 			h1[c] = highpass ? y[c] - x : y[c];
 		}
-		l = filtered_i32(nearbyint(y[0] * gl), nan);
-		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : filtered_i32(nearbyint(y[stereo] * gr), nan);
+		l = low_i32(y[0] * gl, nan);
+		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : low_i32(y[stereo] * gr, nan);
 		acc_add(acc, k, mono, l, r);
 		if (ramp) {
 			gl = (float)((float)gl + dl);
@@ -379,8 +397,11 @@ static inline TABBY_ALWAYS_INLINE void mix_run_t(struct bass_engine *en, struct 
 {
 	if (!v->filter)
 		mix_plain(en, v, acc, n, bits8, stereo, edge, mono);
+	else if ((en->b & BASS_B_FILTER_1X) && stereo && !v->fy_nan)
+		/* compilers make a slower loop of the check with two sides */
+		mix_filter_1x(v, acc, n, bits8, stereo, edge, mono, 0);
 	else if (en->b & BASS_B_FILTER_1X)
-		mix_filter_1x(v, acc, n, bits8, stereo, edge, mono);
+		mix_filter_1x(v, acc, n, bits8, stereo, edge, mono, 1);
 	else if (edge || v->highpass || v->fy_nan)
 		filter_run(v, acc, n, bits8, stereo, edge, mono, v->highpass, v->ramp_left > 0, v->fy_nan);
 	else if (v->ramp_left > 0)
