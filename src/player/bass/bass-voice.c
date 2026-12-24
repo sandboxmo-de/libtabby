@@ -1886,14 +1886,14 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			ch->mem_vc = amt;
 		else
 			amt = ch->mem_vc;
-		/* not when a row repeats, but on the ticks an S6x adds, whose tick 0 has
-		 * both kinds */
-		if (!first && !en->added)
+		/* when a row repeats, the fine ones do nothing, and the others slide on tick
+		 * 0 too. An S6x's second tick 0 has both kinds. */
+		if (kind < 2 ? tick || (ch->again && !en->added) : !tick && !ch->again)
 			break;
-		if (kind == 0 && !tick) ch->vol += amt;
-		else if (kind == 1 && !tick) ch->vol -= amt;
-		else if (kind == 2 && (tick || en->added)) ch->vol += amt;
-		else if (kind == 3 && (tick || en->added)) ch->vol -= amt;
+		if (kind == 0 || kind == 2)
+			ch->vol += amt;
+		else if (kind == 1 || kind == 3)
+			ch->vol -= amt;
 		ch->vol = CLAMP(ch->vol, 0, 64);
 		volume_set(ch);
 		break;
@@ -2095,7 +2095,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * row_globals() */
 		if (xm && !tick && first && !en->live)
 			en->gvol = MIN(p, 64);
-		if (it && !tick) {
+		/* once in the row, not again when it repeats */
+		if (it && !tick && !ch->again) {
 			en->volumes_until = ch->num;
 			if (!en->live)
 				en->gvol = MIN(p, 128);

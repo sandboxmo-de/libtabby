@@ -428,7 +428,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				else if (!tick)
 					ch->mem_t = p;
 				if (p >= 0x21) {
-					if (!tick && !delayed)
+					if (!tick && !delayed && !bp->rep)
 						bp->en.tempo = p;
 				} else if (tick) {
 					if (p == 0x20 && !(bp->en.b & BASS_B_T20_IGNORED)) {
@@ -436,13 +436,13 @@ static void row_globals(struct bass_player *bp, int tick_)
 					} else {
 						set_tempo_slide(bp, p);
 					}
-				} else if (p == 0x20 && !(bp->en.b & BASS_B_T20_IGNORED) && !delayed) {
+				} else if (p == 0x20 && !(bp->en.b & BASS_B_T20_IGNORED) && !delayed && !bp->rep) {
 					bp->en.tempo = 32;
 				}
 				break;
 			case BC_GLOBALVOL:
 				/* an XM's and IT's act in their channel's turn (run_command) */
-				if (!tick && s3m)
+				if (!tick && s3m && !bp->rep)
 					bp->en.gvol = MIN(p, 64);
 				break;
 			case BC_JUMP:

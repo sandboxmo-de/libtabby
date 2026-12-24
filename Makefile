@@ -337,7 +337,7 @@ XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wild
 	$(wildcard tests/player/vectors/p-xma-*.xm) $(wildcard tests/player/vectors/p-mo3-z-*.mo3))
 # p-s3m-add-volumes is only for the edit test
 S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
-	$(foreach k,add r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
+	$(foreach k,add again r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3)))
 # MO3s with the note values 120 to 255 in their tracks, with retail BASS's results in
 # note-value-renders.txt
