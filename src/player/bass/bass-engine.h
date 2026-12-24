@@ -328,8 +328,8 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch);
 
 /* One tick of a channel or a background voice, in the order they come:
  * the start of the tick, the cell (channels), the pitch limits (channels) and
- * the voice. bass_channel_tick() takes the tick within the row and whether
- * it's the row's first play. */
+ * the voice. bass_channel_tick() takes the tick within the row, which an
+ * S3M's S6x can have below 0, and whether it's the row's first play. */
 static inline void bass_tick_begin(struct bass_chan *ch)
 {
 	/* ramps stop where they are; voices that were silent start from 0 */

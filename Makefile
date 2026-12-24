@@ -335,7 +335,7 @@ $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c
 MTM_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mtm-*.mtm) $(wildcard tests/player/vectors/p-mtm-*.mo3))
 XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wildcard tests/player/vectors/p-xm-*.xm) \
 	$(wildcard tests/player/vectors/p-xma-*.xm) $(wildcard tests/player/vectors/p-mo3-z-*.mo3))
-S3M_PLAYER_FILES = $(sort $(foreach k,r rows s9f s9i tempo time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
+S3M_PLAYER_FILES = $(sort $(foreach k,r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3))
 PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MOD_PLAYER_FILES) \
 	$(wildcard tests/song/vectors/it/*.it) \

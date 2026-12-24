@@ -374,8 +374,9 @@ static int is_live(const struct bass_player *bp, int c)
 }
 
 /* speed, tempo, global volume, jumps, pattern loop and delay: everything
- * that acts on the song, before the channels */
-static void row_globals(struct bass_player *bp, int tick_)
+ * that acts on the song, before the channels. again is 1 where the row repeats or an
+ * S3M's S6x has it go back. */
+static void row_globals(struct bass_player *bp, int tick_, int again)
 {
 	const int it = is_it(&bp->en), xm = is_xm(&bp->en);
 	/* a row played alone goes nowhere and doesn't repeat */
@@ -450,7 +451,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				if ((bp->en.b & BASS_B_BXX_LAST) && !bp->loops && bp->order >= bp->bs->norders - 1
 				    && bp->mode == TABBY_MODE_SONG && !bp->locked)
 					break;
-				if (!tick && !bp->rep && !alone) {
+				if (!tick && !again && !alone) {
 					if (!it)
 						drop_loop_jump(bp);
 					bp->next_order = p;
@@ -462,7 +463,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_BREAK:
-				if (!tick && !bp->rep && !alone) {
+				if (!tick && !again && !alone) {
 					if (!it)
 						p = (p >> 4) * 10 + (p & 15);
 					if (!it)
@@ -476,7 +477,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 			case BC_SPECIAL:
 				if (!p)
 					p = ch->mem_s;
-				if (tick || bp->rep)
+				if (tick || again)
 					break;
 				if (s3m && ((p >> 4) == 6 || (p >> 4) == 0xE)) {
 					/* a row has one delay, the last one in it, and S60
@@ -504,7 +505,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_XMEXTRA:
-				if (tick || bp->rep || alone)
+				if (tick || again || alone)
 					break;
 				if ((p >> 4) == 0xE) {
 					/* the last one in the row counts */
@@ -517,7 +518,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 		}
 	}
 	/* a jump out of a row that EEx or SEx repeats, or S6x holds, lands one row further */
-	if (!it && !tick_ && !bp->rep && (bp->en.reps || bp->extra_ticks) && bp->jump_pending)
+	if (!it && !tick_ && !again && (bp->en.reps || bp->extra_ticks) && bp->jump_pending)
 		bp->next_row++;
 }
 
@@ -999,7 +1000,7 @@ static void volume_acts(struct bass_player *bp, int before)
 
 static void run_tick(struct bass_player *bp)
 {
-	int c, p, r, vol;
+	int c, p, r, vol, tick, added;
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
@@ -1063,7 +1064,11 @@ static void run_tick(struct bass_player *bp)
 
 	if (bp->live_set)
 		live_tick(bp);
-	row_globals(bp, bp->tick);
+	/* The ticks an S3M's S6x adds repeat the row's last numbers, and go below 0 when
+	 * there are more of them than the row has. */
+	added = is_s3m(&bp->en) && bp->tick >= bp->en.speed;
+	tick = added ? bp->tick - bp->extra_ticks : bp->tick;
+	row_globals(bp, tick, added || bp->rep);
 	if (bp->ruleset == TABBY_SONG_RULES_BASS18 && is_mod(&bp->en) && bp->mode <= TABBY_MODE_PATTERN
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps)
 		switch_lowpass(bp);
@@ -1075,7 +1080,7 @@ static void run_tick(struct bass_player *bp)
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
 		else
-			bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0, bp->extra_ticks);
+			bass_channel_tick(&bp->en, &bp->ch[c], tick, bp->rep == 0 && !added, bp->extra_ticks);
 	}
 	if (vol)
 		volume_acts(bp, 0);
