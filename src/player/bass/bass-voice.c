@@ -1280,7 +1280,7 @@ static void it_autovibrato(struct bass_engine *en, struct bass_chan *ch)
 	const int u = ch->av_pos & 127, first = ch->av_pos < 128;
 	int w, v;
 
-	if (!ch->av_on || !si)
+	if (!si)
 		return;
 	switch (si->vib_type & 3) {
 	default: case 0: w = bass_sine_table[u]; break;
@@ -2415,18 +2415,21 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 }
 
+/* Arpeggio acts on one tick at a time, and in IT instrument mode tremolo and tremor do too */
+static void end_tick_offsets(const struct bass_engine *en, struct bass_chan *ch)
+{
+	ch->arp_ofs = 0;
+	if (!ch->trem_set || it_ins_mode(en))
+		ch->trem_ofs = ch->trem_set = 0;
+}
+
 /* the effects of a cell on one tick */
 static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
 	int first)
 {
 	int i, has_vib = 0;
 
-	/* arpeggio acts on one tick at a time, and in IT instrument mode tremolo and
-	 * tremor do too */
-	ch->arp_ofs = 0;
-	if (it_ins_mode(en) || !ch->trem_set)
-		ch->trem_ofs = ch->trem_set = 0;
-
+	end_tick_offsets(en, ch);
 	for (i = 0; i < c->ncmd; i++) {
 		const int cmd = c->cmd[i][0];
 
@@ -3348,7 +3351,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * the repeats the effects run on those ticks as
 		 * on any tick but 0. */
 		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
-			if (is_it(en) && !first)
+			if (is_it(en) && !first && ch->av_on)
 				it_autovibrato(en, ch);
 			before_delayed_cell(en, ch, tick, first);
 			return;
@@ -3368,17 +3371,17 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	} else if (!tick && first) {
 		channel_row(en, ch, &ch->cell, first);
 	}
-	/* a voice that has faded out was still there for the row to find */
-	if (ch->stop_next) {
-		ch->stop_next = 0;
-		ch->v.on = 0;
+	if (is_it(en)) {
+		/* a voice that has faded out was still there for the row to find */
+		if (ch->stop_next)
+			ch->stop_next = ch->v.on = 0;
+		if (ch->av_on)
+			it_autovibrato(en, ch);
+		/* In instrument mode nothing acts beside a note that comes before any number,
+		 * but the ticks after it still learn the parameters. */
+		if (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en))
+			return;
 	}
-	if (is_it(en))
-		it_autovibrato(en, ch);
-	/* In IT instrument mode nothing acts beside a note that comes before any number,
-	 * but the ticks after it still learn the parameters. */
-	if (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && it_ins_mode(en))
-		return;
 	channel_effects(en, ch, &ch->cell, et, first);
 	/* when the row repeats, the volume column slides on the tick the cell plays too */
 	if (late && is_xm(en))
@@ -3421,15 +3424,26 @@ static int blank_cell(const struct bass_cell *c)
 	return !c->note && !c->instr;
 }
 
+/* After tick 0 a blank cell has nothing to do, which is most channels' lot on most ticks */
+static void cell_or_blank_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
+{
+	if (tick > 0 && !ch->cell.ncmd && !ch->delayed && !ch->av_on && !ch->stop_next) {
+		ch->again = !first;
+		end_tick_offsets(en, ch);
+	} else {
+		channel_cell_tick(en, ch, tick, first);
+	}
+}
+
 void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
 	if (!is_xm(en)) {
-		channel_cell_tick(en, ch, tick, first);
+		cell_or_blank_tick(en, ch, tick, first);
 		return;
 	}
 	if (ch->vc_vib)
 		ch->vib_ofs = ch->vc_ofs;
-	channel_cell_tick(en, ch, tick, first);
+	cell_or_blank_tick(en, ch, tick, first);
 	if (ch->vc_vib) {
 		ch->vc_ofs = ch->vib_ofs;
 		/* 2.0 plays a blank cell at the plain pitch, and the next one has the offset back */
