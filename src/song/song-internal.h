@@ -527,6 +527,9 @@ int tabby_import_mo3(struct tabby_import *imp);
 int tabby_probe_mo3(const void *data, size_t size);
 /* How far a MOD, XM or S3M pattern's notes sit above the MO3 track's */
 int tabby_mo3_note_shift(int made_from);
+/* How many of the track's note values are notes in a cell: 120, or 177 in an MO3 made from a MOD
+ * or MTM. The rest up to 253 are ignored notes. */
+int tabby_mo3_note_count(int made_from);
 /* A stored MO3 cell back as track commands, (number, value) pairs: at most
  * 6. Returns how many. */
 unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint8_t cmds[12]);
@@ -706,7 +709,8 @@ enum {
 #define TABBY_BASS_NOTE_CUT 0xFE
 
 struct tabby_bass_cell {
-	uint8_t note;           /* 0 none, 1..120, TABBY_BASS_NOTE_* */
+	uint8_t note;           /* 0 none, 1..120, TABBY_BASS_NOTE_*. 121..253 are an MO3 track's values 120
+	                         * to 252 (SPEC-load-mo3 10.3). */
 	uint8_t instrument;
 	uint8_t count;
 	uint16_t cmd[4];

@@ -410,15 +410,22 @@ const uint8_t *tabby_song_sequence_orders(const tabby_song_sequence *q, uint32_t
  * period instead (0 none).
  *
  * In an MO3 the source form also has notes above TABBY_NOTE_LAST. Its tracks count
- * 120 notes from C-1, or from C#1 when it was made from an MTM, so they go up to 132
- * or 133 (B-10 or C-11). One made from an IT has none. BASS plays them. The IT rules
- * and the IT form have no such notes and read them as none. A program that shows source
- * cells can meet them in any MO3 that wasn't made from an IT. */
+ * their notes from C-1, or from C#1 when it was made from an MTM. There are 120, which
+ * go up to 132 or 133 (B-10 or C-11), and 177 in one made from a MOD or MTM, up to 189
+ * or 190. One made from an IT has none above 120. BASS plays them. The IT form doesn't
+ * have them: the IT rules read the first 120 as none past TABBY_NOTE_LAST, and the rest
+ * as a fade. A program that shows source cells can meet them in any MO3 that wasn't
+ * made from an IT.
+ *
+ * The track values that aren't notes are ignored notes there. An MO3 has one for each
+ * value from 120 to 252, and the source form keeps them apart, since BASS doesn't do
+ * the same with all of them: 0xFF78 to 0xFFFC, which TABBY_NOTE_IS_IGNORED() is true
+ * for. The IT rules play them as a fade. */
 #define TABBY_NOTE_NONE    0
 #define TABBY_NOTE_FIRST   1
 #define TABBY_NOTE_LAST    120
-#define TABBY_NOTE_IGNORED 0xFFFC  /* S3M notes past B-9 under a BASS rule set, and MO3
-                                    * notes that BASS has nothing for: a fade for the IT rules */
+#define TABBY_NOTE_IGNORED 0xFFFC  /* S3M notes past B-9 under a BASS rule set */
+#define TABBY_NOTE_IS_IGNORED(n) ((n) >= 0xFF78 && (n) <= TABBY_NOTE_IGNORED)
 #define TABBY_NOTE_FADE    0xFFFD
 #define TABBY_NOTE_CUT     0xFFFE
 #define TABBY_NOTE_OFF     0xFFFF

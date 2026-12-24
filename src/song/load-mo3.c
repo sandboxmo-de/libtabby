@@ -233,13 +233,18 @@ int tabby_mo3_note_shift(int type)
 	return type == TABBY_SONG_FORMAT_IT ? 0 : type == TABBY_SONG_FORMAT_MTM ? 13 : 12;
 }
 
+int tabby_mo3_note_count(int type)
+{
+	return type == TABBY_SONG_FORMAT_MOD || type == TABBY_SONG_FORMAT_MTM ? 177 : 120;
+}
+
 unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint8_t cmds[12])
 {
 	const int first = TABBY_NOTE_FIRST + tabby_mo3_note_shift(made_from);
 	unsigned n = 0, i;
 	int v = -1;
 
-	if (c->note >= first && c->note < first + 120)
+	if (c->note >= first && c->note < first + tabby_mo3_note_count(made_from))
 		v = c->note - first;
 	else if (c->note == TABBY_NOTE_OFF)
 		v = 255;
@@ -247,8 +252,8 @@ unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint
 		v = 254;
 	else if (c->note == TABBY_NOTE_FADE)
 		v = 253;
-	else if (c->note == TABBY_NOTE_IGNORED)
-		v = 252;        /* 120 to 252 all do the same */
+	else if (TABBY_NOTE_IS_IGNORED(c->note))
+		v = c->note & 255;
 	if (v >= 0) {
 		cmds[2 * n] = 0x01;
 		cmds[2 * n++ + 1] = (uint8_t)v;
@@ -346,15 +351,15 @@ void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
 		if (k == 0x01) {
 			const int shift = tabby_mo3_note_shift(q->profile.made_from);
 
-			if (v < 120)
+			if ((int)v < tabby_mo3_note_count(q->profile.made_from))
 				out->note = (uint16_t)(TABBY_NOTE_FIRST + v + (unsigned)shift);
 			else if (v == 255)
 				out->note = TABBY_NOTE_OFF;
 			else if (v == 254)
 				out->note = TABBY_NOTE_CUT;
 			else
-				/* a fade for the IT rules, but BASS only knows 253 */
-				out->note = v == 253 ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED;
+				/* 253 does the same as 252, under every rule set */
+				out->note = (uint16_t)(0xFF00 + (v < 253 ? v : 252));
 		} else if (k == 0x02) {
 			out->instrument = (uint16_t)((v + 1) & 255);
 		} else if (k != 0 && slot < 4) {

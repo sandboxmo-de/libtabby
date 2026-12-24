@@ -514,8 +514,10 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 {
 	const unsigned vol = c->type[0], fx = c->type[1];
 	const int it = form == TABBY_FORM_IT || format == TABBY_SONG_FORMAT_IT;
-	/* a track counts 120 notes from the shift up */
-	const int last = TABBY_NOTE_LAST + (!it && format == TABBY_SONG_FORMAT_MO3 ? tabby_mo3_note_shift(made_from) : 0);
+	const int mo3 = !it && format == TABBY_SONG_FORMAT_MO3, count = mo3 ? tabby_mo3_note_count(made_from) : TABBY_NOTE_LAST;
+	/* a track counts its notes from the shift up, and its other values are ignored notes */
+	const int last = count + (mo3 ? tabby_mo3_note_shift(made_from) : 0);
+	const int special = it ? TABBY_NOTE_FADE : mo3 ? 0xFF00 + count : TABBY_NOTE_IGNORED;
 	int i, vol_ok = vol == TABBY_CMD_NONE, fx_ok = fx == TABBY_CMD_NONE;
 
 	if (c->instrument > 255)
@@ -526,7 +528,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) {
 		if (c->note > TABBY_NOTE_LAST)
 			return 0;
-	} else if (c->note > last && c->note < (it ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED)) {
+	} else if (c->note > last && c->note < special) {
 		return 0;
 	}
 	if (!it && format == TABBY_SONG_FORMAT_MO3) {

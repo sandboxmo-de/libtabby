@@ -22,7 +22,7 @@
  *                                    rules, and the same sound under BASS up to the song's end
  *   edit-test form-back FILE...     patterns converted to the IT form and brought back, as an undo does
  *   edit-test high-notes FILE...    an MO3's notes above the IT form's highest one, kept through edits
- *   edit-test ignored-notes FILE... an MO3's note values that BASS has nothing for, kept through edits
+ *   edit-test ignored-notes FILE... an MO3's note values past the ordinary notes, kept through edits
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -5329,7 +5329,8 @@ static int may_differ(const struct cell_song *s, const struct tabby_song_cell *i
 	if (s->format == TABBY_SONG_FORMAT_MOD || s->format == TABBY_SONG_FORMAT_MTM)
 		return fx == TABBY_CMD_IT_LETTER('A') && p == 0x20;
 	if (s->format == TABBY_SONG_FORMAT_MO3)
-		return fx == TABBY_CMD_IT_LETTER('M') && p > 64;
+		/* a fade is a track value that BASS doesn't take for a note off */
+		return it->note == TABBY_NOTE_FADE || (fx == TABBY_CMD_IT_LETTER('M') && p > 64);
 	return 0;
 }
 
@@ -5380,7 +5381,7 @@ static int put_cell(struct cell_song *s, uint32_t row, uint32_t channel, const s
 /* A note that only an MO3's own form has. BASS plays it, whatever the IT form shows. */
 static int has_high_note(const struct cell_song *s, const struct tabby_song_cell *c)
 {
-	return s->format == TABBY_SONG_FORMAT_MO3 && c->note > TABBY_NOTE_LAST && c->note < TABBY_NOTE_IGNORED
+	return s->format == TABBY_SONG_FORMAT_MO3 && c->note > TABBY_NOTE_LAST && c->note < 0xFF00
 		&& (tabby_song_sequence_rulesets(s->q) & (1u << TABBY_SONG_RULES_BASS20)) != 0;
 }
 
@@ -5584,16 +5585,17 @@ static void notes(struct cell_song *s)
 			c = make_cell(others[i], instruments[k], 0, 0, TABBY_CMD_XM_EFFECT(20), 0);
 			put_cell(s, row, 2, &empty, &c, NULL);
 		}
-	for (n = 0; n < (mod ? 4096 : s->format == TABBY_SONG_FORMAT_MO3 ? 121 + tabby_mo3_note_shift(s->from) : 121); n++)
+	for (n = 0; n < (mod ? 4096 : s->format == TABBY_SONG_FORMAT_MO3 ? 1 + tabby_mo3_note_count(s->from) + tabby_mo3_note_shift(s->from) : 121); n++)
 		for (k = 0; k < 4; k++) {
 			c = make_cell(n, instruments[k], 0, 0, 0, 0);
 			there_and_back(s, &c);
 		}
 	if (s->format == TABBY_SONG_FORMAT_MO3)
-		for (k = 0; k < 4; k++) {
-			c = make_cell(TABBY_NOTE_IGNORED, instruments[k], 0, 0, 0, 0);
-			there_and_back(s, &c);
-		}
+		for (n = 0xFF00 + tabby_mo3_note_count(s->from); n <= TABBY_NOTE_IGNORED; n++)
+			for (k = 0; k < 4; k++) {
+				c = make_cell(n, instruments[k], 0, 0, 0, 0);
+				there_and_back(s, &c);
+			}
 	if (s->format == TABBY_SONG_FORMAT_XM)
 		for (i = 0; i < 4; i++)
 			for (k = 0; k < 4; k++)
@@ -7247,14 +7249,14 @@ static void form_back(int n, char **files)
 }
 
 /* Which notes a cell can have: up to 120 everywhere but in an MO3's own form, which has as
- * many more as its tracks are shifted by */
+ * many more as its tracks are shifted by, and 57 on top when it was made from a MOD or MTM */
 static void note_range(void)
 {
 	static const int formats[] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_MOD,
 		TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_STM, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_OKT,
 		TABBY_SONG_FORMAT_MO3 };
 	static const struct { int from, last; } made[] = { { TABBY_SONG_FORMAT_IT, 120 }, { TABBY_SONG_FORMAT_XM, 132 },
-		{ TABBY_SONG_FORMAT_MOD, 132 }, { TABBY_SONG_FORMAT_S3M, 132 }, { TABBY_SONG_FORMAT_MTM, 133 } };
+		{ TABBY_SONG_FORMAT_MOD, 189 }, { TABBY_SONG_FORMAT_S3M, 132 }, { TABBY_SONG_FORMAT_MTM, 190 } };
 	struct tabby_song_cell c;
 	int i, k, form, n;
 
@@ -7262,12 +7264,19 @@ static void note_range(void)
 	for (i = 0; i < 10; i++)
 		for (k = 0; k < 5; k++)
 			for (form = 0; form < 2; form++)
-				for (n = 0; n < 0xFFFC; n++) {
+				for (n = 0; n < 0x10000; n++) {
 					const int last = form ? 120 : formats[i] == TABBY_SONG_FORMAT_MOD ? 4095
 						: formats[i] == TABBY_SONG_FORMAT_MO3 ? made[k].last : 120;
 
+					/* the special notes: an ignored one for every value of an MO3's track that isn't
+					 * a note, only the S3M's in the rest, and none of either in the IT form */
+					const int special = formats[i] == TABBY_SONG_FORMAT_MOD && !form ? 0x10000
+						: form || formats[i] == TABBY_SONG_FORMAT_IT ? 0xFFFD
+						: formats[i] == TABBY_SONG_FORMAT_669 || formats[i] == TABBY_SONG_FORMAT_MTM ? 0x10000
+						: formats[i] != TABBY_SONG_FORMAT_MO3 ? 0xFFFC : made[k].last > 133 ? 0xFFB1 : 0xFF78;
+
 					c.note = (uint16_t)n;
-					if (tabby_song_cell_ok(&c, formats[i], made[k].from, form) != (n <= last)) {
+					if (tabby_song_cell_ok(&c, formats[i], made[k].from, form) != (n <= last || n >= special)) {
 						CHECK(0, "note %d, form %d, format %d made from %d", n, form, formats[i], made[k].from);
 						break;
 					}
@@ -7285,7 +7294,7 @@ static int find_high(const tabby_song_sequence *q, uint32_t *pattern, uint32_t *
 		for (r = 0; (int32_t)r < tabby_song_pattern_rows(q, p); r++)
 			for (ch = 0; ch < 64; ch++) {
 				tabby_song_cell_get(q, p, r, ch, &c);
-				if (c.note > TABBY_NOTE_LAST && c.note < TABBY_NOTE_IGNORED) {
+				if (c.note > TABBY_NOTE_LAST && c.note < 0xFF00) {
 					*pattern = p;
 					*row = r;
 					*channel = ch;
@@ -7412,7 +7421,7 @@ static void high_notes(int n, char **files)
 			/* and one past the track's highest isn't valid in any form */
 			tabby_edit_begin(&e, b.sequence);
 			grid = tabby_edit_pattern(e, p, 0, TABBY_FORM_SOURCE);
-			grid[r * 64 + c].note = (uint16_t)(121 + tabby_mo3_note_shift(from));
+			grid[r * 64 + c].note = (uint16_t)(1 + tabby_mo3_note_count(from) + tabby_mo3_note_shift(from));
 			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_ERR_ARGUMENT, "%s: a note past the track's", name);
 			songs[from][k]++;
 			tabby_song_release(&a);
@@ -7428,21 +7437,20 @@ static void high_notes(int n, char **files)
 }
 
 /* The o13-held files: a held note in every second row, and after each one of the values
- * 120 to 252, which BASS has nothing for */
+ * 120 to 253, which are high notes or ignored ones. The other files have such values in more
+ * places: beside numbers, slides and second notes. */
 static void ignored_notes(int n, char **files)
 {
-	int i, k;
+	int i, k, held = 0;
 
-	CHECK(n == 5, "%d files", n);
 	for (i = 0; i < n && bad < 20; i++)
 		for (k = 0; k < RULES; k++) {
-			struct tabby_song a, b, off;
+			struct tabby_song a, b;
 			struct tabby_song_cell c, it, *grid;
-			unsigned values = 0;
-			uint32_t p, r;
-			tabby_player *x, *y;
 			tabby_edit *e;
 			char name[1100];
+			uint32_t p, r;
+			int from, first, value = 120;
 
 			snprintf(name, sizeof(name), "%s %s", files[i], rules[k].name);
 			if (import(files[i], rules[k].ruleset, NULL, &a) != TABBY_SONG_OK) {
@@ -7450,45 +7458,48 @@ static void ignored_notes(int n, char **files)
 				continue;
 			}
 			import(files[i], rules[k].ruleset, NULL, &b);
-			import(files[i], rules[k].ruleset, NULL, &off);
-			for (p = 0; p < 2; p++)
-				for (r = 1; (int32_t)r < tabby_song_pattern_rows(a.sequence, p); r += 2) {
-					tabby_song_cell_get(a.sequence, p, r, 0, &c);
-					values += c.note == TABBY_NOTE_IGNORED;
-				}
-			CHECK(values == 133, "%s: %u ignored notes", name, values);
+			from = a.sequence->profile.made_from;
+			first = 1 + tabby_mo3_note_shift(from);
 
 			/* staged as it is */
 			tabby_edit_begin(&e, b.sequence);
 			stage_all(e, b.sequence, TABBY_FORM_SOURCE);
 			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a copy", name);
 			CHECK(same_stored(a.sequence, b.sequence), "%s: a copy has other cells", name);
+			CHECK(same_it_cells(&a, &b), "%s: the IT rules read a copy as other cells", name);
 			same_from_top(name, "a copy", &a, &b, rules[k].ruleset);
+			if (!strstr(files[i], "/o13-held-"))
+				goto next;
+			held++;
 
-			/* a volume typed beside one leaves it there. The IT rules show a fade. */
+			for (p = 0; p < 2; p++)
+				for (r = 1; (int32_t)r < tabby_song_pattern_rows(a.sequence, p); r += 2, value++) {
+					const int want = value < tabby_mo3_note_count(from) ? first + value : 0xFF00 + (value < 253 ? value : 252);
+
+					tabby_song_cell_get(b.sequence, p, r, 0, &c);
+					CHECK(c.note == want, "%s: value %d is note %x", name, value, c.note);
+				}
+			CHECK(value == 254, "%s: up to %d", name, value);
+
+			/* A volume typed beside one leaves it there. The IT rules show a fade, and BASS plays a note
+			 * where the cell has one. */
 			tabby_edit_begin(&e, b.sequence);
 			grid = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+			c = grid[64];
 			it = make_cell(TABBY_NOTE_FADE, 0, TABBY_CMD_IT_VOLUME, 20, 0, 0);
-			CHECK(tabby_edit_it_cell(e, 0, 1, 0, &it) == TABBY_CELL_SAME && grid[64].note == TABBY_NOTE_IGNORED
-				&& grid[64].type[0] != TABBY_CMD_NONE, "%s: a volume beside it", name);
+			CHECK(tabby_edit_it_cell(e, 0, 1, 0, &it) == (c.note < 0xFF00 ? TABBY_CELL_DIFFERS : TABBY_CELL_SAME)
+				&& grid[64].note == c.note && grid[64].type[0] != TABBY_CMD_NONE, "%s: a volume beside it", name);
+			/* a fade typed on its own is one for the IT rules and a note off only in BASS's IT form */
+			memset(&grid[64], 0, sizeof(*grid));
+			it = make_cell(TABBY_NOTE_FADE, 0, 0, 0, 0, 0);
+			CHECK(tabby_edit_it_cell(e, 0, 1, 0, &it) == TABBY_CELL_DIFFERS && grid[64].note == TABBY_NOTE_FADE,
+				"%s: a fade typed", name);
 			tabby_edit_end(e);
-
-			/* one that's a real fade is a note off for BASS, which the files are made to let hear */
-			tabby_edit_begin(&e, off.sequence);
-			grid = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
-			grid[64].note = TABBY_NOTE_FADE;
-			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a fade", name);
-			x = player_on(&a, rules[k].ruleset, 0, NULL);
-			y = player_on(&off, rules[k].ruleset, 0, NULL);
-			CHECK(x && y, "%s: no player", name);
-			if (x && y)
-				CHECK(same_rest(x, y) == (rules[k].ruleset == TABBY_SONG_RULES_IT), "%s: a fade in its place", name);
-			tabby_player_destroy(x);
-			tabby_player_destroy(y);
+		next:
 			tabby_song_release(&a);
 			tabby_song_release(&b);
-			tabby_song_release(&off);
 		}
+	CHECK(bad || held == 5 * RULES, "%d of the o13-held files", held);
 }
 
 int main(int argc, char **argv)

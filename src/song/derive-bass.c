@@ -919,12 +919,14 @@ static void mo3_bass_cell(const uint8_t *c, unsigned count, struct tabby_bass_ce
 		const unsigned k = c[2 * i], v = c[2 * i + 1];
 
 		if (k == 0x01) {
-			if (v < 120)
-				out->note = (uint8_t)(v + 1);
+			/* The last one counts. What 120 to 253 do depends on the type, and is the
+			 * player's to know. 253 does the same as 252 in all of them. */
+			if (v == 255)
+				out->note = TABBY_BASS_NOTE_OFF;
 			else if (v == 254)
 				out->note = TABBY_BASS_NOTE_CUT;
-			else if (v == 255 || v == 253)
-				out->note = TABBY_BASS_NOTE_OFF;
+			else
+				out->note = (uint8_t)(v < 253 ? v + 1 : 253);
 		} else if (k == 0x02) {
 			out->instrument = (uint8_t)((v + 1) & 255);
 		} else if (k != 0) {

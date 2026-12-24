@@ -774,9 +774,12 @@ static int same_commands(const struct tabby_bass_cell *a, const struct tabby_bas
 	return 1;
 }
 
-/* A note number neither form plays, as none */
-static int bass_note(const struct tabby_bass_cell *c)
+/* The note, and none for a number that BASS doesn't play. In an MO3 not made from an XM it plays them
+ * or stops the voice. */
+static int bass_note(const struct job *j, const struct tabby_bass_cell *c)
 {
+	if (j->format == TABBY_SONG_FORMAT_MO3 && j->from != TABBY_SONG_FORMAT_XM)
+		return c->note;
 	return c->note > TABBY_NOTE_LAST && c->note != TABBY_BASS_NOTE_OFF && c->note != TABBY_BASS_NOTE_CUT ? 0 : c->note;
 }
 
@@ -794,7 +797,7 @@ static int differs(const struct job *j, const struct tabby_song_cell *c, int not
 	if (!(tabby_song_sequence_rulesets(j->q) & bass))
 		return 0;
 	/* an MO3's high note that the IT form can't show: BASS still plays it */
-	if (j->format == TABBY_SONG_FORMAT_MO3 && c->note > TABBY_NOTE_LAST && c->note < TABBY_NOTE_IGNORED)
+	if (j->format == TABBY_SONG_FORMAT_MO3 && c->note > TABBY_NOTE_LAST && c->note < 0xFF00)
 		return 1;
 	tabby_bass_kind_of(j->q, &kind);
 	tabby_bass_source_cell(&kind, &a, &from_a);
@@ -802,7 +805,7 @@ static int differs(const struct job *j, const struct tabby_song_cell *c, int not
 	/* a MOD's lowest and highest periods come out as numbers near those of the off and the cut */
 	if (j->format == TABBY_SONG_FORMAT_MOD && from_a.note > TABBY_NOTE_LAST)
 		from_a.note = 0;
-	if ((!note_kept && bass_note(&from_a) != bass_note(&from_b)) || (!ins_kept && from_a.instrument != from_b.instrument))
+	if ((!note_kept && bass_note(j, &from_a) != bass_note(j, &from_b)) || (!ins_kept && from_a.instrument != from_b.instrument))
 		return 1;
 	bass_commands(&from_a);
 	bass_commands(&from_b);
