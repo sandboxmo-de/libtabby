@@ -336,6 +336,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME player-blank-patterns COMMAND tabby-player-test blank-patterns ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-import-rules COMMAND tabby-player-test import-rules ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-posloop COMMAND tabby-player-test posloop ${PROJECT_SOURCE_DIR}/tests/player/vectors)
+		add_test(NAME player-restarts COMMAND tabby-player-test restarts ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		target_link_libraries(tabby-player-test PRIVATE tabby)
 		add_test(NAME player-renders COMMAND tabby-player-test renders
 			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
@@ -346,7 +347,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME player-mtm-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/mtm-renders.txt ${TABBY_MTM_FILES})
 		file(GLOB TABBY_XM_MOD_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-*.mod
-			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-*.xm ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xma-*.xm)
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-*.xm ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xma-*.xm
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-z-*.mo3)
 		# the results are retail BASS's
 		list(SORT TABBY_XM_MOD_FILES)
 		add_test(NAME player-xm-mod-rules COMMAND tabby-player-test rules

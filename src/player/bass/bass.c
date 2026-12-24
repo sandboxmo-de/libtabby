@@ -240,6 +240,39 @@ static int find_order(const struct bass_player *bp, int o)
 	return -1;
 }
 
+/* Whether an order is a 255 that an XM on 1.8 plays when the song starts again there */
+static int plays_marker(const struct tabby_bass_song *m, int o)
+{
+	return m->source == TABBY_SONG_FORMAT_XM && m->end_marker && !m->it_orders && m->orders[o] == 255;
+}
+
+/* The pattern an order plays, which for such a 255 is the empty one past the last */
+static int order_pattern(const struct tabby_bass_song *m, int o)
+{
+	return plays_marker(m, o) ? (int)m->pattern_count - 1 : m->orders[o];
+}
+
+/* The order a song goes on at after its end, or -1 */
+static int restart_order(const struct bass_player *bp)
+{
+	int o = bp->bs->restart;
+
+	if (o < bp->bs->norders && plays_marker(&bp->bs->model, o))
+		return o;
+	o = find_order(bp, o);
+	return o < 0 ? find_order(bp, 0) : o;
+}
+
+/* Whether a song with nothing to play from its start still looks for an order at the
+ * first tick, which ends it or goes on at the restart order: an MTM, and one with a 255
+ * first that ends it */
+static int looks_for_order(const struct bass_player *bp)
+{
+	const struct tabby_bass_song *m = &bp->bs->model;
+
+	return is_mtm(&bp->en) || (m->end_marker && m->order_count && m->orders[0] == 255);
+}
+
 static void set_tempo_slide(struct bass_player *bp, int p)
 {
 	int t = bp->en.tempo & 255;
@@ -673,9 +706,7 @@ static int next_row(struct bass_player *bp)
 			}
 			if (bp->loops > 0)
 				bp->loops--;
-			f = find_order(bp, bp->bs->restart);
-			if (f < 0)
-				f = find_order(bp, 0);
+			f = restart_order(bp);
 			if (f < 0) {
 				bp->ended = !is_mtm(&bp->en) || bp->loops >= 0;
 				return 0;
@@ -688,7 +719,7 @@ static int next_row(struct bass_player *bp)
 	}
 	bp->order = o;
 	if (!same)
-		bp->pattern = bp->bs->orders[o];
+		bp->pattern = order_pattern(&bp->bs->model, o);
 	if (!same && is_s3m(&bp->en))
 		reset_loop_starts(bp);
 	bp->in_pattern = 1;
@@ -770,12 +801,10 @@ static int row_ahead_or_first(struct bass_player *bp, int *pattern, int *row)
 
 	if (row_ahead(bp, pattern, row))
 		return 1;
-	o = find_order(bp, bp->bs->restart);
-	if (o < 0)
-		o = find_order(bp, 0);
+	o = restart_order(bp);
 	if (o < 0)
 		return 0;
-	*pattern = bp->bs->orders[o];
+	*pattern = order_pattern(&bp->bs->model, o);
 	*row = bp->jump_pending && bp->next_row < bp->bs->rows[*pattern] ? bp->next_row : 0;
 	return 1;
 }
@@ -879,6 +908,7 @@ static void live_tick(struct bass_player *bp)
 }
 
 static void start_pattern(struct bass_player *bp, int row);
+static void nowhere(struct bass_player *bp);
 
 static int tick_frames(const struct bass_player *bp, int tempo)
 {
@@ -917,7 +947,8 @@ static void speed_zero(struct bass_player *bp)
 	} else if (queued >= 0 || bp->locked) {
 		bass_player_play(bp, queued >= 0 ? queued : order, 0);
 	} else {
-		bass_player_play(bp, 0, 0);
+		if (bass_player_play(bp, 0, 0) < 0 && looks_for_order(bp))
+			nowhere(bp);
 		bp->loops = (loops > 0) ? loops - 1 : loops;
 		bp->wrapped = 1;
 	}
@@ -1770,7 +1801,7 @@ int bass_player_rows(const struct bass_player *bp, int order)
 
 	if (order < 0 || order >= bp->bs->norders)
 		return 0;
-	pat = bp->bs->orders[order];
+	pat = order_pattern(&bp->bs->model, order);
 	return pat < bp->bs->npatterns ? bp->bs->rows[pat] : 0;
 }
 
@@ -2114,7 +2145,7 @@ static int alike(const void *ctx, uint32_t old, uint32_t now)
 static void nowhere(struct bass_player *bp)
 {
 	set_mode(bp, TABBY_MODE_SONG);
-	if (is_mtm(&bp->en)) {
+	if (looks_for_order(bp)) {
 		/* the first tick looks for an order, and ends the song or, when it
 		 * loops for ever, plays silence */
 		full_reset(bp);
@@ -2508,9 +2539,7 @@ int bass_player_edit_orders(const struct bass_player *bp)
 int bass_player_edit_rows(const struct bass_player *bp, int order)
 {
 	const struct bass_song_update *u = &bp->edit->song;
-	const int pat = u->m.orders[order];
-
-	return u->rows[pat];
+	return u->rows[order_pattern(&u->m, order)];
 }
 
 static int moved(const struct bass_player *bp, int order)
@@ -2642,7 +2671,7 @@ void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_cha
 	bp->last_row.valid = 0;
 	/* the pattern the song didn't have may be there now */
 	if (extra && bp->mode == TABBY_MODE_SONG)
-		bp->pattern = ed->orders || bp->order < 0 ? bp->bs->npatterns - 1 : bp->bs->orders[bp->order];
+		bp->pattern = ed->orders || bp->order < 0 ? bp->bs->npatterns - 1 : order_pattern(&bp->bs->model, bp->order);
 	/* a player that hasn't played anything yet starts on the new song */
 	if (bp->fresh) {
 		const int queued = bp->queued;
@@ -2722,7 +2751,7 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 		tabby_song_instruments_retain(bp->rec_ins);
 	bp->gain_nch = bp->bs->nch;
 	apply_flags(bp);
-	if (bass_player_start(bp, 0, 0) < 0 && is_mtm(&bp->en))
+	if (bass_player_start(bp, 0, 0) < 0 && looks_for_order(bp))
 		nowhere(bp);
 	bp->fresh = 1;
 	return bp;

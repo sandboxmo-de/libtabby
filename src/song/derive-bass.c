@@ -1324,7 +1324,7 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 	o->mute = in->mute == 1;
 }
 
-static int derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem, const struct from *from,
+static int derive_xm(const tabby_song_sequence *q, int ruleset, struct tabby_song_mem *mem, const struct from *from,
 	struct tabby_bass_song *bs)
 {
 	const int extra = edited_channels(q);
@@ -1366,8 +1366,9 @@ static int derive_xm(const tabby_song_sequence *q, struct tabby_song_mem *mem, c
 		L0 = 1;
 	bs->order_count = (int)(L0 > 256 ? 256 : L0);
 	bs->it_orders = q->orders_form == TABBY_FORM_IT;
+	bs->end_marker = ruleset == TABBY_SONG_RULES_BASS18;
 	for (i = 0; i < (uint32_t)bs->order_count; i++)
-		if (q->orders[i] < P || (bs->it_orders && !names_pattern(q->orders[i])))
+		if (q->orders[i] < P || (bs->it_orders && !names_pattern(q->orders[i])) || (bs->end_marker && q->orders[i] == 255))
 			bs->orders[i] = q->orders[i];
 		else
 			bs->orders[i] = (uint8_t)P;
@@ -1436,7 +1437,7 @@ static int derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_m
 	case TABBY_SONG_FORMAT_IT:
 		return derive_it(q, ruleset, mem, from, out);
 	case TABBY_SONG_FORMAT_XM:
-		return derive_xm(q, mem, from, out);
+		return derive_xm(q, ruleset, mem, from, out);
 	case TABBY_SONG_FORMAT_S3M:
 		return derive_s3m(q, mem, from, out);
 	case TABBY_SONG_FORMAT_MOD:
@@ -1444,7 +1445,7 @@ static int derive(const tabby_song_sequence *q, int ruleset, struct tabby_song_m
 		return derive_mod(q, ruleset, mem, from, out);
 	case TABBY_SONG_FORMAT_MO3:
 		err = derive_mo3(q, mem, from, out);
-		out->rule1x = ruleset == TABBY_SONG_RULES_BASS18;
+		out->rule1x = out->end_marker = ruleset == TABBY_SONG_RULES_BASS18;
 		return err;
 	}
 	memset(out, 0, sizeof(*out));

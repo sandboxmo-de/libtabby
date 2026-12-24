@@ -34,6 +34,7 @@
  *   player-test import-rules DIR    songs imported under one rule set and played under another
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
+ *   player-test restarts DIR        an order of 255 on 1.8 with a loop left
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
  *   player-test posloop-wav MODULE RULESET NAME CALL OUT.wav
  *                                   one pattern-loop seek scenario's output, for the WAV gate
@@ -2390,8 +2391,47 @@ static int rules(const char *list, int n, char **files, int write)
 	return bad != 0;
 }
 
+/* An order of 255 on 1.8, with a loop left: the song goes on at its restart order, and an
+ * XM plays a 255 there as 64 empty rows. A row has 1764 frames and a pattern 4 rows. */
+static int restarts(const char *dir)
+{
+	enum { PATTERN = 4 * 1764, MARKER = 64 * 1764 };
+	static const struct { const char *name; size_t frames; } songs[] = {
+		{ "p-xm-z-orders-0-1-255-restart-0.xm", 4 * PATTERN },
+		{ "p-xm-z-orders-0-1-255-restart-1.xm", 3 * PATTERN },
+		{ "p-xm-z-orders-0-1-255-restart-2.xm", 2 * PATTERN + MARKER },
+		{ "p-xm-z-orders-0-1-255-2-restart-3.xm", 3 * PATTERN },
+		{ "p-xm-z-orders-255-0-1-restart-0.xm", 2 * PATTERN + MARKER },
+		{ "p-xm-z-orders-255-0-1-restart-1.xm", 2 * PATTERN },
+	};
+	size_t i, bad = 0;
+
+	for (i = 0; i < sizeof(songs) / sizeof(songs[0]); i++) {
+		static float x[2 * 4096];
+		char path[512];
+		tabby_player *p;
+		size_t frames = 0, got = 0;
+
+		snprintf(path, sizeof(path), "%s/%s", dir, songs[i].name);
+		p = player_for(path, TABBY_SONG_RULES_BASS18, 1, 0, NULL, NULL);
+		while (p && frames < 1000000 && (got = tabby_player_render(p, x, 4096, TABBY_PLAYER_FLOAT)) > 0)
+			frames += got;
+		if (frames != songs[i].frames) {
+			fprintf(stderr, "FAIL restarts: %s plays %lu frames, not %lu\n", songs[i].name, (unsigned long)frames,
+				(unsigned long)songs[i].frames);
+			bad++;
+		}
+		tabby_player_destroy(p);
+	}
+	if (!bad)
+		printf("ok   player restarts: %lu songs\n", (unsigned long)i);
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc == 3 && !strcmp(argv[1], "restarts"))
+		return restarts(argv[2]);
 	if (argc == 2 && !strcmp(argv[1], "math"))
 		return math();
 	if (argc == 3 && !strcmp(argv[1], "posloop"))

@@ -1460,6 +1460,14 @@ static float pool_hear(tabby_preview *v, size_t frames)
 	return m;
 }
 
+/* Whether a sample of an MO3 made from a MOD or MTM has a tuning word that's no finetune.
+ * BASS plays nothing with it. */
+static int no_pitch(const struct tabby_song_sample *s, int ruleset)
+{
+	return ruleset != TABBY_SONG_RULES_IT && s->tuning == TABBY_TUNING_MO3 && s->mo3_word > 0x1000 && s->mo3_word < 0xFFFFF000
+		&& (s->made_from == TABBY_SONG_FORMAT_MOD || s->made_from == TABBY_SONG_FORMAT_MTM);
+}
+
 /* A song whose memory is counted */
 static int counted_song(const char *path, int ruleset, struct tabby_song *song)
 {
@@ -1909,7 +1917,8 @@ static void snapshot(int n, char **files)
 			for (channel = 0; channel < 63 && (tabby_song_sequence_channel(song.sequence, channel)->flags
 			    & TABBY_CHANNEL_MUTED || tabby_song_sequence_channel(song.sequence, channel)->volume != 64); channel++)
 				;
-			if (a && b && j <= tabby_song_bank_count(song.bank) && channel < 63) {
+			if (a && b && j <= tabby_song_bank_count(song.bank) && channel < 63
+			    && !no_pitch(tabby_song_bank_sample(song.bank, j), rules[k].ruleset)) {
 				const double hz = song.bank->samples[j - 1].c5speed;
 				uint32_t f, points;
 				int w;
