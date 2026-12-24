@@ -501,12 +501,12 @@ static void model_envelope(const struct tabby_song_instrument *in, int e, struct
 		| ((f & TABBY_INS_ENV_CARRY) ? TABBY_BE_CARRY : 0);
 	if (e == TABBY_ENV_PITCH && (in->flags & TABBY_INS_FILTER))
 		be->flags |= TABBY_BE_FILTER;
-	be->nodes = ev->nodes < 1 ? 1 : ev->nodes > 25 ? 25 : ev->nodes;
+	be->nodes = imin(ev->nodes - ev->filled, 25);
 	be->loop_start = ev->loop_start;
 	be->loop_end = ev->loop_end;
 	be->sustain_start = ev->sustain_start;
 	be->sustain_end = ev->sustain_end;
-	for (k = 0; k < be->nodes; k++) {
+	for (k = 0; k < imin(ev->nodes, 25); k++) {
 		be->ticks[k] = (uint16_t)ev->ticks[k];
 		be->values[k] = (int32_t)ev->values[k] * (e == TABBY_ENV_PITCH ? 32 : 1);
 	}
@@ -1430,6 +1430,8 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 
 		if (in->edited & (TABBY_EDITED_ENVELOPE << e)) {
 			model_envelope(in, e, be);
+			if (!be->nodes)
+				be->nodes = 1;
 			/* XM has nothing to carry them with */
 			be->flags &= ~(unsigned)TABBY_BE_CARRY;
 			continue;

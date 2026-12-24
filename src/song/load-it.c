@@ -287,6 +287,7 @@ static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrumen
 		flg = raw[0];
 		count = raw[1] < 2 ? 2 : raw[1] > 25 ? 25 : raw[1];
 		env->nodes = (uint8_t)count;
+		env->filled = raw[1] < 2 ? (uint8_t)(2 - raw[1]) : 0;
 		env->loop_start = raw[2] > count ? (uint8_t)count : raw[2];
 		env->loop_end = clamp_u8(raw[3], env->loop_start, count);
 		env->sustain_start = raw[4] > count ? (uint8_t)count : raw[4];

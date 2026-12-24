@@ -239,10 +239,31 @@ static void env_jump(struct env_state *e, const struct bass_env *env, int node)
 	env_slope(e, env);
 }
 
+/* An envelope with fewer than two points is off for a note that starts with it */
+static int env_is_on(const struct bass_env *env)
+{
+	return (env->flags & BASS_ENV_ON) && env->nodes >= 2;
+}
+
+static void env_switches(struct env_state *e, const struct bass_env *env)
+{
+	e->sus = (env->flags & BASS_ENV_SUSTAIN) && env->sus_end < env->nodes && env->sus_start <= env->sus_end;
+	e->loop = (env->flags & BASS_ENV_LOOP) && env->loop_end < env->nodes && env->loop_start <= env->loop_end;
+}
+
+/* The instrument that an IT's envelope starts with, or that an edit gives it */
+static void env_take(struct env_state *e, const struct bass_env *env)
+{
+	e->on = env_is_on(env);
+	env_switches(e, env);
+	e->sus_end = env->sus_end < env->nodes ? env->x[env->sus_end] : 0;
+	e->loop_end = env->loop_end < env->nodes ? env->x[env->loop_end] : 0;
+}
+
 static void env_reset(struct env_state *e, const struct bass_env *env)
 {
 	e->ended = 0;
-	e->on = (env->flags & BASS_ENV_ON) != 0;
+	env_take(e, env);
 	if (env->nodes)
 		env_jump(e, env, 0);
 	else
@@ -317,53 +338,72 @@ static void xm_env_seek(struct env_state *e, const struct bass_env *env, int p)
 	e->value = wrap_add(e->value, (int32_t)((uint32_t)e->slope * (uint32_t)(p - 1 - env->x[n])));
 }
 
-/* IT envelopes: the value used is the 16.16 value as it stands, then
- *  1. with the sustain loop on and the key down, pos at the sustain end's x
- *     jumps to the sustain start;
- *  2. otherwise, short of the next node, pos at or past the loop end's x
- *     jumps to the loop start;
- *  3. otherwise (at the next node) the sustain loop, then (unless the
- *     sustain loop holds) the loop, may jump as above; failing both the
- *     envelope moves to the next node, taking its value exactly;
- *  4. without a jump, pos and the value step on.
- * So a node's own value only shows one tick after its x, and a loop from
- * node a to node b runs x_b - x_a + 1 ticks per cycle. */
-static int env_tick_it(struct env_state *e, const struct bass_env *env, int keyon)
+/* The loop's or the sustain's jump. A volume envelope that it takes to the last point keeps
+ * its place. */
+static void env_go_back(struct env_state *e, const struct bass_env *env, int node, int volume)
 {
-	const int value = e->value >> 16;
-	const int n = e->node;
-	const int sus = keyon && (env->flags & BASS_ENV_SUSTAIN) && env->sus_end < env->nodes
-		&& env->sus_start <= env->sus_end;
-	const int loop = (env->flags & BASS_ENV_LOOP) && env->loop_end < env->nodes
-		&& env->loop_start <= env->loop_end;
+	const int pos = e->pos;
+
+	node = MIN(node, env->nodes - 1);
+	env_jump(e, env, node);
+	env_switches(e, env);
+	if (volume && node == env->nodes - 1)
+		e->pos = pos;
+}
+
+/* One tick of an IT's envelope (SPEC-player-bass 6.13, C1 and C9): gives the value, and then
+ * moves on. A number beside a Gxx can put another instrument's points under one that runs. */
+static int env_tick_it(struct env_state *e, const struct bass_env *env, int keyon, int volume)
+{
+	const int value = e->value >> 16, last = env->nodes - 1;
+	const int sus = e->sus && keyon, ahead = e->node < last;
 
 	/* the key coming on again doesn't bring one back to its sustain loop */
 	if (e->ended)
 		return value;
-	if (sus && e->pos == env->x[env->sus_end]) {
-		env_jump(e, env, env->sus_start);
+	if (last < 0) {
+		/* without points it reads as 0 from the next tick on */
+		e->value = 0;
+		e->ended = !volume;
 		return value;
 	}
-	if (n + 1 < env->nodes && e->pos < env->x[n + 1]) {
-		if (loop && e->pos >= env->x[env->loop_end]) {
-			env_jump(e, env, env->loop_start);
+	if (sus && e->pos == e->sus_end) {
+		env_go_back(e, env, env->sus_start, volume);
+		e->ended = !volume && e->node == last;
+		return value;
+	}
+	if (ahead && e->pos < env->x[e->node + 1]) {
+		if (e->loop && e->pos >= e->loop_end) {
+			env_go_back(e, env, env->loop_start, volume);
+			e->ended = !volume && e->node == last;
 			return value;
 		}
 	} else {
-		if (sus && e->pos >= env->x[env->sus_end]) {
-			env_jump(e, env, env->sus_start);
+		if (sus && e->pos >= e->sus_end) {
+			env_go_back(e, env, env->sus_start, volume);
 			return value;
 		}
-		if (!sus && loop && e->pos >= env->x[env->loop_end]) {
-			env_jump(e, env, env->loop_start);
+		if (!sus && e->loop && e->pos >= e->loop_end) {
+			env_go_back(e, env, env->loop_start, volume);
+			e->ended = !volume && e->node == last;
 			return value;
 		}
-		if (n + 1 < env->nodes) {
-			/* back to the node's tick when it's the same as the last one's */
-			env_jump(e, env, n + 1);
+		if (ahead) {
+			/* back to the point's tick when it's the same as the last one's */
+			env_jump(e, env, e->node + 1);
+		} else {
+			e->value = (int32_t)env->y[last] * 65536;
+			e->slope = 0;
 		}
-		if (e->node + 1 >= env->nodes)
-			e->ended = 1;
+		env_switches(e, env);
+		if (e->node >= last) {
+			e->ended = !volume || !((e->loop && e->pos >= e->loop_end)
+				|| (e->sus && keyon && e->pos >= e->sus_end));
+			if (e->ended)
+				return value;
+			if (!ahead)
+				e->node++;
+		}
 	}
 	e->pos++;
 	e->value = wrap_add(e->value, e->slope);
@@ -382,13 +422,6 @@ static void env_seek(struct env_state *e, const struct bass_env *env, int pos)
 		e->value = wrap_add(e->value, (int32_t)((uint32_t)e->slope * (uint32_t)(pos - env->x[n])));
 		e->pos = pos;
 	}
-}
-
-static int env_tick(struct env_state *e, const struct bass_env *env, int keyon, int xm)
-{
-	if (xm)
-		return xm_env_tick(e, env, keyon);
-	return env->nodes < 2 ? e->value >> 16 : env_tick_it(e, env, keyon);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -691,7 +724,7 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 		/* one that S7x switched stays so */
 		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_ON)
 			ch->env_off[k] = 0;
-		e->on = (ip->env[k].flags & BASS_ENV_ON) != 0;
+		env_take(e, &ip->env[k]);
 		if (same_points(&was->env[k], &ip->env[k]))
 			continue;
 		e->ended = 0;
@@ -1408,7 +1441,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 0) && !ch->env_off[0]) {
 		const int runs = !waits || ch->vol_env_started, ended = ch->env[0].ended;
 
-		e = runs ? env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm) : 0;
+		e = runs ? (xm ? xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon)
+			: env_tick_it(&ch->env[0], &ip->env[0], ch->keyon, 1)) : 0;
 		vv = e * vv >> 6;
 		if (runs)
 			ch->env_level = e;
@@ -1432,7 +1466,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	pan = ch->pan;
 	if (ip && ins_mode(en) && bass_env_on(en, ch, 1) && ch->env_off[1] != ENV_NEVER_RAN) {
 		const int pe = waits ? 0 : ch->env_off[1] ? ch->env[1].value >> 16
-			: env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
+			: xm ? xm_env_tick(&ch->env[1], &ip->env[1], ch->keyon)
+			: env_tick_it(&ch->env[1], &ip->env[1], ch->keyon, 0);
 		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
 	}
 	if (it) {
@@ -1454,7 +1489,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	/* frequency */
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;
 	if (ip && ins_mode(en) && bass_env_on(en, ch, 2) && ch->env_off[2] != ENV_NEVER_RAN) {
-		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : env_tick(&ch->env[2], &ip->env[2], ch->keyon, xm);
+		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : xm ? xm_env_tick(&ch->env[2], &ip->env[2], ch->keyon)
+			: env_tick_it(&ch->env[2], &ip->env[2], ch->keyon, 0);
 		if (ip->env[2].flags & BASS_ENV_FILTER) {
 			filter_update(en, ch, pe);
 		} else if (en->flags & BASS_FMT_LINEAR) {

@@ -618,6 +618,9 @@ struct tabby_song_envelope {
 	uint8_t nodes;            /* 0..32 */
 	uint8_t loop_start, loop_end;
 	uint8_t sustain_start, sustain_end;
+	uint8_t filled;           /* IT: how many of the nodes the file doesn't have. One with fewer
+	                             than two is filled up to that, and the BASS rule sets leave
+	                             those out until an edit changes the envelope. */
 	int32_t ticks[TABBY_ENV_NODES];
 	uint8_t values[TABBY_ENV_NODES];
 };

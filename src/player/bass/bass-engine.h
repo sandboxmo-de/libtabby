@@ -67,7 +67,10 @@ struct env_state {
 	int32_t value;          /* 16.16 */
 	int32_t slope;
 	int ended;
-	int on;                 /* IT: whether the instrument it last started with has it on */
+	/* IT */
+	int on;                 /* whether the instrument it last started with has it on */
+	int loop, sus;          /* whether these are in use, which the envelope looks up at its points */
+	int loop_end, sus_end;  /* where they end, in the instrument it started with */
 };
 
 /* An IT's envelope that S77, S79 or S7B has stopped keeps its value, but one stopped in

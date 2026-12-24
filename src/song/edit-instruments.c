@@ -266,9 +266,11 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, str
 	if (memcmp(s.sample_map, was->sample_map, sizeof(s.sample_map)) != 0)
 		edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_MAP;
 	for (k = 0; k < 3; k++) {
+		s.env[k].filled = was->env[k].filled;
 		if (!same_envelope(&s.env[k], &was->env[k])) {
 			if (tidy_envelope(&s.env[k], &was->env[k]) != 0)
 				return TABBY_SONG_ERR_ARGUMENT;
+			s.env[k].filled = 0;
 			edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_ENVELOPE << k;
 		}
 		set_unused_slots(&s.env[k], &was->env[k]);
