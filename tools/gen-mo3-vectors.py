@@ -336,6 +336,24 @@ for fl in (F_IT | F_NOTXM, 0, F_NOTXM):
     case('o13-notes-%s' % TYPE_NAME[fl], container(m),
          all3(['[patterns]'] + ['%d 0 01:%02x' % (i, n) for i, n in enumerate(notes)]))
 
+# the note parameters that BASS has nothing for, each in the row after a note that's held
+# (8.1, 10.3)
+for fl in (F_IT | F_NOTXM | F_INSMODE, F_S3M | F_NOTXM, F_MOD | F_NOTXM, F_NOTXM, 0):
+    values = (range(120, 187), range(187, 253))
+    square = bytes([40] * 32 + [216] * 32)
+    rec = smp_record(length=64, loop=(0, 64), flags=0x10, csize=0, word=8363 if fl & (F_IT | F_S3M) else 128)
+    tracks = [b''.join(entry(1, [(1, 60), (2, 0)]) + entry(1, [(1, q)]) for q in v) for v in values]
+    m = music(hdr=header(channels=1, orders=2, patterns=2, tracks=2, ninst=1, nsmp=1, speed=3, flags=fl), orders=(0, 1),
+              table=[0, 1], rows=[2 * len(v) for v in values], tracks=tracks, instruments=[(b'', b'', ins_record(fade=2000))],
+              samples=[(b'', b'', rec, None)])
+    lines = ['[patterns]']
+    for p, v in enumerate(values):
+        lines.append('pattern %d rows %d width 1 *' % (p, 2 * len(v)))
+        for i, q in enumerate(v):
+            lines += ['%d 0 01:3c 02:00' % (2 * i), '%d 0 01:%02x' % (2 * i + 1, q)]
+    lines += ['[derive bass]', '0 0 61 1'] + ['!%d 0 *' % (2 * i + 1) for i in range(67)]
+    case('o13-held-%s' % TYPE_NAME[fl & ~F_INSMODE], container(m, version=3, samples=square), all3(lines))
+
 # ---------------------------------------------------------------------------------------------
 # Instruments and samples (items 14..21)
 

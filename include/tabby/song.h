@@ -417,7 +417,8 @@ const uint8_t *tabby_song_sequence_orders(const tabby_song_sequence *q, uint32_t
 #define TABBY_NOTE_NONE    0
 #define TABBY_NOTE_FIRST   1
 #define TABBY_NOTE_LAST    120
-#define TABBY_NOTE_IGNORED 0xFFFC  /* S3M notes past B-9 under a BASS rule set */
+#define TABBY_NOTE_IGNORED 0xFFFC  /* S3M notes past B-9 under a BASS rule set, and MO3
+                                    * notes that BASS has nothing for: a fade for the IT rules */
 #define TABBY_NOTE_FADE    0xFFFD
 #define TABBY_NOTE_CUT     0xFFFE
 #define TABBY_NOTE_OFF     0xFFFF

@@ -425,6 +425,7 @@ check-edit: $(TESTDIR)/edit-test
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
+	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3)
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
@@ -434,6 +435,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
+	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

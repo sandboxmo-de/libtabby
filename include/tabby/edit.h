@@ -136,12 +136,14 @@ enum {
  * BASS. In a pattern staged in the IT form, and in an IT song, it stores the
  * cell as it is, and gives TABBY_CELL_SAME but for the channels below.
  *
- * Parts that already read as the cell's are kept as they're stored, and count
- * as TABBY_CELL_SAME. An MO3's note above TABBY_NOTE_LAST reads as no note, so it stays
- * until the cell gets another one. TABBY_CELL_DIFFERS is for a command the format has and
- * BASS doesn't play, or plays in its own way, such as XM's M. It's never
- * given for a song BASS doesn't load. After TABBY_CELL_NO_SOURCE the program
- * can end the edit and stage the pattern in the IT form in a new one.
+ * Parts that already read as the cell's are kept as they're stored, and count as
+ * TABBY_CELL_SAME. An MO3's note above TABBY_NOTE_LAST reads as no note, so it stays
+ * until the cell gets another one, even when the cell written is empty. BASS still
+ * plays it, so that gives TABBY_CELL_DIFFERS. To delete such a note, clear it in the
+ * grid. TABBY_CELL_DIFFERS is for a command the format has and BASS doesn't play, or
+ * plays in its own way, such as XM's M. It's never given for a song BASS doesn't load.
+ * After TABBY_CELL_NO_SOURCE the program can end the edit and stage the pattern in the
+ * IT form in a new one.
  *
  * In an S3M or MTM, any cell with something in it also gives TABBY_CELL_DIFFERS
  * on a channel that stays off under the BASS rules, in both forms: one the file

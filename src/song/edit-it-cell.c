@@ -781,7 +781,7 @@ static int bass_note(const struct tabby_bass_cell *c)
 }
 
 /* 1 when BASS plays something else for c than for the IT cell. The parts
- * that were in the song before count as right. */
+ * that were in the song before count as right, but for a high note. */
 static int differs(const struct job *j, const struct tabby_song_cell *c, int note_kept, int ins_kept, int kept)
 {
 	const unsigned bass = 1u << TABBY_SONG_RULES_BASS20 | 1u << TABBY_SONG_RULES_BASS18;
@@ -793,6 +793,9 @@ static int differs(const struct job *j, const struct tabby_song_cell *c, int not
 
 	if (!(tabby_song_sequence_rulesets(j->q) & bass))
 		return 0;
+	/* an MO3's high note that the IT form can't show: BASS still plays it */
+	if (j->format == TABBY_SONG_FORMAT_MO3 && c->note > TABBY_NOTE_LAST && c->note < TABBY_NOTE_IGNORED)
+		return 1;
 	tabby_bass_kind_of(j->q, &kind);
 	tabby_bass_source_cell(&kind, &a, &from_a);
 	tabby_bass_note_cell(&kind, &b, &from_b);

@@ -417,6 +417,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		file(GLOB TABBY_HIGH_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-notes-*.mo3
 			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*-notes-60.mo3)
 		add_test(NAME edit-high-notes COMMAND tabby-edit-test high-notes ${TABBY_HIGH_NOTE_FILES})
+		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
+		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES})
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)

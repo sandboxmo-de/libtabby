@@ -247,6 +247,8 @@ unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint
 		v = 254;
 	else if (c->note == TABBY_NOTE_FADE)
 		v = 253;
+	else if (c->note == TABBY_NOTE_IGNORED)
+		v = 252;        /* 120 to 252 all do the same */
 	if (v >= 0) {
 		cmds[2 * n] = 0x01;
 		cmds[2 * n++ + 1] = (uint8_t)v;
@@ -351,7 +353,8 @@ void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
 			else if (v == 254)
 				out->note = TABBY_NOTE_CUT;
 			else
-				out->note = TABBY_NOTE_FADE;
+				/* a fade for the IT rules, but BASS only knows 253 */
+				out->note = v == 253 ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED;
 		} else if (k == 0x02) {
 			out->instrument = (uint16_t)((v + 1) & 255);
 		} else if (k != 0 && slot < 4) {

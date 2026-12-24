@@ -22,6 +22,7 @@
  *                                    rules, and the same sound under BASS up to the song's end
  *   edit-test form-back FILE...     patterns converted to the IT form and brought back, as an undo does
  *   edit-test high-notes FILE...    an MO3's notes above the IT form's highest one, kept through edits
+ *   edit-test ignored-notes FILE... an MO3's note values that BASS has nothing for, kept through edits
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -5376,6 +5377,13 @@ static int put_cell(struct cell_song *s, uint32_t row, uint32_t channel, const s
 	return r;
 }
 
+/* A note that only an MO3's own form has. BASS plays it, whatever the IT form shows. */
+static int has_high_note(const struct cell_song *s, const struct tabby_song_cell *c)
+{
+	return s->format == TABBY_SONG_FORMAT_MO3 && c->note > TABBY_NOTE_LAST && c->note < TABBY_NOTE_IGNORED
+		&& (tabby_song_sequence_rulesets(s->q) & (1u << TABBY_SONG_RULES_BASS20)) != 0;
+}
+
 /* A source cell: its IT form written into an empty cell, and back over itself */
 static void there_and_back(struct cell_song *s, const struct tabby_song_cell *c)
 {
@@ -5390,7 +5398,7 @@ static void there_and_back(struct cell_song *s, const struct tabby_song_cell *c)
 	put_cell(s, row, channel, &empty, &it, c);
 	*at = *c;
 	r = tabby_edit_it_cell(s->e, s->pattern, row, channel, &it);
-	if (r != TABBY_CELL_SAME || memcmp(at, c, sizeof(*c)))
+	if (r != (has_high_note(s, c) ? TABBY_CELL_DIFFERS : TABBY_CELL_SAME) || memcmp(at, c, sizeof(*c)))
 		complain(s, "its own IT form changed it", &it, at, c, r);
 	/* another note, then another instrument: the commands stay as they're stored */
 	for (part = 0; part < 2; part++) {
@@ -5405,7 +5413,7 @@ static void there_and_back(struct cell_song *s, const struct tabby_song_cell *c)
 			continue;
 		*at = *c;
 		r = tabby_edit_it_cell(s->e, s->pattern, row, channel, &typed);
-		if (r != TABBY_CELL_SAME || memcmp(at, &want, sizeof(want)))
+		if (r != (has_high_note(s, &want) ? TABBY_CELL_DIFFERS : TABBY_CELL_SAME) || memcmp(at, &want, sizeof(want)))
 			complain(s, part ? "a new instrument changed more" : "a new note changed more", &typed, at, c, r);
 	}
 	memset(at, 0, sizeof(*at));
@@ -5579,6 +5587,11 @@ static void notes(struct cell_song *s)
 	for (n = 0; n < (mod ? 4096 : s->format == TABBY_SONG_FORMAT_MO3 ? 121 + tabby_mo3_note_shift(s->from) : 121); n++)
 		for (k = 0; k < 4; k++) {
 			c = make_cell(n, instruments[k], 0, 0, 0, 0);
+			there_and_back(s, &c);
+		}
+	if (s->format == TABBY_SONG_FORMAT_MO3)
+		for (k = 0; k < 4; k++) {
+			c = make_cell(TABBY_NOTE_IGNORED, instruments[k], 0, 0, 0, 0);
 			there_and_back(s, &c);
 		}
 	if (s->format == TABBY_SONG_FORMAT_XM)
@@ -7309,7 +7322,7 @@ static void high_notes(int n, char **files)
 			uint32_t p, r, c;
 			tabby_edit *e;
 			char name[1100];
-			int from;
+			int from, kept_note;
 
 			if (import(files[i], rules[k].ruleset, NULL, &a) != TABBY_SONG_OK)
 				continue;
@@ -7339,9 +7352,21 @@ static void high_notes(int n, char **files)
 				tabby_itr_to_cell(&read, &shown);
 			}
 			CHECK(shown.note == TABBY_NOTE_NONE, "%s: the IT rules read note %d", name, shown.note);
+			/* deleted there: the note stays, and the result says that BASS still plays it */
+			memset(&it, 0, sizeof(it));
+			kept_note = tabby_song_sequence_rulesets(b.sequence) & (1u << TABBY_SONG_RULES_BASS20 | 1u << TABBY_SONG_RULES_BASS18)
+				? TABBY_CELL_DIFFERS : TABBY_CELL_SAME;
+			CHECK(tabby_edit_it_cell(e, p, r, c, &it) == kept_note, "%s: an empty cell over the note", name);
+			CHECK(grid[r * 64 + c].note == was.note && !grid[r * 64 + c].instrument, "%s: an empty cell gave note %d", name,
+				grid[r * 64 + c].note);
+			memset(&grid[r * 64 + c], 0, sizeof(*grid));
+			CHECK(tabby_edit_it_cell(e, p, r, c, &it) == TABBY_CELL_SAME && tabby_song_cell_empty(&grid[r * 64 + c]),
+				"%s: an empty cell over an empty one", name);
+			grid[r * 64 + c] = was;
 			it = shown;
 			it.instrument = shown.instrument == 1 ? 2 : 1;
-			CHECK(tabby_edit_it_cell(e, p, r, c, &it) == TABBY_CELL_SAME, "%s: an instrument beside the note", name);
+			CHECK(tabby_edit_it_cell(e, p, r, c, &it) == kept_note,
+				"%s: an instrument beside the note", name);
 			now = grid[r * 64 + c];
 			CHECK(now.note == was.note && now.instrument == it.instrument && !memcmp(now.type, was.type, sizeof(now.type))
 				&& !memcmp(now.param, was.param, sizeof(now.param)), "%s: the instrument changed more", name);
@@ -7402,11 +7427,75 @@ static void high_notes(int n, char **files)
 	}
 }
 
+/* The o13-held files: a held note in every second row, and after each one of the values
+ * 120 to 252, which BASS has nothing for */
+static void ignored_notes(int n, char **files)
+{
+	int i, k;
+
+	CHECK(n == 5, "%d files", n);
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song a, b, off;
+			struct tabby_song_cell c, it, *grid;
+			unsigned values = 0;
+			uint32_t p, r;
+			tabby_player *x, *y;
+			tabby_edit *e;
+			char name[1100];
+
+			snprintf(name, sizeof(name), "%s %s", files[i], rules[k].name);
+			if (import(files[i], rules[k].ruleset, NULL, &a) != TABBY_SONG_OK) {
+				CHECK(0, "%s: no import", name);
+				continue;
+			}
+			import(files[i], rules[k].ruleset, NULL, &b);
+			import(files[i], rules[k].ruleset, NULL, &off);
+			for (p = 0; p < 2; p++)
+				for (r = 1; (int32_t)r < tabby_song_pattern_rows(a.sequence, p); r += 2) {
+					tabby_song_cell_get(a.sequence, p, r, 0, &c);
+					values += c.note == TABBY_NOTE_IGNORED;
+				}
+			CHECK(values == 133, "%s: %u ignored notes", name, values);
+
+			/* staged as it is */
+			tabby_edit_begin(&e, b.sequence);
+			stage_all(e, b.sequence, TABBY_FORM_SOURCE);
+			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a copy", name);
+			CHECK(same_stored(a.sequence, b.sequence), "%s: a copy has other cells", name);
+			same_from_top(name, "a copy", &a, &b, rules[k].ruleset);
+
+			/* a volume typed beside one leaves it there. The IT rules show a fade. */
+			tabby_edit_begin(&e, b.sequence);
+			grid = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+			it = make_cell(TABBY_NOTE_FADE, 0, TABBY_CMD_IT_VOLUME, 20, 0, 0);
+			CHECK(tabby_edit_it_cell(e, 0, 1, 0, &it) == TABBY_CELL_SAME && grid[64].note == TABBY_NOTE_IGNORED
+				&& grid[64].type[0] != TABBY_CMD_NONE, "%s: a volume beside it", name);
+			tabby_edit_end(e);
+
+			/* one that's a real fade is a note off for BASS, which the files are made to let hear */
+			tabby_edit_begin(&e, off.sequence);
+			grid = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+			grid[64].note = TABBY_NOTE_FADE;
+			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a fade", name);
+			x = player_on(&a, rules[k].ruleset, 0, NULL);
+			y = player_on(&off, rules[k].ruleset, 0, NULL);
+			CHECK(x && y, "%s: no player", name);
+			if (x && y)
+				CHECK(same_rest(x, y) == (rules[k].ruleset == TABBY_SONG_RULES_IT), "%s: a fade in its place", name);
+			tabby_player_destroy(x);
+			tabby_player_destroy(y);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+			tabby_song_release(&off);
+		}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
