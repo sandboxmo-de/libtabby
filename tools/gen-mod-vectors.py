@@ -440,12 +440,13 @@ def adpcm_bytes(table, codes):
     return b'ADPCM' + bytes(t & 0xFF for t in table) + bytes(codes)
 
 
-def adpcm_points(table, codes, length):
+def adpcm_points(table, codes, length, clamp=False):
     out, v = [], 0
     for b in codes:
         for nib in (b & 15, b >> 4):
-            v = (v + table[nib]) & 0xFF
-            out.append(v)
+            v += table[nib]
+            v = max(-128, min(127, v)) if clamp else (v + 128) % 256 - 128
+            out.append(v & 0xFF)
     return bytes(out[:length])
 
 
@@ -496,6 +497,16 @@ for at, loops in ((0, False), (1, True), (3, True), (4, False), (5, False)):
         (rs, ['[profile]', 'modwalk ' + ('schism' if rs == 'it' else 'bass differs' if on else 'bass same'),
               '[samples]', 'smp 1 len 8 loop %s * flags %s *' % (points, 'loop' if on else '-')])
         for rs, on in (('it', False), ('bass20', False), ('bass18', loops))])
+# ModPlug ADPCM whose sums leave the 8-bit range: BASS's rules clamp them, the IT rules wrap. The
+# second file's stay inside, the last ones at both ends of the range.
+steps = [100, 28, 27, 1, -100, -128, -127, -1] + [0] * 8
+for name, codes, on in (('over', [0x00, 0x03, 0x54, 0x45], True), ('edge', [0x20, 0x56, 0x40, 0x21], False)):
+    f = mod(samples=[smp(b'adpcm', 4), smp(b'after', 2)], patterns=[pattern(4)], data=adpcm_bytes(steps, codes) + b'\1\2\3\4')
+    case('m16-adpcm-' + name, f, [
+        (rs, ['[profile]', 'modwalk ' + ('schism' if rs == 'it' else 'bass differs' if on else 'bass same'),
+              '[samples]', 'smp 1 len 8 * data %s' % sha(adpcm_points(steps, codes, 8, rs != 'it')), 'smp 2 len 4 * data %s' % sha(b'\1\2\3\4')])
+        for rs in ('it', 'bass20', 'bass18')]
+        + [('bass20 -s', ['[profile]', 'modwalk bass ' + ('differs' if on else 'same')])])
 
 # ---------------------------------------------------------------------------------------------
 # Cells (items 11..15)

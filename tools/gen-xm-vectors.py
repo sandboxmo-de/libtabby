@@ -925,6 +925,12 @@ case('x28-sample-types', f, both([
     'smp 6 len 4 loop 1 3 sus 0 0 * flags stereo,loop,pan * data %s' % sha(bytes([1, 5, 2, 6, 3, 7, 4, 8])),
     '[edge bass]', 'smp 1 ' + edge_bass(list(range(8)), 1, 8, 8, (2, 6, True), None)]))
 
+# ADPCM sums that leave the 8-bit range wrap under every rule set
+steps = [100, 100, 100, 100] + [0x9C] * 12
+ins = instrument(name=b'w', keymap=[0] * 96, samples=[
+    (sample_header(length=8, res=0xAD, name=b'wrap'), bytes(steps) + bytes([0x10, 0x32, 0x54, 0x76]))])
+case('x28-adpcm-wrap', song_with([ins]), both(['[samples]', 'smp 1 len 8 * data %s' % sha(adpcm(steps, [0x10, 0x32, 0x54, 0x76], 8))]))
+
 # 29: finetunes and relative notes
 tunes = [(-128, -48), (-1, 0), (127, 71), (0, 0), (5, -12)]
 ins = instrument(name=b'f', keymap=[0] * 96,

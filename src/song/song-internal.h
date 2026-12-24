@@ -199,6 +199,9 @@ struct tabby_song_sequence {
 	/* MO3: 1 when an edit gave the song the other kind of pitch slides than the file's, which
 	 * its samples' tuning words are for */
 	uint8_t mo3_slides_turned;
+	/* S3M and MTM: the channels without a cell in the file, which an edit can add under the
+	 * BASS rules (SPEC-edit 8.2) */
+	uint64_t empty_channels;
 	uint32_t pattern_slots;
 	struct tabby_song_pattern *patterns;
 	struct tabby_mo3_tracks tracks;   /* MO3; block NULL otherwise */
@@ -334,8 +337,9 @@ int tabby_song_edit_open(const tabby_song_sequence *q);
 
 /* The pattern numbers a song's format allows: below this */
 uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q);
-/* Whether a cell holds only what its form, in a song of the format, can say */
-int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form);
+/* Whether a cell holds only what its form, in a song of the format, can say.
+ * made_from counts for an MO3 only: its highest note depends on it. */
+int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_from, int form);
 
 /* Patterns an edit can reach, for the changed sets: bit n is pattern n */
 #define TABBY_CHANGED_BYTES (65536 / 8)
@@ -404,6 +408,8 @@ struct tabby_import {
 	int structure_only;
 	int cut_samples;      /* keep what's there of sample data the file cuts short */
 	int samples_cut;      /* and there was such a sample */
+	int clamp_adpcm;      /* ModPlug ADPCM stays in the 8-bit range instead of wrapping */
+	int adpcm_clamped;    /* and there was a sample that left it */
 	int nomem;            /* sticky: an allocation failed that ends the import */
 	int partial;          /* TABBY_SONG_OOM_PARTIAL */
 	tabby_song_sequence *q;
@@ -485,6 +491,9 @@ void tabby_import_sample_cut_off(struct tabby_import *imp, struct tabby_song_sam
 /* Moves past a sample's data in a structure-only import. When the data isn't
  * all there the reader stays, or goes to the end with imp->cut_samples. */
 void tabby_import_sample_pass(struct tabby_import *imp, int64_t bytes);
+/* The same for ModPlug ADPCM after its tag, which also sets
+ * imp->adpcm_clamped as reading the data would */
+void tabby_import_adpcm_pass(struct tabby_import *imp, uint32_t frames);
 /* The loop fix-up of SPEC-song 8.8 */
 void tabby_song_loop_fixup(struct tabby_song_sample *s);
 /* Gives sample n the one-point AdLib placeholder */
@@ -518,6 +527,9 @@ int tabby_import_mo3(struct tabby_import *imp);
 int tabby_probe_mo3(const void *data, size_t size);
 /* How far a MOD, XM or S3M pattern's notes sit above the MO3 track's */
 int tabby_mo3_note_shift(int made_from);
+/* How many of the track's note values are notes in a cell: 120, or 177 in an MO3 made from a MOD
+ * or MTM. The rest up to 253 are ignored notes. */
+int tabby_mo3_note_count(int made_from);
 /* A stored MO3 cell back as track commands, (number, value) pairs: at most
  * 6. Returns how many. */
 unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint8_t cmds[12]);
@@ -624,6 +636,15 @@ void tabby_itr_free_patterns(struct tabby_itr_song *s, const uint8_t own[30]);
 int tabby_itr_derive_pattern(const tabby_song_sequence *q, uint32_t p, struct tabby_song_mem *mem,
 	struct tabby_itr_pattern *out);
 void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern *pat);
+/* The same for stored, as if it were pattern p of the sequence */
+int tabby_itr_derive_stored(const tabby_song_sequence *q, uint32_t p, const struct tabby_song_pattern *stored,
+	struct tabby_song_mem *mem, struct tabby_itr_pattern *out);
+/* One source-form cell on its own, in any format but 669 and STM */
+void tabby_itr_source_cell(const tabby_song_sequence *q, const struct tabby_song_cell *in, uint32_t channel,
+	struct tabby_itr_cell *out);
+/* The row of an MTM's pattern p, with so many rows, that gets a break for being
+ * the last one that counts; -1 for none */
+int tabby_itr_mtm_break_row(const tabby_song_sequence *q, uint32_t p, uint32_t rows);
 /* An IT-rules cell as a stored one in the IT form. Commands IT has no
  * letter for take the types of tabby/song.h that mean the same. */
 void tabby_itr_to_cell(const struct tabby_itr_cell *in, struct tabby_song_cell *out);
@@ -688,7 +709,8 @@ enum {
 #define TABBY_BASS_NOTE_CUT 0xFE
 
 struct tabby_bass_cell {
-	uint8_t note;           /* 0 none, 1..120, TABBY_BASS_NOTE_* */
+	uint8_t note;           /* 0 none, 1..120, TABBY_BASS_NOTE_*. 121..253 are an MO3 track's values 120
+	                         * to 252 (SPEC-load-mo3 10.3). */
 	uint8_t instrument;
 	uint8_t count;
 	uint16_t cmd[4];
@@ -772,16 +794,17 @@ struct tabby_bass_song {
 	uint32_t rows_count;     /* at least pattern_count and 256 */
 	int end_marker;          /* XM, MTM and MO3 on 1.x: an order entry of 255 ends the song */
 	int it_orders;           /* the order list is in the IT form: 254 and 255 are markers */
-	/* IT and S3M: per pattern slot, the channels the used-channel scan finds */
+	/* IT, S3M and MTM: per pattern slot, the channels the used-channel scan finds, and in an
+	 * S3M or MTM those an edited pattern has cells on that can add a channel */
 	struct tabby_bass_scan {
-		uint64_t used;
+		uint64_t used, typed;
 	} *scan;
 	uint32_t scan_count;
 	/* what tabby_bass_row() needs: the format and the channels it reads */
 	int source;              /* TABBY_SONG_FORMAT_* */
 	uint32_t width;
 	int rule1x;              /* BASS 1.x's rules: S3M's channels, IT's patterns */
-	int first_used;          /* S3M: the first used channel */
+	int first_used;          /* S3M: the first used channel, not counting those an edit added */
 	uint32_t sample_count;
 	struct tabby_bass_sample *samples;
 	uint32_t instrument_count;
@@ -791,6 +814,11 @@ struct tabby_bass_song {
 /* 1 when the BASS player can start on the content under a BASS rule set
  * (TESTPLAN 3.1, "unavailable") */
 int tabby_bass_available(const tabby_song_sequence *q, int ruleset);
+/* 1 for a channel of an S3M or MTM that's silent under the BASS rules whatever is typed on it.
+ * ch is the channel, or what an edit makes of it. */
+int tabby_bass_stays_off(const tabby_song_sequence *q, const struct tabby_song_channel *ch, uint32_t n);
+/* The pan of an S3M's channel by its header (SPEC-load-s3m 8.2), with the setting byte setting */
+int tabby_bass_s3m_pan(const tabby_song_sequence *q, int channel, int setting);
 /* Derives into out (which keeps a pointer to mem for the free), by the
  * sequence's source format. 0, TABBY_SONG_ERR_NOMEM, or
  * TABBY_SONG_ERR_UNSUPPORTED for a format without a derivation, with nothing
@@ -826,6 +854,13 @@ int tabby_bass_note_shift(const struct tabby_bass_kind *k);
 /* An IT-form cell as the player reads it in such a song */
 void tabby_bass_note_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
 	struct tabby_bass_cell *out);
+/* And one in the song's own form, in a format BASS loads. An S3M's X is read
+ * as 2.0 does. */
+void tabby_bass_source_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
+	struct tabby_bass_cell *out);
+/* The kind of a sequence whose BASS form hasn't been derived; flags only has
+ * TABBY_BF_IT, or for an MO3 its header's word */
+void tabby_bass_kind_of(const tabby_song_sequence *q, struct tabby_bass_kind *k);
 /* The records of a sample or an instrument from anywhere, for a note in such
  * a song. One of the song's own format gives what the derivation gives; any
  * other is converted from its C5 speed and IT-rules values. In a MOD song the

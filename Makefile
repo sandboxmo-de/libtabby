@@ -40,7 +40,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
+	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
@@ -335,8 +335,10 @@ $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c
 MTM_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mtm-*.mtm) $(wildcard tests/player/vectors/p-mtm-*.mo3))
 XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wildcard tests/player/vectors/p-xm-*.xm) \
 	$(wildcard tests/player/vectors/p-xma-*.xm) $(wildcard tests/player/vectors/p-mo3-z-*.mo3))
-S3M_PLAYER_FILES = $(sort $(foreach k,r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
-	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3))
+# p-s3m-add-volumes is only for the edit test
+S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
+	$(foreach k,add r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
+	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3)))
 PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MOD_PLAYER_FILES) \
 	$(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
@@ -389,6 +391,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # damaged songs and states
 # Songs for the edit tests, with the reference player's renders in edit-renders.txt
 EDIT_VECTORS = $(sort $(wildcard tests/player/edit-vectors/*))
+ADD_CHANNEL_FILES = $(sort $(wildcard tests/player/vectors/p-*-add-*))
 IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
 	tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi
 $(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
@@ -412,12 +415,18 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
 # an edited song against an import of it, the IT form, the out-of-memory sweep, random edits, and
 # edits beside two rendering threads (pthreads)
-EDIT_CASES = api position same fresh it-form slides samples voices moves instruments envelopes settings tuning previews oom fuzz threads
+# The MO3s with notes above the IT form's highest one
+HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
+	$(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3))
+EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews oom fuzz threads
 $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
 check-edit: $(TESTDIR)/edit-test
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
+	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
+	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3)
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
@@ -425,6 +434,9 @@ $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTD
 
 check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
+	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
+	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

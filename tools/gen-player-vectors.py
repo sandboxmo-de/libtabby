@@ -20,8 +20,11 @@ BASS plays MTM files by, one or two in each (SPEC-load-mtm 8.2). The p-mod-*.mod
 p-xm-*.xm (linear slides) and p-xma-*.xm (Amiga slides) are the same songs in those formats, which
 share most of the rules, and the p-xm-ins-*.xm and p-xm-gvol.xm have the ones about XM instruments
 and XM's global volume (SPEC-player-bass 6.11). The p-mod-a-*.mod, p-mod-d-*.mod and p-*-g-*
-files have the samples BASS's loader reads its own way: very short ones, 2-byte loops, and data
-the end of the file cuts short (SPEC-load-mod 7.1).
+files have the samples BASS's loader reads its own way: very short ones, 2-byte loops, data
+the end of the file cuts short, and ModPlug ADPCM (SPEC-load-mod 7.1). The p-s3m-add-*.s3m and
+p-mtm-add-*.mtm are for edits that add a channel (SPEC-edit 8.2): in -file the channel is off, in
+-declared the file has it with the cells that are typed, and in -kept the file has the cells and the
+channel off.
 
     python3 tools/gen-player-vectors.py OUTDIR
 """
@@ -618,6 +621,23 @@ def mod_loader_rules():
     # no data, and then its number alone and a note alone
     add('g-cut-0-number', [(2000, 0, 2000), (2000, 0, 1)], sine, {0: (c5, 1), 2: (c5, 2), 4: (0, 1), 5: (30, 0)}, 11)
     add('g-cut-loop', [(3000, 0, 1), (2000, 0, 2000)], first + sine[:100], {0: (c5, 1), 8: (c5, 2)}, 14)
+    # ModPlug ADPCM, beside a plain sample: steps that leave the 8-bit range at the top, the bottom or
+    # both, steps that don't, and every code in turn, whole or cut in the codes, the table or after the tag
+    steps = [0, 1, 2, 4, 8, 16, 32, 64, -1, -2, -4, -8, -16, -32, -64, -128]
+    every = bytes((3 + 7 * i) & 255 for i in range(2000))
+
+    def adpcm(name, codes, first_step=0, left=None, loop=(0, 1), after=True):
+        data = b'ADPCM' + b''.join(map(u8, [first_step] + steps[1:])) + codes
+        smps = [(2000, 0, 1), (2000,) + loop]
+        add('adpcm-' + name, smps, sine + data[:left] if after else data + sine, {0: (c5, 1), 6: (c5, 2)}, 12)
+    for name, codes in (('top', '7757cdee'), ('bottom', 'eede4566'), ('both', '7747ff7c'), ('step-128', 'ff670f56'), ('quiet', '5644cdbb')):
+        adpcm(name, bytes.fromhex(codes) * 500)
+    adpcm('top-loop', bytes.fromhex('7757cdee') * 500, loop=(500, 1000))
+    adpcm('quiet-loop', bytes.fromhex('5644cdbb') * 500, loop=(500, 1000))
+    adpcm('whole', every, 3)
+    adpcm('then', every, after=False)
+    for name, left in (('codes', 5 + 16 + 500), ('table', 5 + 8), ('table-1', 5 + 1), ('tag', 5)):
+        adpcm('cut-' + name, every, 3, left)
     return out
 
 
@@ -625,7 +645,8 @@ def cut_samples():
     """(name, file) for XMs and MTMs whose second sample the end of the file cuts short (SPEC-load-xm 9, SPEC-load-mtm 8.1)"""
     sine = [int(90 * math.sin(math.pi * (i % 32) / 16)) for i in range(3000)]
     out = []
-    # keep: the bytes that are there. The stereo ones end 1001 points into the right channel.
+    # keep: the bytes that are there. The stereo ones end 1001 points into the right channel. A cut inside
+    # the left channel (p-xm-g-stereo-cut-1001 in libtabby-specs' traces) is a known difference from BASS.
     saw = [i % 120 - 77 for i in range(2000)]
     for name, bits, loop, right, keep in (
             ('cut-0', 8, None, [], 0), ('cut-101', 8, None, [], 101), ('16-cut-101', 16, None, [], 101), ('cut-loop', 8, (0, 2000), [], 301),
@@ -643,6 +664,81 @@ def cut_samples():
     song = bytearray(mtm_song([{0: (24, 1, 0, 0), 8: (24, 2, 0, 0)}, {14: (0, 0, 13, 0)}, {}, {}], smps=[shots[0], (wide, 0, 0, 64)], pans=(3, 3, 3, 3)))
     song[66 + 2 * 37 - 1] = 1
     out.append(('p-mtm-g-16-cut-201.mtm', bytes(song[:len(song) - 4000 + 201])))
+    return out
+
+
+def add_channel():
+    """(name, module) of the songs whose third channel an edit adds"""
+    tone = bytes(128 + math.floor(35.2 * math.sin(2 * math.pi * (i % 50) / 50)) for i in range(1000))
+    typed = {2: (0x47, 1, None, 0, 0), 6: (None, 0, 20, 0, 0), 8: (0x50, 1, 40, 4, 4), 11: (None, 0, None, 5, 0x20)}
+    out = []
+
+    def s3m(name, settings, cells=None, at=2, mono=False, pans=None, base=0):
+        body = bytearray(b'test'.ljust(28, b'\0') + b'\x1a\x10\0\0' + u16(2) + u16(1) + u16(1) + u16(0) + u16(0x1320) + u16(2) + b'SCRM')
+        body += bytes([64, 6, 125, 0x30 if mono else 0xB0, 0, 0xFC if pans else 0]) + bytes(10)
+        body += bytes(settings.get(c, 255) for c in range(32)) + b'\x00\xff'
+        rows = {0: {base: (0x40, 1, None, 0, 0)}, 4: {base + 1: (0x44, 1, None, 0, 0)}, 15: {base: (None, 0, None, 3, 0)}}
+        for row, cell in (cells or {}).items():
+            rows.setdefault(row, {})[at] = cell
+        d = b''
+        for row in range(64):
+            for c, (note, ins, vol, fx, param) in sorted(rows.get(row, {}).items()):
+                d += u8(c | (0x20 if note is not None else 0) | (0x40 if vol is not None else 0) | (0x80 if fx else 0))
+                d += u8(note) + u8(ins) if note is not None else b''
+                d += u8(vol) if vol is not None else b''
+                d += u8(fx) + u8(param) if fx else b''
+            d += b'\0'
+        pat = u16(len(d) + 2) + d
+        first = (len(body) + 4 + (32 if pans else 0) + 15) // 16
+        second = first + 5
+        data = second + (len(pat) + 15) // 16
+        body += u16(first) + u16(second) + (bytes(pans.get(c, 0) for c in range(32)) if pans else b'')
+        head = u8(1) + b's'.ljust(12, b'\0') + u8(0) + u16(data) + u32(1000) + u32(0) + u32(1000) + bytes([64, 0, 0, 1]) + u32(8363)
+        head += bytes(12) + b's'.ljust(28, b'\0') + b'SCRS'
+        for blob in (head, pat, tone):
+            body += bytes(-len(body) % 16) + blob
+        out.append(('p-s3m-add-%s.s3m' % name, bytes(body)))
+
+    def pair(name, at, was, now, **kw):
+        s3m(name + '-file', {0: 0, 1: 8, at: was}, **kw)
+        s3m(name + '-declared', {0: 0, 1: 8, at: now}, kw.pop('cells', typed), at, **kw)
+
+    for at, now in ((2, 2), (9, 9), (17, 1), (31, 15)):
+        pair('off-%d' % at, at, 255, now)
+    pair('muted-left', 2, 0x81, 1)
+    pair('muted-right', 2, 0x89, 9)
+    pair('adlib', 2, 16, 2)
+    pair('adlib-muted', 9, 0x90, 9)
+    pair('mono', 9, 255, 9, mono=True)
+    pair('pan-own', 2, 255, 2, pans={0: 0x20, 1: 0x2F, 2: 0x2A})
+    pair('pan-none', 9, 255, 9, pans={0: 0x20, 1: 0x2F, 9: 0x0C})
+    s3m('effect-only-file', {0: 0, 1: 8})
+    s3m('effect-only-declared', {0: 0, 1: 8, 2: 2}, {3: (None, 0, None, 20, 0x60)})
+    for name, setting in (('off', 255), ('muted', 0x81), ('adlib', 16)):
+        s3m(name + '-kept', {0: 0, 1: 8, 2: setting}, typed)
+    # volumes alone on a declared channel, below the ones with notes and above one that's off
+    s3m('volumes', {1: 0, 2: 1, 3: 8}, {2: (None, 0, 40, 0, 0), 6: (None, 0, 9, 0, 0)}, 1, base=2)
+
+    def mtm(name, count, at=None):
+        cells = [{0: (24, 1, 0, 0), 15: (0, 0, 13, 0)}, {4: (28, 1, 0, 0)},
+                 {2: (31, 1, 0, 0), 6: (0, 0, 12, 20), 8: (40, 1, 10, 4), 11: (0, 0, 1, 8)}]
+        body = b''
+        for t in cells:
+            rows = b''
+            for row in range(64):
+                pitch, ins, fx, param = t.get(row, (0, 0, 0, 0))
+                rows += bytes([pitch << 2 | ins >> 4, (ins & 15) << 4 | fx, param])
+            body += rows
+        body += b''.join(u16(3 if c == at else c + 1 if c < 2 else 0) for c in range(32))
+        h = b'MTM\x10' + b'test'.ljust(20, b'\0') + u16(3) + bytes([0, 0]) + u16(0) + bytes([1, 0, 64, count])
+        h += bytes([3, 12, 1, 5]) + b'\x08' * 27 + b'\x0e'
+        h += b's'.ljust(22, b'\0') + u32(1000) + u32(0) + u32(1000) + bytes([0, 64, 0])
+        out.append(('p-mtm-add-%s.mtm' % name, h + bytes(128) + body + tone))
+
+    for name, at in (('next', 2), ('gap', 3), ('last', 31)):
+        mtm(name + '-file', 2)
+        mtm(name + '-declared', at + 1, at)
+    mtm('off-kept', 2, 2)
     return out
 
 
@@ -742,7 +838,7 @@ def main():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)
-    for name, data in mtm_rules() + xm_only() + mod_loader_rules() + cut_samples():
+    for name, data in mtm_rules() + xm_only() + mod_loader_rules() + cut_samples() + add_channel():
         with open(os.path.join(OUT, name), 'wb') as f:
             f.write(data)
         names.append(name)

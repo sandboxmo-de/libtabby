@@ -1,0 +1,21 @@
+@ it
+[profile]
+modwalk schism
+[samples]
+smp 1 len 8 * data ae89164832aa49718c9676e68ac62885e2a357e197805a85a5b9a0f5dbd47e3c
+smp 2 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a
+@ bass20
+[profile]
+modwalk bass same
+[samples]
+smp 1 len 8 * data ae89164832aa49718c9676e68ac62885e2a357e197805a85a5b9a0f5dbd47e3c
+smp 2 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a
+@ bass18
+[profile]
+modwalk bass same
+[samples]
+smp 1 len 8 * data ae89164832aa49718c9676e68ac62885e2a357e197805a85a5b9a0f5dbd47e3c
+smp 2 len 4 * data 9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a
+@ bass20 -s
+[profile]
+modwalk bass same
