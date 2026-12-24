@@ -365,7 +365,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_S3M_FILES)
 		add_test(NAME player-s3m-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/s3m-renders.txt ${TABBY_S3M_FILES})
-		file(GLOB TABBY_NOTE_VALUE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-nv-*.mo3)
+		file(GLOB TABBY_NOTE_VALUE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-nv*-*.mo3)
 		list(SORT TABBY_NOTE_VALUE_FILES)
 		# the list has the ones that the player has all the rules for
 		file(STRINGS ${PROJECT_SOURCE_DIR}/tests/player/note-value-renders.txt TABBY_NOTE_VALUE_RULE_FILES)

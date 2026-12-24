@@ -2561,7 +2561,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, n, note, smpnum, i;
+	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, n, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
 	/* most cells are blank */
@@ -2596,10 +2596,12 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		else if (porta)
 			given = 121; /* an XM slides to this one for all of them */
 		else if (!c->instr || instrument_of(en, c->instr))
-			given = 0; /* and else has no note there, unless the number doesn't exist */
+			unplayed = 1; /* and else has no note there, unless the number doesn't exist */
 	}
+	if (unplayed)
+		given = 0;
 	/* a delay with no note in the cell plays the last one again */
-	n = late && !given ? ch->start_note : given < BASS_NOTE_CUT ? given - 1 : -1;
+	n = late && !given && !unplayed ? ch->start_note : given < BASS_NOTE_CUT ? given - 1 : -1;
 
 	if (c->instr) {
 		ch->ins = c->instr;
@@ -2756,6 +2758,9 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		number_defaults(en, ch, -1);
 		if (xm)
 			restart_by_number(en, ch);
+	} else if (late && unplayed && has_vol_env(ch) && ch->has_sample) {
+		/* the delay starts the envelopes, key and fade again without a note too */
+		restart_instrument(en, ch);
 	} else if (mtm && has_offset && ch->v.on) {
 		mtm_move(ch, offset);
 	}

@@ -341,7 +341,7 @@ S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3)))
 # MO3s with the note values 120 to 255 in their tracks. note-value-renders.txt has retail BASS's
 # results for most of them. The others need rules that the player doesn't have yet.
-NOTE_VALUE_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-nv-*.mo3))
+NOTE_VALUE_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-nv*-*.mo3))
 NOTE_VALUE_RULE_FILES = $(addprefix tests/player/vectors/,$(sort $(shell cut -d' ' -f1 tests/player/note-value-renders.txt)))
 PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MOD_PLAYER_FILES) $(NOTE_VALUE_FILES) \
 	$(wildcard tests/song/vectors/it/*.it) \
