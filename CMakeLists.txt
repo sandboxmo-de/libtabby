@@ -414,9 +414,13 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)
 		target_link_libraries(tabby-live-test PRIVATE tabby)
+		# the rows case needs songs with an E0x and XMs
+		file(GLOB TABBY_LIVE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-e00-*.mod
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-j-*.xm)
+		list(SORT TABBY_LIVE_FILES)
 		foreach(c transport loop rows states record notes note-fuzz preview beside pool snapshot formats played oom pool-fuzz)
 			add_test(NAME live-${c} COMMAND tabby-live-test ${c} ${TABBY_PLAYER_FILES}
-				${TABBY_PLAYER_MORE_FILES})
+				${TABBY_PLAYER_MORE_FILES} ${TABBY_LIVE_FILES})
 		endforeach()
 		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)
 		set_target_properties(tabby-play-args-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
