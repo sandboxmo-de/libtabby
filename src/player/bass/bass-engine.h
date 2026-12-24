@@ -69,6 +69,10 @@ struct env_state {
 	int ended;
 };
 
+/* An IT's envelope that S77, S79 or S7B has stopped keeps its value, but one stopped in
+ * the cell that starts the note isn't applied at all */
+enum { ENV_STOPPED = 1, ENV_NEVER_RAN };
+
 /* An XM's tremor: the volume is on, or it's silent. An instrument number resets it: it
  * isn't silent yet, and the next switch opens it. */
 enum { TREMOR_RESET, TREMOR_OPEN, TREMOR_CLOSED };
@@ -110,7 +114,7 @@ struct bass_chan {
 	int32_t fade;
 	int sgv;                /* sample global volume with instrument and random variation */
 	struct env_state env[3];
-	int env_off[3];         /* S77/S79/S7B */
+	int env_off[3];         /* S77/S79/S7B: ENV_STOPPED or ENV_NEVER_RAN, 0 for one that runs */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
 	int vib_store;          /* the offset of the last vibrato tick that computed one, but not in a 2.x IT */
 	int vc_vib;             /* XM: the offset of a volume column's Bx is there, until something ends it */
@@ -185,7 +189,8 @@ struct bass_chan {
 	int short_ramp;         /* a 220-frame ramp event this tick */
 	int vv;                 /* voice volume this tick */
 	int vv_zero;            /* voice volume was 0 last tick */
-	int stop_next;          /* IT fade reached 0: the voice stops when the next tick starts */
+	int stop_next;          /* IT fade reached 0: the voice stops on the next tick, a channel's
+	                         * once the row's cell has been read */
 	int freq;
 };
 
@@ -348,9 +353,9 @@ static inline void bass_tick_begin(struct bass_chan *ch)
 		ch->v.cur[0] = ch->v.cur[1] = 0;
 	}
 	if (ch->stop_next) {
-		ch->stop_next = 0;
-		ch->v.on = 0;
 		ch->v.cur[0] = ch->v.cur[1] = 0;
+		if (ch->master >= 0)
+			ch->stop_next = ch->v.on = 0;
 	}
 	ch->new_note = 0;
 	ch->short_ramp = 0;

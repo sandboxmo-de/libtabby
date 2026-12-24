@@ -790,6 +790,10 @@ static void old_note_action(struct bass_engine *en, struct bass_chan *ch, int gx
 
 	if (!ch->v.on)
 		return;
+	if (ch->stop_next) {
+		ch->stop_next = ch->v.on = 0;
+		return;
+	}
 	nna = (it_ins_mode(en) && ch->voice_ip && !gxx_restart) ? ch->nna : 0;
 	if (nna == 0) {
 		/* the voice itself is restarted by the new note */
@@ -912,6 +916,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	}
 
 	ch->no_dup = 0;
+	memset(ch->env_off, 0, sizeof(ch->env_off));
 	ch->id = en->live ? en->live->id : 0;
 	ch->smpnum = smpnum;
 	ch->si = si;
@@ -1384,7 +1389,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	} else {
 		vv = (int)((gvol * (uint32_t)vol * (uint32_t)(xm ? ch->heard_fade : ch->fade)) >> 13);
 	}
-	if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
+	if (ch->env_off[0] == ENV_STOPPED) {
+		vv = (ch->env[0].value >> 16) * vv >> 6;
+	} else if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
 		const int runs = !waits || ch->vol_env_started, ended = ch->env[0].ended;
 
 		e = runs ? env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm) : 0;
@@ -1409,8 +1416,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* pan */
 	pan = ch->pan;
-	if (ip && ins_mode(en) && (ip->env[1].flags & BASS_ENV_ON) && !ch->env_off[1]) {
-		const int pe = waits ? 0 : env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
+	if (ip && ins_mode(en) && (ip->env[1].flags & BASS_ENV_ON) && ch->env_off[1] != ENV_NEVER_RAN) {
+		const int pe = waits ? 0 : ch->env_off[1] ? ch->env[1].value >> 16
+			: env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
 		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
 	}
 	if (it) {
@@ -1431,8 +1439,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* frequency */
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;
-	if (ip && ins_mode(en) && (ip->env[2].flags & BASS_ENV_ON) && !ch->env_off[2]) {
-		const int pe = env_tick(&ch->env[2], &ip->env[2], ch->keyon, xm);
+	if (ip && ins_mode(en) && (ip->env[2].flags & BASS_ENV_ON) && ch->env_off[2] != ENV_NEVER_RAN) {
+		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : env_tick(&ch->env[2], &ip->env[2], ch->keyon, xm);
 		if (ip->env[2].flags & BASS_ENV_FILTER) {
 			filter_update(en, ch, pe);
 		} else if (en->flags & BASS_FMT_LINEAR) {
@@ -1836,9 +1844,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int it = is_it(en), xm = is_xm(en), ft = is_ft(en);
 	const uint32_t fl = en->flags;
-	/* the tick for slides: when a row repeats, its tick 0 is one of them, but not in
-	 * an IT */
-	const int moving = tick ? tick : !it && !first;
+	/* the tick for the vibrato and tremolo, and for slides: when a row repeats, its
+	 * tick 0 is one of them, but for the slides of an IT */
+	const int swinging = tick ? tick : !first, moving = it ? tick : swinging;
+	/* An IT's parameters are remembered on every tick. Beside a volume column that
+	 * shares a memory with the effect, each has its own back. */
+	const int reads = !tick || it;
 
 	switch (cmd) {
 	case BC_VOLUME:
@@ -1873,19 +1884,17 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 	case BC_VCPORTADOWN:
 	case BC_VCPORTAUP:
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_ef = 4 * p;
 		if (tick)
 			ch->period += (cmd == BC_VCPORTADOWN ? 4 : -4) * ch->mem_ef;
 		break;
 	case BC_TONEPORTA:
-		if (!tick) {
-			if (p) {
-				if (fl & BASS_FMT_GXXSHARES)
-					ch->mem_ef = p;
-				else
-					ch->mem_g = p;
-			}
+		if (reads && p) {
+			if (fl & BASS_FMT_GXXSHARES)
+				ch->mem_ef = p;
+			else
+				ch->mem_g = p;
 		}
 		end_vc_vibrato(ch);
 		if (moving) {
@@ -1894,14 +1903,14 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	case BC_VIBRATO:
 	case BC_FINEVIBRATO:
-		if (!tick) {
+		if (reads) {
 			if (p >> 4)
 				ch->vib_speed = 4 * (p >> 4);
 			if (p & 15)
 				ch->vib_depth = (cmd == BC_FINEVIBRATO) ? (p & 15) : 4 * (p & 15);
 		}
 		ch->vc_vib = 0;
-		do_vibrato(en, ch, moving, first);
+		do_vibrato(en, ch, swinging, first);
 		break;
 	case BC_XMVCVIBSPEED:
 		if (!tick && p)
@@ -1917,11 +1926,11 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		goto xm_volslide;
 	case BC_VIBRATOVOL:
 		ch->vc_vib = 0;
-		do_vibrato(en, ch, moving, first);
+		do_vibrato(en, ch, swinging, first);
 		goto xm_volslide;
 	case BC_XMVOLSLIDE:
 	xm_volslide:
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_a = p;
 		if (tick || !first) {
 			const int m = ch->mem_a;
@@ -1934,16 +1943,16 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		}
 		break;
 	case BC_TREMOLO:
-		if (!tick) {
+		if (reads) {
 			if (p >> 4) ch->trem_speed = 4 * (p >> 4);
 			if (p & 15) ch->trem_depth = p & 15;
 		}
 		ch->trem_here = 1;
-		do_tremolo(en, ch, moving);
+		do_tremolo(en, ch, swinging);
 		break;
 	case BC_VOLSLIDE: {
 		int d;
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_d = p;
 		d = it_slide(en, ch->mem_d, tick);
 		if (d)
@@ -1954,7 +1963,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 	case BC_CHANVOLSLIDE: {
 		int d;
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_n = p;
 		volume_set(ch);
 		d = global_slide(en, ch->mem_n, tick, 15);
@@ -1964,7 +1973,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	case BC_GLOBALSLIDE: {
 		/* an IT remembers one for all channels */
 		int *mem = it ? &en->mem_w : &ch->mem_w, d;
-		if (!tick && p)
+		if (reads && p)
 			*mem = p;
 		d = global_slide(en, *mem, tick, -15);
 		if (it)
@@ -1986,7 +1995,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	case BC_PORTAUPIT: {
 		const int dir = (cmd == BC_PORTADOWNIT) ? 1 : -1;
 		int m;
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_ef = p;
 		m = ch->mem_ef;
 		if (m >= 0xF0) {
@@ -2028,7 +2037,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (tick || (it && !first))
 			ch->short_ramp = 1;
 		if (it || is_s3m(en)) {
-			if (!tick && p)
+			if (reads && p)
 				ch->mem_j = p;
 			p = ch->mem_j;
 		}
@@ -2078,7 +2087,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	case BC_RETRIG: {
 		int y;
-		if (!tick && p && it)
+		if (it && p)
 			ch->mem_q = p;
 		else if (!tick)
 			ch->mem_q = keep_digits(ch->mem_q, p);
@@ -2135,7 +2144,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 	case BC_XMTREMOR:
 	case BC_TREMOR:
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_i = p;
 		/* The volume switches on and off, each for one tick more than its
 		 * digit. A new parameter counts from the next switch. Tick 0 leaves
@@ -2166,7 +2175,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	case BC_PANSLIDE: {
 		int hi, lo;
-		if (!tick && p)
+		if (reads && p)
 			ch->mem_p = p;
 		hi = ch->mem_p >> 4;
 		lo = ch->mem_p & 15;
@@ -2341,12 +2350,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				break;
 			}
 			case 3: case 4: case 5: case 6: ch->nna = x - 3; break;
-			case 7: ch->env_off[0] = 1; break;
-			case 8: ch->env_off[0] = 0; break;
-			case 9: ch->env_off[1] = 1; break;
-			case 10: ch->env_off[1] = 0; break;
-			case 11: ch->env_off[2] = 1; break;
-			case 12: ch->env_off[2] = 0; break;
+			case 7: case 9: case 11:
+				ch->env_off[(x - 7) / 2] = ch->new_note ? ENV_NEVER_RAN : ENV_STOPPED;
+				break;
+			case 8: case 10: case 12:
+				ch->env_off[(x - 8) / 2] = 0;
+				break;
 			}
 			break;
 		case 8:
@@ -3044,18 +3053,21 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	}
 	/* With old effects one with a number is a number alone, but after another key
 	 * off it stops the note, and does nothing to one that a Qxy plays again. */
-	ch->no_note = 0;
 	if (!direct(en) && c->instr > en->ninstruments) {
 		bass_voice_stop(en, ch, 1);
 		ch->ins = c->instr;
+		ch->no_note = 0;
 		return;
 	}
 	if (ch->si && !ch->keyon) {
 		ch->ignored = c->instr;
-		if (!e->saved)
+		if (!e->saved) {
 			bass_voice_stop(en, ch, 1);
+			ch->no_note = 0;
+		}
 		return;
 	}
+	ch->no_note = 0;
 	if (c->instr != ch->ins && !(en->b & BASS_B_EFFECTS_1X))
 		ch->panbr_on = 0;
 	name_instrument(en, ch, c->instr);
@@ -3305,8 +3317,17 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	} else if (!tick && first) {
 		channel_row(en, ch, &ch->cell, first);
 	}
+	/* a voice that has faded out was still there for the row to find */
+	if (ch->stop_next) {
+		ch->stop_next = 0;
+		ch->v.on = 0;
+	}
 	if (is_it(en))
 		it_autovibrato(en, ch);
+	/* In IT instrument mode nothing acts beside a note that comes before any number,
+	 * but the ticks after it still learn the parameters. */
+	if (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && it_ins_mode(en))
+		return;
 	channel_effects(en, ch, &ch->cell, et, first);
 	/* when the row repeats, the volume column slides on the tick the cell plays too */
 	if (late && is_xm(en))
