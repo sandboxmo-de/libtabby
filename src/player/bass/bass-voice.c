@@ -2014,9 +2014,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		y = p & 15;
 		/* an XM's steps count down to the row's end, but its first tick
 		 * plays the note */
-		k = xm && tick ? (en->speed - tick) % 3 : MAX(tick, 0) % 3;
+		k = xm && tick ? (en->speed - tick) % 3 : tick % 3;
 		if (k < 0)
 			k += 3;
+		/* the ticks below 0 of an S3M's S6x play the first step */
+		if (tick < 0)
+			k = 0;
 		k = (k == 0) ? 0 : (k == 1) ? x : y;
 		if (fl & BASS_FMT_LINEAR) {
 			ch->arp_ofs = -64 * k;
