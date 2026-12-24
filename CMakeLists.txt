@@ -364,6 +364,15 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_S3M_FILES)
 		add_test(NAME player-s3m-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/s3m-renders.txt ${TABBY_S3M_FILES})
+		file(GLOB TABBY_NOTE_VALUE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-nv-*.mo3)
+		list(SORT TABBY_NOTE_VALUE_FILES)
+		# the list has the ones that the player has all the rules for
+		file(STRINGS ${PROJECT_SOURCE_DIR}/tests/player/note-value-renders.txt TABBY_NOTE_VALUE_RULE_FILES)
+		list(TRANSFORM TABBY_NOTE_VALUE_RULE_FILES REPLACE " .*" "")
+		list(TRANSFORM TABBY_NOTE_VALUE_RULE_FILES PREPEND ${PROJECT_SOURCE_DIR}/tests/player/vectors/)
+		list(REMOVE_DUPLICATES TABBY_NOTE_VALUE_RULE_FILES)
+		add_test(NAME player-note-value-rules COMMAND tabby-player-test rules
+			${PROJECT_SOURCE_DIR}/tests/player/note-value-renders.txt ${TABBY_NOTE_VALUE_RULE_FILES})
 		add_test(NAME player-oom COMMAND tabby-player-test oom ${PROJECT_SOURCE_DIR}/tests/player/vectors)
 		add_test(NAME player-options COMMAND tabby-player-test options
 			${PROJECT_SOURCE_DIR}/tests/player/vectors)
@@ -420,7 +429,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*-notes-60.mo3)
 		add_test(NAME edit-high-notes COMMAND tabby-edit-test high-notes ${TABBY_HIGH_NOTE_FILES})
 		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
-		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES})
+		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES}
+			${TABBY_NOTE_VALUE_FILES})
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)

@@ -482,10 +482,19 @@ static int direct(const struct bass_engine *en)
 	return en->live && en->live->direct;
 }
 
+/* The first note that finds no sample. An MO3's cells can hold notes up to 252, and a
+ * MOD's or MTM's go on up the scale for as long as they have a period. */
+static int notes_end(const struct bass_engine *en)
+{
+	return is_mod(en) || is_mtm(en) ? 177 : 120;
+}
+
 /* the sample and note an instrument plays for a pattern note */
 static int map_note(const struct bass_engine *en, int ins, int n, int *note)
 {
 	*note = n;
+	if (n >= notes_end(en))
+		return 0;
 	if (!ins_mode(en) || direct(en))
 		return ins;
 	if (ins <= 0 || ins > en->ninstruments || n < 0 || n >= 120)
@@ -2516,7 +2525,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, tuned = 0, late = 0, n = c->note - 1, note, smpnum, i;
+	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, n, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
 	for (i = 0; i < c->ncmd; i++) {
@@ -2527,12 +2536,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			tune = (uint32_t)(xm ? extra & 15 : ((extra & 15) ^ 8) + (mtm ? 8 : 0)) * 16;
 		}
 		/* a delay of 0 ticks counts as one only when the row repeats */
-		if (extra >> 4 == 13 && ((extra & 15) || !first)) {
+		if (extra >> 4 == 13 && ((extra & 15) || !first))
 			late = 1;
-			/* with no note in the cell it plays the last one again */
-			if (!c->note)
-				n = ch->start_note;
-		}
 		if (c->cmd[i][0] == BC_TONEPORTA || c->cmd[i][0] == BC_TONEPORTAVOL)
 			porta = 1;
 		if (c->cmd[i][0] == BC_OFFSET) {
@@ -2546,6 +2551,16 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	 * doesn't hold a delayed note back. */
 	if (xm && late)
 		porta = 0;
+	if (given > notes_end(en) && given < BASS_NOTE_CUT) {
+		if (!xm)
+			porta = 0; /* it stops the voice beside a slide too */
+		else if (porta)
+			given = 121; /* an XM slides to this one for all of them */
+		else if (!c->instr || instrument_of(en, c->instr))
+			given = 0; /* and else has no note there, unless the number doesn't exist */
+	}
+	/* a delay with no note in the cell plays the last one again */
+	n = late && !given ? ch->start_note : given < BASS_NOTE_CUT ? given - 1 : -1;
 
 	if (c->instr) {
 		ch->ins = c->instr;
@@ -2571,12 +2586,12 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		restart_tremolo(ch);
 	if (late && c->note != BASS_NOTE_OFF)
 		restart_vibrato(ch);
-	if (n >= 0 && n < 120)
+	if (n >= 0)
 		ch->vc_vib = ch->vib_ofs = 0;
 	else if (late || (c->instr && c->note != BASS_NOTE_OFF))
 		end_vc_vibrato(ch);
 
-	if (n >= 0 && n < 120) {
+	if (n >= 0) {
 		int past, other, period = 0, last = 0;
 
 		smpnum = map_note(en, ch->ins, n, &note);
@@ -2619,6 +2634,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			const struct bass_instrument *named = instrument_of(en, ch->ins);
 
 			no_sample(en, ch, c->instr != 0, smpnum);
+			if (!xm && n >= notes_end(en))
+				ch->last_note = ch->start_note = n;
 			if (past) {
 				/* the next note without a number starts at this volume,
 				 * and a slide from this pitch */
@@ -2653,7 +2670,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			/* the instrument comes into use, and starts again unless this is
 			 * a note without a number or a delay */
 			ch->ip = instrument_of(en, ch->ins);
-			if (c->instr || late || !c->note)
+			if (c->instr || late || !given)
 				restart_instrument(en, ch);
 		}
 		if (other) {
@@ -2711,6 +2728,13 @@ static int sample_plays(const struct bass_engine *en, int smpnum)
 	return sample_info(en, smpnum) && smpnum <= en->nsmp && en->smp[smpnum].data;
 }
 
+/* Whether an S3M's or IT's channel has had no note with a sample yet, and the last one it
+ * had was too high to have one. Notes without a number stay silent then. */
+static int high_note_first(const struct bass_engine *en, const struct bass_chan *ch)
+{
+	return !ch->si && ch->start_note >= notes_end(en);
+}
+
 /* An S3M's note n, from its start or, for a slide to a note of another sample, at the
  * pitch the channel has. One with nothing to play stops the voice. */
 static void s3m_note(struct bass_engine *en, struct bass_chan *ch, int n, int slides, uint32_t offset, int has_offset)
@@ -2741,7 +2765,7 @@ static void s3m_note(struct bass_engine *en, struct bass_chan *ch, int n, int sl
 /* The note and instrument of an S3M's cell (SPEC-player-bass 6.12) */
 static void s3m_row_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
 {
-	const int playing = ch->v.on, note = c->note && c->note <= 120;
+	const int playing = ch->v.on, note = c->note && c->note < BASS_NOTE_CUT;
 	const int n = note ? c->note - 1 : ch->start_note;
 	int porta = 0, has_offset = 0, smpnum, other, mapped, i;
 	uint32_t offset;
@@ -2791,12 +2815,17 @@ static void s3m_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	other = c->instr && smpnum != ch->smpnum;
 	if (note) {
 		if (porta && playing && !other) {
-			set_target(ch, note_period(en, play_note_number(en, ch, n), ch));
+			const int period = note_period(en, play_note_number(en, ch, n), ch);
+
+			/* the highest notes have none, and the pitch stays */
+			set_target(ch, period || n < notes_end(en) ? period : ch->period);
 			ch->last_note = n;
 			if (en->live)
 				ch->id = en->live->id;
 			return;
 		}
+		if (!c->instr && high_note_first(en, ch))
+			return;
 		s3m_note(en, ch, n, porta && playing, offset, has_offset);
 		return;
 	}
@@ -2835,6 +2864,28 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 		}
 	}
 	channel_row_cell(en, ch, c);
+}
+
+/* A note in an IT's cell that's too high to have a sample. It ends the one before as a new
+ * note does, and starts nothing. Beside a Gxx the pitch stays. */
+static void it_high_note(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int porta)
+{
+	const int slides = porta && ch->v.on;
+
+	if (it_ins_mode(en) && !ch->ip)
+		return;
+	ch->no_note = 0;
+	if (c->instr)
+		instrument_defaults(en, ch, -1, !slides || !it_ins_mode(en));
+	ch->vib_ofs = 0;
+	if (slides) {
+		ch->target = 0;
+	} else {
+		old_note_action(en, ch, 0);
+		bass_voice_stop(en, ch, 0);
+		ch->start_note = c->note - 1;
+	}
+	ch->last_note = c->note - 1;
 }
 
 /* The same for IT */
@@ -2881,7 +2932,7 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 	 * playing channel has. A Gxx row with a note keeps it unless it names
 	 * another instrument. 1.x never switches it off. */
 	if (!(en->b & BASS_B_EFFECTS_1X)) {
-		if (c->note && c->note <= 120) {
+		if (c->note && c->note < BASS_NOTE_CUT) {
 			if (!(porta && playing) || (c->instr && !same_ins))
 				ch->panbr_on = 0;
 		} else if (c->instr && !c->note && !ch->no_note && !(same_ins && playing)) {
@@ -2889,9 +2940,16 @@ static void channel_row_cell(struct bass_engine *en, struct bass_chan *ch, const
 		}
 	}
 
-	if (c->note && c->note <= 120) {
+	if (c->note && c->note < BASS_NOTE_CUT) {
 		const int n = c->note - 1;
+
+		if (n >= notes_end(en)) {
+			it_high_note(en, ch, c, porta);
+			return;
+		}
 		ch->no_note = 0;
+		if (!c->instr && high_note_first(en, ch))
+			return;
 		if (porta && playing) {
 			int note, smpnum;
 			smpnum = map_note(en, ch->ins, n, &note);

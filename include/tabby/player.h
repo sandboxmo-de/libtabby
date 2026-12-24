@@ -314,7 +314,7 @@ struct tabby_player_voice {
 	 * let go of them */
 	const tabby_song_bank *bank;
 	const tabby_song_instruments *instruments;
-	int note;                  /* 1..120, as the cell has it */
+	int note;                  /* 1..120, as the cell has it; 120 for any of an MO3's higher notes */
 	uint32_t id;               /* from a note call, or 0 */
 	uint32_t position;         /* sample frame */
 	int32_t step;              /* 16.16 sample frames per output frame, negative going backward */
