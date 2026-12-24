@@ -2794,12 +2794,13 @@ static void drop_panbrello(const struct bass_engine *en, struct bass_chan *ch, c
 }
 
 /* A note in an IT's cell that's too high to have a sample. It ends the one before as a new
- * note does, and starts nothing. Beside a Gxx the pitch stays. */
+ * note does, and starts nothing. Beside a Gxx the pitch stays. With an instrument number
+ * that doesn't exist it does nothing in instrument mode. */
 static void it_high_note(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int porta)
 {
 	const int slides = porta && ch->v.on;
 
-	if (it_ins_mode(en) && !ch->ip)
+	if (it_ins_mode(en) && (!ch->ip || (c->instr && !instrument_of(en, c->instr))))
 		return;
 	ch->no_note = 0;
 	if (c->instr)
@@ -2904,24 +2905,19 @@ static void sample_defaults(struct bass_engine *en, struct bass_chan *ch, int n,
 static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
 	const struct cell_effects *e)
 {
-	const int it = is_it(en), slides = e->porta && ch->v.on;
+	const int slides = e->porta && ch->v.on;
 
 	if (c->note == BASS_NOTE_CUT) {
 		if (!e->retrigs)
 			bass_voice_stop(en, ch, 1);
-		ch->no_note = !(it && slides);
-		return;
-	}
-	if (!it) {
-		note_off(en, ch, c->instr != 0);
-		if (c->instr)
-			sample_defaults(en, ch, -1, c->instr);
-		ch->no_note = 1;
+		ch->no_note = !slides;
 		return;
 	}
 	if (slides) {
 		if (c->instr)
 			sample_defaults(en, ch, -1, c->instr);
+		else if (!is_it(en))
+			note_off(en, ch, 0);
 		return;
 	}
 	volume_set(ch);

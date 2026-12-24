@@ -339,10 +339,9 @@ XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wild
 S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
 	$(foreach k,add r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3)))
-# MO3s with the note values 120 to 255 in their tracks. note-value-renders.txt has retail BASS's
-# results for most of them. The others need rules that the player doesn't have yet.
+# MO3s with the note values 120 to 255 in their tracks, with retail BASS's results in
+# note-value-renders.txt
 NOTE_VALUE_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-nv*-*.mo3))
-NOTE_VALUE_RULE_FILES = $(addprefix tests/player/vectors/,$(sort $(shell cut -d' ' -f1 tests/player/note-value-renders.txt)))
 PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MOD_PLAYER_FILES) $(NOTE_VALUE_FILES) \
 	$(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
@@ -381,7 +380,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/xm-mod-renders.txt $(XM_MOD_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/s3m-renders.txt $(S3M_PLAYER_FILES)
-	$(TESTDIR)/player-test rules tests/player/note-value-renders.txt $(NOTE_VALUE_RULE_FILES)
+	$(TESTDIR)/player-test rules tests/player/note-value-renders.txt $(NOTE_VALUE_FILES)
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
 	$(TESTDIR)/player-test formats tests/player/vectors
@@ -513,7 +512,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan restarts tests/player/vectors
 	$(TESTDIR)/player-test-asan s6x-row tests/player/vectors
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
-	$(TESTDIR)/player-test-asan rules tests/player/note-value-renders.txt $(NOTE_VALUE_RULE_FILES)
+	$(TESTDIR)/player-test-asan rules tests/player/note-value-renders.txt $(NOTE_VALUE_FILES)
 	$(TESTDIR)/player-test-asan oom tests/player/vectors
 	$(TESTDIR)/player-test-asan options tests/player/vectors
 	$(TESTDIR)/player-test-asan formats tests/player/vectors
