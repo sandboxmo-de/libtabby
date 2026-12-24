@@ -213,9 +213,14 @@ void bass_player_gain(const struct bass_player *bp, int *x, int *shift, int *mul
 /* ------------------------------------------------------------------------ */
 /* rows and orders */
 
+/* Whether an order names a pattern to play. -1 is no order. */
 static int order_playable(const struct bass_player *bp, int o)
 {
-	const int p = bp->bs->orders[o];
+	int p;
+
+	if (o < 0)
+		return 0;
+	p = bp->bs->orders[o];
 	if (p >= 254 && bp->bs->model.it_orders)
 		return 0; /* a marker, whatever the format */
 	return p < bp->bs->npatterns && bp->bs->rows[p] != 0;
@@ -720,20 +725,22 @@ static int row_stops(struct bass_player *bp, int p, int r)
  * whole song can act a tick early. */
 static int row_ahead(struct bass_player *bp, int *pattern, int *row)
 {
+	/* a seek that hasn't come to its row yet goes before the lock and the queue, as in steer() */
+	const int seek = bp->jump_pending & 8, steered = bp->steered && !(seek && bp->mode == TABBY_MODE_SONG);
 	int o = bp->order, r = bp->row + 1, p;
 
 	*pattern = bp->pattern;
-	if (bp->steered && stays(bp)) {
+	if (steered && stays(bp)) {
 		*row = bp->jump_pending ? bp->next_row : r;
 		return 1;
 	}
-	if (bp->steered && bp->queued < 0) {
+	if (steered && (seek || bp->queued < 0)) {
 		if (bp->mode == TABBY_MODE_SONG && order_playable(bp, o))
 			*pattern = bp->bs->orders[o];
 		*row = first_row(bp);
 		return 1;
 	}
-	if (bp->steered) {
+	if (steered) {
 		o = bp->queued;
 		r = (bp->jump_pending & 2) ? bp->next_row : bp->break_row;
 	} else if (bp->jump_pending) {
@@ -894,8 +901,9 @@ static void silent_tick(struct bass_player *bp)
  * pattern ends. */
 static void speed_zero(struct bass_player *bp)
 {
-	const int tempo = bp->en.tempo, loops = bp->loops, passes = bp->passes, order = bp->order,
-		queued = bp->queued;
+	/* the F00 can be on the row that a seek goes to, a tick before it */
+	const int order = bp->jump_pending & 8 ? bp->next_order : bp->order;
+	const int tempo = bp->en.tempo, loops = bp->loops, passes = bp->passes, queued = bp->queued;
 	const uint64_t delivered = bp->delivered, base = bp->seek_base;
 
 	if (bp->mode == TABBY_MODE_PATTERN) {
@@ -2634,7 +2642,7 @@ void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_cha
 	bp->last_row.valid = 0;
 	/* the pattern the song didn't have may be there now */
 	if (extra && bp->mode == TABBY_MODE_SONG)
-		bp->pattern = ed->orders ? bp->bs->npatterns - 1 : bp->bs->orders[bp->order];
+		bp->pattern = ed->orders || bp->order < 0 ? bp->bs->npatterns - 1 : bp->bs->orders[bp->order];
 	/* a player that hasn't played anything yet starts on the new song */
 	if (bp->fresh) {
 		const int queued = bp->queued;
