@@ -182,10 +182,11 @@ int tabby_edit_orders(tabby_edit *e, const uint8_t *orders, uint32_t count, int 
  * the IT form, it converts it with the jump in it.
  *
  * In its own form the song plays under BASS as before, up to its end, with three
- * exceptions. Under the 2.0 rules it's quieter when the jump needs a new channel,
- * because all of them have an effect on that row. A pattern loop that ends on the
- * jump's row may not be repeated. And when BASS plays orders after the one where the
- * song ends for the IT rules, the jump comes before them.
+ * exceptions. It can be quieter when the jump needs a new channel, because all of them
+ * have an effect on that row: BASS plays a song with more channels at a lower level. A
+ * pattern loop that ends on the jump's row may not be repeated. And when BASS plays
+ * orders after the one where the song ends for the IT rules, the jump comes before
+ * them.
  *
  * From there BASS doesn't always go on as it did from the restart order. It can start
  * on another row when the last row also has a pattern delay or a pattern loop, and in
