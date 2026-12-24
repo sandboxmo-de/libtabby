@@ -2528,6 +2528,9 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, n, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
+	/* most cells are blank */
+	if (!c->note && !c->instr && !c->ncmd)
+		return;
 	for (i = 0; i < c->ncmd; i++) {
 		const int extra = c->cmd[i][0] == BC_XMEXTRA ? c->cmd[i][1] : 0;
 
