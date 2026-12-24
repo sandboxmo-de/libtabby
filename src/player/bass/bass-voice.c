@@ -539,11 +539,12 @@ static int random_pan(struct bass_engine *en, int base, int rp)
 
 /* One note-start pass of IT instrument mode. A full pass works out the
  * sample global volume with the instrument's and its random volume (vol),
- * then the random pan (pan); the pan-only pass skips the volume. */
-static void note_pass(struct bass_engine *en, struct bass_chan *ch, int vol, int pan)
+ * then the random pan (pan); the pan-only pass skips the volume. si is the
+ * sample the instrument has for the note, which beside a Gxx needn't be the one
+ * that plays. */
+static void note_pass(struct bass_engine *en, struct bass_chan *ch, const struct bass_sample_info *si, int vol, int pan)
 {
 	const struct bass_instrument *ip = ch->ip;
-	const struct bass_sample_info *si = ch->si;
 
 	if (!ip)
 		return;
@@ -2798,7 +2799,7 @@ struct cell_effects {
 	int porta;
 	int has_offset;
 	uint32_t offset;
-	int saved;              /* a Qxy retriggers on this tick, which keeps the voice from a note cut */
+	int retrigs;            /* a Qxy retriggers on this tick, which keeps the voice from a note cut */
 };
 
 static void look_at_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
@@ -2821,7 +2822,7 @@ static void look_at_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		if (it && cmd == BC_RETRIG) {
 			if (p)
 				ch->mem_q = p;
-			e->saved = ch->v.on && ch->retrig <= 1;
+			e->retrigs = ch->v.on && ch->retrig <= 1;
 		}
 	}
 	if (e->has_offset)
@@ -2880,7 +2881,7 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 	const int it = is_it(en), slides = e->porta && ch->v.on;
 
 	if (c->note == BASS_NOTE_CUT) {
-		if (!e->saved)
+		if (!e->retrigs)
 			bass_voice_stop(en, ch, 1);
 		ch->no_note = !(it && slides);
 		return;
@@ -2909,7 +2910,7 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 		no_sample(en, ch, 0, c->instr);
 	} else if (ch->keyon) {
 		sample_defaults(en, ch, -1, c->instr);
-	} else if (!e->saved) {
+	} else if (!e->retrigs) {
 		bass_voice_stop(en, ch, 1);
 	}
 }
@@ -2936,7 +2937,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	if (it)
 		drop_panbrello(en, ch, c, e.porta, c->instr && c->instr == ch->ins);
 	/* a number beside a note cut that a Qxy takes the place of isn't there */
-	if (c->instr && !(c->note == BASS_NOTE_CUT && e.saved)) {
+	if (c->instr && !(c->note == BASS_NOTE_CUT && e.retrigs)) {
 		ch->ins = c->instr;
 		if (en->b & BASS_B_EFFECTS_1X)
 			restart_tremor(ch);
@@ -3032,9 +3033,10 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	const struct cell_effects *e)
 {
 	const int slides = e->porta && ch->v.on;
+	int mapped;
 
 	if (c->note == BASS_NOTE_CUT) {
-		if (!e->saved) {
+		if (!e->retrigs) {
 			bass_voice_stop(en, ch, 1);
 			if (c->instr)
 				ch->ignored = c->instr;
@@ -3043,12 +3045,15 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 		return;
 	}
 	if (!c->instr || (en->flags & BASS_FMT_ITNEW)) {
-		note_off(en, ch, 0);
+		/* numbers alone work again after one with a number, but not when
+		 * the key was off already */
 		if (!c->instr && !slides)
-			ch->no_dup = 1;
+			ch->no_note = ch->no_dup = 1;
+		else if (slides || ch->keyon)
+			ch->no_note = 0;
 		if (c->instr)
 			ch->ignored = c->instr;
-		ch->no_note = !c->instr && !slides;
+		note_off(en, ch, 0);
 		return;
 	}
 	/* With old effects one with a number is a number alone, but after another key
@@ -3061,22 +3066,18 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	}
 	if (ch->si && !ch->keyon) {
 		ch->ignored = c->instr;
-		if (!e->saved) {
+		if (!e->retrigs)
 			bass_voice_stop(en, ch, 1);
-			ch->no_note = 0;
-		}
 		return;
 	}
 	ch->no_note = 0;
 	if (c->instr != ch->ins && !(en->b & BASS_B_EFFECTS_1X))
 		ch->panbr_on = 0;
 	name_instrument(en, ch, c->instr);
-	if (!ch->si)
-		return;
 	instrument_defaults(en, ch, ch->start_note, 1);
 	hold_again(ch);
 	restart_it_envelopes(ch);
-	note_pass(en, ch, 1, 1);
+	note_pass(en, ch, sample_info(en, map_note(en, ch->ins, ch->start_note, &mapped)), 1, 1);
 }
 
 /* The note and instrument of an IT's cell in instrument mode (SPEC-player-bass 6.13) */
@@ -3086,6 +3087,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	const int playing = ch->v.on, note = c->note && c->note < BASS_NOTE_CUT;
 	const int n = note ? c->note - 1 : ch->start_note;
 	struct cell_effects e;
+	const struct bass_sample_info *si;
 	int same, slides, smpnum, mapped, restart;
 
 	ch->row_vol = ch->vol;
@@ -3108,7 +3110,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	if (!note && !c->instr)
 		return;
 
-	same = !c->instr || c->instr == ch->ins;
+	same = !c->instr || c->instr == ch->ins || (ch->ip && instrument_of(en, c->instr) == ch->ip);
 	drop_panbrello(en, ch, c, e.porta, c->instr && same);
 	if (c->instr)
 		name_instrument(en, ch, c->instr);
@@ -3118,18 +3120,21 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		it_high_note(en, ch, c, e.porta);
 		return;
 	}
-	if (note)
-		ch->no_note = 0;
 	if (note && !c->instr && high_note_first(en, ch))
 		return;
 	smpnum = map_note(en, ch->ins, n, &mapped);
+	if (!smpnum)
+		return;
+	if (note)
+		ch->no_note = 0;
+	si = sample_info(en, smpnum);
 
 	if (note && slides) {
 		if (!ch->keyon && !shared && !same) {
 			/* Gxx with its own memory leaves no released note to another instrument */
 			bass_voice_stop(en, ch, 1);
 			restart_it_envelopes(ch);
-			note_pass(en, ch, 0, 1);
+			note_pass(en, ch, si, 0, 1);
 			return;
 		}
 		/* With Gxx sharing E/F's memory, another instrument (in 1.x also another
@@ -3153,23 +3158,26 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 			return;
 		instrument_defaults(en, ch, n, 0);
 		if (!restart) {
+			/* the sounding note goes on with this one's envelopes */
+			ch->voice_ip = ch->ip;
 			hold_again(ch);
 			if (!shared || old)
 				restart_it_envelopes(ch);
 		}
 		/* another instrument gets the full pass, the same one only the volume, and
 		 * the pan when Gxx has its own memory */
-		note_pass(en, ch, 1, !same || !shared);
+		note_pass(en, ch, si, 1, !same || !shared);
 		return;
 	}
 	if (!note && playing && (slides || same)) {
 		/* a number alone leaves the voice running, beside a Gxx or when it's the
 		 * channel's own */
 		instrument_defaults(en, ch, n, 0);
+		ch->voice_ip = ch->ip;
 		hold_again(ch);
 		if (old || (slides && shared))
 			restart_it_envelopes(ch);
-		note_pass(en, ch, 1, slides ? shared : old);
+		note_pass(en, ch, si, 1, slides ? shared : old);
 		if (!slides)
 			ch->slide_dir = 0;
 		return;
@@ -3181,9 +3189,9 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	ch->slide_dir = 0;
 	/* a pan-only pass, then with an instrument a full one */
 	if (note)
-		note_pass(en, ch, 0, 1);
+		note_pass(en, ch, si, 0, 1);
 	if (c->instr)
-		note_pass(en, ch, 1, 1);
+		note_pass(en, ch, si, 1, 1);
 }
 
 static void ins_or_sample_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
