@@ -302,7 +302,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			target_link_libraries(${t} PRIVATE tabby)
 		endforeach()
 		foreach(c options sound_errors voice_errors gain_table volume_pan formats nearest
-		          status_timing loop_seam order_and_blocks silent_position sound_sharing
+		          status_timing loop_seam order_and_blocks loop_region rate_change silent_position sound_sharing
 		          last_frame stream bass_values allocator)
 			add_test(NAME sfx-${c} COMMAND tabby-sfx-test ${c})
 		endforeach()

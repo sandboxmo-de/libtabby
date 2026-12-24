@@ -838,6 +838,175 @@ static testresult_t test_tabby_sfx_order_and_blocks(void)
 	RETURN_PASS;
 }
 
+/* The mixing rule for one voice of a mono 16-bit sound at full volume, one frame at a time */
+struct model {
+	const int16_t *pcm;
+	uint32_t frames, start, end;
+	uint64_t p, step;
+	int loop, stopped;
+};
+
+static int32_t model_next(struct model *m, int linear)
+{
+	const uint32_t i = (uint32_t)(m->p >> 32), last = m->loop ? m->end : m->frames;
+	const uint32_t next = i + 1 < last ? i + 1 : m->loop ? m->start : i;
+	int32_t out;
+
+	if (m->stopped)
+		return 0;
+	out = expect(m->pcm[i], m->pcm[next], linear ? (uint32_t)(m->p >> 16) & 0xffff : 0, gain_of(0));
+	m->p += m->step;
+	if ((m->p >> 32) >= last) {
+		if (m->loop)
+			while ((m->p >> 32) >= last)
+				m->p -= (uint64_t)(last - m->start) << 32;
+		else
+			m->stopped = 1;
+	}
+	return out;
+}
+
+static uint64_t model_step(uint32_t hz, uint32_t rate)
+{
+	return (((uint64_t)hz << 32) + rate / 2) / rate;
+}
+
+static testresult_t test_tabby_sfx_loop_region(void)
+{
+	static const struct { uint32_t start, end; } loops[] = {
+		{ 0, 500 }, { 0, 200 }, { 100, 500 }, { 120, 333 }, { 499, 500 }, { 0, 1 }, { 250, 252 },
+	};
+	static const uint32_t freqs[] = { 100, 22050, 44100, 60000, 199999 };
+	static int16_t pcm[500];
+	static int32_t acc[4000 * 2];
+	tabby_sfx_sound_id snd;
+	size_t l, q;
+	int linear, i, from;
+
+	rng_state = 77;
+	for (i = 0; i < 500; i++)
+		pcm[i] = (int16_t)rng();
+	for (l = 0; l < ARRAY_SIZE(loops); l++)
+	for (q = 0; q < ARRAY_SIZE(freqs); q++)
+	for (linear = 0; linear < 2; linear++)
+	for (from = 0; from < 500; from += 499) {
+		const uint32_t rate = 44100;
+		tabby_sfx *s = make_pool(rate, 1, 2, linear ? TABBY_SFX_INTERP_LINEAR : TABBY_SFX_INTERP_NEAREST);
+		tabby_sfx_voice_id v, quiet;
+		uint32_t a, b;
+		struct model m;
+		int done = 0;
+
+		REQUIRE(s);
+		REQUIRE(tabby_sfx_sound_from_pcm(s, pcm, 500, 16, 1, 22050, 0, &snd) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_sound_set_loop(s, snd, loops[l].start, loops[l].end) == TABBY_SFX_OK);
+		REQUIRE(tabby_sfx_voice_create(s, snd, &v) == TABBY_SFX_OK);
+		REQUIRE(tabby_sfx_voice_create(s, snd, &quiet) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_set_volume(s, quiet, -10000) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_set_frequency(s, v, freqs[q]) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_set_frequency(s, quiet, freqs[q]) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_set_position(s, v, (uint32_t)from) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_set_position(s, quiet, (uint32_t)from) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_play(s, v, 1) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_play(s, quiet, 1) == TABBY_SFX_OK);
+		memset(&m, 0, sizeof(m));
+		m.pcm = pcm;
+		m.frames = 500;
+		m.start = loops[l].start;
+		m.end = loops[l].end;
+		m.step = model_step(freqs[q], rate);
+		m.loop = 1;
+		m.p = (uint64_t)from << 32;
+		while ((m.p >> 32) >= m.end)
+			m.p -= (uint64_t)(m.end - m.start) << 32;
+		while (done < 8000) {
+			const uint32_t n = 1 + rng() % 1500;
+
+			/* the last part without the loop, through its end to the sound's */
+			if (done > 5000 && m.loop) {
+				m.loop = 0;
+				ASSERT(tabby_sfx_voice_play(s, v, 0) == TABBY_SFX_OK);
+				ASSERT(tabby_sfx_voice_play(s, quiet, 0) == TABBY_SFX_OK);
+			}
+			memset(acc, 0, n * 2 * sizeof(*acc));
+			ASSERT(tabby_sfx_mix_s32(s, acc, n) == TABBY_SFX_OK);
+			for (i = 0; i < (int)n; i++) {
+				const int32_t x = model_next(&m, linear);
+
+				ASSERT_PRINTF(acc[2 * i] == x && acc[2 * i + 1] == x, "loop %d freq %d linear %d from %d frame %d",
+					(int)l, (int)q, linear, from, done + i);
+			}
+			ASSERT((tabby_sfx_voice_status(s, v, &a) != 0) == !m.stopped);
+			ASSERT(tabby_sfx_voice_status(s, v, &a) == tabby_sfx_voice_status(s, quiet, &b) && a == b);
+			ASSERT(a == (m.stopped ? 500 : (uint32_t)(m.p >> 32)));
+			done += (int)n;
+		}
+		tabby_sfx_destroy(s);
+	}
+
+	{
+		tabby_sfx *s = make_pool(44100, 1, 1, TABBY_SFX_INTERP_LINEAR);
+
+		REQUIRE(s);
+		REQUIRE(tabby_sfx_sound_from_pcm(s, pcm, 500, 16, 1, 22050, 0, &snd) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_sound_set_loop(NULL, snd, 0, 1) == TABBY_SFX_ERR_ARGUMENT);
+		ASSERT(tabby_sfx_sound_set_loop(s, 0, 0, 1) == TABBY_SFX_ERR_ID);
+		ASSERT(tabby_sfx_sound_set_loop(s, snd, 5, 5) == TABBY_SFX_ERR_ARGUMENT);
+		ASSERT(tabby_sfx_sound_set_loop(s, snd, 6, 5) == TABBY_SFX_ERR_ARGUMENT);
+		ASSERT(tabby_sfx_sound_set_loop(s, snd, 0, 501) == TABBY_SFX_ERR_ARGUMENT);
+		tabby_sfx_destroy(s);
+	}
+	RETURN_PASS;
+}
+
+static testresult_t test_tabby_sfx_rate_change(void)
+{
+	static const uint32_t rates[] = { 44100, 48000, 22050, 192000, 4000, 44100 };
+	static int16_t pcm[700];
+	static int32_t acc[1000 * 2];
+	tabby_sfx *s = make_pool(44100, 1, 3, TABBY_SFX_INTERP_LINEAR);
+	tabby_sfx_sound_id snd;
+	tabby_sfx_voice_id v, idle;
+	struct model m;
+	uint32_t at;
+	size_t r;
+	int i;
+
+	REQUIRE(s);
+	rng_state = 78;
+	for (i = 0; i < 700; i++)
+		pcm[i] = (int16_t)rng();
+	REQUIRE(tabby_sfx_sound_from_pcm(s, pcm, 700, 16, 1, 32000, 0, &snd) == TABBY_SFX_OK);
+	REQUIRE(tabby_sfx_voice_create(s, snd, &v) == TABBY_SFX_OK);
+	REQUIRE(tabby_sfx_voice_create(s, snd, &idle) == TABBY_SFX_OK);
+	ASSERT(tabby_sfx_voice_play(s, v, 1) == TABBY_SFX_OK);
+	memset(&m, 0, sizeof(m));
+	m.pcm = pcm;
+	m.frames = m.end = 700;
+	m.loop = 1;
+	for (r = 0; r < ARRAY_SIZE(rates); r++) {
+		ASSERT(tabby_sfx_set_rate(s, rates[r]) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_rate(s) == rates[r]);
+		m.step = model_step(32000, rates[r]);
+		memset(acc, 0, sizeof(acc));
+		ASSERT(tabby_sfx_mix_s32(s, acc, 1000) == TABBY_SFX_OK);
+		for (i = 0; i < 1000; i++)
+			ASSERT(acc[2 * i] == model_next(&m, 1));
+	}
+	/* a voice that was stopped all along has the new rate too */
+	ASSERT(tabby_sfx_set_rate(s, 64000) == TABBY_SFX_OK);
+	ASSERT(tabby_sfx_voice_play(s, idle, 0) == TABBY_SFX_OK);
+	ASSERT(tabby_sfx_mix_s32(s, acc, 100) == TABBY_SFX_OK);
+	ASSERT(tabby_sfx_voice_status(s, idle, &at) == TABBY_SFX_STATUS_PLAYING && at == 50);
+
+	ASSERT(tabby_sfx_set_rate(s, 3999) == TABBY_SFX_ERR_ARGUMENT);
+	ASSERT(tabby_sfx_set_rate(s, 192001) == TABBY_SFX_ERR_ARGUMENT);
+	ASSERT(tabby_sfx_set_rate(NULL, 44100) == TABBY_SFX_ERR_ARGUMENT);
+	ASSERT(tabby_sfx_rate(s) == 64000);
+	tabby_sfx_destroy(s);
+	RETURN_PASS;
+}
+
 /* A silent voice moves on without mixing; it has to end up exactly where an
  * audible one does. */
 static testresult_t test_tabby_sfx_silent_position(void)
@@ -1478,6 +1647,8 @@ static const struct {
 	{ "status_timing", test_tabby_sfx_status_timing },
 	{ "loop_seam", test_tabby_sfx_loop_seam },
 	{ "order_and_blocks", test_tabby_sfx_order_and_blocks },
+	{ "loop_region", test_tabby_sfx_loop_region },
+	{ "rate_change", test_tabby_sfx_rate_change },
 	{ "silent_position", test_tabby_sfx_silent_position },
 	{ "sound_sharing", test_tabby_sfx_sound_sharing },
 	{ "last_frame", test_tabby_sfx_last_frame },
