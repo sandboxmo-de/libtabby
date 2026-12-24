@@ -877,7 +877,7 @@ static int search(struct job *j, struct tabby_song_cell *out)
 					c.type[k] = (uint16_t)l.v[i].c[k].type;
 					c.param[k] = (uint8_t)l.v[i].c[k].p;
 				}
-				if (!tabby_song_cell_ok(&c, j->format, TABBY_FORM_SOURCE))
+				if (!tabby_song_cell_ok(&c, j->format, j->from, TABBY_FORM_SOURCE))
 					continue;
 				if (!reads_as(j, &c, &read)) {
 					if (j->nomem)
@@ -942,7 +942,7 @@ int tabby_edit_it_cell(tabby_edit *e, uint32_t pattern, uint32_t row, uint32_t c
 		return TABBY_SONG_ERR_BUSY;
 	s = tabby_edit_find_pattern(e, pattern);
 	if (!s || s->removed || !s->grid || row >= s->rows || channel >= GRID
-	    || !tabby_song_cell_ok(it, e->q->profile.format, TABBY_FORM_IT))
+	    || !tabby_song_cell_ok(it, e->q->profile.format, e->q->profile.made_from, TABBY_FORM_IT))
 		return TABBY_SONG_ERR_ARGUMENT;
 	place = &s->grid[(size_t)row * GRID + channel];
 	if (s->form == TABBY_FORM_IT || e->q->profile.format == TABBY_SONG_FORMAT_IT) {

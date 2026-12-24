@@ -407,7 +407,13 @@ const uint8_t *tabby_song_sequence_orders(const tabby_song_sequence *q, uint32_t
 /* Patterns and cells */
 
 /* Notes. 1..120 are C-0..B-9. A MOD cell's note field holds the raw Amiga
- * period instead (0 none). */
+ * period instead (0 none).
+ *
+ * In an MO3 the source form also has notes above TABBY_NOTE_LAST. Its tracks count
+ * 120 notes from C-1, or from C#1 when it was made from an MTM, so they go up to 132
+ * or 133 (B-10 or C-11). One made from an IT has none. BASS plays them. The IT rules
+ * and the IT form have no such notes and read them as none. A program that shows source
+ * cells can meet them in any MO3 that wasn't made from an IT. */
 #define TABBY_NOTE_NONE    0
 #define TABBY_NOTE_FIRST   1
 #define TABBY_NOTE_LAST    120

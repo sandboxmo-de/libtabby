@@ -85,7 +85,9 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * it. With rows 0 it gets the rows they play, which can be more than
  * tabby_song_pattern_rows() gave: a 669 pattern has at least 32. Asking for fewer
  * rows cuts the pattern. The other direction, and staging a pattern twice with a
- * different form or row count, are the argument error. To get a pattern back into the
+ * different form or row count, are the argument error. The notes above
+ * TABBY_NOTE_LAST that an MO3 can have (see song.h) aren't in the IT form, so the
+ * conversion leaves them out, and nothing reports it. To get a pattern back into the
  * song's own form, remove it first (see tabby_edit_pattern_remove()).
  *
  * A source-form pattern holds what the format can: at most 64 rows of 8
@@ -135,7 +137,8 @@ enum {
  * cell as it is, and gives TABBY_CELL_SAME but for the channels below.
  *
  * Parts that already read as the cell's are kept as they're stored, and count
- * as TABBY_CELL_SAME. TABBY_CELL_DIFFERS is for a command the format has and
+ * as TABBY_CELL_SAME. An MO3's note above TABBY_NOTE_LAST reads as no note, so it stays
+ * until the cell gets another one. TABBY_CELL_DIFFERS is for a command the format has and
  * BASS doesn't play, or plays in its own way, such as XM's M. It's never
  * given for a song BASS doesn't load. After TABBY_CELL_NO_SOURCE the program
  * can end the edit and stage the pattern in the IT form in a new one.

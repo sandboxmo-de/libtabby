@@ -842,7 +842,7 @@ int tabby_note_read(const struct tabby_note *in, struct tabby_note *n, int key)
 	memcpy(n, in, in->size < sizeof(*n) ? in->size : sizeof(*n));
 	key = key && (n->flags & TABBY_NOTE_TRACKER_KEY);
 	return (key || ((n->start == TABBY_NOTE_NEXT_FRAME || n->start == TABBY_NOTE_NEXT_TICK)
-		&& c->note <= TABBY_NOTE_LAST)) && tabby_song_cell_ok(c, TABBY_SONG_FORMAT_IT, TABBY_FORM_IT);
+		&& c->note <= TABBY_NOTE_LAST)) && tabby_song_cell_ok(c, TABBY_SONG_FORMAT_IT, 0, TABBY_FORM_IT);
 }
 
 int tabby_player_note_on(tabby_player *p, const struct tabby_note *in, uint32_t *id)

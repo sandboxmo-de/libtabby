@@ -510,10 +510,12 @@ static int in_range(unsigned v, unsigned lo, unsigned hi)
 }
 
 
-int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
+int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_from, int form)
 {
 	const unsigned vol = c->type[0], fx = c->type[1];
 	const int it = form == TABBY_FORM_IT || format == TABBY_SONG_FORMAT_IT;
+	/* a track counts 120 notes from the shift up */
+	const int last = TABBY_NOTE_LAST + (!it && format == TABBY_SONG_FORMAT_MO3 ? tabby_mo3_note_shift(made_from) : 0);
 	int i, vol_ok = vol == TABBY_CMD_NONE, fx_ok = fx == TABBY_CMD_NONE;
 
 	if (c->instrument > 255)
@@ -524,7 +526,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form)
 	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) {
 		if (c->note > TABBY_NOTE_LAST)
 			return 0;
-	} else if (c->note > TABBY_NOTE_LAST && c->note < (it ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED)) {
+	} else if (c->note > last && c->note < (it ? TABBY_NOTE_FADE : TABBY_NOTE_IGNORED)) {
 		return 0;
 	}
 	if (!it && format == TABBY_SONG_FORMAT_MO3) {
@@ -579,7 +581,7 @@ static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 		for (c = 0; c < GRID; c++) {
 			const struct tabby_song_cell *cell = &s->grid[(size_t)r * GRID + c];
 
-			if (!tabby_song_cell_ok(cell, format, s->form) || (c >= channels && !tabby_song_cell_empty(cell))) {
+			if (!tabby_song_cell_ok(cell, format, e->q->profile.made_from, s->form) || (c >= channels && !tabby_song_cell_empty(cell))) {
 				s->width = 0;
 				return TABBY_SONG_ERR_ARGUMENT;
 			}

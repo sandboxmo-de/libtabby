@@ -239,7 +239,7 @@ unsigned tabby_mo3_commands(const struct tabby_song_cell *c, int made_from, uint
 	unsigned n = 0, i;
 	int v = -1;
 
-	if (c->note >= first && c->note <= TABBY_NOTE_LAST)
+	if (c->note >= first && c->note < first + 120)
 		v = c->note - first;
 	else if (c->note == TABBY_NOTE_OFF)
 		v = 255;
@@ -345,8 +345,7 @@ void tabby_mo3_cell(const tabby_song_sequence *q, uint32_t p, uint32_t row, uint
 			const int shift = tabby_mo3_note_shift(q->profile.made_from);
 
 			if (v < 120)
-				out->note = (int)v + shift < 120 ? (uint16_t)(TABBY_NOTE_FIRST + v + (unsigned)shift)
-					: TABBY_NOTE_NONE;
+				out->note = (uint16_t)(TABBY_NOTE_FIRST + v + (unsigned)shift);
 			else if (v == 255)
 				out->note = TABBY_NOTE_OFF;
 			else if (v == 254)

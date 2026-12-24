@@ -337,8 +337,9 @@ int tabby_song_edit_open(const tabby_song_sequence *q);
 
 /* The pattern numbers a song's format allows: below this */
 uint32_t tabby_song_pattern_limit(const tabby_song_sequence *q);
-/* Whether a cell holds only what its form, in a song of the format, can say */
-int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int form);
+/* Whether a cell holds only what its form, in a song of the format, can say.
+ * made_from counts for an MO3 only: its highest note depends on it. */
+int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_from, int form);
 
 /* Patterns an edit can reach, for the changed sets: bit n is pattern n */
 #define TABBY_CHANGED_BYTES (65536 / 8)

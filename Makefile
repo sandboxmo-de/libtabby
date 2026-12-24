@@ -414,6 +414,9 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
 # an edited song against an import of it, the IT form, the out-of-memory sweep, random edits, and
 # edits beside two rendering threads (pthreads)
+# The MO3s with notes above the IT form's highest one
+HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
+	$(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3))
 EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews oom fuzz threads
 $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
@@ -421,6 +424,7 @@ $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR
 check-edit: $(TESTDIR)/edit-test
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
+	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
@@ -429,6 +433,7 @@ $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTD
 check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
+	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
