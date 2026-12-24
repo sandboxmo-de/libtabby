@@ -59,7 +59,8 @@ static void interpolate(const struct reader *rd, const void *data, int64_t pos, 
 
 /* How many of the next most frames keep the position within room of where it
  * is, for a step of mag; at least 1. The division is only for a run that
- * gets cut short. */
+ * gets cut short. The product fits: a step is under 2^52, and a run is a
+ * piece, or in a seek a tick, whose steps come to less than 2^62. */
 static uint32_t frames_within(int64_t room, int64_t mag, uint32_t most)
 {
 	if ((int64_t)(most - 1) * mag <= room)

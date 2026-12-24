@@ -42,6 +42,9 @@ struct field {
 #define S31 2147483647LL
 #define U32 4294967295LL
 #define S62 (1LL << 62)
+/* The longest step a voice can have: 2^31 Hz, at the lowest output rate. The mixer counts
+ * on it when it works out how far a run goes. */
+#define STEP_MAX ((1LL << 62) / 2000)
 #define NAMED(name, type, member, width, count, lo, hi) \
 	{ name, offsetof(type, member), sizeof(((type *)0)->member) / (count), width, count, lo, hi }
 #define FIELD(type, member, width, count, lo, hi) NAMED(#member, type, member, width, count, lo, hi)
@@ -117,7 +120,7 @@ static const struct field track_fields[] = {
 #define V(member, width, count, lo, hi) FIELD(struct it_voice, member, width, count, lo, hi)
 static const struct field voice_fields[] = {
 	V(pos, 8, 1, -S62, S62),
-	V(inc, 8, 1, -(1LL << 56), 1LL << 56),
+	V(inc, 8, 1, -STEP_MAX, STEP_MAX),
 	V(plen, 4, 1, 0, U32),
 	V(loop_start, 4, 1, 0, U32),
 	V(loop_end, 4, 1, 0, U32),
