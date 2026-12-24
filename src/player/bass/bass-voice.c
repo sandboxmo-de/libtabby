@@ -760,6 +760,7 @@ static void move_to_background(struct bass_engine *en, struct bass_chan *ch, int
 		b->vol = CLAMP(ch->row_vol + ch->trem_ofs, 0, 64);
 		b->trem_ofs = 0;
 		b->pan = ch->row_pan;
+		b->panbr_on = ch->row_panbr;
 		/* it keeps the base period, without the last tick's vibrato and
 		 * arpeggio offsets */
 		b->vib_ofs = 0;
@@ -973,7 +974,8 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 			else
 				ch->env[i].ended = 0;
 	}
-	if (is_it(en) && ch->ip) {
+	/* a Gxx that brings in another sample leaves the filter as the last tick had it */
+	if (is_it(en) && ch->ip && !gxx_restart) {
 		if (ch->ip->cutoff & 0x80)
 			ch->cutoff = ch->ip->cutoff & 0x7F;
 		if (ch->ip->resonance & 0x80)
@@ -996,7 +998,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	 * counting across notes */
 	if ((en->b & BASS_B_EFFECTS_1X) && (is_it(en) || is_s3m(en)))
 		restart_tremor(ch);
-	if (ch->v.on && is_it(en))
+	if (ch->v.on && is_it(en) && !gxx_restart)
 		filter_update(en, ch, -1);
 	return 1;
 }
@@ -2763,6 +2765,7 @@ static void drop_panbrello(const struct bass_engine *en, struct bass_chan *ch, c
 {
 	const int playing = ch->v.on;
 
+	ch->row_panbr = ch->panbr_on;
 	if (en->b & BASS_B_EFFECTS_1X)
 		return;
 	if (c->note && c->note < BASS_NOTE_CUT) {
