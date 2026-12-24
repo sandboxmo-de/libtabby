@@ -70,7 +70,7 @@ struct bass_player {
 	int jump_pending;
 	int pattern;
 	int in_pattern;         /* a row of pattern has started since the last reset */
-	int tick, rep;          /* tick in the row, which an S3M's S6x can take below 0; repetition of the row (SEx) */
+	int tick, rep;          /* tick in the row, which an S6x can take below 0; repetition of the row (SEx) */
 	int extra_ticks;
 	int ended;
 	int loops;              /* -1 for ever */
@@ -422,8 +422,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_TEMPO:
-				/* an S3M's T00 repeats the last one on every tick */
-				if (!p && (!tick || s3m))
+				/* T00 repeats the last one on every tick */
+				if (!p)
 					p = ch->mem_t;
 				else if (!tick)
 					ch->mem_t = p;
@@ -451,8 +451,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 				    && bp->mode == TABBY_MODE_SONG && !bp->locked)
 					break;
 				if (!tick && !bp->rep && !alone) {
-					if (!it)
-						drop_loop_jump(bp);
+					drop_loop_jump(bp);
 					bp->next_order = p;
 					if (!bp->jump_pending || xm)
 						bp->next_row = 0;
@@ -462,7 +461,8 @@ static void row_globals(struct bass_player *bp, int tick_)
 				}
 				break;
 			case BC_BREAK:
-				if (!tick && !bp->rep && !alone) {
+				/* an IT's does nothing to the right of a loop that jumps */
+				if (!tick && !bp->rep && !alone && !(it && (bp->jump_pending & 4))) {
 					if (!it)
 						p = (p >> 4) * 10 + (p & 15);
 					if (!it)
@@ -478,20 +478,14 @@ static void row_globals(struct bass_player *bp, int tick_)
 					p = ch->mem_s;
 				if (tick || bp->rep)
 					break;
-				if (s3m && ((p >> 4) == 6 || (p >> 4) == 0xE)) {
+				if ((p >> 4) == 6 || (p >> 4) == 0xE) {
 					/* a row has one delay, the last one in it, and S60
 					 * is a tick */
 					const int extra = (p >> 4) == 6;
 
 					bp->extra_ticks = extra ? MAX(p & 15, 1) : 0;
 					bp->en.reps = extra || alone ? 0 : p & 15;
-				} else if ((p >> 4) == 6)
-					bp->extra_ticks += p & 15;
-				else if (alone)
-					break;
-				else if ((p >> 4) == 0xE && !bp->en.reps)
-					bp->en.reps = p & 15;
-				else if ((p >> 4) == 0xB) {
+				} else if ((p >> 4) == 0xB && !alone) {
 					struct bass_loop *l = loop_of(bp, ch);
 
 					bp->looped = 1;
@@ -517,7 +511,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 		}
 	}
 	/* a jump out of a row that EEx or SEx repeats, or S6x holds, lands one row further */
-	if (!it && !tick_ && !bp->rep && (bp->en.reps || bp->extra_ticks) && bp->jump_pending)
+	if (!tick_ && !bp->rep && (bp->en.reps || bp->extra_ticks) && bp->jump_pending)
 		bp->next_row++;
 }
 
@@ -1020,14 +1014,14 @@ static void run_tick(struct bass_player *bp)
 		speed_zero(bp);
 		return;
 	}
-	if (is_s3m(&bp->en) && bp->extra_ticks && bp->tick >= bp->en.speed) {
-		/* An S3M's S6x: the count goes back by x, below 0 when that's more than the
+	if (bp->extra_ticks && bp->tick >= bp->en.speed) {
+		/* S6x: the count goes back by x, below 0 when that's more than the
 		 * speed, and runs up again as in a repeat of the row. */
 		bp->tick -= bp->extra_ticks;
 		bp->extra_ticks = 0;
 		bp->rep = 1;
 	}
-	if (bp->tick >= bp->en.speed + bp->extra_ticks) {
+	if (bp->tick >= bp->en.speed) {
 		bp->tick = 0;
 		if (bp->rep < bp->en.reps) {
 			bp->rep++;
@@ -1082,7 +1076,7 @@ static void run_tick(struct bass_player *bp)
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
 		else
-			bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0, bp->extra_ticks);
+			bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0);
 	}
 	if (vol)
 		volume_acts(bp, 0);

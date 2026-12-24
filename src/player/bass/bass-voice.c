@@ -2026,7 +2026,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		k = xm && tick ? (en->speed - tick) % 3 : tick % 3;
 		if (k < 0)
 			k += 3;
-		/* the ticks below 0 of an S3M's S6x play the first step */
+		/* the ticks below 0 of an S6x play the first step */
 		if (tick < 0)
 			k = 0;
 		k = (k == 0) ? 0 : (k == 1) ? x : y;
@@ -3125,7 +3125,7 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 		slide_vc(en, ch, tick, tick || !first);
 }
 
-static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
+static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
 	int et = tick, late = 0;
 
@@ -3133,20 +3133,17 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	if (ch->delayed) {
 		/* A delayed cell does its tick-0 work on tick x of every
 		 * play of the row, repeats under a pattern delay
-		 * included (the decomp's SPEC-formats 4.2). S6x's extra
-		 * ticks are numbered speed - x up to speed - 1, so a delay
-		 * landing on one acts there again. A delay of the speed or
+		 * included (the decomp's SPEC-formats 4.2), and again when an
+		 * S6x takes the count back past x. A delay of the speed or
 		 * more never acts. On the first play the cell's effects
 		 * don't run before tick x (but see before_delayed_cell); on
 		 * the repeats the effects run on those ticks as
 		 * on any tick but 0. */
-		const int t = tick >= en->speed ? tick - extra_ticks : tick;
-
 		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
 			before_delayed_cell(en, ch, tick, first);
 			return;
 		}
-		if (t == ch->delay) {
+		if (tick == ch->delay) {
 			channel_row(en, ch, &ch->cell, first);
 			et = 0;
 			late = !first;
@@ -3205,15 +3202,15 @@ static int blank_cell(const struct bass_cell *c)
 	return !c->note && !c->instr;
 }
 
-void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first, int extra_ticks)
+void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
 	if (!is_xm(en)) {
-		channel_cell_tick(en, ch, tick, first, extra_ticks);
+		channel_cell_tick(en, ch, tick, first);
 		return;
 	}
 	if (ch->vc_vib)
 		ch->vib_ofs = ch->vc_ofs;
-	channel_cell_tick(en, ch, tick, first, extra_ticks);
+	channel_cell_tick(en, ch, tick, first);
 	if (ch->vc_vib) {
 		ch->vc_ofs = ch->vib_ofs;
 		/* 2.0 plays a blank cell at the plain pitch, and the next one has the offset back */
@@ -3302,7 +3299,7 @@ void bass_live_run(struct bass_engine *en, struct bass_chan *ch, struct bass_liv
 
 	en->live = lv;
 	en->reps = 0;
-	bass_channel_tick(en, ch, lv->tick, 1, 0);
+	bass_channel_tick(en, ch, lv->tick, 1);
 	en->live = NULL;
 	en->reps = reps;
 	/* the number was a sample's, so the channel has no instrument to go on with */
