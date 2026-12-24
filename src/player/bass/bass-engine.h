@@ -67,6 +67,7 @@ struct env_state {
 	int32_t value;          /* 16.16 */
 	int32_t slope;
 	int ended;
+	int on;                 /* IT: whether the instrument it last started with has it on */
 };
 
 /* An IT's envelope that S77, S79 or S7B has stopped keeps its value, but one stopped in
@@ -236,6 +237,7 @@ struct bass_engine {
 	int volumes_until;      /* IT: the last channel whose Vxx or Wxy had the volumes worked out on
 	                         * this tick, -1 for none */
 	int reps;               /* repetitions of the row (SEx) */
+	int added;              /* the row is on the ticks that an S6x adds */
 	int shift, multiplier;  /* the gain */
 	uint8_t pantab[256];
 	const uint32_t *lin_table, *pow_bits;   /* the pitch tables of this generation */
@@ -417,6 +419,13 @@ void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_
 static inline int bass_xm_env_waits(const struct env_state *e, const struct bass_env *env)
 {
 	return e->next == e->node && e->node < env->nodes && e->pos >= env->x[e->node];
+}
+
+/* Whether envelope k of a channel's instrument is on. In an IT that's as it was in the
+ * instrument the envelope last started with. */
+static inline int bass_env_on(const struct bass_engine *en, const struct bass_chan *ch, int k)
+{
+	return is_it(en) ? ch->env[k].on : (ch->ip->env[k].flags & BASS_ENV_ON) != 0;
 }
 
 /* The fade a note starts with */

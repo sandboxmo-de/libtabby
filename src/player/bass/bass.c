@@ -1032,6 +1032,7 @@ static void run_tick(struct bass_player *bp)
 		bp->tick -= bp->extra_ticks;
 		bp->extra_ticks = 0;
 		bp->rep = 1;
+		bp->en.added = 1;
 	}
 	if (bp->tick >= bp->en.speed) {
 		bp->tick = 0;
@@ -1039,7 +1040,7 @@ static void run_tick(struct bass_player *bp)
 			bp->rep++;
 		} else {
 			bp->rep = 0;
-			bp->en.reps = 0;
+			bp->en.reps = bp->en.added = 0;
 			bp->extra_ticks = 0;
 			if (bp->held)
 				take_row_settings(bp);
@@ -1310,7 +1311,7 @@ static void full_reset(struct bass_player *bp)
 	bp->en.gvol = bs->global_volume;
 	bp->en.mem_w = 0;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
 	bp->ended = 0;
 	bp->jump_pending = 0;
 	bp->in_pattern = 0;
@@ -1450,7 +1451,7 @@ static void leave_tick(struct bass_player *bp, int cut)
 	bp->break_row = 0;
 	bp->end_after_row = 0;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
 	bp->seek_base = bp->delivered;
 	bp->peak = 0;
 	bp->en.lowpass = 0;
@@ -1516,7 +1517,7 @@ int bass_player_play_row(struct bass_player *bp, int pattern, int row)
 	bp->row = row;
 	bp->order = -1;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
 	bp->jump_pending = 0;
 	bp->end_after_row = 0;
 	bp->tick_left = 0;
@@ -1640,7 +1641,7 @@ int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint
 		bp->fresh = 0;
 		bp->tick_left = 0;
 		bp->tick = bp->en.speed;
-		bp->rep = bp->en.reps = bp->extra_ticks = 0;
+		bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
 		bp->jump_pending = 0;
 		bp->end_after_row = 0;
 		set_mode(bp, TABBY_MODE_IDLE);

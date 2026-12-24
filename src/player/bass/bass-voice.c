@@ -242,6 +242,7 @@ static void env_jump(struct env_state *e, const struct bass_env *env, int node)
 static void env_reset(struct env_state *e, const struct bass_env *env)
 {
 	e->ended = 0;
+	e->on = (env->flags & BASS_ENV_ON) != 0;
 	if (env->nodes)
 		env_jump(e, env, 0);
 	else
@@ -689,6 +690,7 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 		/* one that S7x switched stays so */
 		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_ON)
 			ch->env_off[k] = 0;
+		e->on = (ip->env[k].flags & BASS_ENV_ON) != 0;
 		if (same_points(&was->env[k], &ip->env[k]))
 			continue;
 		e->ended = 0;
@@ -728,7 +730,7 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p);
  * released note fades */
 static int vol_env_runs(const struct bass_chan *ch)
 {
-	return ch->ip && (ch->ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0];
+	return ch->ip && ch->env[0].on && !ch->env_off[0];
 }
 
 /* note off for a background voice: released, and fading unless a volume
@@ -876,7 +878,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	const int gxx_restart = how == START_BY_GXX;
 	/* an envelope with carry goes on in a voice of the same instrument */
 	const int carries = ch->v.on && ch->ip && ch->voice_ip == ch->ip;
-	int note, smpnum, i;
+	int note, smpnum, past, i;
 	const struct bass_sample_info *si;
 	const struct bass_smp *s;
 
@@ -890,6 +892,10 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 		return 0;
 	}
 
+	/* With old effects an Oxx past the end of a sample that doesn't loop starts nothing.
+	 * It has no duplicate by its sample then. */
+	past = is_it(en) && have_offset && !(en->flags & BASS_FMT_ITNEW) && sample_plays(en, smpnum)
+		&& offset >= en->smp[smpnum].length && !en->smp[smpnum].loop;
 	old_note_action(en, ch, gxx_restart);
 
 	/* Duplicate checks: every background voice of this channel playing
@@ -905,7 +911,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 				continue;
 			switch (nip->dct) {
 			case 1: dup = b->start_note == n && !b->no_dup; break;
-			case 2: dup = same_smp(en, b, smpnum); break;
+			case 2: dup = !past && same_smp(en, b, smpnum); break;
 			case 3: dup = 1; break;
 			}
 			if (!dup)
@@ -1395,7 +1401,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	}
 	if (ch->env_off[0] == ENV_STOPPED) {
 		vv = (ch->env[0].value >> 16) * vv >> 6;
-	} else if (ip && ins_mode(en) && (ip->env[0].flags & BASS_ENV_ON) && !ch->env_off[0]) {
+	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 0) && !ch->env_off[0]) {
 		const int runs = !waits || ch->vol_env_started, ended = ch->env[0].ended;
 
 		e = runs ? env_tick(&ch->env[0], &ip->env[0], ch->keyon, xm) : 0;
@@ -1420,7 +1426,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* pan */
 	pan = ch->pan;
-	if (ip && ins_mode(en) && (ip->env[1].flags & BASS_ENV_ON) && ch->env_off[1] != ENV_NEVER_RAN) {
+	if (ip && ins_mode(en) && bass_env_on(en, ch, 1) && ch->env_off[1] != ENV_NEVER_RAN) {
 		const int pe = waits ? 0 : ch->env_off[1] ? ch->env[1].value >> 16
 			: env_tick(&ch->env[1], &ip->env[1], ch->keyon, xm);
 		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
@@ -1443,7 +1449,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* frequency */
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;
-	if (ip && ins_mode(en) && (ip->env[2].flags & BASS_ENV_ON) && ch->env_off[2] != ENV_NEVER_RAN) {
+	if (ip && ins_mode(en) && bass_env_on(en, ch, 2) && ch->env_off[2] != ENV_NEVER_RAN) {
 		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : env_tick(&ch->env[2], &ip->env[2], ch->keyon, xm);
 		if (ip->env[2].flags & BASS_ENV_FILTER) {
 			filter_update(en, ch, pe);
@@ -1876,12 +1882,14 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			ch->mem_vc = amt;
 		else
 			amt = ch->mem_vc;
-		if (!first)
+		/* not when a row repeats, but on the ticks an S6x adds, whose tick 0 has
+		 * both kinds */
+		if (!first && !en->added)
 			break;
 		if (kind == 0 && !tick) ch->vol += amt;
 		else if (kind == 1 && !tick) ch->vol -= amt;
-		else if (kind == 2 && tick) ch->vol += amt;
-		else if (kind == 3 && tick) ch->vol -= amt;
+		else if (kind == 2 && (tick || en->added)) ch->vol += amt;
+		else if (kind == 3 && (tick || en->added)) ch->vol -= amt;
 		ch->vol = CLAMP(ch->vol, 0, 64);
 		volume_set(ch);
 		break;
@@ -2873,6 +2881,9 @@ static void sample_defaults(struct bass_engine *en, struct bass_chan *ch, int n,
 {
 	const int plays = sample_plays(en, smpnum);
 
+	/* a sample without a pan of its own is in surround when an IT's channel is */
+	if (is_it(en) && ch->chpan < 0)
+		ch->pan = -1;
 	instrument_defaults(en, ch, n, plays);
 	if (plays)
 		ch->sgv = en->samples[smpnum].global_volume;
@@ -2902,6 +2913,7 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 			sample_defaults(en, ch, -1, c->instr);
 		return;
 	}
+	volume_set(ch);
 	if (!c->instr || (en->flags & BASS_FMT_ITNEW)) {
 		note_off(en, ch, 0);
 		ch->no_note = !c->instr;
@@ -2983,6 +2995,8 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 			ch->last_note = n;
 			if (en->live)
 				ch->id = en->live->id;
+			if (it && c->instr)
+				ch->keyon = 1;
 			return;
 		}
 		if (!c->instr && high_note_first(en, ch))
@@ -2994,8 +3008,11 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	 * sounds. Beside a Gxx it leaves a sounding voice alone, but 1.8 has another
 	 * sample slide to the note. */
 	if (playing && (!other || (e.porta && !(en->b & BASS_B_EFFECTS_1X)))) {
-		if (it && !e.porta)
-			ch->slide_dir = 0;
+		if (it) {
+			ch->keyon = 1;
+			if (!e.porta)
+				ch->slide_dir = 0;
+		}
 		return;
 	}
 	sample_note(en, ch, n, &e, slides ? START_BY_GXX : START_BY_NUMBER);
@@ -3133,14 +3150,19 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		ch->no_note = 0;
 	si = sample_info(en, smpnum);
 
-	if (note && slides) {
-		if (!ch->keyon && !shared && !same) {
+	if (slides && !ch->keyon) {
+		/* a released note's pitch-pan comes from the note it slides to */
+		if (note)
+			ch->note = mapped;
+		if (!shared && !same) {
 			/* Gxx with its own memory leaves no released note to another instrument */
 			bass_voice_stop(en, ch, 1);
 			restart_it_envelopes(ch);
 			note_pass(en, ch, si, 0, 1);
 			return;
 		}
+	}
+	if (note && slides && sample_plays(en, smpnum)) {
 		/* With Gxx sharing E/F's memory, another instrument (in 1.x also another
 		 * sample of the same one, or any after a key off) starts its sample at the
 		 * old pitch and the slide goes on */
@@ -3158,8 +3180,12 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		ch->last_note = n;
 		if (en->live)
 			ch->id = en->live->id;
-		if (!c->instr)
+		if (!c->instr) {
+			/* 1.x takes the pan again with the sample */
+			if (restart)
+				note_pass(en, ch, si, 0, 1);
 			return;
+		}
 		instrument_defaults(en, ch, n, 0);
 		if (!restart) {
 			/* the sounding note goes on with this one's envelopes */
@@ -3182,6 +3208,10 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		if (old || (slides && shared))
 			restart_it_envelopes(ch);
 		note_pass(en, ch, si, 1, slides ? shared : old);
+		/* another instrument's envelopes go on from where the last one's are, but an
+		 * empty volume envelope ends the note */
+		if (!same && ch->env[0].on && !ch->ip->env[0].nodes)
+			bass_voice_stop(en, ch, 1);
 		if (!slides)
 			ch->slide_dir = 0;
 		return;
@@ -3311,6 +3341,8 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * the repeats the effects run on those ticks as
 		 * on any tick but 0. */
 		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
+			if (is_it(en) && !first)
+				it_autovibrato(en, ch);
 			before_delayed_cell(en, ch, tick, first);
 			return;
 		}
@@ -3455,6 +3487,7 @@ void bass_live_replace(struct bass_engine *en, struct bass_chan *ch)
 {
 	ch->row_vol = ch->vol;
 	ch->row_pan = ch->pan;
+	ch->row_panbr = ch->panbr_on;
 	old_note_action(en, ch, 0);
 	if (ch->front)
 		ch->v.on = 0;

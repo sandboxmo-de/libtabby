@@ -52,7 +52,7 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 	for (k = 0; k < 3; k++) {
 		const struct env_state *e = &ch->env[k];
 
-		if (!ip || !(ip->env[k].flags & BASS_ENV_ON) || ch->env_off[k])
+		if (!ip || !bass_env_on(en, ch, k) || ch->env_off[k])
 			out->envelope[k] = -1;
 		else if (is_xm(en) && bass_xm_env_waits(e, &ip->env[k]))
 			out->envelope[k] = ip->env[k].x[e->node];
