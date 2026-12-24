@@ -376,6 +376,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test import-rules tests/player/vectors
 	$(TESTDIR)/player-test posloop tests/player/vectors
 	$(TESTDIR)/player-test restarts tests/player/vectors
+	$(TESTDIR)/player-test s6x-row tests/player/vectors
 	$(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/xm-mod-renders.txt $(XM_MOD_PLAYER_FILES)
@@ -510,6 +511,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan import-rules tests/player/vectors
 	$(TESTDIR)/player-test-asan posloop tests/player/vectors
 	$(TESTDIR)/player-test-asan restarts tests/player/vectors
+	$(TESTDIR)/player-test-asan s6x-row tests/player/vectors
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test-asan rules tests/player/note-value-renders.txt $(NOTE_VALUE_RULE_FILES)
 	$(TESTDIR)/player-test-asan oom tests/player/vectors

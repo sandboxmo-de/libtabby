@@ -34,6 +34,7 @@
  *   player-test import-rules DIR    songs imported under one rule set and played under another
  *   player-test mono FILE...        mono's call-size rule
  *   player-test fuzz FILE...        cut and damaged modules through the player
+ *   player-test s6x-row DIR         an S3M's S6x beside a loop, a jump, a break and an SEx
  *   player-test restarts DIR        an order of 255 on 1.8 with a loop left
  *   player-test posloop DIR         seeks during a pattern loop against the traced rows
  *   player-test posloop-wav MODULE RULESET NAME CALL OUT.wav
@@ -53,6 +54,7 @@
 #include "samebits/f64.h"
 #include "player/bass/bass.h"
 #include "tabby/asset.h"
+#include "tabby/edit.h"
 #include "tabby/player.h"
 #include "tabby/song.h"
 #include "sha256.h"
@@ -2393,6 +2395,80 @@ static int rules(const char *list, int n, char **files, int write)
 	return bad != 0;
 }
 
+/* An S6x with x at or above the speed counts from 0 a second time, but the row isn't read again
+ * (SPEC-player-bass 6.12, 17). So a loop beside it counts once each time the row plays, and a
+ * jump, a break or another delay acts once. The song's length shows it. */
+static int s6x_row(const char *dir)
+{
+	enum { TICK = 882, SPEED = 3, ROW = 4 };
+	static const char *const files[] = { "p-s3m-ticks-s61-d02.s3m", "p-mo3-s3m-ticks-s61-d02.mo3" };
+	/* what's to the left of the S6x, how often that row plays, the rows before and after it
+	 * each time, and the rows of the second pattern */
+	static const struct { char letter; uint8_t param; int plays, others, second; } cells[] = {
+		{ 0, 0, 1, 63, 64 },
+		{ 'S', 0xB2, 3, 63 + 2 * 3, 64 },       /* back to the row after SB0's */
+		{ 'S', 0xE2, 1, 63, 64 },               /* the S6x counts instead */
+		{ 'C', 0x02, 1, ROW, 64 - 3 },          /* one row further than it says */
+		{ 'B', 0x01, 1, ROW, 64 - 1 },
+	};
+	static const uint8_t orders[2] = { 0, 1 }, extra[2] = { SPEED, 15 };
+	size_t f, i, x, k, bad = 0;
+
+	for (f = 0; f < 2; f++)
+		for (i = 0; i < sizeof(cells) / sizeof(cells[0]); i++)
+			for (x = 0; x < 2; x++)
+				for (k = 0; k < 2; k++) {
+					static float out[2 * 4096];
+					const size_t want = (size_t)TICK * (cells[i].plays * (SPEED + extra[x])
+						+ SPEED * (cells[i].others + cells[i].second));
+					struct tabby_song_cell *grid;
+					struct tabby_song song;
+					struct tabby_player_options po;
+					tabby_player *p = NULL;
+					tabby_edit *e;
+					char path[512];
+					size_t frames = 0, got;
+
+					snprintf(path, sizeof(path), "%s/%s", dir, files[f]);
+					if (import(path, configs[k].ruleset, &song) != TABBY_SONG_OK)
+						return 1;
+					tabby_edit_begin(&e, song.sequence);
+					tabby_edit_pattern_remove(e, 0);
+					tabby_edit_pattern_remove(e, 1);
+					tabby_edit_pattern(e, 1, 64, TABBY_FORM_IT);
+					grid = tabby_edit_pattern(e, 0, 64, TABBY_FORM_IT);
+					if (grid) {
+						grid[0].type[1] = TABBY_CMD_IT_LETTER('S');
+						grid[0].param[1] = 0xB0;
+						grid[1].type[1] = TABBY_CMD_IT_LETTER('A');
+						grid[1].param[1] = SPEED;
+						if (cells[i].letter)
+							grid[64 * ROW].type[1] = (uint16_t)TABBY_CMD_IT_LETTER(cells[i].letter);
+						grid[64 * ROW].param[1] = cells[i].param;
+						grid[64 * ROW + 1].type[1] = TABBY_CMD_IT_LETTER('S');
+						grid[64 * ROW + 1].param[1] = 0x60 | extra[x];
+					}
+					tabby_edit_orders(e, orders, 2, TABBY_FORM_IT, TABBY_KEEP_ORDER_NUMBER);
+					tabby_player_options_default(&po);
+					po.ruleset = configs[k].ruleset;
+					po.rate = 44100;
+					if (tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK
+					    && tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK)
+						while (frames < 2 * want && (got = tabby_player_render(p, out, 4096, TABBY_PLAYER_FLOAT)) > 0)
+							frames += got;
+					if (frames != want) {
+						fprintf(stderr, "FAIL S6x row: %s %s, %c%02X beside S6%X: %lu frames, not %lu\n", files[f], configs[k].name,
+							cells[i].letter ? cells[i].letter : '-', cells[i].param, extra[x], (unsigned long)frames, (unsigned long)want);
+						bad++;
+					}
+					tabby_player_destroy(p);
+					tabby_song_release(&song);
+				}
+	if (!bad)
+		printf("ok   player S6x rows\n");
+	return bad != 0;
+}
+
 /* An order of 255 on 1.8, with a loop left: the song goes on at its restart order, and an
  * XM plays a 255 there as 64 empty rows. A row has 1764 frames and a pattern 4 rows. */
 static int restarts(const char *dir)
@@ -2432,6 +2508,8 @@ static int restarts(const char *dir)
 
 int main(int argc, char **argv)
 {
+	if (argc == 3 && !strcmp(argv[1], "s6x-row"))
+		return s6x_row(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "restarts"))
 		return restarts(argv[2]);
 	if (argc == 2 && !strcmp(argv[1], "math"))
@@ -2494,6 +2572,6 @@ int main(int argc, char **argv)
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
 		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
-		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | rates LIST DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
+		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | rates LIST DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | s6x-row DIR | restarts DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }
