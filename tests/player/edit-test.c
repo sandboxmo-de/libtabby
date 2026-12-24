@@ -6778,7 +6778,7 @@ static int same_for_it(const struct tabby_song *a, const struct tabby_song *b)
 
 /* The frame where two songs' output differs, up to the end of a (or for ten minutes), or -1. last gets
  * whether a ended in its last order. */
-static long first_difference(const struct tabby_song *a, const struct tabby_song *b, int ruleset, long *length, int *last)
+static long first_difference(const struct tabby_song *a, const struct tabby_song *b, int ruleset, long *length, int *order)
 {
 	struct tabby_player_position pos;
 	static float x[2 * 1024], y[2 * 1024];
@@ -6798,7 +6798,7 @@ static long first_difference(const struct tabby_song *a, const struct tabby_song
 	}
 	if (p) {
 		tabby_player_position(p, &pos);
-		*last = pos.order + 1 == (int)a->sequence->order_length;
+		*order = pos.order;
 	}
 	CHECK(p && q && at > 0, "a player to compare");
 	tabby_player_destroy(p);
@@ -6966,11 +6966,21 @@ static int no_room(const tabby_song_sequence *q)
 	return cut;
 }
 
+/* The first order of 255, or the length of the list */
+static int end_order(const tabby_song_sequence *q)
+{
+	int i;
+
+	for (i = 0; i < (int)q->order_length && q->orders[i] != 255; i++)
+		;
+	return i;
+}
+
 static void restart(int n, char **files)
 {
 	static const char *const kinds[] = { "XM", "MOD", "MO3 from XM", "MO3 from MOD" };
 	unsigned long songs[4][ENDS][2], own[2] = { 0, 0 }, ends[4] = { 0, 0, 0, 0 };
-	int i, k, end, kind, r, cut, last;
+	int i, k, end, kind, r, cut, order;
 
 	memset(songs, 0, sizeof(songs));
 	for (i = 0; i < n && bad < 20; i++)
@@ -7026,10 +7036,11 @@ static void restart(int n, char **files)
 					own[r]++;
 				else
 					songs[kind][end][r]++;
-				at = first_difference(&a, &b, rules[k].ruleset, &length, &last);
-				ends[kind] += last;
-				/* in the IT form BASS can play the other cells differently */
-				CHECK(at < 0 || r == TABBY_RESTART_IT_FORM, "%s: result %d, other sound at frame %ld of %ld", name, r, at, length);
+				at = first_difference(&a, &b, rules[k].ruleset, &length, &order);
+				ends[kind] += order + 1 == (int)a.sequence->order_length;
+				/* In the IT form BASS can play the other cells differently. The jump comes before
+				 * an order of 255, which 2.0 plays in an XM. */
+				CHECK(at < 0 || r == TABBY_RESTART_IT_FORM || order >= end_order(a.sequence), "%s: result %d, other sound at frame %ld of %ld", name, r, at, length);
 			next:
 				tabby_song_release(&a);
 				tabby_song_release(&b);
