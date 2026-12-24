@@ -579,11 +579,88 @@ static void loop(int n, char **files)
 /* ------------------------------------------------------------------------ */
 /* The first pattern a row at a time, each for its own length */
 
+/* A seek out of a pattern that loops, with the speed raised so that the old row goes on.
+ * What the target row does a tick early is the same with the order locked or another one
+ * queued: the seek goes first. Returns the seeks compared. */
+static int steered_seek(const char *file, int ruleset)
+{
+	static float x[2 * 6000], y[2 * 6000];
+	struct tabby_player_options po;
+	struct tabby_song song;
+	int row, how, m, seeks = 0;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK)
+		return 0;
+	options(&po, ruleset);
+	po.playthrough = 0;
+	po.loops = -1;
+	for (row = 0; row < 48; row++)
+		for (how = 0; how < 2; how++) {
+			tabby_player *p[2];
+
+			for (m = 0; m < 2; m++) {
+				p[m] = player_on(&song, &po);
+				tabby_player_loop_pattern(p[m], 0, 0, TABBY_SEEK_RESET, -1);
+				tabby_player_render(p[m], x, 3000, TABBY_PLAYER_FLOAT);
+				tabby_player_seek(p[m], 0, row, TABBY_SEEK_KEEP);
+				tabby_player_set_live(p[m], TABBY_LIVE_SPEED, 12);
+			}
+			if (how)
+				tabby_player_set_next_order(p[1], 0);
+			else
+				tabby_player_lock_order(p[1], 1);
+			/* the rest of the old row and the start of the target */
+			tabby_player_render(p[0], x, 6000, TABBY_PLAYER_FLOAT);
+			tabby_player_render(p[1], y, 6000, TABBY_PLAYER_FLOAT);
+			CHECK(!memcmp(x, y, sizeof(x)), "%s: a seek to row %d with %s", file, row, how ? "an order queued" : "the order locked");
+			seeks++;
+			tabby_player_destroy(p[0]);
+			tabby_player_destroy(p[1]);
+		}
+	tabby_song_release(&song);
+	return seeks;
+}
+
+/* An edit between a seek and its first row, with the empty pattern past an XM's last one
+ * playing: there's no order yet */
+static int edit_before_order(const char *file, int ruleset)
+{
+	static float x[2 * 6000];
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_player *p;
+	tabby_edit *e;
+	int sought;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK)
+		return 0;
+	options(&po, ruleset);
+	po.playthrough = 0;
+	p = player_on(&song, &po);
+	CHECK(tabby_player_loop_pattern(p, tabby_song_sequence_settings(song.sequence)->raw_pattern_count, 0,
+		TABBY_SEEK_RESET, -1) == TABBY_PLAYER_OK, "%s: the pattern past the last one", file);
+	tabby_player_render(p, x, 3000, TABBY_PLAYER_FLOAT);
+	sought = tabby_player_seek(p, 0, 0, TABBY_SEEK_KEEP) == TABBY_PLAYER_OK;
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: an edit before the order", file);
+	tabby_player_render(p, x, 6000, TABBY_PLAYER_FLOAT);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+	return sought;
+}
+
 static void rows(int n, char **files)
 {
 	unsigned long compared = 0;
-	int i, k;
+	int i, k, seeks = 0, edits = 0;
 
+	for (i = 0; i < n; i++) {
+		if (strstr(files[i], "p-mod-e00-"))
+			seeks += steered_seek(files[i], TABBY_SONG_RULES_BASS18);
+		if (strstr(files[i], "p-xm-j-"))
+			edits += edit_before_order(files[i], TABBY_SONG_RULES_BASS20);
+	}
 	for (i = 0; i < n; i++)
 		for (k = 0; k < RULES; k++) {
 			struct tabby_song a;
@@ -640,7 +717,8 @@ static void rows(int n, char **files)
 			tabby_song_release(&a);
 		}
 	CHECK(compared > 0, "nothing compared");
-	printf("     %lu frames of stepped rows\n", compared);
+	CHECK(seeks && edits, "%d steered seeks, %d edits", seeks, edits);
+	printf("     %lu frames of stepped rows, %d steered seeks, %d edits before an order\n", compared, seeks, edits);
 }
 
 /* ------------------------------------------------------------------------ */
