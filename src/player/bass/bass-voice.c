@@ -552,6 +552,7 @@ static void note_pass(struct bass_engine *en, struct bass_chan *ch, const struct
 		return;
 	if (vol) {
 		ch->sgv = (si ? si->global_volume : 64) * ip->global_volume >> 7;
+		ch->sgv_smp = si ? (int)(si - en->samples) : 0;
 		if (ip->vol_swing)
 			ch->sgv = (100 - bass_rand(en) % ip->vol_swing) * ch->sgv / 100;
 	}
@@ -702,7 +703,8 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 	if (!is_it(en))
 		return;
 	if (it_ins_mode(en) && was->global_volume != ip->global_volume) {
-		const int full = ch->si ? ch->si->global_volume : 64, had = full * was->global_volume >> 7;
+		const struct bass_sample_info *si = sample_info(en, ch->sgv_smp);
+		const int full = si ? si->global_volume : 64, had = full * was->global_volume >> 7;
 
 		/* a random volume keeps its share, as for a sample's */
 		if (!had || ch->sgv == had)
@@ -969,8 +971,10 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 
 	/* in IT instrument mode the sample global volume comes from the
 	 * note-start passes (note_passes), in sample mode from the number */
-	if (!is_it(en) || (it_ins_mode(en) && !ch->ip))
+	if (!is_it(en) || (it_ins_mode(en) && !ch->ip)) {
 		ch->sgv = si ? si->global_volume : 64;
+		ch->sgv_smp = smpnum;
+	}
 
 	/* envelopes restart unless they carry */
 	if (ch->ip && !is_xm(en)) {
@@ -2885,8 +2889,10 @@ static void sample_defaults(struct bass_engine *en, struct bass_chan *ch, int n,
 	if (is_it(en) && ch->chpan < 0)
 		ch->pan = -1;
 	instrument_defaults(en, ch, n, plays);
-	if (plays)
+	if (plays) {
 		ch->sgv = en->samples[smpnum].global_volume;
+		ch->sgv_smp = smpnum;
+	}
 }
 
 /* In sample mode, a key off or note cut */

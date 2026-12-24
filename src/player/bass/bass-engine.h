@@ -114,6 +114,7 @@ struct bass_chan {
 	int fading;
 	int32_t fade;
 	int sgv;                /* sample global volume with instrument and random variation */
+	int sgv_smp;            /* and its sample, which after a Gxx needn't be the one that plays */
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B: ENV_STOPPED or ENV_NEVER_RAN, 0 for one that runs */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
@@ -436,7 +437,7 @@ static inline int bass_full_fade(const struct bass_engine *en)
 
 /* An edit of samples (SPEC-edit 7.2), for a sounding voice: what TABBY_EDIT_* says has
  * changed in the sample it's on, once v.smp and si have the new records. was and now are
- * that sample's global volumes, and stereo says whether its data was. */
+ * the global volumes of the sample the voice has its own from, and stereo says whether its data was. */
 void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int was, int now, int stereo);
 /* An edit of instruments (SPEC-edit 8.1), for a voice on one whose record was was and is
  * now ch->ip */

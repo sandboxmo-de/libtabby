@@ -1739,8 +1739,9 @@ static float peak(tabby_player *p)
 	return top;
 }
 
-/* After a tone slide to another sample the voice still plays the first one at its global
- * volume, so an edit of that one is heard and one of the second isn't */
+/* After a tone slide to another sample the voice still plays the first one, but at the
+ * global volume of the second, so an edit of the second one's is heard and one of the
+ * first one's isn't */
 static void slid_volume(int ruleset, const char *r)
 {
 	struct tabby_song song[2];
@@ -1756,7 +1757,7 @@ static void slid_volume(int ruleset, const char *r)
 
 		ramp_song(&song[j], ruleset);
 		tabby_edit_begin(&e, song[j].sequence);
-		tabby_edit_sample(e, 2)->global_volume = 1;
+		tabby_edit_sample(e, 1)->global_volume = 1;
 		d = (int8_t *)tabby_edit_sample_data(e, 2, 1000, 0);
 		for (f = 0; f < 1000; f++)
 			d[f] = (int8_t)(f % 50);
@@ -1771,12 +1772,12 @@ static void slid_volume(int ruleset, const char *r)
 		p[j] = player_on(&song[j], ruleset, 0, NULL);
 	}
 	for (m = 0; m < 80; m++) {
-		/* the first one's in both songs, and the second one's too in one of them */
+		/* the second one's in both songs, and the first one's too in one of them */
 		for (j = 0; j < 2 && (m == 40 || m == 60); j++) {
 			tabby_edit_begin(&e, song[j].sequence);
-			tabby_edit_sample(e, 1)->global_volume = m == 40 ? 32 : 60;
+			tabby_edit_sample(e, 2)->global_volume = m == 40 ? 32 : 60;
 			if (j)
-				tabby_edit_sample(e, 2)->global_volume = m == 40 ? 64 : 30;
+				tabby_edit_sample(e, 1)->global_volume = m == 40 ? 64 : 30;
 			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "global volume");
 		}
 		if (!same_call(p[0], p[1], 1024)) {

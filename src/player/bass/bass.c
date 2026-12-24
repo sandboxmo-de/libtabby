@@ -2409,20 +2409,24 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 	}
 	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
 		struct bass_chan *ch = any_voice(bp, c);
-		int what = 0, stereo = 0, was = 64, now = 64, on = 0, n;
+		int what = 0, stereo = 0, was = 64, now = 64, on = 0, from, n;
 
 		if (er->samples && in_block(ch->v.smp, old.smp, old.smp_bytes)) {
 			on = 1;
 			n = (int)tabby_new_number(change, (uint32_t)(ch->v.smp - old.smp));
-			if (n) {
-				const int from = (int)(ch->v.smp - old.smp);
-
-				what = change->what[n - 1];
-				was = from <= old.nsamples ? old.samples[from].global_volume : 64;
-				now = n <= r->nsamples ? r->samples[n].global_volume : 64;
-			}
+			if (n)
+				what = change->what[n - 1] & ~TABBY_EDIT_GLOBAL_VOLUME;
 			stereo = ch->v.smp->stereo;
 			ch->v.smp = &r->smp[n];
+		}
+		if (er->samples) {
+			from = ch->sgv_smp;
+			ch->sgv_smp = (int)tabby_new_number(change, (uint32_t)from);
+			if (ch->sgv_smp && from <= old.nsamples && ch->sgv_smp <= r->nsamples) {
+				what |= change->what[ch->sgv_smp - 1] & TABBY_EDIT_GLOBAL_VOLUME;
+				was = old.samples[from].global_volume;
+				now = r->samples[ch->sgv_smp].global_volume;
+			}
 		}
 		if (er->samples && in_block(ch->si, old.samples, old.samples_bytes)) {
 			on = 1;
@@ -2508,6 +2512,7 @@ static void follow_instruments(struct bass_player *bp, const struct tabby_set_ch
 		struct bass_live *lv = &bp->live[c];
 
 		ch->ins = (int)tabby_new_instrument(change, (uint32_t)ch->ins);
+		ch->ignored = (int)tabby_new_instrument(change, (uint32_t)ch->ignored);
 		ch->cell.instr = (uint16_t)tabby_new_instrument(change, ch->cell.instr);
 		if (!lv->direct)
 			lv->cell.instr = (uint16_t)tabby_new_instrument(change, lv->cell.instr);
