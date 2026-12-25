@@ -142,6 +142,13 @@ struct bass_chan {
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
+	/* IT: */
+	int off_plain;          /* the last key off had no number, or a Qxy took the place of a note cut:
+	                         * 1.x starts the sample of a Gxx's note again */
+	int slid_smp;           /* the sample that 1.x compares the sample of a Gxx's note with: the one
+	                         * that plays, or with old effects that of a key off's number */
+	int named;              /* sample mode: the number that a cell named last, unless a key off or note
+	                         * cut kept it from doing anything */
 	int ignored;            /* IT instrument mode: a number that a key off or note cut kept from
 	                         * doing anything. The next note without one takes it. */
 	int no_dup;             /* IT: a key off without a number: the note is no duplicate of others */

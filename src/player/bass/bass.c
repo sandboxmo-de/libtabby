@@ -2488,6 +2488,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 			ch->v.smp = &r->smp[n];
 		}
 		if (er->samples) {
+			ch->slid_smp = (int)tabby_new_number(change, (uint32_t)ch->slid_smp);
 			from = ch->sgv_smp;
 			ch->sgv_smp = (int)tabby_new_number(change, (uint32_t)from);
 			if (ch->sgv_smp && from <= old.nsamples && ch->sgv_smp <= r->nsamples) {
@@ -2562,6 +2563,7 @@ static void follow_samples(struct bass_player *bp, const struct tabby_bank_chang
 
 		if (numbers) {
 			ch->ins = (int)tabby_new_number(change, (uint32_t)ch->ins);
+			ch->named = (int)tabby_new_number(change, (uint32_t)ch->named);
 			ch->cell.instr = (uint16_t)tabby_new_number(change, ch->cell.instr);
 		}
 		if (numbers || lv->direct)
