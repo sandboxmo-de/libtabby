@@ -302,7 +302,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			target_link_libraries(${t} PRIVATE tabby)
 		endforeach()
 		foreach(c options sound_errors voice_errors gain_table volume_pan formats nearest
-		          status_timing loop_seam order_and_blocks loop_region rate_change silent_position sound_sharing
+		          status_timing loop_seam order_and_blocks loop_region rate_change gain_ramp silent_position sound_sharing
 		          last_frame stream bass_values allocator)
 			add_test(NAME sfx-${c} COMMAND tabby-sfx-test ${c})
 		endforeach()
@@ -578,7 +578,7 @@ if(SANDBOX_DIR)
 		add_executable(tabby-sbx-test tests/sbx/sbx-test.c)
 		set_target_properties(tabby-sbx-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_link_libraries(tabby-sbx-test PRIVATE tabby-sbx)
-		foreach(c load names volume_pan params pitch loop release steal full formats memory files soak)
+		foreach(c load names volume_pan ramps params pitch loop release steal full formats memory files soak)
 			add_test(NAME sbx-${c} COMMAND tabby-sbx-test ${c})
 		endforeach()
 	endif()

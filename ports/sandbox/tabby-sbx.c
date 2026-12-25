@@ -18,6 +18,12 @@
  * in. When the command ring is full, play fails, and everything else is
  * marked as pending and sent by a later call.
  *
+ * A voice's level is the product of its volume, pan, bus and bank's fade.
+ * Each of them changes along a straight line, and while any does the voice
+ * moves in segments of up to SEGMENT frames, each a straight line between
+ * the products at its two ends. So nothing changes in a step, and the result
+ * doesn't depend on how render's calls divide the time.
+ *
  * Another source of sound, such as a music player, would mix into `acc` in
  * mix_some() beside the pool, with its own commands. */
 
@@ -34,11 +40,13 @@
 #define NUM_BUSES 256
 #define SLOTS_PER_VOICE 4u  /* voices that ended keep their slot until frame() */
 #define MIX_FRAMES 256u
-#define FADE_STEP 64u       /* a fade's level changes every so many frames */
+#define SEGMENT 64u
+#define RAMP_MS 5u          /* how long a volume, a pan or a bus takes to change */
+#define ONE (UINT32_C(1) << 20) /* a level of 1 in the audio half */
 #define NO_SLOT UINT32_MAX
 
 /* the fields every version of the struct has */
-#define PARAMS_MIN_SIZE (offsetof(SbxVoiceParams, reserved) + 1)
+#define PARAMS_MIN_SIZE (offsetof(SbxVoiceParams, positional) + 2)
 
 enum { CMD_START, CMD_SET, CMD_STOP, CMD_RELEASE, CMD_BUS };
 
@@ -50,7 +58,7 @@ struct command {
 	uint32_t bank;       /* slot */
 	uint32_t frames, rate, loop_start, loop_end;
 	uint32_t hz;
-	uint32_t left, right; /* 0 to 2^20 */
+	uint32_t volume, left, right; /* 0 to ONE */
 	uint32_t fade_frames; /* RELEASE */
 	uint32_t level;       /* BUS */
 	uint8_t channels, loop, bus, policy;
@@ -71,7 +79,7 @@ struct app_voice {
 	uint64_t age;        /* counts up with every play */
 	uint32_t bank;       /* slot */
 	uint32_t rate;       /* the sound's own */
-	uint32_t hz, left, right;
+	uint32_t hz, volume, left, right;
 	uint32_t reason;
 	uint16_t generation;
 	uint8_t state;       /* ENDING: the audio half has been told to end it */
@@ -95,19 +103,31 @@ struct app_bank {
 
 /* ---- the audio half ---- */
 
+/* A level from 0 to ONE going from one value to another in a straight line */
+struct line {
+	uint32_t from, to;
+	uint64_t t, len;            /* it's there when t is len */
+};
+
 struct audio_voice {
 	tabby_sfx_voice_id id;
 	uint32_t bank;
-	uint32_t left, right;
-	uint32_t fade_len, fade_t;  /* fade_len is 0 when it isn't fading */
+	struct line volume, left, right, bus_level, bank_level;
+	uint32_t segment;           /* frames left of the one it's in */
 	uint32_t list_index;
 	uint8_t active, bus;
+	uint8_t moving;             /* a line isn't at its end, or a segment isn't */
+	uint8_t heard;              /* some of it has been mixed */
+	uint8_t then_end;           /* it ends when its volume gets there, */
+	uint8_t reason;             /* and this is why */
+	uint8_t tail;               /* the app's half has already counted it out */
 };
 
 struct backend {
 	SbxAudio base;
 	struct tabby_sfx_allocator a;
 	uint32_t max_voices, max_banks, num_slots;
+	uint32_t pool_voices;       /* max_voices, and room for some that are fading out after a stop */
 
 	struct command_ring commands;
 	tabby_event_ring *events;
@@ -131,7 +151,7 @@ struct backend {
 	tabby_sfx *pool;
 	struct audio_voice *playing;
 	uint32_t *list;             /* the active ones */
-	uint32_t num_active, num_fading;
+	uint32_t num_active, num_moving;
 	uint32_t audio_bus[NUM_BUSES];
 	uint32_t rate;              /* the device's */
 	uint32_t repeat, decimate;  /* for rates the pool doesn't have */
@@ -165,6 +185,12 @@ static uint32_t make_handle(uint32_t slot, uint16_t generation)
 static int32_t clamp(int32_t x, int32_t lo, int32_t hi)
 {
 	return x < lo ? lo : x > hi ? hi : x;
+}
+
+/* the audio half's level for one of the app's, 0 to 1024 */
+static uint32_t level_of(int32_t x)
+{
+	return (uint32_t)clamp(x, 0, LEVEL_ONE) * (ONE / LEVEL_ONE);
 }
 
 static void *zalloc(const struct tabby_sfx_allocator *a, size_t n, size_t size)
@@ -250,6 +276,7 @@ static int send_set(struct backend *b, uint32_t slot)
 	c.type = CMD_SET;
 	c.slot = slot;
 	c.hz = v->hz;
+	c.volume = v->volume;
 	c.left = v->left;
 	c.right = v->right;
 	c.bus = v->bus;
@@ -303,7 +330,7 @@ static int send_bus(struct backend *b, uint32_t bus)
 	memset(&c, 0, sizeof(c));
 	c.type = CMD_BUS;
 	c.bus = (uint8_t)bus;
-	c.level = (uint32_t)b->bus_level[bus];
+	c.level = level_of(b->bus_level[bus]);
 	return push(b, &c);
 }
 
@@ -487,11 +514,11 @@ static void sbx_bank_free(SbxAudio *a, SbxBank bank, uint8_t policy, uint32_t fa
  * counts as the nearest end of it. */
 static void take_params(struct app_voice *v, const SbxVoiceParams *p)
 {
-	const uint32_t volume = (uint32_t)clamp(p->volume, 0, LEVEL_ONE);
 	const int32_t pan = clamp(p->pan, -LEVEL_ONE, LEVEL_ONE);
 
-	v->left = volume * (uint32_t)(LEVEL_ONE - (pan > 0 ? pan : 0));
-	v->right = volume * (uint32_t)(LEVEL_ONE + (pan < 0 ? pan : 0));
+	v->volume = level_of(p->volume);
+	v->left = level_of(LEVEL_ONE - (pan > 0 ? pan : 0));
+	v->right = level_of(LEVEL_ONE + (pan < 0 ? pan : 0));
 	v->hz = pitched(v->rate, p->pitch);
 	v->priority = p->priority;
 	v->bus = p->bus;
@@ -566,6 +593,7 @@ static SbxResult sbx_play(SbxAudio *a, SbxBank bank, SbxId sound, const SbxVoice
 	c.loop_start = s->loop_start;
 	c.loop_end = s->loop_end;
 	c.hz = v->hz;
+	c.volume = v->volume;
 	c.left = v->left;
 	c.right = v->right;
 	c.bus = v->bus;
@@ -618,7 +646,7 @@ static void sbx_set_bus_volume(SbxAudio *a, uint8_t bus, int32_t volume)
 {
 	struct backend *b = (struct backend *)a;
 
-	b->bus_level[bus] = clamp(volume, 0, LEVEL_ONE);
+	b->bus_level[bus] = volume;
 	if (!flush(b) || !send_bus(b, bus))
 		b->bus_pending[bus] = 1, b->pending = 1;
 }
@@ -698,17 +726,54 @@ static void sbx_frame(SbxAudio *a)
 /* ------------------------------------------------------------------------ */
 /* the audio half */
 
-static void voice_gains(struct backend *b, const struct audio_voice *v)
+static uint32_t line_at(const struct line *l, uint64_t t)
 {
-	uint64_t left = (uint64_t)v->left * b->audio_bus[v->bus], right = (uint64_t)v->right * b->audio_bus[v->bus];
+	if (t >= l->len)
+		return l->to;
+	return (uint32_t)((int64_t)l->from + ((int64_t)l->to - (int64_t)l->from) * (int64_t)t / (int64_t)l->len);
+}
 
-	if (v->fade_len) {
-		const uint32_t left_over = v->fade_len - (v->fade_t - v->fade_t % FADE_STEP);
+/* From where it is now to `to` over len frames, or at once for 0 */
+static void line_to(struct line *l, uint32_t to, uint64_t len)
+{
+	l->from = line_at(l, l->t);
+	l->to = to;
+	l->t = 0;
+	l->len = len;
+}
 
-		left = left * left_over / v->fade_len;
-		right = right * left_over / v->fade_len;
-	}
-	(void)tabby_sfx_voice_set_gains(b->pool, v->id, (uint32_t)left, (uint32_t)right);
+/* frames of the pool */
+static uint64_t ms_frames(const struct backend *b, uint32_t ms)
+{
+	return (uint64_t)ms * tabby_sfx_rate(b->pool) / 1000;
+}
+
+/* How long a change takes: a voice nobody has heard yet takes it at once */
+static uint64_t ramp_frames(const struct backend *b, const struct audio_voice *v)
+{
+	return v->heard ? ms_frames(b, RAMP_MS) : 0;
+}
+
+/* The gains `ahead` frames from now, in 2.30. Levels that come from whole
+ * numbers of 1024ths multiply without rounding. */
+static void voice_gains(const struct audio_voice *v, uint32_t ahead, uint32_t *left, uint32_t *right)
+{
+	const uint64_t both = ((uint64_t)line_at(&v->bus_level, v->bus_level.t + ahead)
+		* line_at(&v->bank_level, v->bank_level.t + ahead)) >> 20;
+	const uint64_t volume = line_at(&v->volume, v->volume.t + ahead);
+
+	*left = (uint32_t)((((volume * line_at(&v->left, v->left.t + ahead)) >> 10) * both) >> 20);
+	*right = (uint32_t)((((volume * line_at(&v->right, v->right.t + ahead)) >> 10) * both) >> 20);
+}
+
+/* One of the voice's lines has changed: a new segment begins with the next
+ * frame, from the gains the voice has now */
+static void voice_moves(struct backend *b, struct audio_voice *v)
+{
+	v->segment = 0;
+	if (!v->moving)
+		b->num_moving++;
+	v->moving = 1;
 }
 
 /* Ends a voice if it's still there, and says so */
@@ -719,9 +784,14 @@ static void voice_end(struct backend *b, uint32_t slot, uint32_t reason)
 
 	if (!v->active)
 		return;
+	if (v->tail)
+		reason = v->reason;
+	/* it may have come to its own end since it was last looked at */
+	if (!tabby_sfx_voice_status(b->pool, v->id, NULL))
+		reason = SBX_VOICE_FINISHED;
 	(void)tabby_sfx_voice_free(b->pool, v->id);
-	if (v->fade_len)
-		b->num_fading--;
+	if (v->moving)
+		b->num_moving--;
 	v->active = 0;
 	b->list[v->list_index] = b->list[last];
 	b->playing[b->list[last]].list_index = v->list_index;
@@ -729,19 +799,52 @@ static void voice_end(struct backend *b, uint32_t slot, uint32_t reason)
 	(void)tabby_event_post(b->events, TABBY_EVENT_VOICE_ENDED, slot, 0, reason, 0);
 }
 
+/* Ends a voice after a short fade, unless there's nothing to fade. The app's
+ * half has counted it out already, so it's cut short if the pool needs its
+ * place. */
+static void voice_tail(struct backend *b, uint32_t slot, uint32_t reason)
+{
+	struct audio_voice *v = &b->playing[slot];
+
+	if (!v->active || v->tail)
+		return;
+	if (!v->heard) {
+		voice_end(b, slot, reason);
+		return;
+	}
+	v->tail = v->then_end = 1;
+	v->reason = (uint8_t)reason;
+	line_to(&v->volume, 0, ramp_frames(b, v));
+	voice_moves(b, v);
+}
+
 static void voice_start(struct backend *b, const struct command *c)
 {
 	struct audio_voice *v = &b->playing[c->slot];
 	tabby_sfx_sound_id sound;
+	uint32_t left, right, i;
 
 	if (c->victim != NO_SLOT)
-		voice_end(b, c->victim, SBX_VOICE_STOLEN);
+		voice_tail(b, c->victim, SBX_VOICE_STOLEN);
 	if (!c->frames) {
 		(void)tabby_event_post(b->events, TABBY_EVENT_VOICE_ENDED, c->slot, 0, SBX_VOICE_FINISHED, 0);
 		return;
 	}
-	/* The pool has as many slots as the app's half lets play at once and the
-	 * bank was checked, so these work. The sound goes with its voice. */
+	/* the app's half leaves room for this voice among those that aren't
+	 * tails, so when the pool is full there is one: the furthest along goes */
+	if (b->num_active == b->pool_voices) {
+		uint32_t oldest = NO_SLOT;
+
+		for (i = 0; i < b->num_active; i++) {
+			const struct audio_voice *t = &b->playing[b->list[i]];
+
+			if (t->tail && (oldest == NO_SLOT || t->volume.t > b->playing[oldest].volume.t))
+				oldest = b->list[i];
+		}
+		if (oldest != NO_SLOT)
+			voice_end(b, oldest, SBX_VOICE_STOPPED);
+	}
+	/* The bank was checked, so these work. The sound goes with its voice. */
 	if (tabby_sfx_sound_from_pcm(b->pool, c->pcm, c->frames, 16, c->channels, c->rate, 0, &sound) != TABBY_SFX_OK
 		|| (c->loop && tabby_sfx_sound_set_loop(b->pool, sound, c->loop_start, c->loop_end) != TABBY_SFX_OK)
 		|| tabby_sfx_voice_create(b->pool, sound, &v->id) != TABBY_SFX_OK) {
@@ -752,13 +855,18 @@ static void voice_start(struct backend *b, const struct command *c)
 	(void)tabby_sfx_voice_set_frequency(b->pool, v->id, c->hz);
 	v->bank = c->bank;
 	v->bus = c->bus;
-	v->left = c->left;
-	v->right = c->right;
-	v->fade_len = v->fade_t = 0;
+	line_to(&v->volume, c->volume, 0);
+	line_to(&v->left, c->left, 0);
+	line_to(&v->right, c->right, 0);
+	line_to(&v->bus_level, b->audio_bus[c->bus], 0);
+	line_to(&v->bank_level, ONE, 0);
+	v->segment = 0;
+	v->moving = v->heard = v->then_end = v->tail = 0;
 	v->active = 1;
 	v->list_index = b->num_active;
 	b->list[b->num_active++] = c->slot;
-	voice_gains(b, v);
+	voice_gains(v, 0, &left, &right);
+	(void)tabby_sfx_voice_set_gains(b->pool, v->id, left, right);
 	(void)tabby_sfx_voice_play(b->pool, v->id, c->loop);
 }
 
@@ -777,9 +885,8 @@ static void bank_release(struct backend *b, const struct command *c)
 		if (c->policy == SBX_BANK_STOP) {
 			voice_end(b, slot, SBX_VOICE_STOPPED);
 		} else if (c->policy == SBX_BANK_FADE) {
-			v->fade_len = (uint32_t)TABBY_MIN(fade, UINT32_MAX);
-			v->fade_t = 0;
-			b->num_fading++;
+			line_to(&v->bank_level, 0, fade);
+			voice_moves(b, v);
 		} else {
 			(void)tabby_sfx_voice_play(b->pool, v->id, 0);
 		}
@@ -801,26 +908,32 @@ static void run_commands(struct backend *b)
 			voice_start(b, c);
 			break;
 		case CMD_SET:
-			/* a voice that ended by itself can still get these */
-			if (!v->active)
+			/* a voice that ended by itself can still get one */
+			if (!v->active || v->tail)
 				break;
-			v->left = c->left;
-			v->right = c->right;
-			v->bus = c->bus;
 			(void)tabby_sfx_voice_set_frequency(b->pool, v->id, c->hz);
-			voice_gains(b, v);
+			v->bus = c->bus;
+			line_to(&v->volume, c->volume, ramp_frames(b, v));
+			line_to(&v->left, c->left, ramp_frames(b, v));
+			line_to(&v->right, c->right, ramp_frames(b, v));
+			line_to(&v->bus_level, b->audio_bus[c->bus], ramp_frames(b, v));
+			voice_moves(b, v);
 			break;
 		case CMD_STOP:
-			voice_end(b, c->slot, SBX_VOICE_STOPPED);
+			voice_tail(b, c->slot, SBX_VOICE_STOPPED);
 			break;
 		case CMD_RELEASE:
 			bank_release(b, c);
 			break;
 		case CMD_BUS:
 			b->audio_bus[c->bus] = c->level;
-			for (i = 0; i < b->num_active; i++)
-				if (b->playing[b->list[i]].bus == c->bus)
-					voice_gains(b, &b->playing[b->list[i]]);
+			for (i = 0; i < b->num_active; i++) {
+				v = &b->playing[b->list[i]];
+				if (v->bus != c->bus)
+					continue;
+				line_to(&v->bus_level, c->level, ramp_frames(b, v));
+				voice_moves(b, v);
+			}
 			break;
 		}
 	}
@@ -831,6 +944,9 @@ static void run_commands(struct backend *b)
  * written several times, and below its lowest one in several is. */
 static void take_rate(struct backend *b, uint32_t rate)
 {
+	const uint32_t old = tabby_sfx_rate(b->pool);
+	uint32_t now, i;
+
 	if (rate == b->rate)
 		return;
 	b->rate = rate;
@@ -838,46 +954,116 @@ static void take_rate(struct backend *b, uint32_t rate)
 	b->decimate = rate < TABBY_SFX_RATE_MIN ? (TABBY_SFX_RATE_MIN - 1) / rate + 1 : 1;
 	b->held = b->skip = 0;
 	(void)tabby_sfx_set_rate(b->pool, rate / b->repeat * b->decimate);
+
+	/* what's left of a fade takes as long as it would have */
+	now = tabby_sfx_rate(b->pool);
+	for (i = 0; i < b->num_active && now != old; i++) {
+		struct audio_voice *v = &b->playing[b->list[i]];
+		struct line *l[5];
+		int k;
+
+		if (!v->moving)
+			continue;
+		l[0] = &v->volume;
+		l[1] = &v->left;
+		l[2] = &v->right;
+		l[3] = &v->bus_level;
+		l[4] = &v->bank_level;
+		for (k = 0; k < 5; k++)
+			line_to(l[k], l[k]->to, (l[k]->len - l[k]->t) * now / old);
+		v->segment = 0;
+	}
 }
 
-/* Mixes n frames of the pool into acc, in pieces that end where a fade's
- * level changes */
+/* The frames from now to where a line ends, if that's sooner than n */
+static uint32_t line_ends(const struct line *l, uint32_t n)
+{
+	return l->t < l->len && l->len - l->t < n ? (uint32_t)(l->len - l->t) : n;
+}
+
+static void line_step(struct line *l, uint32_t n)
+{
+	l->t = TABBY_MIN(l->t + n, l->len);
+}
+
+/* Starts a segment for a voice that needs one and returns how long it still
+ * is */
+static uint32_t voice_segment(struct backend *b, struct audio_voice *v)
+{
+	uint32_t n = SEGMENT, left, right;
+
+	if (v->segment)
+		return v->segment;
+	n = line_ends(&v->volume, n);
+	n = line_ends(&v->left, n);
+	n = line_ends(&v->right, n);
+	n = line_ends(&v->bus_level, n);
+	n = line_ends(&v->bank_level, n);
+	if (!v->heard) {
+		voice_gains(v, 0, &left, &right);
+		(void)tabby_sfx_voice_set_gains(b->pool, v->id, left, right);
+	}
+	voice_gains(v, n, &left, &right);
+	(void)tabby_sfx_voice_ramp_gains(b->pool, v->id, left, right, n);
+	v->segment = n;
+	return n;
+}
+
+static int line_done(const struct line *l)
+{
+	return l->t == l->len;
+}
+
+/* n frames of a moving voice have been mixed, up to its segment's end */
+static void voice_step(struct backend *b, uint32_t slot, uint32_t n)
+{
+	struct audio_voice *v = &b->playing[slot];
+
+	line_step(&v->volume, n);
+	line_step(&v->left, n);
+	line_step(&v->right, n);
+	line_step(&v->bus_level, n);
+	line_step(&v->bank_level, n);
+	v->segment -= n;
+	if (v->segment)
+		return;
+	if ((v->then_end && line_done(&v->volume)) || (line_done(&v->bank_level) && !v->bank_level.to)) {
+		voice_end(b, slot, v->then_end && line_done(&v->volume) ? v->reason : SBX_VOICE_STOPPED);
+		return;
+	}
+	if (line_done(&v->volume) && line_done(&v->left) && line_done(&v->right) && line_done(&v->bus_level)
+		&& line_done(&v->bank_level)) {
+		v->moving = 0;
+		b->num_moving--;
+	}
+}
+
+/* Mixes n frames of the pool into acc, in pieces that end where a voice's
+ * segment does */
 static void mix_some(struct backend *b, uint32_t n)
 {
 	int32_t *acc = b->acc;
+	uint32_t i;
 
 	memset(acc, 0, n * 2 * sizeof(*acc));
 	while (n) {
-		uint32_t part = n, i;
+		uint32_t part = n;
 
-		if (b->num_fading) {
-			for (i = 0; i < b->num_active; i++) {
-				const struct audio_voice *v = &b->playing[b->list[i]];
+		for (i = 0; b->num_moving && i < b->num_active; i++) {
+			struct audio_voice *v = &b->playing[b->list[i]];
 
-				if (!v->fade_len)
-					continue;
-				part = TABBY_MIN(part, FADE_STEP - v->fade_t % FADE_STEP);
-				part = TABBY_MIN(part, v->fade_len - v->fade_t);
-				if (!(v->fade_t % FADE_STEP))
-					voice_gains(b, v);
-			}
+			if (v->moving)
+				part = TABBY_MIN(part, voice_segment(b, v));
 		}
 		(void)tabby_sfx_mix_s32(b->pool, acc, part);
-		if (b->num_fading) {
-			for (i = b->num_active; i-- > 0; ) {
-				const uint32_t slot = b->list[i];
-				struct audio_voice *v = &b->playing[slot];
-
-				if (!v->fade_len)
-					continue;
-				v->fade_t += part;
-				if (v->fade_t == v->fade_len)
-					voice_end(b, slot, tabby_sfx_voice_status(b->pool, v->id, NULL) ? SBX_VOICE_STOPPED : SBX_VOICE_FINISHED);
-			}
-		}
+		for (i = b->num_active; b->num_moving && i-- > 0; )
+			if (b->playing[b->list[i]].moving)
+				voice_step(b, b->list[i], part);
 		acc += part * 2;
 		n -= part;
 	}
+	for (i = 0; i < b->num_active; i++)
+		b->playing[b->list[i]].heard = 1;
 }
 
 static int16_t clip(int32_t x)
@@ -1018,10 +1204,11 @@ SbxResult tabby_sbx_create(SbxAudio **out, const struct tabby_sbx_options *opt)
 	b->ended = zalloc(&a, b->num_slots, sizeof(*b->ended));
 	b->banks = zalloc(&a, b->max_banks, sizeof(*b->banks));
 	b->playing = zalloc(&a, b->num_slots, sizeof(*b->playing));
-	b->list = zalloc(&a, b->max_voices, sizeof(*b->list));
+	b->pool_voices = b->max_voices + b->max_voices / 4 + 4;
+	b->list = zalloc(&a, b->pool_voices, sizeof(*b->list));
 
 	tabby_sfx_options_default(&pool);
-	pool.max_sounds = pool.max_voices = b->max_voices;
+	pool.max_sounds = pool.max_voices = b->pool_voices;
 	pool.allocator = &a;
 	b->rate = pool.rate;
 	b->repeat = b->decimate = 1;
@@ -1037,7 +1224,7 @@ SbxResult tabby_sbx_create(SbxAudio **out, const struct tabby_sbx_options *opt)
 	b->num_free = b->num_slots;
 	for (i = 0; i < NUM_BUSES; i++) {
 		b->bus_level[i] = LEVEL_ONE;
-		b->audio_bus[i] = LEVEL_ONE;
+		b->audio_bus[i] = ONE;
 	}
 	*out = &b->base;
 	return SBX_OK;
@@ -1063,6 +1250,6 @@ void tabby_sbx_destroy(SbxAudio *audio)
 	zfree(&a, b->ended, b->num_slots * sizeof(*b->ended));
 	zfree(&a, b->banks, b->max_banks * sizeof(*b->banks));
 	zfree(&a, b->playing, b->num_slots * sizeof(*b->playing));
-	zfree(&a, b->list, b->max_voices * sizeof(*b->list));
+	zfree(&a, b->list, b->pool_voices * sizeof(*b->list));
 	zfree(&a, b, sizeof(*b));
 }

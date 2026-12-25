@@ -16,6 +16,7 @@
 #include <string.h>
 
 #include "tabby/sfx.h"
+#include "sfx/sfx-internal.h"
 #include "sfx/sfx-tables.h"
 
 #define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
@@ -1007,6 +1008,72 @@ static testresult_t test_tabby_sfx_rate_change(void)
 	RETURN_PASS;
 }
 
+/* The library's own calls for gains that aren't in dB, and that move */
+static testresult_t test_tabby_sfx_gain_ramp(void)
+{
+	static const struct { uint32_t l, r, frames; } moves[] = {
+		{ 0, TABBY_SFX_GAIN_ONE, 1000 }, { TABBY_SFX_GAIN_ONE, 0, 333 }, { 12345678, 5, 1 }, { 0, 0, 700 }, { 99, 1 << 29, 0 },
+	};
+	static int16_t pcm[2] = { 20000, 20000 };
+	static int32_t acc[2000 * 2], whole[2000 * 2];
+	int blocks;
+
+	for (blocks = 0; blocks < 2; blocks++) {
+		tabby_sfx *s = make_pool(RATE, 1, 1, TABBY_SFX_INTERP_LINEAR);
+		tabby_sfx_sound_id snd;
+		tabby_sfx_voice_id v;
+		double l = 1, r = 1;
+		uint32_t at;
+		size_t m;
+		int i, done;
+
+		REQUIRE(s);
+		rng_state = 5;
+		REQUIRE(tabby_sfx_sound_from_pcm(s, pcm, 2, 16, 1, RATE, 0, &snd) == TABBY_SFX_OK);
+		REQUIRE(tabby_sfx_voice_create(s, snd, &v) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_play(s, v, 1) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_ramp_gains(s, v, TABBY_SFX_GAIN_ONE + 1, 0, 5) == TABBY_SFX_ERR_ARGUMENT);
+		ASSERT(tabby_sfx_voice_ramp_gains(s, 0, 0, 0, 5) == TABBY_SFX_ERR_ID);
+		for (m = 0; m < ARRAY_SIZE(moves); m++) {
+			const double tl = moves[m].l / 1073741824.0, tr = moves[m].r / 1073741824.0, n = moves[m].frames;
+
+			ASSERT(tabby_sfx_voice_ramp_gains(s, v, moves[m].l, moves[m].r, moves[m].frames) == TABBY_SFX_OK);
+			memset(acc, 0, sizeof(acc));
+			for (done = 0; done < 2000; ) {
+				int k = blocks ? 1 + (int)(rng() % 90) : 2000;
+
+				k = TSX_MIN(k, 2000 - done);
+				ASSERT(tabby_sfx_mix_s32(s, acc + 2 * done, (uint32_t)k) == TABBY_SFX_OK);
+				done += k;
+			}
+			for (i = 0; i < 2000; i++) {
+				const double f = i + 1 < n ? (i + 1) / n : 1;
+
+				ASSERT(fabs(acc[2 * i] - 20000 * (l + (tl - l) * f)) <= 0.51);
+				ASSERT(fabs(acc[2 * i + 1] - 20000 * (r + (tr - r) * f)) <= 0.51);
+			}
+			l = tl;
+			r = tr;
+			if (!blocks && !m)
+				memcpy(whole, acc, sizeof(whole));
+			if (blocks && !m)
+				ASSERT(!memcmp(whole, acc, sizeof(whole)));
+		}
+		/* a volume in dB takes over from a ramp, and a sound ends during one */
+		ASSERT(tabby_sfx_voice_ramp_gains(s, v, 0, 0, 1000) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_set_volume(s, v, 0) == TABBY_SFX_OK);
+		memset(acc, 0, sizeof(acc));
+		ASSERT(tabby_sfx_mix_s32(s, acc, 10) == TABBY_SFX_OK && acc[0] == 20000 && acc[19] == 20000);
+		ASSERT(tabby_sfx_voice_ramp_gains(s, v, 0, 0, 1000) == TABBY_SFX_OK);
+		ASSERT(tabby_sfx_voice_play(s, v, 0) == TABBY_SFX_OK);
+		memset(acc, 0, sizeof(acc));
+		ASSERT(tabby_sfx_mix_s32(s, acc, 10) == TABBY_SFX_OK && acc[0] && acc[2] && !acc[4]);
+		ASSERT(tabby_sfx_voice_status(s, v, &at) == 0 && at == 2);
+		tabby_sfx_destroy(s);
+	}
+	RETURN_PASS;
+}
+
 /* A silent voice moves on without mixing; it has to end up exactly where an
  * audible one does. */
 static testresult_t test_tabby_sfx_silent_position(void)
@@ -1649,6 +1716,7 @@ static const struct {
 	{ "order_and_blocks", test_tabby_sfx_order_and_blocks },
 	{ "loop_region", test_tabby_sfx_loop_region },
 	{ "rate_change", test_tabby_sfx_rate_change },
+	{ "gain_ramp", test_tabby_sfx_gain_ramp },
 	{ "silent_position", test_tabby_sfx_silent_position },
 	{ "sound_sharing", test_tabby_sfx_sound_sharing },
 	{ "last_frame", test_tabby_sfx_last_frame },

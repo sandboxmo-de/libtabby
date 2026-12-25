@@ -65,6 +65,7 @@ struct voice {
 	uint8_t used;
 	uint8_t playing;
 	uint8_t loop;
+	struct tabby_gain_ramp ramp;
 };
 
 /* An effects bank (tabby/asset.h) */
@@ -176,6 +177,7 @@ static void gains_for(int32_t volume, int32_t pan, uint32_t *left, uint32_t *rig
 static void voice_update_gains(struct voice *v)
 {
 	gains_for(v->volume - v->fade, v->pan, &v->gain_l, &v->gain_r);
+	v->ramp.left = 0;
 }
 
 static void voice_update_step(const tabby_sfx *s, struct voice *v)
@@ -590,13 +592,21 @@ int tabby_sfx_voice_set_pan(tabby_sfx *s, tabby_sfx_voice_id voice, int32_t pan)
 
 int tabby_sfx_voice_set_gains(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t left, uint32_t right)
 {
+	return tabby_sfx_voice_ramp_gains(s, voice, left, right, 0);
+}
+
+int tabby_sfx_voice_ramp_gains(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t left, uint32_t right, uint32_t frames)
+{
 	struct voice *v;
 
 	VOICE_OR_FAIL(v, s, voice);
 	if (left > TABBY_SFX_GAIN_ONE || right > TABBY_SFX_GAIN_ONE || s->sounds[v->sound].bank)
 		return TABBY_SFX_ERR_ARGUMENT;
-	v->gain_l = left;
-	v->gain_r = right;
+	tabby_gain_ramp_begin(&v->ramp, v->gain_l, v->gain_r, left, right, frames);
+	if (!frames) {
+		v->gain_l = left;
+		v->gain_r = right;
+	}
 	return TABBY_SFX_OK;
 }
 
@@ -712,7 +722,7 @@ void acc_add(int32_t *acc, int32_t value)
  * which leaves its position at the end of the sound. */
 static inline TABBY_ALWAYS_INLINE
 int mix_voice_generic(struct voice *v, const struct sound *snd, int32_t *acc, uint32_t frames,
-	const int bits, const int channels, const int linear)
+	const int bits, const int channels, const int linear, const int ramp)
 {
 	const void *data = snd->data;
 	const int loop = v->loop;
@@ -751,8 +761,10 @@ int mix_voice_generic(struct voice *v, const struct sound *snd, int32_t *acc, ui
 			xr = (channels == 2) ? (int64_t)pcm_get(data, bits, i0 * 2 + 1) * (1 << INTERP_BITS) : xl;
 		}
 
-		acc_add(&acc[2 * n], scale_round(xl, gl));
-		acc_add(&acc[2 * n + 1], scale_round(xr, gr));
+		if (ramp)
+			tabby_gain_ramp_next(&v->ramp, &v->gain_l, &v->gain_r);
+		acc_add(&acc[2 * n], scale_round(xl, ramp ? v->gain_l : gl));
+		acc_add(&acc[2 * n + 1], scale_round(xr, ramp ? v->gain_r : gr));
 
 		pos += step;
 		if (pos >= end) {
@@ -806,26 +818,32 @@ static int advance_silent(struct voice *v, const struct sound *snd, uint32_t fra
 	return 0;
 }
 
+/* Puts back a looping voice that's past its loop: it was moved there, or
+ * began to loop there */
+static inline void voice_into_loop(struct voice *v, const struct sound *snd)
+{
+	if (v->loop && (v->pos >> FRAC_BITS) >= snd->loop_end) {
+		const uint64_t start = (uint64_t)snd->loop_start << FRAC_BITS;
+
+		v->pos = start + (v->pos - start) % (((uint64_t)snd->loop_end << FRAC_BITS) - start);
+	}
+}
+
 /* returns 1 if the voice ran out */
 static int mix_voice(const tabby_sfx *s, struct voice *v, int32_t *acc, uint32_t frames)
 {
 	const struct sound *snd = &s->sounds[v->sound];
 	int linear = (s->opt.interpolation == TABBY_SFX_INTERP_LINEAR);
 
-	/* past the loop: it was moved there, or began to loop there */
-	if (v->loop && (v->pos >> FRAC_BITS) >= snd->loop_end) {
-		const uint64_t start = (uint64_t)snd->loop_start << FRAC_BITS;
-
-		v->pos = start + (v->pos - start) % (((uint64_t)snd->loop_end << FRAC_BITS) - start);
-	}
+	voice_into_loop(v, snd);
 	if (!v->gain_l && !v->gain_r)
 		return advance_silent(v, snd, frames);
 
 #define MIX_CASE(BITS, CHANNELS) \
 	case (BITS) * 4 + (CHANNELS): \
 		return linear \
-			? mix_voice_generic(v, snd, acc, frames, BITS, CHANNELS, 1) \
-			: mix_voice_generic(v, snd, acc, frames, BITS, CHANNELS, 0);
+			? mix_voice_generic(v, snd, acc, frames, BITS, CHANNELS, 1, 0) \
+			: mix_voice_generic(v, snd, acc, frames, BITS, CHANNELS, 0, 0);
 
 	switch (snd->bits * 4 + snd->channels) {
 	MIX_CASE(8, 1)
@@ -839,6 +857,19 @@ static int mix_voice(const tabby_sfx *s, struct voice *v, int32_t *acc, uint32_t
 #undef MIX_CASE
 }
 
+/* mix_voice() for a voice whose gains are moving. Only a few do at a time, so
+ * the format isn't worked into the loop. */
+static int mix_voice_ramp(const tabby_sfx *s, struct voice *v, int32_t *acc, uint32_t frames)
+{
+	const struct sound *snd = &s->sounds[v->sound];
+	const uint32_t n = TABBY_MIN(frames, v->ramp.left);
+
+	voice_into_loop(v, snd);
+	if (mix_voice_generic(v, snd, acc, n, snd->bits, snd->channels, s->opt.interpolation == TABBY_SFX_INTERP_LINEAR, 1))
+		return 1;
+	return frames > n ? mix_voice(s, v, acc + (size_t)n * 2, frames - n) : 0;
+}
+
 /* Every playing voice, `frames` frames */
 static void mix_active(tabby_sfx *s, int32_t *acc, uint32_t frames)
 {
@@ -849,7 +880,7 @@ static void mix_active(tabby_sfx *s, int32_t *acc, uint32_t frames)
 	for (i = s->num_active; i-- > 0; ) {
 		struct voice *v = &s->voices[s->active[i]];
 
-		if (mix_voice(s, v, acc, frames))
+		if (v->ramp.left ? mix_voice_ramp(s, v, acc, frames) : mix_voice(s, v, acc, frames))
 			voice_ended(s, v, TABBY_VOICE_END_FINISHED);
 	}
 }

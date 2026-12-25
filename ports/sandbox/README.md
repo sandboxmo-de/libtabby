@@ -91,9 +91,13 @@ there and in `tabby_sbx_files_part()`. For a moment that call needs up to twice 
 - **Bus** is any of 256; 0 is one like the others.
 
 So a caller that zeroes the struct and sets `struct_size`, `volume` and `pan` hears the sound at its own
-pitch, on bus 0. Volumes and pans out of range count as the nearest end of it. A change applies at the
-start of the next `render`, with no ramp, so a big jump can click. `set` sets everything in the struct,
+pitch, on bus 0. Volumes and pans out of range count as the nearest end of it. `set` sets everything in the struct,
 the priority and bus too.
+
+A new sound starts at its volume at once. A volume, pan or bus that changes while the sound plays goes to
+its new value in a straight line over 5 ms from the next `render`, so it doesn't click. A stopped or stolen
+voice fades out over the same 5 ms, or less if many end at once. Its `SBX_EV_VOICE_ENDED` comes after that,
+but it doesn't count as one of the `max_voices` meanwhile. A new pitch acts at once.
 
 ### Events
 
@@ -119,8 +123,9 @@ them, `frame` included.
 - `bank` 0 looks in the loaded banks in the order they were loaded. A name that isn't found is
   `SBX_ERR_NOT_FOUND`, and nothing changes. If a bank has a name twice, the first one plays.
 - `SBX_BANK_LET_FINISH` turns off a voice's loop, and it plays on to the end of its data.
-- `SBX_BANK_FADE` lowers the voices in a line over `fade_frames` output frames, in steps of 64.
-- `SBX_BANK_STOP`, a fade over 0 frames and any other policy stop them at the next `render`.
+- `SBX_BANK_FADE` lowers the voices in a line over `fade_frames` output frames.
+- `SBX_BANK_STOP`, a fade over 0 frames and any other policy stop them at the next `render`, with no
+  fade, so they can click.
 - A bank with voices is idle once `render` has ended them and `frame` has taken that in. If the device is
   gone and `render` isn't called, that waits until it is again, or until `tabby_sbx_destroy()`.
 

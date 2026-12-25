@@ -34,6 +34,7 @@
 	} while (0)
 
 #define RATE 48000
+#define RAMP 240 /* 5 ms, what a change takes */
 
 static uint32_t rnd(uint32_t *s)
 {
@@ -402,6 +403,7 @@ static int test_volume_pan(void)
 				a->vt->set(a, v, &p);
 				a->vt->set_bus_volume(a, 7, buses[m]);
 				a->vt->set_bus_volume(a, 0, 5);
+				render(a, RAMP);
 				render(a, 10);
 				CHECK(fabs(out[0] - side(volumes[i], pans[k], buses[m], 0)) <= 0.5);
 				CHECK(fabs(out[1] - side(volumes[i], pans[k], buses[m], 1)) <= 0.5);
@@ -412,17 +414,19 @@ static int test_volume_pan(void)
 	p.volume = 99999;
 	p.pan = -99999;
 	a->vt->set(a, v, &p);
+	render(a, RAMP);
 	render(a, 1);
 	CHECK(out[0] == 16384 && out[1] == 0);
 	p.volume = -1;
 	a->vt->set(a, v, &p);
+	render(a, RAMP);
 	render(a, 1);
 	CHECK(out[0] == 0 && out[1] == 0);
 	a->vt->set_bus_volume(a, 7, -3);
 	p.volume = 1024;
 	a->vt->set(a, v, &p);
-	render(a, 1);
-	CHECK(out[0] == 0);
+	render(a, RAMP);
+	CHECK(out[2 * RAMP - 2] == 0);
 
 	/* a set that isn't one leaves the voice alone, and so does a positional one */
 	a->vt->set_bus_volume(a, 7, 1024);
@@ -438,6 +442,7 @@ static int test_volume_pan(void)
 	a->vt->set(a, v, &p);
 	a->vt->set(a, v + 1, &p);
 	a->vt->set(a, 0, &p);
+	render(a, RAMP);
 	render(a, 1);
 	CHECK(out[0] == 8192);
 
@@ -446,9 +451,110 @@ static int test_volume_pan(void)
 	for (i = 0; i < 3; i++)
 		CHECK(a->vt->play(a, b, id_of("level"), &p, NULL) == SBX_OK);
 	a->vt->set_bus_volume(a, 0, 1024);
+	render(a, RAMP);
 	render(a, 1);
 	CHECK(out[0] == 32767 && out[1] == 32767);
 	tabby_sbx_destroy(a);
+	free(d);
+	return 1;
+}
+
+/* A change is a straight line over 5 ms, however render is called, and
+ * nothing steps by more than its share */
+static int test_ramps(void)
+{
+	static const struct sound s[] = { { "level", 1000, RATE, 1, 1, 0, 1000, 16000 }, { "zero", 100, RATE, 1, 1, 0, 1, 16000 } };
+	static int16_t whole[1200 * 2];
+	size_t n;
+	void *d = make_bank(s, 2, &n);
+	int blocks, i;
+
+	for (blocks = 0; blocks < 2; blocks++) {
+		SbxAudio *a = make(2, 64);
+		SbxVoiceParams p = params(1024, 0);
+		uint32_t seed = 21, done, k;
+		SbxBank b;
+		SbxVoice v, w;
+
+		CHECK(load(a, d, n, &b) == SBX_OK);
+		/* what's set before the first render counts from the first frame */
+		CHECK(a->vt->play(a, b, id_of("level"), &p, &v) == SBX_OK);
+		p.volume = 512;
+		a->vt->set(a, v, &p);
+		a->vt->set_bus_volume(a, 0, 512);
+		render(a, 100);
+		for (i = 0; i < 200; i++)
+			CHECK(out[i] == 4000);
+		a->vt->set_bus_volume(a, 0, 1024);
+		render(a, RAMP);
+		for (i = 0; i < RAMP; i++)
+			CHECK(fabs(out[2 * i] - (4000 + 4000.0 * (i + 1) / RAMP)) <= 1.5);
+
+		/* volume and pan together, and another change half way through */
+		p.volume = 1024;
+		p.pan = 1024;
+		a->vt->set(a, v, &p);
+		render(a, RAMP / 2);
+		p.volume = 0;
+		a->vt->set(a, v, &p);
+		for (done = 0; done < 1200; done += k) {
+			k = blocks ? 1 + rnd(&seed) % 70 : 1200;
+			k = k < 1200 - done ? k : 1200 - done;
+			a->vt->render(a, out + 2 * done, k, 2, RATE);
+		}
+		if (!blocks)
+			memcpy(whole, out, sizeof(whole));
+		CHECK(!memcmp(whole, out, sizeof(whole)));
+		CHECK(fabs(out[0] - 6000.0) <= 150 && fabs(out[1] - 12000.0) <= 150);
+		for (i = 1; i < 1200; i++)
+			CHECK(out[2 * i] <= out[2 * i - 2] && out[2 * i - 2] - out[2 * i] <= 60 && out[2 * i - 1] - out[2 * i + 1] <= 60);
+		CHECK(!out[2 * RAMP]);
+
+		/* a stopped voice goes the same way, and is reported once it's gone */
+		p = params(1024, 0);
+		a->vt->set(a, v, &p);
+		render(a, RAMP);
+		a->vt->stop(a, v);
+		num_seen = 0;
+		render(a, RAMP - 1);
+		a->vt->frame(a);
+		CHECK(!num_seen && fabs(out[0] - 16000.0) <= 70 && fabs(out[2 * (RAMP / 2)] - 8000.0) <= 70 && out[2 * RAMP - 4] <= 70);
+		render(a, 2);
+		a->vt->frame(a);
+		CHECK(num_seen == 1 && is_seen(0, 1, v, SBX_VOICE_STOPPED) && !out[2]);
+
+		/* one that nobody heard is just gone */
+		CHECK(a->vt->play(a, b, id_of("level"), &p, &v) == SBX_OK);
+		a->vt->stop(a, v);
+		render(a, 1);
+		a->vt->frame(a);
+		CHECK(num_seen == 2 && !out[0]);
+
+		/* more stops and plays than the pool has room for: every voice that
+		 * should be heard is, and the ends are all reported */
+		for (i = 0; i < 40; i++) {
+			CHECK(a->vt->play(a, b, id_of("zero"), &p, &v) == SBX_OK && a->vt->play(a, b, id_of("zero"), &p, &w) == SBX_OK);
+			render(a, 1);
+			CHECK(out[0] == 32000 || i);
+			a->vt->stop(a, v);
+			a->vt->stop(a, w);
+			a->vt->frame(a);
+		}
+		render(a, RAMP);
+		a->vt->frame(a);
+		CHECK(num_seen == 82);
+
+		/* the time a change takes is the same when the rate changes during it */
+		CHECK(a->vt->play(a, b, id_of("level"), &p, &v) == SBX_OK);
+		render(a, 1);
+		p.volume = 0;
+		a->vt->set(a, v, &p);
+		render(a, RAMP / 2);
+		a->vt->render(a, out, RAMP, 2, 2 * RATE);
+		CHECK(out[2 * RAMP - 4] > 0 && out[2 * RAMP - 4] < 100 && out[2 * RAMP - 2] == 0);
+		CHECK(fabs(out[0] - 8000.0) <= 70);
+		tabby_sbx_destroy(a);
+	}
 	free(d);
 	return 1;
 }
@@ -634,7 +740,7 @@ static int test_release(void)
 		}
 		CHECK(!memcmp(first, out, sizeof(first)));
 		for (i = 0; i < 1000; i++)
-			CHECK(fabs(out[2 * i] - 15000.0 * (1000 - i / 64 * 64) / 1000) <= 2.5);
+			CHECK(fabs(out[2 * i] - 15000.0 * (999 - i) / 1000 - (i < 300)) <= 2);
 		for (; i < 2000; i++)
 			CHECK(!out[2 * i]);
 		a->vt->frame(a);
@@ -681,6 +787,7 @@ static int test_steal(void)
 	/* below every voice: nothing happens */
 	p.priority = 1;
 	CHECK(a->vt->play(a, b, loop, &p, &v[3]) == SBX_ERR_FULL && !v[3]);
+	render(a, RAMP);
 	render(a, 10);
 	a->vt->frame(a);
 	CHECK(out[0] == 3000 && !num_seen);
@@ -688,6 +795,7 @@ static int test_steal(void)
 	p.priority = 2;
 	CHECK(a->vt->play(a, b, loop, &p, &v[3]) == SBX_OK);
 	CHECK(!num_seen);
+	render(a, RAMP);
 	render(a, 10);
 	a->vt->frame(a);
 	CHECK(out[0] == 3000 && num_seen == 1 && is_seen(0, 1, v[1], SBX_VOICE_STOLEN));
@@ -695,7 +803,7 @@ static int test_steal(void)
 	p.priority = 0;
 	a->vt->set(a, v[0], &p);
 	CHECK(a->vt->play(a, b, loop, &p, &v[4]) == SBX_OK);
-	render(a, 10);
+	render(a, RAMP);
 	a->vt->frame(a);
 	CHECK(num_seen == 2 && is_seen(1, 1, v[0], SBX_VOICE_STOLEN));
 	/* a stopped voice makes room at once, and its handle does nothing more */
@@ -703,6 +811,7 @@ static int test_steal(void)
 	a->vt->stop(a, v[2]);
 	a->vt->set(a, v[2], &p);
 	CHECK(a->vt->play(a, b, loop, &p, &v[5]) == SBX_OK);
+	render(a, RAMP);
 	render(a, 10);
 	a->vt->frame(a);
 	CHECK(out[0] == 3000 && num_seen == 3 && is_seen(2, 1, v[2], SBX_VOICE_STOPPED));
@@ -711,6 +820,7 @@ static int test_steal(void)
 	CHECK(load(a, d, n, &b) == SBX_OK);
 	for (i = 0; i < 3; i++)
 		CHECK(a->vt->play(a, b, loop, &p, &v[i]) == SBX_OK);
+	render(a, RAMP);
 	render(a, 10);
 	a->vt->frame(a);
 	CHECK(out[0] == 3000 && num_seen == 7 && seen[6].kind == 2);
@@ -752,10 +862,11 @@ static int test_full(void)
 	CHECK(!num_seen);
 	render(a, 10);
 	a->vt->frame(a);
+	render(a, RAMP);
 	render(a, 10);
 	CHECK(out[0] == 2000 && out[19] == 2000);
 	a->vt->frame(a);
-	CHECK(num_seen == 3 && is_seen(0, 1, v[1], SBX_VOICE_STOPPED) && is_seen(1, 1, v[2], SBX_VOICE_STOPPED)
+	CHECK(num_seen == 3 && is_seen(0, 1, v[2], SBX_VOICE_STOPPED) && is_seen(1, 1, v[1], SBX_VOICE_STOPPED)
 		&& is_seen(2, 2, c, 0));
 
 	/* a sound of no frames ends as soon as it starts */
@@ -771,7 +882,7 @@ static int test_full(void)
 	for (i = 0; a->vt->play(a, b, id_of("loop"), &p, &w) == SBX_OK; i++)
 		a->vt->frame(a);
 	CHECK(i == 16);
-	render(a, 1);
+	render(a, RAMP);
 	a->vt->frame(a);
 	CHECK(out[0] == 32767 && num_seen == 9);
 	tabby_sbx_destroy(a);
@@ -791,10 +902,10 @@ static int test_full(void)
 	p.volume = 1;
 	for (i = 0; i < 9; i++)
 		CHECK(a->vt->play(a, b, id_of("loop"), &p, NULL) == SBX_OK);
-	render(a, 1);
+	render(a, RAMP);
 	a->vt->frame(a);
 	CHECK(num_seen == 4 && is_seen(0, 1, v[2], SBX_VOICE_STOPPED));
-	CHECK(is_seen(1, 1, v[0], SBX_VOICE_STOLEN) && seen[2].reason == SBX_VOICE_STOLEN && is_seen(3, 2, c, 0));
+	CHECK(is_seen(2, 1, v[0], SBX_VOICE_STOLEN) && seen[1].reason == SBX_VOICE_STOLEN && is_seen(3, 2, c, 0));
 	tabby_sbx_destroy(a);
 	free(d);
 	return 1;
@@ -1433,6 +1544,7 @@ static const struct {
 	{ "load", test_load },
 	{ "names", test_names },
 	{ "volume_pan", test_volume_pan },
+	{ "ramps", test_ramps },
 	{ "params", test_params },
 	{ "pitch", test_pitch },
 	{ "loop", test_loop },
