@@ -9,7 +9,9 @@
  *   sbx-test [case...]
  *
  * With no arguments every case runs; otherwise only the named ones. Built
- * with SBT_THREADS, "threads" renders on a second thread (pthreads). */
+ * with SBT_THREADS, "threads" renders on a second thread (pthreads). Built
+ * together with the library's sources and TABBY_ATOMIC_HOOK, "interrupts"
+ * renders in the middle of the app's calls. */
 
 #include <math.h>
 #include <stdio.h>
@@ -1449,6 +1451,41 @@ static int test_files(void)
 	return 1;
 }
 
+/* The same sound in blocks of 576 frames at 48000 Hz stereo, the size the
+ * Wii's sound thread asks for, as in one go */
+static int test_blocks(void)
+{
+	static const struct sound s[] = { { "a", 9000, 22050, 2, 1, 500, 8000, 0 }, { "b", 9000, 44100, 1, 0, 0, 0, 0 } };
+	static int16_t whole[576 * 30 * 2];
+	size_t size;
+	void *d = make_bank(s, 2, &size);
+	int pass, i;
+
+	for (pass = 0; pass < 2; pass++) {
+		SbxAudio *a = make(4, 64);
+		SbxVoiceParams p = params(900, -300);
+		SbxBank b;
+		SbxVoice v;
+
+		CHECK(load(a, d, size, &b) == SBX_OK);
+		CHECK(a->vt->play(a, b, id_of("a"), &p, &v) == SBX_OK);
+		CHECK(a->vt->play(a, b, id_of("b"), &p, NULL) == SBX_OK);
+		render(a, 576);
+		a->vt->fade(a, v, 100, 250, 1);
+		if (!pass) {
+			a->vt->render(a, whole, 576 * 30, 2, RATE);
+		} else {
+			for (i = 0; i < 30; i++) {
+				render(a, 576);
+				CHECK(!memcmp(out, whole + i * 576 * 2, 576 * 2 * sizeof(*out)));
+			}
+		}
+		tabby_sbx_destroy(a);
+	}
+	free(d);
+	return 1;
+}
+
 /* ------------------------------------------------------------------------ */
 /* Random calls, checked by the promises: one end for every voice, one idle
  * report for every freed bank and only after its voices' ends, and no read
@@ -1679,6 +1716,205 @@ static int test_soak(void)
 	return 1;
 }
 
+#ifdef TABBY_ATOMIC_HOOK
+/* render() called on the app's thread, in the middle of the app's calls, as
+ * the Wii's sound thread interrupts them: on one core it runs from there to
+ * its end. The two sides meet only in the rings, so the points that differ
+ * are the ones before and after each access to a ring's counters. The
+ * library's sources are built with a hook there (src/tabby-atomic.h). */
+static struct {
+	SbxAudio *a;       /* NULL when nothing is to be interrupted */
+	int in_render;
+	long points;       /* so far in this call */
+	long at;           /* the point to interrupt */
+	uint32_t one_in;   /* or one point in this many, if it isn't 0 */
+	uint32_t seed;
+	long renders, most_points;
+	uint32_t hash;     /* of everything render wrote */
+} irq;
+
+/* More accesses than any call comes to. One that waits for the other side
+ * would go on past it. */
+#define IRQ_MOST_POINTS 20000
+
+static void irq_render(void)
+{
+	static int16_t buf[576 * 2];
+	size_t i;
+
+	irq.in_render = 1;
+	irq.a->vt->render(irq.a, buf, 576, 2, RATE);
+	irq.in_render = 0;
+	irq.renders++;
+	for (i = 0; i < ARRAY_SIZE(buf); i++)
+		irq.hash = (irq.hash ^ (uint16_t)buf[i]) * 0x01000193u;
+}
+
+void tabby_atomic_hook(void)
+{
+	const long point = irq.points;
+
+	if (!irq.a || irq.in_render)
+		return;
+	if (++irq.points > IRQ_MOST_POINTS) {
+		printf("a call waits for the other side\n");
+		exit(1);
+	}
+	if (irq.one_in ? !(rnd(&irq.seed) % irq.one_in) : irq.at == point)
+		irq_render();
+}
+
+/* Before a call of the app's; irq_leave() after it returns the number of
+ * points it had */
+static void irq_enter(SbxAudio *a, long at)
+{
+	irq.points = 0;
+	irq.at = at;
+	irq.a = a;
+}
+
+static long irq_leave(void)
+{
+	irq.a = NULL;
+	if (irq.points > irq.most_points)
+		irq.most_points = irq.points;
+	return irq.points;
+}
+
+#define IRQ_CALLS 21
+#define IRQ_BEFORE (-2) /* an extra render just before the call */
+#define IRQ_AFTER (-3)  /* or just after it */
+
+/* Fixed calls with a render after each. `call` gets another, at one of its
+ * points or beside it. Returns 0 if a promise is broken. */
+static int irq_script(int call, long at, long *points, uint32_t *hash)
+{
+	static const struct sound s[] = { { "a", 3000, 22050, 1, 0, 0, 0, 0 }, { "b", 700, 44100, 2, 1, 100, 650, 0 } };
+	SbxAudio *a = make(8, 16);
+	const SbxAudioVt *vt = a->vt;
+	SbxVoiceParams p = params(700, 100);
+	SbxVoice v[6] = { 0 };
+	SbxBank b[3] = { 0 };
+	size_t size;
+	void *d = make_bank(s, 2, &size);
+	uint32_t voices = 0, banks = 0, i;
+	int n;
+
+	irq.hash = 0x811c9dc5u;
+	irq.one_in = 0;
+	*points = 0;
+	for (n = 0; n < IRQ_CALLS; n++) {
+		SbxResult r = SBX_OK;
+
+		irq.a = a;
+		if (n == call && at == IRQ_BEFORE)
+			irq_render();
+		irq_enter(a, n == call && at >= 0 ? at : IRQ_MOST_POINTS);
+		p.volume = 300 + 30 * n;
+		p.loop = 0;
+		switch (n) {
+		case 0: case 1: r = load(a, d, size, &b[n]); break;
+		case 2: r = vt->play(a, b[0], id_of("a"), &p, &v[0]); break;
+		case 3: r = vt->play(a, b[0], id_of("b"), &p, &v[1]); break;
+		case 4: r = vt->play(a, 0, id_of("b"), &p, &v[2]); break;
+		case 5: vt->set(a, v[1], &p); break;
+		case 6: vt->fade(a, v[2], 100, 30, 0); break;
+		case 7: vt->set_bus_volume(a, 0, 600); break;
+		case 8: r = vt->play(a, b[1], id_of("b"), &p, &v[3]); break;
+		case 9: vt->stop(a, v[1]); break;
+		case 10: case 14: case 20: vt->frame(a); break;
+		case 11: vt->fade(a, v[2], 0, 40, 1); break;
+		case 12: r = vt->play(a, b[1], id_of("a"), &p, &v[4]); break;
+		case 13: vt->bank_free(a, b[0], SBX_BANK_STOP, 0); break;
+		case 15: r = load(a, d, size, &b[2]); break;
+		case 16: r = vt->play(a, b[2], id_of("b"), &p, &v[5]); break;
+		case 17: vt->bank_free(a, b[1], SBX_BANK_FADE, 2000); break;
+		case 18: vt->set(a, v[5], &p); break;
+		case 19: vt->bank_free(a, b[2], SBX_BANK_LET_FINISH, 0); break;
+		}
+		if (n == call)
+			*points = irq_leave();
+		irq.a = a;
+		if (n == call && at == IRQ_AFTER)
+			irq_render();
+		irq_render();
+		irq.a = NULL;
+		CHECK(r == SBX_OK);
+	}
+	for (i = 0; i < 10; i++) {
+		irq.a = a;
+		irq_render();
+		irq.a = NULL;
+		vt->frame(a);
+	}
+	*hash = irq.hash;
+	/* each voice's end and each bank once, the bank after its voices */
+	for (i = 0; i < num_seen; i++) {
+		if (seen[i].kind == 1)
+			voices++;
+		else
+			banks++;
+	}
+	CHECK(voices == 6 && banks == 3 && num_seen == 9);
+	for (n = 0; n < 6; n++) {
+		uint32_t found = 0;
+
+		for (i = 0; i < num_seen; i++)
+			found += seen[i].kind == 1 && seen[i].id == v[n];
+		CHECK(found == 1);
+	}
+	CHECK(seen[num_seen - 1].kind == 2);
+	tabby_sbx_destroy(a);
+	free(d);
+	return 1;
+}
+
+static int test_interrupts(void)
+{
+	long at, points, total = 0;
+	uint32_t before, after, hash, run;
+	int n, i;
+
+	/* Every point of every call: what's heard is the same as with that
+	 * render just before the call or just after it */
+	for (n = 0; n < IRQ_CALLS; n++) {
+		CHECK(irq_script(n, IRQ_BEFORE, &points, &before));
+		CHECK(irq_script(n, IRQ_AFTER, &points, &after));
+		for (at = 0; at < points; at++) {
+			long now;
+
+			CHECK(irq_script(n, at, &now, &hash));
+			CHECK(hash == before || hash == after);
+		}
+		total += points;
+	}
+	CHECK(total > 100);
+
+	/* random calls, never interrupted, so that one which waits is found by
+	 * its accesses, then everywhere, often, and now and then, with small
+	 * rings that fill up */
+	for (run = 0; run < 15; run++) {
+		static const uint32_t one_in[] = { 0, 1, 3, 20, 300 };
+
+		soak_begin(3000 + run, run % 3 ? 16 : 3, run % 2 ? 16 : 256);
+		irq.seed = 77 + run;
+		irq.one_in = one_in[run % 5];
+		for (i = 0; i < 15000; i++) {
+			irq_enter(soak.a, IRQ_MOST_POINTS);
+			soak_step();
+			(void)irq_leave();
+			if (!(i % 12))
+				render(soak.a, 576);
+		}
+		if (!soak_end())
+			return 0;
+	}
+	printf("      %ld points in the fixed calls, %ld renders, at most %ld points in a call\n",
+		total, irq.renders, irq.most_points);
+	return 1;
+}
+#endif
+
 #ifdef SBT_THREADS
 static volatile int soak_quit_flag;
 static pthread_mutex_t soak_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -1750,8 +1986,12 @@ static const struct {
 	{ "full", test_full },
 	{ "formats", test_formats },
 	{ "memory", test_memory },
+	{ "blocks", test_blocks },
 	{ "files", test_files },
 	{ "soak", test_soak },
+#ifdef TABBY_ATOMIC_HOOK
+	{ "interrupts", test_interrupts },
+#endif
 #ifdef SBT_THREADS
 	{ "threads", test_threads },
 #endif

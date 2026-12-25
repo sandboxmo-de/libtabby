@@ -567,7 +567,14 @@ build/sandbox-config: FORCE
 $(TESTDIR)/sbx-test: tests/sbx/sbx-test.c tests/decode/decode-vectors.h $(SBX_LIB) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) $(CFLAGS) -o $@ $< $(SBX_LIB) libtabby.a -lm
 
-check-sbx: $(TESTDIR)/sbx-test
+# render() called in the middle of the app's calls, at every access to the queues between them
+$(TESTDIR)/sbx-test-hook: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) -DTABBY_ATOMIC_HOOK -Wno-unused-function $(SAN_CFLAGS) -o $@ $(SBX_TEST_SRCS) -lm
+
+check-sbx-hook: $(TESTDIR)/sbx-test-hook
+	$(TESTDIR)/sbx-test-hook interrupts
+
+check-sbx: $(TESTDIR)/sbx-test check-sbx-hook
 	$(TESTDIR)/sbx-test
 
 # Its random calls again beside a rendering thread, under AddressSanitizer and under ThreadSanitizer
@@ -585,7 +592,7 @@ check-sbx-tsan: $(TESTDIR)/sbx-test-tsan
 
 check: check-sbx
 else
-sbx check-sbx check-sbx-asan check-sbx-tsan:
+sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan:
 	$(error the Sandbox back end needs the framework's headers: set SANDBOX_DIR to the folder that holds include/sbx)
 endif
 
@@ -598,4 +605,4 @@ clean:
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
 	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan bench-live \
-	check-reach sbx check-sbx check-sbx-asan check-sbx-tsan
+	check-reach sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan

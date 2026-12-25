@@ -151,8 +151,16 @@ clipped to 16 bits. Sounds started while there's no device all begin when it arr
 ## Threads
 
 The app's thread calls everything but `render`. The two sides share two queues, each with one writer and
-one reader, and no locks. `host_event` is called on the app's thread. `render` doesn't allocate, free, lock, log or call back. `play` looks the name up
-in an index made by `bank_load` and queues one command; it doesn't decode or allocate.
+one reader, and no locks. `host_event` is called on the app's thread. `render` doesn't allocate, free,
+lock, log or call back. `play` looks the name up in an index made by `bank_load` and queues one command;
+it doesn't decode or allocate.
+
+No call on either side ever waits for the other. On a console with one core the sound thread interrupts
+the app's thread anywhere and runs until it's done, so a loop that waited for the app's side would never
+end. When a queue is full, `play` returns `SBX_ERR_FULL`, and what the other calls ask for is kept and
+sent by a later one. The queue back to the app has room for every voice there can be. Code added to the
+back end has to keep to this. `make check-sbx-hook` calls `render` at every point of the app's calls where
+the two sides share something, and `make check-sbx-tsan` runs them on two threads at once.
 
 ## What isn't there yet
 
