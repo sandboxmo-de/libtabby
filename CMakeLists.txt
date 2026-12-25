@@ -366,6 +366,11 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_S3M_FILES)
 		add_test(NAME player-s3m-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/s3m-renders.txt ${TABBY_S3M_FILES})
+		file(GLOB TABBY_IT_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/it-rules/*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/*.mo3)
+		list(SORT TABBY_IT_RULE_FILES)
+		add_test(NAME player-it-rules COMMAND tabby-player-test rules
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules-renders.txt ${TABBY_IT_RULE_FILES})
 		file(GLOB TABBY_NOTE_VALUE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-nv*-*.mo3)
 		list(SORT TABBY_NOTE_VALUE_FILES)
 		add_test(NAME player-note-value-rules COMMAND tabby-player-test rules

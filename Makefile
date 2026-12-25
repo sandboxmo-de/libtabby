@@ -339,6 +339,9 @@ XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wild
 S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
 	$(foreach k,add again r rows s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3) $(wildcard tests/player/vectors/p-mo3s-off-*.mo3)))
+# ITs, and MO3s made from ITs, for the rules that BASS plays them by, with retail's results in
+# it-rules-renders.txt. They aren't among PLAYER_FILES.
+IT_RULE_FILES = $(sort $(wildcard tests/player/it-rules/*.it) $(wildcard tests/player/it-rules/*.mo3))
 # MO3s with the note values 120 to 255 in their tracks, with retail BASS's results in
 # note-value-renders.txt
 NOTE_VALUE_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-nv*-*.mo3))
@@ -380,6 +383,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/xm-mod-renders.txt $(XM_MOD_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/s3m-renders.txt $(S3M_PLAYER_FILES)
+	$(TESTDIR)/player-test rules tests/player/it-rules-renders.txt $(IT_RULE_FILES)
 	$(TESTDIR)/player-test rules tests/player/note-value-renders.txt $(NOTE_VALUE_FILES)
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
@@ -513,6 +517,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan restarts tests/player/vectors
 	$(TESTDIR)/player-test-asan s6x-row tests/player/vectors
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
+	$(TESTDIR)/player-test-asan rules tests/player/it-rules-renders.txt $(IT_RULE_FILES)
 	$(TESTDIR)/player-test-asan rules tests/player/note-value-renders.txt $(NOTE_VALUE_FILES)
 	$(TESTDIR)/player-test-asan oom tests/player/vectors
 	$(TESTDIR)/player-test-asan options tests/player/vectors
