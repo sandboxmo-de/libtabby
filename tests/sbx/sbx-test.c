@@ -23,6 +23,7 @@
 #endif
 
 #include "tabby/decode.h"
+#include "tabby/player.h"
 #include "tabby-sbx.h"
 #include "../decode/decode-vectors.h"
 
@@ -1487,6 +1488,668 @@ static int test_blocks(void)
 }
 
 /* ------------------------------------------------------------------------ */
+/* songs */
+
+#define SONG_ORDERS 5
+#define SONG_FRAMES 61440 /* an order, at 48000 Hz: 64 rows of one tick at tempo 125 */
+
+/* A MOD with a loud and a quiet sample, and patterns that differ */
+static uint8_t *make_mod(uint32_t seed, size_t *size)
+{
+	static const uint8_t orders[SONG_ORDERS] = { 0, 1, 2, 1, 0 };
+	static const uint16_t periods[8] = { 428, 381, 339, 320, 285, 254, 226, 214 };
+	const size_t n = 1084 + 3 * 1024 + 2 * 512;
+	uint8_t *d = calloc(1, n), *p = d + 1084;
+	int i, c;
+
+	for (i = 0; i < 2; i++) {
+		uint8_t *h = d + 20 + 30 * i;
+
+		h[22] = 1;                     /* 256 words, */
+		h[25] = (uint8_t)(i ? 30 : 64);
+		h[28] = 1;                     /* all of it looped */
+	}
+	d[950] = SONG_ORDERS;
+	d[951] = 127;
+	memcpy(d + 952, orders, SONG_ORDERS);
+	memcpy(d + 1080, "M.K.", 4);
+	for (i = 0; i < 3 * 64; i++)
+		for (c = 0; c < 4; c++, p += 4) {
+			const uint16_t period = periods[rnd(&seed) & 7];
+
+			if (!(rnd(&seed) & 3)) {
+				p[0] = (uint8_t)(period >> 8);
+				p[1] = (uint8_t)period;
+				p[2] = (uint8_t)((1 + (rnd(&seed) & 1)) << 4);
+			}
+			if (c == 0 && i % 64 == 0) {
+				p[2] = (p[2] & 0xf0) | 0xf;
+				p[3] = 1;
+			}
+		}
+	for (i = 0; i < 1024; i++)
+		*p++ = (uint8_t)((i & 63) < 20 + (int)(rnd(&seed) & 7) ? 100 : 160);
+	*size = n;
+	return d;
+}
+
+static tabby_sbx_songs *make_songs(int style, SbxAudioPart *part)
+{
+	static const char *const names[] = { "song", "other", "a" };
+	tabby_sbx_songs *s;
+	int i;
+
+	if (tabby_sbx_songs_create(&s, NULL) != SBX_OK)
+		abort();
+	for (i = 0; i < 3; i++) {
+		size_t n;
+		uint8_t *d = make_mod(1000 + (uint32_t)i, &n);
+
+		if (tabby_sbx_songs_add(s, id_of(names[i]), d, n, style) != SBX_OK)
+			abort();
+		memset(d, 0xee, n);
+		free(d);
+	}
+	if (tabby_sbx_songs_part(s, part) != SBX_OK)
+		abort();
+	return s;
+}
+
+static SbxBank load_songs(SbxAudio *a, const SbxAudioPart *part)
+{
+	SbxBank b;
+
+	if (a->vt->bank_load(a, id_of("mod"), part, 1, &b) != SBX_OK)
+		abort();
+	return b;
+}
+
+/* The player by itself, made with its default options */
+static tabby_player *make_player(int style, uint32_t which, int order, int loops, uint32_t rate)
+{
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_player *p;
+	size_t n;
+	uint8_t *d = make_mod(1000 + which, &n);
+
+	tabby_song_options_default(&so);
+	so.ruleset = style;
+	if (tabby_song_import(d, n, &so, &song) != TABBY_SONG_OK)
+		abort();
+	tabby_player_options_default(&po);
+	po.loops = loops;
+	po.rate = rate;
+	if (tabby_player_create(&p, song.sequence, &po) != TABBY_PLAYER_OK)
+		abort();
+	if (order && tabby_player_seek(p, order, 0, TABBY_SEEK_RESET) != TABBY_PLAYER_OK)
+		abort();
+	tabby_song_release(&song);
+	free(d);
+	return p;
+}
+
+/* A player's next n frames, added, with the player called in the back end's
+ * blocks */
+struct reference {
+	tabby_player *p;
+	size_t at, have;
+	int32_t block[2 * TABBY_SBX_SONG_BLOCK];
+};
+
+static void reference_add(struct reference *r, int32_t *sum, uint32_t n)
+{
+	for (; n; n--, r->at++) {
+		if (r->at == r->have) {
+			memset(r->block, 0, sizeof(r->block));
+			r->at = 0;
+			r->have = tabby_player_render(r->p, r->block, TABBY_SBX_SONG_BLOCK, TABBY_PLAYER_S32_ADD);
+			if (!r->have)
+				return;
+		}
+		*sum++ += r->block[2 * r->at];
+		*sum++ += r->block[2 * r->at + 1];
+	}
+}
+
+static struct reference make_reference(int style, uint32_t which, int order, int loops, uint32_t rate)
+{
+	struct reference r;
+
+	memset(&r, 0, sizeof(r));
+	r.p = make_player(style, which, order, loops, rate);
+	return r;
+}
+
+/* The back end's output is the players' sum, clipped, in calls of any size.
+ * *loud counts the samples that aren't 0. */
+static int same_as(SbxAudio *a, struct reference *p, int players, uint32_t frames, uint32_t rate, long *loud)
+{
+	static int32_t sum[700 * 2];
+	static int16_t want[700 * 2];
+	uint32_t seed = frames;
+
+	while (frames) {
+		uint32_t n = 1 + rnd(&seed) % 700, i;
+		int k;
+
+		n = n < frames ? n : frames;
+		memset(sum, 0, sizeof(sum));
+		for (k = 0; k < players; k++)
+			reference_add(&p[k], sum, n);
+		for (i = 0; i < 2 * n; i++) {
+			want[i] = (int16_t)(sum[i] < -32768 ? -32768 : sum[i] > 32767 ? 32767 : sum[i]);
+			*loud += want[i] != 0;
+		}
+		a->vt->render(a, out, n, 2, rate);
+		CHECK(!memcmp(out, want, 2 * n * sizeof(*out)));
+		frames -= n;
+	}
+	return 1;
+}
+
+static int test_songs(void)
+{
+	static const int styles[] = { TABBY_SBX_STYLE_DEFAULT, TABBY_SBX_STYLE_IT, TABBY_SBX_STYLE_BASS20, TABBY_SBX_STYLE_BASS18 };
+	size_t s;
+
+	for (s = 0; s < ARRAY_SIZE(styles); s++) {
+		SbxAudioPart part;
+		tabby_sbx_songs *songs = make_songs(styles[s], &part);
+		SbxVoiceParams p = params(1024, 0);
+		struct reference q[2];
+		tabby_player *w;
+		SbxVoice v[2];
+		static int16_t alone[512];
+		static int32_t sum[8 * 512];
+		long loud = 0;
+		uint32_t order, i;
+
+		/* from each order, past the song's end, which repeats */
+		for (order = 0; order < SONG_ORDERS; order++) {
+			SbxAudio *a = make(4, 64);
+			const SbxBank b = load_songs(a, &part);
+
+			p.start = order;
+			CHECK(a->vt->play(a, order & 1 ? 0 : b, id_of("song"), &p, &v[0]) == SBX_OK && v[0]);
+			q[0] = make_reference(styles[s], 0, (int)order, -1, RATE);
+			CHECK(same_as(a, q, 1, (SONG_ORDERS + 1) * SONG_FRAMES, RATE, &loud));
+			tabby_player_destroy(q[0].p);
+			a->vt->frame(a);
+			CHECK(!num_seen);
+			tabby_sbx_destroy(a);
+		}
+		CHECK(loud > 100000);
+
+		/* the 16-bit output itself, and two at once */
+		{
+			SbxAudio *a = make(4, 64);
+			const SbxBank b = load_songs(a, &part);
+
+			p.start = 0;
+			CHECK(a->vt->play(a, b, id_of("song"), &p, &v[0]) == SBX_OK);
+			q[0] = make_reference(styles[s], 0, 0, -1, RATE);
+			q[1] = make_reference(styles[s], 1, 2, -1, RATE);
+			w = make_player(styles[s], 0, 0, -1, RATE);
+			for (i = 0; i < 8; i++) {
+				CHECK(tabby_player_render(w, alone, 256, TABBY_PLAYER_S16) == 256);
+				render(a, 256);
+				CHECK(!memcmp(out, alone, sizeof(alone)));
+			}
+			tabby_player_destroy(w);
+			memset(sum, 0, sizeof(sum));
+			reference_add(&q[0], sum, 8 * 256);
+			p.start = 2;
+			CHECK(a->vt->play(a, b, id_of("other"), &p, &v[1]) == SBX_OK);
+			loud = 0;
+			CHECK(same_as(a, q, 2, 2 * SONG_FRAMES, RATE, &loud));
+			CHECK(loud > 100000);
+			/* the first ends, and the second goes on as it was */
+			a->vt->stop(a, v[0]);
+			render(a, RAMP);
+			reference_add(&q[1], sum, RAMP);
+			CHECK(same_as(a, q + 1, 1, SONG_FRAMES, RATE, &loud));
+			a->vt->frame(a);
+			CHECK(num_seen == 1 && is_seen(0, 1, v[0], SBX_VOICE_STOPPED));
+			for (i = 0; i < 2; i++)
+				tabby_player_destroy(q[i].p);
+			tabby_sbx_destroy(a);
+		}
+		tabby_sbx_songs_destroy(songs);
+	}
+	return 1;
+}
+
+/* Frames until the bank is idle, with a frame() after each 480 */
+static uint32_t until_idle(SbxAudio *a, SbxBank b)
+{
+	uint32_t n;
+
+	for (n = 0; n < 400000; n += 480) {
+		a->vt->frame(a);
+		if (num_seen && seen[num_seen - 1].kind == 2 && seen[num_seen - 1].id == b)
+			return n;
+		render(a, 480);
+	}
+	return n;
+}
+
+static int test_song_params(void)
+{
+	static const struct sound snd[] = { { "tone", 100, RATE, 1, 1, 0, 100, 10 } };
+	SbxAudioPart part, bad;
+	tabby_sbx_songs *songs = make_songs(TABBY_SBX_STYLE_DEFAULT, &part);
+	SbxVoiceParams p = params(1024, 0);
+	struct tabby_sbx_options o;
+	tabby_player *q;
+	SbxVoice v[8];
+	SbxAudio *a = make(2, 64);
+	SbxBank b, c;
+	size_t size;
+	void *d = make_bank(snd, 1, &size);
+	int32_t raw[600] = { 0 };
+	uint32_t i, n;
+
+	/* the part has to be the prepared one, whole */
+	CHECK(a->vt->bank_load(a, id_of("pcm"), &part, 1, &b) == SBX_ERR_INVALID_ARG && !b);
+	bad = part;
+	bad.size--;
+	CHECK(a->vt->bank_load(a, id_of("mod"), &bad, 1, &b) == SBX_ERR_INVALID_ARG);
+	bad = part;
+	bad.role = id_of("pcm");
+	CHECK(a->vt->bank_load(a, id_of("mod"), &bad, 1, &b) == SBX_ERR_INVALID_ARG);
+	CHECK(a->vt->bank_load(a, id_of("mod"), &part, 2, &b) == SBX_ERR_INVALID_ARG);
+
+	/* orders, past the last one too, and a caller whose params end before them */
+	b = load_songs(a, &part);
+	CHECK(load(a, d, size, &c) == SBX_OK);
+	p.start = SONG_ORDERS;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v[0]) == SBX_ERR_INVALID_ARG && !v[0]);
+	p.start = UINT32_MAX;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v[0]) == SBX_ERR_INVALID_ARG);
+	CHECK(a->vt->play(a, b, id_of("nothing"), &p, &v[0]) == SBX_ERR_NOT_FOUND);
+	p.struct_size = (uint32_t)offsetof(SbxVoiceParams, start);
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v[0]) == SBX_OK);
+	/* a sound has no orders */
+	p.struct_size = sizeof(p);
+	CHECK(a->vt->play(a, c, id_of("tone"), &p, &v[1]) == SBX_OK);
+	a->vt->stop(a, v[1]);
+	p.start = 0;
+	p.positional = 1;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, NULL) == SBX_ERR_UNSUPPORTED);
+	p.positional = 0;
+	p.loop = 3;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, NULL) == SBX_ERR_INVALID_ARG);
+	tabby_sbx_destroy(a);
+
+	/* once: it ends where the player does, and says so. A pitch is ignored. */
+	for (i = 0; i < 2; i++) {
+		a = make(2, 64);
+		b = load_songs(a, &part);
+		p.loop = i ? 0 : 1;
+		p.pitch = 700;
+		CHECK(a->vt->play(a, b, id_of("song"), &p, &v[0]) == SBX_OK);
+		if (i) {
+			/* and when that's asked for later */
+			render(a, 1000);
+			p.loop = 1;
+			a->vt->set(a, v[0], &p);
+		}
+		q = make_player(0, 0, 0, 0, RATE);
+		for (n = 0; tabby_player_render(q, raw, 1, TABBY_PLAYER_S32); n++)
+			;
+		tabby_player_destroy(q);
+		CHECK(n >= SONG_ORDERS * SONG_FRAMES);
+		for (n -= i ? 1000 : 0; n; n -= size) {
+			a->vt->frame(a);
+			CHECK(!num_seen);
+			size = n < 4800 ? n : 4800;
+			render(a, (uint32_t)size);
+		}
+		render(a, 1);
+		CHECK(!out[0] && !out[1]);
+		a->vt->frame(a);
+		CHECK(num_seen == 1 && is_seen(0, 1, v[0], SBX_VOICE_FINISHED));
+		tabby_sbx_destroy(a);
+	}
+	free(d);
+	d = make_bank(snd, 1, &size);
+
+	/* songs and sounds each have their own places, with the same rules */
+	tabby_sbx_options_default(&o);
+	o.max_voices = 1;
+	o.max_songs = 2;
+	o.host_event = on_event;
+	o.host_user = &host_calls;
+	CHECK(tabby_sbx_create(&a, &o) == SBX_OK);
+	num_seen = 0;
+	b = load_songs(a, &part);
+	CHECK(load(a, d, size, &c) == SBX_OK);
+	p = params(1024, 0);
+	p.priority = 5;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v[0]) == SBX_OK);
+	p.priority = 3;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v[1]) == SBX_OK);
+	p.priority = 9;
+	CHECK(a->vt->play(a, c, id_of("tone"), &p, &v[2]) == SBX_OK);
+	render(a, 100);
+	CHECK(a->vt->play(a, c, id_of("tone"), &p, &v[3]) == SBX_OK);
+	p.priority = 2;
+	CHECK(a->vt->play(a, b, id_of("other"), &p, &v[4]) == SBX_ERR_FULL);
+	p.priority = 3;
+	CHECK(a->vt->play(a, b, id_of("other"), &p, &v[4]) == SBX_OK);
+	render(a, 2 * RAMP);
+	a->vt->frame(a);
+	CHECK(num_seen == 2);
+	CHECK(is_seen(0, 1, v[2], SBX_VOICE_STOLEN) || is_seen(1, 1, v[2], SBX_VOICE_STOLEN));
+	CHECK(is_seen(0, 1, v[1], SBX_VOICE_STOLEN) || is_seen(1, 1, v[1], SBX_VOICE_STOLEN));
+	tabby_sbx_destroy(a);
+
+	tabby_sbx_songs_destroy(songs);
+	free(d);
+	return 1;
+}
+
+static int test_song_fades(void)
+{
+	SbxAudioPart part;
+	tabby_sbx_songs *songs = make_songs(TABBY_SBX_STYLE_DEFAULT, &part);
+	SbxVoiceParams p = params(300, -512);
+	static int32_t raw[2 * 24000];
+	struct reference q;
+	SbxAudio *a;
+	SbxBank b;
+	SbxVoice v;
+	uint32_t i, n;
+	int k;
+
+	/* volume, pan and bus scale the player's samples */
+	a = make(2, 64);
+	b = load_songs(a, &part);
+	a->vt->set_bus_volume(a, 3, 700);
+	p.bus = 3;
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+	q = make_reference(0, 0, 0, -1, RATE);
+	reference_add(&q, raw, 5000);
+	render(a, 5000);
+	for (i = 0; i < 5000; i++) {
+		CHECK(fabs(out[2 * i] - raw[2 * i] * (300 * 700 / 1048576.0)) <= 1);
+		CHECK(fabs(out[2 * i + 1] - raw[2 * i + 1] * (300 * 700 / 2097152.0)) <= 1);
+	}
+	tabby_sbx_destroy(a);
+	tabby_player_destroy(q.p);
+
+	/* a fade over 100 ms, in a straight line, with a stop at the end */
+	p = params(1024, 0);
+	a = make(2, 64);
+	b = load_songs(a, &part);
+	CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+	q = make_reference(0, 0, 0, -1, RATE);
+	memset(raw, 0, sizeof(raw));
+	reference_add(&q, raw, 10000);
+	render(a, 1000);
+	a->vt->fade(a, v, 0, 100, 1);
+	render(a, 6000);
+	for (i = 0; i < 6000; i++) {
+		const double gain = i < 4800 ? 1 - (i + 1) / 4800.0 : 0;
+
+		CHECK(fabs(out[2 * i] - raw[2 * (i + 1000)] * gain) <= 2);
+	}
+	a->vt->frame(a);
+	CHECK(num_seen == 1 && is_seen(0, 1, v, SBX_VOICE_STOPPED));
+	tabby_sbx_destroy(a);
+	tabby_player_destroy(q.p);
+
+	/* the three ways to let a bank go. A song has no end to play to, so
+	 * LET_FINISH fades it over two seconds, one that plays once as well. */
+	for (k = 0; k < 4; k++) {
+		static const uint8_t policy[] = { SBX_BANK_LET_FINISH, SBX_BANK_FADE, SBX_BANK_STOP, SBX_BANK_LET_FINISH };
+		static const uint32_t least[] = { 95520, 23520, 480, 95520 }, most[] = { 96960, 24960, 960, 96960 };
+
+		a = make(2, 64);
+		b = load_songs(a, &part);
+		p.loop = k == 3;
+		CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+		CHECK(a->vt->play(a, b, id_of("other"), &p, NULL) == SBX_OK);
+		render(a, 5000);
+		a->vt->bank_free(a, b, policy[k], 24000);
+		CHECK(a->vt->play(a, b, id_of("song"), &p, NULL) == SBX_ERR_NOT_FOUND);
+		n = until_idle(a, b);
+		CHECK(n >= least[k] && n <= most[k]);
+		CHECK(num_seen == 3 && seen[0].reason == SBX_VOICE_STOPPED && seen[1].reason == SBX_VOICE_STOPPED);
+		tabby_sbx_destroy(a);
+	}
+	tabby_sbx_songs_destroy(songs);
+	return 1;
+}
+
+/* A reminder: whether a player still has no option for its highest rate. The
+ * words after the options there are now, padding included, all ask for 96000.
+ * If one of them is such an option, the change to 96000 allocates nothing or
+ * the player isn't made, and song_options() in tabby-sbx-songs.c has to set
+ * it. */
+static int rate_option_missing(int style)
+{
+	const size_t end = offsetof(struct tabby_player_options, tracker_compat) + sizeof(int);
+	const uint32_t rate = 96000;
+	struct counting c = { 0, 0, 0 };
+	struct tabby_song_allocator al = { count_alloc, count_free, NULL };
+	struct tabby_song_options so;
+	struct tabby_player_options o;
+	struct tabby_song song;
+	tabby_player *p;
+	size_t n, at;
+	uint8_t *d = make_mod(1, &n);
+	long calls;
+
+	al.user = &c;
+	tabby_song_options_default(&so);
+	so.ruleset = style;
+	CHECK(tabby_song_import(d, n, &so, &song) == TABBY_SONG_OK);
+	free(d);
+	tabby_player_options_default(&o);
+	o.allocator = &al;
+	for (at = end; at + 4 <= sizeof(o); at += 4)
+		memcpy((char *)&o + at, &rate, 4);
+	CHECK(tabby_player_create(&p, song.sequence, &o) == TABBY_PLAYER_OK);
+	o.rate = rate;
+	calls = c.calls;
+	CHECK(tabby_player_set_options(p, &o) == TABBY_PLAYER_OK);
+	CHECK(c.calls != calls);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+	return 1;
+}
+
+static int test_song_rate(void)
+{
+	int style;
+
+	for (style = TABBY_SBX_STYLE_IT; style <= TABBY_SBX_STYLE_BASS18; style++) {
+		const int bass = style != TABBY_SBX_STYLE_IT;
+		struct counting c = { 0, 0, 0 };
+		struct tabby_sfx_allocator al = { count_alloc, count_free, NULL };
+		struct tabby_sbx_options o;
+		struct tabby_player_options po;
+		SbxAudioPart part;
+		tabby_sbx_songs *songs = make_songs(style, &part);
+		SbxVoiceParams p = params(1024, 0);
+		struct reference q = make_reference(style, 0, 2, -1, RATE);
+		SbxAudio *a;
+		SbxBank b;
+		SbxVoice v;
+		long calls, loud = 0;
+		uint32_t i;
+
+		al.user = &c;
+		tabby_sbx_options_default(&o);
+		o.allocator = &al;
+		o.host_event = on_event;
+		o.host_user = &host_calls;
+		CHECK(tabby_sbx_create(&a, &o) == SBX_OK);
+		num_seen = 0;
+		b = load_songs(a, &part);
+
+		/* a song that starts on a device with another rate than the back
+		 * end was made for: the first render tells it */
+		p.start = 2;
+		CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+		CHECK(same_as(a, &q, 1, 5000, RATE, &loud));
+
+		/* a change within render, the same as the player's own */
+		tabby_player_options_default(&po);
+		po.loops = -1;
+		po.rate = 32000;
+		CHECK(tabby_player_set_options(q.p, &po) == TABBY_PLAYER_OK);
+		calls = c.calls;
+		CHECK(same_as(a, &q, 1, 5000, 32000, &loud));
+		/* The BASS rules' player still gets new buffers here: two allocations
+		 * and two frees. Once a player can be made for a highest rate,
+		 * song_options() in tabby-sbx-songs.c has to ask for max_song_rate, and
+		 * this is 0 for every rule set. */
+		CHECK(c.calls - calls == (bass ? 4 : 0));
+		CHECK(!bass || rate_option_missing(style));
+
+		/* above max_song_rate: silent until frame, then on from there */
+		po.rate = 96000;
+		calls = c.calls;
+		if (bass) {
+			a->vt->render(a, out, 3000, 2, 96000);
+			for (i = 0; i < 6000; i++)
+				CHECK(!out[i]);
+			CHECK(c.calls == calls);
+			a->vt->frame(a);
+			CHECK(c.calls != calls);
+		}
+		calls = c.calls;
+		CHECK(tabby_player_set_options(q.p, &po) == TABBY_PLAYER_OK);
+		CHECK(same_as(a, &q, 1, 5000, 96000, &loud));
+		CHECK(c.calls == calls);
+
+		/* it changes again while the song is away: back to 48000 */
+		if (bass) {
+			render(a, 100);
+			a->vt->render(a, out, 100, 2, 192000);
+			render(a, 100);
+			a->vt->frame(a);
+			render(a, 1000);
+			for (loud = 0, i = 0; i < 2000; i++)
+				loud += out[i] != 0;
+			CHECK(loud);
+
+			/* a stop while it's away ends it when it's back */
+			a->vt->render(a, out, 100, 2, 192000);
+			a->vt->stop(a, v);
+			a->vt->render(a, out, 100, 2, 192000);
+			a->vt->frame(a);
+			a->vt->render(a, out, 100, 2, 192000);
+			a->vt->frame(a);
+			CHECK(num_seen == 1 && is_seen(0, 1, v, SBX_VOICE_STOPPED));
+
+			/* no memory for it: the song ends */
+			render(a, 100);
+			CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+			render(a, 100);
+			a->vt->render(a, out, 100, 2, 192000);
+			c.fail_at = c.calls + 1;
+			a->vt->frame(a);
+			c.fail_at = 0;
+			a->vt->render(a, out, 100, 2, 192000);
+			a->vt->frame(a);
+			CHECK(num_seen == 2 && is_seen(1, 1, v, SBX_VOICE_STOPPED));
+		}
+		/* destroyed with a song playing, and one away */
+		CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+		a->vt->render(a, out, 100, 2, 48000);
+		a->vt->render(a, out, 100, 2, 176400);
+		tabby_sbx_destroy(a);
+		CHECK(!c.live);
+		tabby_player_destroy(q.p);
+		tabby_sbx_songs_destroy(songs);
+	}
+	return 1;
+}
+
+static int test_song_files(void)
+{
+	struct counting c = { 0, 0, 0 };
+	struct tabby_sfx_allocator al = { count_alloc, count_free, NULL };
+	struct tabby_sbx_options o;
+	tabby_sbx_songs *s;
+	SbxAudioPart part;
+	SbxVoiceParams p = params(1024, 0);
+	SbxAudio *a;
+	SbxBank b;
+	SbxVoice v;
+	size_t n, i;
+	uint8_t *d = make_mod(1, &n), *cut;
+	long k, calls;
+	SbxResult r;
+
+	al.user = &c;
+	CHECK(tabby_sbx_songs_create(NULL, NULL) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_create(&s, &al) == SBX_OK);
+	CHECK(tabby_sbx_songs_add(s, 1, NULL, n, 0) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, -1) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 4) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, "not a song", 10, 0) == SBX_ERR_UNSUPPORTED);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0) == SBX_OK);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0) == SBX_ERR_INVALID_ARG);
+	/* cut anywhere: an error or a song */
+	for (i = 0; i < n; i += i < 1100 ? 7 : 101) {
+		cut = malloc(i + !i);
+		memcpy(cut, d, i);
+		r = tabby_sbx_songs_add(s, 1000 + (SbxId)i, cut, i, 0);
+		CHECK(r == SBX_OK || r == SBX_ERR_INVALID_ARG || r == SBX_ERR_UNSUPPORTED);
+		free(cut);
+	}
+	CHECK(tabby_sbx_songs_part(s, &part) == SBX_OK && part.role == id_of("mod"));
+	CHECK(tabby_sbx_songs_add(s, 2, d, n, 0) == SBX_ERR_BUSY);
+	tabby_sbx_songs_destroy(s);
+	CHECK(!c.live);
+
+	/* every allocation failing once, in the making and in play */
+	CHECK(tabby_sbx_songs_create(&s, &al) == SBX_OK);
+	for (k = 1; ; k++) {
+		const long live = c.live;
+
+		c.calls = 0;
+		c.fail_at = k;
+		r = tabby_sbx_songs_add(s, 5, d, n, TABBY_SBX_STYLE_BASS20);
+		c.fail_at = 0;
+		if (r == SBX_OK)
+			break;
+		CHECK(r == SBX_ERR_NO_MEMORY && c.live == live);
+	}
+	CHECK(k > 5);
+	CHECK(tabby_sbx_songs_part(s, &part) == SBX_OK);
+	tabby_sbx_options_default(&o);
+	o.allocator = &al;
+	CHECK(tabby_sbx_create(&a, &o) == SBX_OK);
+	b = load_songs(a, &part);
+	for (k = 1; ; k++) {
+		const long live = c.live;
+
+		c.calls = 0;
+		c.fail_at = k;
+		r = a->vt->play(a, b, 5, &p, &v);
+		calls = c.calls;
+		c.fail_at = 0;
+		if (r == SBX_OK)
+			break;
+		CHECK(r == SBX_ERR_NO_MEMORY && !v && c.live == live);
+	}
+	CHECK(k > 1 && calls < 100);
+	tabby_sbx_destroy(a);
+	tabby_sbx_songs_destroy(s);
+	tabby_sbx_songs_destroy(NULL);
+	CHECK(!c.live);
+	free(d);
+	return 1;
+}
+
+/* ------------------------------------------------------------------------ */
 /* Random calls, checked by the promises: one end for every voice, one idle
  * report for every freed bank and only after its voices' ends, and no read
  * of a bank's memory after that. The memory is overwritten and freed as
@@ -1497,7 +2160,7 @@ static int test_blocks(void)
 
 struct soak {
 	SbxAudio *a;
-	struct { SbxBank id; void *data; size_t size; int freed; int voices; } banks[SOAK_BANKS];
+	struct { SbxBank id; void *data; size_t size; tabby_sbx_songs *songs; int freed; int voices; } banks[SOAK_BANKS];
 	struct { SbxVoice id; int bank; int stopped; } voices[SOAK_VOICES];
 	long played, ended, stolen, idle, refused;
 	int bad, calls_back;
@@ -1505,12 +2168,12 @@ struct soak {
 };
 
 static struct soak soak;
-static const char *const soak_names[] = { "a", "b", "c", "d", "missing" };
+static const char *const soak_names[] = { "a", "b", "c", "d", "song", "missing" };
 
 static void soak_play(int bank)
 {
 	SbxVoiceParams p = params((int)(rnd(&soak.seed) % 1025), (int)(rnd(&soak.seed) % 2049) - 1024);
-	const SbxId name = id_of(soak_names[rnd(&soak.seed) % 5]);
+	const SbxId name = id_of(soak_names[rnd(&soak.seed) % 6]);
 	SbxVoice v;
 	SbxResult r;
 	int i;
@@ -1519,6 +2182,7 @@ static void soak_play(int bank)
 	p.loop = (uint8_t)(rnd(&soak.seed) % 3);
 	p.bus = (uint8_t)(rnd(&soak.seed) % 3);
 	p.pitch = (int32_t)(rnd(&soak.seed) % 4800) - 2400;
+	p.start = rnd(&soak.seed) % SONG_ORDERS;
 	r = soak.a->vt->play(soak.a, soak.banks[bank].id, name, &p, &v);
 	if (name == id_of("missing") || soak.banks[bank].freed || !soak.banks[bank].id) {
 		/* bank 0 is any bank, so only the missing name is sure to fail there */
@@ -1578,8 +2242,10 @@ static void soak_bank_idle(SbxBank bank)
 		soak.bad++;
 		return;
 	}
-	memset(soak.banks[i].data, 0xff, soak.banks[i].size);
+	if (soak.banks[i].data)
+		memset(soak.banks[i].data, 0xff, soak.banks[i].size);
 	free(soak.banks[i].data);
+	tabby_sbx_songs_destroy(soak.banks[i].songs);
 	memset(&soak.banks[i], 0, sizeof(soak.banks[i]));
 	soak.idle++;
 }
@@ -1616,7 +2282,12 @@ static void soak_step(void)
 
 	switch (rnd(&soak.seed) % 16) {
 	case 0:
-		if (!soak.banks[bank].id) {
+		if (!soak.banks[bank].id && bank >= SOAK_BANKS - 2) {
+			SbxAudioPart part;
+
+			soak.banks[bank].songs = make_songs((int)(rnd(&soak.seed) % 4), &part);
+			soak.banks[bank].id = load_songs(soak.a, &part);
+		} else if (!soak.banks[bank].id) {
 			soak.banks[bank].data = make_bank(s, 4, &soak.banks[bank].size);
 			soak.bad += load(soak.a, soak.banks[bank].data, soak.banks[bank].size, &soak.banks[bank].id) != SBX_OK;
 		} else if (!soak.banks[bank].freed && !(rnd(&soak.seed) % 3)) {
@@ -1781,7 +2452,7 @@ static long irq_leave(void)
 	return irq.points;
 }
 
-#define IRQ_CALLS 21
+#define IRQ_CALLS 28
 #define IRQ_BEFORE (-2) /* an extra render just before the call */
 #define IRQ_AFTER (-3)  /* or just after it */
 
@@ -1793,8 +2464,10 @@ static int irq_script(int call, long at, long *points, uint32_t *hash)
 	SbxAudio *a = make(8, 16);
 	const SbxAudioVt *vt = a->vt;
 	SbxVoiceParams p = params(700, 100);
-	SbxVoice v[6] = { 0 };
-	SbxBank b[3] = { 0 };
+	SbxVoice v[8] = { 0 };
+	SbxBank b[4] = { 0 };
+	SbxAudioPart part;
+	tabby_sbx_songs *songs = make_songs(TABBY_SBX_STYLE_BASS20, &part);
 	size_t size;
 	void *d = make_bank(s, 2, &size);
 	uint32_t voices = 0, banks = 0, i;
@@ -1831,6 +2504,13 @@ static int irq_script(int call, long at, long *points, uint32_t *hash)
 		case 17: vt->bank_free(a, b[1], SBX_BANK_FADE, 2000); break;
 		case 18: vt->set(a, v[5], &p); break;
 		case 19: vt->bank_free(a, b[2], SBX_BANK_LET_FINISH, 0); break;
+		case 21: r = vt->bank_load(a, id_of("mod"), &part, 1, &b[3]); break;
+		case 22: r = vt->play(a, b[3], id_of("song"), &p, &v[6]); break;
+		case 23: vt->set(a, v[6], &p); break;
+		case 24: p.start = 2; r = vt->play(a, b[3], id_of("other"), &p, &v[7]); break;
+		case 25: vt->fade(a, v[6], 0, 30, 1); break;
+		case 26: vt->frame(a); break;
+		case 27: vt->bank_free(a, b[3], SBX_BANK_FADE, 1500); break;
 		}
 		if (n == call)
 			*points = irq_leave();
@@ -1855,8 +2535,8 @@ static int irq_script(int call, long at, long *points, uint32_t *hash)
 		else
 			banks++;
 	}
-	CHECK(voices == 6 && banks == 3 && num_seen == 9);
-	for (n = 0; n < 6; n++) {
+	CHECK(voices == 8 && banks == 4 && num_seen == 12);
+	for (n = 0; n < 8; n++) {
 		uint32_t found = 0;
 
 		for (i = 0; i < num_seen; i++)
@@ -1865,6 +2545,7 @@ static int irq_script(int call, long at, long *points, uint32_t *hash)
 	}
 	CHECK(seen[num_seen - 1].kind == 2);
 	tabby_sbx_destroy(a);
+	tabby_sbx_songs_destroy(songs);
 	free(d);
 	return 1;
 }
@@ -1987,6 +2668,11 @@ static const struct {
 	{ "formats", test_formats },
 	{ "memory", test_memory },
 	{ "blocks", test_blocks },
+	{ "songs", test_songs },
+	{ "song_params", test_song_params },
+	{ "song_fades", test_song_fades },
+	{ "song_rate", test_song_rate },
+	{ "song_files", test_song_files },
 	{ "files", test_files },
 	{ "soak", test_soak },
 #ifdef TABBY_ATOMIC_HOOK

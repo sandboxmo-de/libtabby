@@ -575,6 +575,9 @@ if(SANDBOX_DIR)
 	message(STATUS "tabby: the Sandbox back end (tabby::sbx) is built with the headers in ${TABBY_SANDBOX_DIR}/include")
 	add_library(tabby-sbx STATIC ports/sandbox/tabby-sbx.c ports/sandbox/tabby-sbx-files.c)
 	add_library(tabby::sbx ALIAS tabby-sbx)
+	if(TABBY_SONG AND TABBY_PLAYER)
+		target_sources(tabby-sbx PRIVATE ports/sandbox/tabby-sbx-songs.c)
+	endif()
 	set_target_properties(tabby-sbx PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF EXPORT_NAME sbx)
 	target_include_directories(tabby-sbx PUBLIC
 		$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/ports/sandbox>
@@ -584,11 +587,12 @@ if(SANDBOX_DIR)
 	target_link_libraries(tabby-sbx PUBLIC tabby)
 
 	if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING
-			AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3 AND TABBY_DECODE_VORBIS)
+			AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3 AND TABBY_DECODE_VORBIS
+			AND TABBY_SONG AND TABBY_PLAYER)
 		add_executable(tabby-sbx-test tests/sbx/sbx-test.c)
 		set_target_properties(tabby-sbx-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_link_libraries(tabby-sbx-test PRIVATE tabby-sbx)
-		foreach(c load names volume_pan ramps params pitch loop loop_param fade release steal full formats memory blocks files soak)
+		foreach(c load names volume_pan ramps params pitch loop loop_param fade release steal full formats memory blocks songs song_params song_fades song_rate song_files files soak)
 			add_test(NAME sbx-${c} COMMAND tabby-sbx-test ${c})
 		endforeach()
 	endif()

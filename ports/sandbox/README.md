@@ -1,8 +1,8 @@
 # The Sandbox sound back end
 
 This is a sound back end for the Sandbox app framework: an `SbxAudio` as its `sbx/audio.h` describes,
-on libtabby's effects pool (`tabby/sfx.h`). It plays the "pcm" bank kind, and it can make such a bank
-out of sound files. It's a library of its own, `libtabby-sbx.a`, and libtabby builds without it unless
+on libtabby's effects pool (`tabby/sfx.h`) and module players (`tabby/player.h`). It plays the "pcm" and
+"mod" bank kinds, and it can make such banks out of sound files and modules. It's a library of its own, `libtabby-sbx.a`, and libtabby builds without it unless
 you ask for it. It needs the framework's headers and links none of its code.
 
 ## Building
@@ -19,7 +19,7 @@ With CMake, set it before adding libtabby and link `tabby::sbx`, which brings `t
 
 ```cmake
 set(SANDBOX_DIR ${CMAKE_SOURCE_DIR}/third_party/sandbox)
-set(TABBY_SONG OFF)          # the back end needs only TABBY_SFX and TABBY_DECODE
+set(TABBY_SONG OFF)          # only if there's no music: sounds need just TABBY_SFX and TABBY_DECODE
 add_subdirectory(third_party/libtabby)
 target_link_libraries(app PRIVATE tabby::sbx)
 ```
@@ -32,8 +32,9 @@ find_package(tabby 0.0 REQUIRED COMPONENTS sbx)
 target_link_libraries(app PRIVATE tabby::sbx)
 ```
 
-Without `TABBY_SONG` there's no player, and samebits isn't needed (CMake only; the makefile always
-builds all of libtabby).
+Without `TABBY_SONG` there's no player and no `tabby_sbx_songs_*`, and samebits isn't needed (CMake only;
+the makefile always builds all of libtabby). With it, an app that never calls `tabby_sbx_songs_add()` still
+links no player.
 
 The framework's headers have to be new enough for `sbx/audio.h` to have `fade` in `SbxAudioVt`. An app
 that was compiled with older ones still works, since the structs say how big they are.
@@ -82,6 +83,60 @@ name. The bytes say what the format is: WAV, `.au` (mu-law and A-law included), 
 An error, a duplicate id among them, leaves the bank as it was. All the decoding and allocating is done
 there and in `tabby_sbx_files_part()`. For a moment that call needs up to twice the bank's memory.
 
+### Songs
+
+A "mod" bank holds modules: IT, XM, S3M, MOD, MO3 and the others `tabby/song.h` reads. It's prepared like a
+bank of files, under ids of the same sort:
+
+```c
+tabby_sbx_songs *songs;
+
+tabby_sbx_songs_create(&songs, NULL);
+tabby_sbx_songs_add(songs, sbx_id("level1"), bytes, size, TABBY_SBX_STYLE_DEFAULT);
+tabby_sbx_songs_part(songs, &part);
+audio->vt->bank_load(audio, sbx_id("mod"), &part, 1, &bank);
+
+p.start = 12;   /* an order; 0 is the beginning */
+audio->vt->play(audio, bank, sbx_id("level1"), &p, &voice);
+```
+
+`tabby_sbx_songs_add()` decodes the whole song, which can take a second for a big MO3. It can run on
+another thread. The style is whose rules the song plays by, and `TABBY_SBX_STYLE_DEFAULT` is BASS 2.0's for
+an MO3 and Schism Tracker's for anything else. Keep `songs` until the bank's idle event.
+
+- `max_songs` songs (4 by default) play at once, apart from the `max_voices` sounds. Songs and sounds
+  never take each other's places; among songs the rules are the ones below.
+- A song goes round until it's stopped. With `loop` 1 it ends where the module does, as
+  `SBX_VOICE_FINISHED`.
+- `start` is the order it begins at, with the song's own opening tempo and volume. One past the last order, or
+  one that can't be played, is `SBX_ERR_INVALID_ARG`.
+- Volume, pan, bus and `fade` work as for a stereo sound. The pitch is ignored.
+- `SBX_BANK_LET_FINISH` fades a song out over 2 seconds, since a song has no end to play to. That goes for
+  one with `loop` 1 too.
+- At full volume, a song's samples are exactly what `tabby_player_render()` gives in calls of 256 frames,
+  whatever sizes `render` is called with, up to the clipping of the sum.
+
+`play` makes the song's player, so it allocates and takes longer than for a sound: see the table. `frame`
+frees it after the song has ended. `render` never does either, with one exception for now: when the output's
+rate changes, a song under a BASS style gets new buffers there.
+
+| Rules | `play`, average | `play`, slowest | Memory for each song playing, at most |
+|---|---|---|---|
+| Schism Tracker's | 0.9 ms | 7.3 ms | 5.4 MB |
+| BASS's | 0.05 ms | 0.4 ms | 0.5 MB |
+
+Measured with about 130 modules on a desktop Mac at 48000 Hz; a console takes several times as long. Under
+the IT rules most of it is the player reading the patterns and running through the song once to find where it
+loops.
+
+**When the output's rate changes**, a song goes on at the new one. Under a BASS style the change cuts the
+current tick short, as in BASS, and the player's buffers go with the rate. `max_song_rate` (48000 by default)
+is the highest rate that's done for in `render`. For a higher one the song is silent until the next `frame`,
+which makes the change, and then goes on from where it was. Those buffers take about half a byte
+for each Hz and song: 24 KB at 48000 Hz, 48 KB at 96000 and 96 KB at 192000. A small device whose output
+never changes can set `max_song_rate` to the rate it has. The IT rules have no such buffers, and their songs
+follow any rate at once.
+
 ## What the settings do
 
 - **Volume** is linear: 1024 is the sound as it is, 512 half its amplitude, 0 silence. A bus's volume
@@ -125,7 +180,7 @@ priority, the oldest one if several have it, and that voice ends as `SBX_VOICE_S
 higher priority than the new sound, `play` returns `SBX_ERR_FULL` and nothing changes.
 
 `play` also returns `SBX_ERR_FULL` when the commands since the last `render` fill their queue (1024 by default),
-or when four times `max_voices` handles wait for `frame` to report them. It never waits. `stop`, `set`,
+or when four times `max_voices` and `max_songs` together handles wait for `frame` to report them. It never waits. `stop`, `set`,
 `bank_free` and `set_bus_volume` aren't lost when the queue is full: the next call that finds room sends
 them, `frame` included.
 
@@ -133,7 +188,8 @@ them, `frame` included.
 
 - `bank` 0 looks in the loaded banks in the order they were loaded. A name that isn't found is
   `SBX_ERR_NOT_FOUND`, and nothing changes. If a bank has a name twice, the first one plays.
-- `SBX_BANK_LET_FINISH` turns off a voice's loop, and it plays on to the end of its data.
+- `SBX_BANK_LET_FINISH` turns off a sound's loop, and it plays on to the end of its data. A song fades out over
+  2 seconds.
 - `SBX_BANK_FADE` lowers the voices in a line over `fade_frames` output frames.
 - `SBX_BANK_STOP`, a fade over 0 frames and any other policy stop them at the next `render`, with no
   fade, so they can click.
@@ -150,15 +206,17 @@ clipped to 16 bits. Sounds started while there's no device all begin when it arr
 
 ## Threads
 
-The app's thread calls everything but `render`. The two sides share two queues, each with one writer and
+The app's thread calls everything but `render`, and `tabby_sbx_songs_*` and `tabby_sbx_files_*` can be called
+on any thread. The two sides share two queues, each with one writer and
 one reader, and no locks. `host_event` is called on the app's thread. `render` doesn't allocate, free,
 lock, log or call back. `play` looks the name up in an index made by `bank_load` and queues one command;
-it doesn't decode or allocate.
+it doesn't decode, and it allocates only for a song. A song's player is handed to `render` complete, and comes
+back through the queue when the song has ended.
 
 No call on either side ever waits for the other. On a console with one core the sound thread interrupts
 the app's thread anywhere and runs until it's done, so a loop that waited for the app's side would never
 end. When a queue is full, `play` returns `SBX_ERR_FULL`, and what the other calls ask for is kept and
-sent by a later one. The queue back to the app has room for every voice there can be. Code added to the
+sent by a later one. The queue back to the app has room for every voice there can be, so `render` always has room for an ended one. Code added to the
 back end has to keep to this. `make check-sbx-hook` calls `render` at every point of the app's calls where
 the two sides share something, and `make check-sbx-tsan` runs them on two threads at once.
 
@@ -166,7 +224,6 @@ the two sides share something, and `make check-sbx-tsan` runs them on two thread
 
 - Sounds placed in 3D. `play` with `positional` set returns `SBX_ERR_UNSUPPORTED`, `set` with it does
   nothing, and so does `set_listener`. A caller can work out a volume and pan itself.
-- Music. It would be a second source mixed in `render`, with commands of its own.
 
 ## License
 

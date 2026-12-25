@@ -545,10 +545,11 @@ check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step c
 # libtabby.a. It needs the framework's headers: SANDBOX_DIR is the folder that holds include/sbx. The app's
 # SBX_PROFILE goes in CFLAGS.
 SBX_LIB = libtabby-sbx.a
-SBX_HEADERS = ports/sandbox/tabby-sbx.h
+SBX_HEADERS = ports/sandbox/tabby-sbx.h ports/sandbox/tabby-sbx-internal.h
 SBX_CFLAGS = -Isrc -Iports/sandbox -I$(SANDBOX_DIR)/include
-SBX_OBJS = ports/sandbox/tabby-sbx.o ports/sandbox/tabby-sbx-files.o
-SBX_TEST_SRCS = tests/sbx/sbx-test.c $(SBX_OBJS:.o=.c) $(SFX_SRCS) $(DECODE_SRCS)
+SBX_OBJS = ports/sandbox/tabby-sbx.o ports/sandbox/tabby-sbx-files.o ports/sandbox/tabby-sbx-songs.o
+SBX_TEST_SRCS = tests/sbx/sbx-test.c $(SBX_OBJS:.o=.c) $(SRCS) $(SAMEBITS_SRCS)
+SBX_TEST_CFLAGS = $(SBX_CFLAGS) $(SAMEBITS_CFLAGS) -Wno-unused-function
 ifneq ($(SANDBOX_DIR),)
 sbx: $(SBX_LIB)
 
@@ -569,7 +570,7 @@ $(TESTDIR)/sbx-test: tests/sbx/sbx-test.c tests/decode/decode-vectors.h $(SBX_LI
 
 # render() called in the middle of the app's calls, at every access to the queues between them
 $(TESTDIR)/sbx-test-hook: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) -DTABBY_ATOMIC_HOOK -Wno-unused-function $(SAN_CFLAGS) -o $@ $(SBX_TEST_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SBX_TEST_CFLAGS) -DTABBY_ATOMIC_HOOK $(SAN_CFLAGS) -o $@ $(SBX_TEST_SRCS) -lm
 
 check-sbx-hook: $(TESTDIR)/sbx-test-hook
 	$(TESTDIR)/sbx-test-hook interrupts
@@ -579,10 +580,10 @@ check-sbx: $(TESTDIR)/sbx-test check-sbx-hook
 
 # Its random calls again beside a rendering thread, under AddressSanitizer and under ThreadSanitizer
 $(TESTDIR)/sbx-test-asan: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) -DSBT_THREADS -Wno-unused-function $(SAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SBX_TEST_CFLAGS) -DSBT_THREADS $(SAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
 
 $(TESTDIR)/sbx-test-tsan: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) -DSBT_THREADS -Wno-unused-function $(TSAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SBX_TEST_CFLAGS) -DSBT_THREADS $(TSAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
 
 check-sbx-asan: $(TESTDIR)/sbx-test-asan
 	$(TESTDIR)/sbx-test-asan
