@@ -681,6 +681,191 @@ static int test_loop(void)
 	return 1;
 }
 
+/* the setting in the parameters, and a set that changes it */
+static int test_loop_param(void)
+{
+	static const struct sound s[] = { { "once", 100, RATE, 1, 0, 0, 0, 0 }, { "loop", 100, RATE, 1, 1, 30, 70, 0 },
+		{ "tail", 400, RATE, 1, 1, 0, 1, 500 } };
+	SbxAudio *a = make(4, 64);
+	size_t n;
+	void *d = make_bank(s, 3, &n);
+	SbxVoiceParams p = params(1024, 0);
+	SbxBank b;
+	SbxVoice v;
+	int sound, loop, i;
+
+	CHECK(load(a, d, n, &b) == SBX_OK);
+	for (sound = 0; sound < 2; sound++)
+		for (loop = 0; loop < 3; loop++) {
+			const int16_t *pcm = samples_of(d, (uint32_t)sound);
+			const int repeats = loop == 2 || (!loop && sound), first = sound ? 30 : 0, last = repeats && sound ? 70 : 100;
+			int at = 0;
+
+			p.loop = (uint8_t)loop;
+			CHECK(a->vt->play(a, b, id_of(s[sound].name), &p, &v) == SBX_OK);
+			render(a, 1000);
+			for (i = 0; i < 1000; i++) {
+				CHECK(out[2 * i] == (at < 0 ? 0 : pcm[at]));
+				if (at >= 0 && ++at == last)
+					at = repeats ? first : -1;
+			}
+			a->vt->stop(a, v);
+			render(a, RAMP + 1);
+			a->vt->frame(a);
+		}
+	p.loop = 3;
+	CHECK(a->vt->play(a, b, id_of("once"), &p, &v) == SBX_ERR_INVALID_ARG && !v);
+
+	/* parameters from before there was more than the reserved byte */
+	p.loop = 0;
+	p.struct_size = (uint32_t)offsetof(SbxVoiceParams, loop) + 1;
+	CHECK(a->vt->play(a, b, id_of("once"), &p, &v) == SBX_OK);
+	p.struct_size--;
+	CHECK(a->vt->play(a, b, id_of("once"), &p, &v) == SBX_ERR_STRUCT_SIZE);
+	p.struct_size = sizeof(p);
+	render(a, 200);
+	a->vt->frame(a);
+
+	/* a set turns the loop off and on, from past the loop too */
+	num_seen = 0;
+	CHECK(a->vt->play(a, b, id_of("tail"), &p, &v) == SBX_OK);
+	render(a, 1000);
+	CHECK(out[1998] == 500);
+	p.loop = 1;
+	a->vt->set(a, v, &p);
+	render(a, 300);
+	p.loop = 9;
+	a->vt->set(a, v, &p);
+	render(a, 50);
+	CHECK(out[98] == 500);
+	p.loop = 2;
+	a->vt->set(a, v, &p);
+	render(a, 5000);
+	CHECK(out[9998] == 500);
+	/* but not once the bank is let go of */
+	a->vt->bank_free(a, b, SBX_BANK_LET_FINISH, 0);
+	a->vt->set(a, v, &p);
+	render(a, 500);
+	a->vt->frame(a);
+	CHECK(num_seen == 2 && is_seen(0, 1, v, SBX_VOICE_FINISHED) && is_seen(1, 2, b, 0));
+	tabby_sbx_destroy(a);
+	free(d);
+	return 1;
+}
+
+static int test_fade(void)
+{
+	static const struct sound s[] = { { "level", 1000, RATE, 1, 1, 0, 1000, 16000 }, { "short", 100, RATE, 1, 0, 0, 0, 16000 } };
+	SbxAudio *a = make(4, 16);
+	size_t n;
+	void *d = make_bank(s, 2, &n);
+	SbxVoiceParams p = params(0, 0);
+	const SbxId level = id_of("level");
+	SbxBank b;
+	SbxVoice v;
+	int i;
+
+	CHECK(a->vt->struct_size == sizeof(SbxAudioVt) && a->vt->fade);
+	CHECK(load(a, d, n, &b) == SBX_OK);
+	/* in: played at 0 and then faded, from the first frame */
+	CHECK(a->vt->play(a, b, level, &p, &v) == SBX_OK);
+	a->vt->fade(a, v, 1024, 100, 0);
+	render(a, 6000);
+	for (i = 0; i < 4800; i++)
+		CHECK(fabs(out[2 * i] - 16000.0 * (i + 1) / 4800) <= 1.5);
+	CHECK(out[9600] == 16000 && out[11998] == 16000);
+	/* half way down another one takes over from where it is */
+	a->vt->fade(a, v, 0, 100, 1);
+	render(a, 2400);
+	a->vt->fade(a, v, 1024, 50, 0);
+	render(a, 3000);
+	for (i = 0; i < 2400; i++)
+		CHECK(fabs(out[2 * i] - (8000 + 8000.0 * (i + 1) / 2400)) <= 1.5);
+	CHECK(out[5998] == 16000);
+	/* a set ends a fade and its stop */
+	a->vt->fade(a, v, 0, 100, 1);
+	render(a, 2400);
+	p.volume = 256;
+	a->vt->set(a, v, &p);
+	render(a, 9000);
+	CHECK(fabs(out[2 * (RAMP / 2)] - 6000.0) <= 50 && out[2 * RAMP] == 4000 && out[17998] == 4000);
+	a->vt->frame(a);
+	CHECK(!num_seen);
+	/* pan and bus go on beside it */
+	a->vt->fade(a, v, 1024, 100, 0);
+	a->vt->set_bus_volume(a, 0, 512);
+	render(a, 4801);
+	CHECK(out[9600] == 8000 && fabs(out[4800] - 8000 * 0.625) <= 5);
+	a->vt->set_bus_volume(a, 0, 1024);
+	render(a, RAMP);
+	/* out, and the voice is gone */
+	a->vt->fade(a, v, -5, 100, 1);
+	render(a, 4799);
+	a->vt->frame(a);
+	CHECK(!num_seen);
+	render(a, 2);
+	a->vt->frame(a);
+	CHECK(!out[2] && num_seen == 1 && is_seen(0, 1, v, SBX_VOICE_STOPPED));
+	a->vt->fade(a, v, 1024, 100, 1);
+
+	/* no time: at the next render, as softly as a stop */
+	p.volume = 1024;
+	CHECK(a->vt->play(a, b, level, &p, &v) == SBX_OK);
+	render(a, 10);
+	a->vt->fade(a, v, 512, 0, 0);
+	render(a, RAMP + 1);
+	CHECK(out[0] < 16000 && out[0] > 15900 && out[2 * RAMP] == 8000);
+	a->vt->fade(a, v, 512, 0, 1);
+	render(a, RAMP + 1);
+	a->vt->frame(a);
+	CHECK(!out[2 * RAMP] && num_seen == 2 && is_seen(1, 1, v, SBX_VOICE_STOPPED));
+	/* ending at a volume that isn't 0 doesn't click either */
+	CHECK(a->vt->play(a, b, level, &p, &v) == SBX_OK);
+	a->vt->fade(a, v, 512, 10, 1);
+	render(a, 1000);
+	a->vt->frame(a);
+	for (i = 1; i < 1000; i++)
+		CHECK(out[2 * i - 2] - out[2 * i] <= 40);
+	CHECK(fabs(out[2 * 479] - 8000.0) <= 2 && !out[2 * (480 + RAMP)] && num_seen == 3);
+
+	/* a sound that ends first is finished; the rate changes in the middle */
+	CHECK(a->vt->play(a, b, id_of("short"), &p, &v) == SBX_OK);
+	a->vt->fade(a, v, 0, 1000, 1);
+	render(a, 200);
+	a->vt->frame(a);
+	CHECK(num_seen == 4 && is_seen(3, 1, v, SBX_VOICE_FINISHED));
+	CHECK(a->vt->play(a, b, level, &p, &v) == SBX_OK);
+	a->vt->fade(a, v, 0, 100, 1);
+	render(a, 2400);
+	a->vt->render(a, out, 1200, 2, RATE / 2);
+	CHECK(fabs(out[0] - 8000.0) <= 10 && out[2 * 1195] && out[2 * 1195] < 40);
+	a->vt->frame(a);
+	CHECK(num_seen == 5);
+
+	/* with the queue full, the last word counts: a fade after a set, a set
+	 * after a fade */
+	CHECK(a->vt->play(a, b, level, &p, &v) == SBX_OK);
+	for (i = 0; i < 20; i++)
+		a->vt->set(a, v, &p);
+	a->vt->fade(a, v, 0, 10, 1);
+	a->vt->fade(a, v, 512, 10, 0);
+	render(a, 1);
+	a->vt->frame(a);
+	render(a, 1000);
+	CHECK(out[1998] == 8000);
+	for (i = 0; i < 20; i++)
+		a->vt->fade(a, v, 0, 10, 1);
+	a->vt->set(a, v, &p);
+	render(a, 1);
+	a->vt->frame(a);
+	render(a, 1000);
+	a->vt->frame(a);
+	CHECK(out[1998] == 16000 && num_seen == 5);
+	tabby_sbx_destroy(a);
+	free(d);
+	return 1;
+}
+
 static int test_release(void)
 {
 	static const struct sound s[] = { { "loop", 1000, RATE, 1, 1, 0, 1000, 10000 }, { "short", 300, RATE, 1, 0, 0, 0, 1 } };
@@ -1294,6 +1479,7 @@ static void soak_play(int bank)
 	int i;
 
 	p.priority = (uint8_t)(rnd(&soak.seed) % 4);
+	p.loop = (uint8_t)(rnd(&soak.seed) % 3);
 	p.bus = (uint8_t)(rnd(&soak.seed) % 3);
 	p.pitch = (int32_t)(rnd(&soak.seed) % 4800) - 2400;
 	r = soak.a->vt->play(soak.a, soak.banks[bank].id, name, &p, &v);
@@ -1389,6 +1575,8 @@ static void soak_step(void)
 	const int bank = (int)(rnd(&soak.seed) % SOAK_BANKS), i = (int)(rnd(&soak.seed) % SOAK_VOICES);
 	SbxVoiceParams p = params((int)(rnd(&soak.seed) % 1025), 0);
 
+	p.loop = (uint8_t)(rnd(&soak.seed) % 3);
+
 	switch (rnd(&soak.seed) % 16) {
 	case 0:
 		if (!soak.banks[bank].id) {
@@ -1411,6 +1599,13 @@ static void soak_step(void)
 		vt->set(soak.a, soak.voices[i].id, &p);
 		break;
 	case 5:
+		if (rnd(&soak.seed) & 1) {
+			const uint8_t end = rnd(&soak.seed) & 1;
+
+			vt->fade(soak.a, soak.voices[i].id, p.volume, rnd(&soak.seed) % 40, end);
+			soak.voices[i].stopped |= end;
+			break;
+		}
 		vt->set_bus_volume(soak.a, (uint8_t)(rnd(&soak.seed) % 3), (int32_t)(rnd(&soak.seed) % 1025));
 		break;
 	case 6:
@@ -1548,6 +1743,8 @@ static const struct {
 	{ "params", test_params },
 	{ "pitch", test_pitch },
 	{ "loop", test_loop },
+	{ "loop_param", test_loop_param },
+	{ "fade", test_fade },
 	{ "release", test_release },
 	{ "steal", test_steal },
 	{ "full", test_full },

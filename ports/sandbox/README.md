@@ -35,6 +35,9 @@ target_link_libraries(app PRIVATE tabby::sbx)
 Without `TABBY_SONG` there's no player, and samebits isn't needed (CMake only; the makefile always
 builds all of libtabby).
 
+The framework's headers have to be new enough for `sbx/audio.h` to have `fade` in `SbxAudioVt`. An app
+that was compiled with older ones still works, since the structs say how big they are.
+
 The framework's `SBX_PROFILE` changes its structs, so the back end has to be built with the app's: in
 `CFLAGS`, or in CMake with `target_compile_definitions(tabby-sbx PUBLIC SBX_PROFILE=...)`. Nothing in
 the back end uses floating point.
@@ -87,6 +90,9 @@ there and in `tabby_sbx_files_part()`. For a moment that call needs up to twice 
   both sides are at full volume. For a stereo sound it does the same to its two channels.
 - **Pitch** is in cents, and 0 is the sound's own. The result is rounded to a whole number of Hz and kept
   within 100 to 200000 Hz.
+- **Loop** 0 is the sound's own setting, 1 plays it once to the end of its data, and 2 repeats it until
+  it's stopped: its loop if it has one, or else all of it. `set` changes it too. Any other value is
+  `SBX_ERR_INVALID_ARG`.
 - **Priority**: a higher number matters more. 0 is the lowest and a fine default.
 - **Bus** is any of 256; 0 is one like the others.
 
@@ -98,6 +104,11 @@ A new sound starts at its volume at once. A volume, pan or bus that changes whil
 its new value in a straight line over 5 ms from the next `render`, so it doesn't click. A stopped or stolen
 voice fades out over the same 5 ms, or less if many end at once. Its `SBX_EV_VOICE_ENDED` comes after that,
 but it doesn't count as one of the `max_voices` meanwhile. A new pitch acts at once.
+
+`fade` moves a voice's volume in a straight line, on top of its pan and bus and of a bank's fade. A fade over
+0 ms takes the usual 5. With `then_stop` the voice ends when it gets there, after another 5 ms down to
+silence if the volume it goes to isn't 0. `set` ends a fade and drops its `then_stop`, and a new fade
+replaces the one before.
 
 ### Events
 
