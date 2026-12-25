@@ -138,7 +138,8 @@ static int options_ok(const struct tabby_player_options *o)
 	if (o->events)
 		return 0;
 #endif
-	return o->rate >= 4000 && o->rate <= 192000 && (o->channels == 1 || o->channels == 2) && o->loops >= -1
+	return o->rate >= 4000 && o->rate <= 192000 && (!o->max_rate || (o->rate <= o->max_rate && o->max_rate <= 192000))
+		&& (o->channels == 1 || o->channels == 2) && o->loops >= -1
 		&& o->interpolation >= TABBY_INTERP_NEAREST && o->interpolation <= TABBY_INTERP_GAUSSIAN;
 }
 
@@ -603,7 +604,7 @@ int tabby_player_create(tabby_player **out, tabby_song_sequence *sequence,
 
 	err = tabby_song_bank_prepare(bank, ruleset);
 	if (err == 0) {
-		p->bass = bass_player_create(sequence, ruleset, flags, o.rate, &p->mem, &err);
+		p->bass = bass_player_create(sequence, ruleset, flags, o.rate, o.max_rate, &p->mem, &err);
 		if (p->bass) {
 			int count;
 
@@ -659,7 +660,9 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 
 	if (!p || !opt)
 		return TABBY_PLAYER_ERR_ARGUMENT;
-	if (being_edited(p))
+	/* With a max_rate the call can come from the render thread, which can't look at the
+	 * edit that the control thread may have open. An edit depends on the flags alone. */
+	if (!p->opt.max_rate && being_edited(p))
 		return TABBY_PLAYER_ERR_BUSY;
 	read_options(opt, &o);
 	if (!options_ok(&o))
@@ -667,7 +670,7 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 	if (o.playthrough == TABBY_PLAYTHROUGH_DEFAULT)
 		o.playthrough = p->opt.playthrough;
 	if ((o.ruleset != TABBY_SONG_RULES_DEFAULT && o.ruleset != p->ruleset) || o.seed != p->opt.seed
-	    || o.channels != p->opt.channels || o.allocator != p->opt.allocator
+	    || o.channels != p->opt.channels || o.allocator != p->opt.allocator || o.max_rate != p->opt.max_rate
 	    || (o.playthrough && !p->opt.playthrough))
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	if (p->it) {
@@ -683,6 +686,8 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 		return err;
 	}
 	flags = bass_flags(p->ruleset, o.flags);
+	if (flags != p->opt.flags && being_edited(p))
+		return TABBY_PLAYER_ERR_BUSY;
 	/* the tail fade is read once, at create */
 	if ((flags ^ p->opt.flags) & BASS_B_TAIL_FADE)
 		return TABBY_PLAYER_ERR_ARGUMENT;

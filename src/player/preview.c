@@ -137,7 +137,8 @@ static int read_options(const struct tabby_preview_options *in, struct tabby_pre
 #endif
 	if (o->ruleset == TABBY_SONG_RULES_BASS20 || o->ruleset == TABBY_SONG_RULES_BASS18)
 		o->flags = o->flags ? o->flags : o->ruleset == TABBY_SONG_RULES_BASS18 ? BASS_B_PRESET_18 : BASS_B_PRESET_20;
-	return o->rate >= 4000 && o->rate <= 192000 && (o->channels == 1 || o->channels == 2) && o->voices >= 1
+	return o->rate >= 4000 && o->rate <= 192000 && (!o->max_rate || (o->rate <= o->max_rate && o->max_rate <= 192000))
+		&& (o->channels == 1 || o->channels == 2) && o->voices >= 1
 		&& o->voices <= 256 && o->interpolation >= TABBY_INTERP_NEAREST && o->interpolation <= TABBY_INTERP_GAUSSIAN;
 }
 
@@ -287,7 +288,7 @@ int tabby_preview_set_options(tabby_preview *v, const struct tabby_preview_optio
 	int e;
 
 	if (!v || !opt || !read_options(opt, &o) || o.ruleset != v->opt.ruleset || o.voices != v->opt.voices
-	    || o.allocator != v->opt.allocator || (v->rules == &tabby_preview_it
+	    || o.allocator != v->opt.allocator || o.max_rate != v->opt.max_rate || (v->rules == &tabby_preview_it
 	    && ((o.midi_events && !v->opt.midi_events) || !o.tracker_compat != !v->opt.tracker_compat)))
 		return TABBY_PLAYER_ERR_ARGUMENT;
 	e = v->rules->options(v, &o);
@@ -298,7 +299,9 @@ int tabby_preview_set_options(tabby_preview *v, const struct tabby_preview_optio
 	/* what was there at create decides whether MIDI can be asked for again */
 	o.midi_events = v->opt.midi_events;
 	v->opt = o;
-	sweep(v);
+	/* with a max_rate this can be the render thread */
+	if (!o.max_rate)
+		sweep(v);
 	return TABBY_PLAYER_OK;
 }
 

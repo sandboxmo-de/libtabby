@@ -1196,43 +1196,23 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 /* ------------------------------------------------------------------------ */
 /* the IT filter */
 
-static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_value)
+/* The coefficients that v->fkey stands for, at the engine's rate */
+static void filter_coefficients(const struct bass_engine *en, struct bass_voice *v)
 {
-	struct bass_voice *v = &ch->v;
-	const int ext = (en->flags & BASS_FMT_EXTFILTER) != 0;
-	int cutoff = ch->cutoff;
+	const int ext = (v->fkey >> 1) & 1, resonance = (v->fkey >> 4) & 0xFF, cutoff = (int)(v->fkey >> 12);
 	const float rk = (float)en->rate * 0.0012169999536126852f;
 	float d, E;
 	double c, cd, g, B;
-	uint32_t key;
 
-	if (env_value >= 0) {
-		cutoff = cutoff * env_value / 2049;
-		if (cutoff == 127 && env_value >= 2048)
-			cutoff = 126;
-	}
-	if (cutoff >= 127 && ch->resonance == 0) {
-		v->filter = 0;
-		return;
-	}
-	v->highpass = ch->filter_mode == 1 && !(en->b & BASS_B_FILTER_1X);
-	/* most ticks leave the filter where it was */
-	key = 1u | (uint32_t)ext << 1 | ((en->b & BASS_B_FILTER_1X) ? 4u : 0u) | (uint32_t)v->highpass << 3
-		| (uint32_t)(ch->resonance & 0xFF) << 4 | (uint32_t)cutoff << 12;
-	if (key == v->fkey && en->rate == v->frate) {
-		v->filter = 1;
-		return;
-	}
-	v->fkey = key;
 	v->frate = en->rate;
 	/* the tables: the exponent is the value times a single-precision
 	 * factor, kept unrounded (exact in double), the power in double, one
 	 * rounding to single at the end */
-	if (en->b & BASS_B_FILTER_1X) {
+	if (v->fkey & 4) {
 		/* 1.x: the tables in double with double constants, stored as
 		 * single; the extended range's cutoff stays in double */
 		const float cb = (float)(m_cut_24(cutoff) * (double)en->rate * 0.001217);
-		d = (float)m_res_c(ch->resonance);
+		d = (float)m_res_c(resonance);
 		if (ext) {
 			c = (double)cb * m_cut_120(cutoff);
 			if (c < 0.5)
@@ -1241,7 +1221,7 @@ static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_
 			c = cb;
 		}
 	} else {
-		d = (float)m_res_c1(ch->resonance);
+		d = (float)m_res_c1(resonance);
 		if (ext) {
 			double cc = (double)rk * m_cut_c3(cutoff);
 			c = (float)((cc < 0.5) ? 0.5 : cc);
@@ -1265,6 +1245,61 @@ static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_
 	/* a high cutoff at a low rate can put the poles outside the unit circle */
 	v->unstable = !(fabs(v->fb2) < 1.0 && fabs(v->fb1) < 1.0 - v->fb2);
 	v->fy_nan |= v->unstable;
+}
+
+/* Frames or a step at another rate, to the nearest */
+static int64_t at_rate(int64_t x, unsigned from, unsigned to)
+{
+	return (x * to + from / 2) / from;
+}
+
+void bass_voice_new_rate(const struct bass_engine *en, struct bass_voice *v, unsigned was)
+{
+	int64_t step;
+	int k;
+
+	if (!v->on)
+		return;
+	/* a higher rate takes smaller steps */
+	step = MIN(at_rate(v->step < 0 ? -(int64_t)v->step : v->step, en->rate, was), 0x7FFFFFFF);
+	v->step = (int32_t)(v->step < 0 ? -step : step);
+	if (v->ramp_left > 0) {
+		const int len = MAX((int)at_rate(v->ramp_left, was, en->rate), 1);
+
+		for (k = 0; k < 2; k++)
+			v->inc[k] = (int32_t)((uint32_t)v->inc[k] * (uint32_t)v->ramp_left) / len;
+		v->ramp_left = v->inc[0] || v->inc[1] ? len : 0;
+	}
+	if (v->filter)
+		filter_coefficients(en, v);
+}
+
+static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_value)
+{
+	struct bass_voice *v = &ch->v;
+	const int ext = (en->flags & BASS_FMT_EXTFILTER) != 0;
+	int cutoff = ch->cutoff;
+	uint32_t key;
+
+	if (env_value >= 0) {
+		cutoff = cutoff * env_value / 2049;
+		if (cutoff == 127 && env_value >= 2048)
+			cutoff = 126;
+	}
+	if (cutoff >= 127 && ch->resonance == 0) {
+		v->filter = 0;
+		return;
+	}
+	v->highpass = ch->filter_mode == 1 && !(en->b & BASS_B_FILTER_1X);
+	/* most ticks leave the filter where it was */
+	key = 1u | (uint32_t)ext << 1 | ((en->b & BASS_B_FILTER_1X) ? 4u : 0u) | (uint32_t)v->highpass << 3
+		| (uint32_t)(ch->resonance & 0xFF) << 4 | (uint32_t)cutoff << 12;
+	if (key == v->fkey && en->rate == v->frate) {
+		v->filter = 1;
+		return;
+	}
+	v->fkey = key;
+	filter_coefficients(en, v);
 	v->filter = 1;
 }
 

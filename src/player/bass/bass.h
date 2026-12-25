@@ -282,7 +282,7 @@ struct bass_player;
  * TABBY_SONG_ERR_NOMEM, or TABBY_PLAYER_ERR_CONTENT when the rule set can't
  * play the content. The player starts at order 0, row 0. */
 struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
-	unsigned rate, struct tabby_song_mem *mem, int *err);
+	unsigned rate, unsigned max_rate, struct tabby_song_mem *mem, int *err);
 void bass_player_destroy(struct bass_player *bp);
 /* 2 (the default) or 1 for BASS's mono mix; set before the first render */
 void bass_player_set_channels(struct bass_player *bp, int channels);
@@ -310,8 +310,10 @@ int bass_player_resolve(const struct bass_player *bp, int *order, int *row);
  * stop there. */
 void bass_player_set_loops(struct bass_player *bp, int count);
 
-/* A new output rate: allocates the accumulator for it and resets the mixer.
- * 0, or -1 when out of memory, with the player as it was. */
+/* A new output rate, from the next frame on: the rest of the tick keeps its length in time.
+ * It allocates the accumulator for the rate, or nothing for a player created with a
+ * max_rate, which the rate has to be within. 0, or -1 when out of memory, with the player
+ * as it was. */
 int bass_player_set_rate(struct bass_player *bp, unsigned rate);
 
 /* One BASS_ChannelGetData call of frames frames, stereo, in a

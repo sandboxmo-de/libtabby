@@ -110,6 +110,7 @@ struct bass_player {
 
 	/* mixer */
 	int tick_left;
+	int reserved;           /* the accumulator has room for every rate the player can get */
 	int span_left;          /* mono: what's left of the current BASS read (see render_mono) */
 
 	/* the rows' start frames, for the reported position */
@@ -1115,30 +1116,57 @@ static void run_tick(struct bass_player *bp)
 /* ------------------------------------------------------------------------ */
 /* the mix */
 
-static int acc_setup(struct bass_player *bp, unsigned rate)
+static int acc_values(unsigned rate)
 {
-	const int values = (int)(rate >> 6) * 4 + 4;
-	int32_t *acc, *drop;
-	if (bp->en.acc && bp->en.rate == rate)
-		return 0;
-	acc = tabby_song_mem_zalloc(bp->mem, (size_t)values * sizeof(int32_t));
-	if (!acc)
+	return (int)(rate >> 6) * 4 + 4;
+}
+
+static int acc_make(const struct bass_player *bp, int values, int32_t **acc, int32_t **drop)
+{
+	const size_t bytes = (size_t)values * sizeof(int32_t);
+
+	*acc = tabby_song_mem_zalloc(bp->mem, bytes);
+	if (!*acc)
 		return -1;
-	drop = tabby_song_mem_zalloc(bp->mem, (size_t)values * sizeof(int32_t));
-	if (!drop) {
-		tabby_song_mem_free(bp->mem, acc, (size_t)values * sizeof(int32_t));
+	*drop = tabby_song_mem_zalloc(bp->mem, bytes);
+	if (!*drop) {
+		tabby_song_mem_free(bp->mem, *acc, bytes);
 		return -1;
 	}
-	if (bp->en.acc) {
-		tabby_song_mem_free(bp->mem, bp->en.acc, (size_t)bp->en.acc_values * sizeof(int32_t));
-		tabby_song_mem_free(bp->mem, bp->en.drop, (size_t)bp->en.acc_values * sizeof(int32_t));
+	return 0;
+}
+
+static void acc_free(struct bass_player *bp)
+{
+	const size_t bytes = (size_t)bp->en.acc_room * sizeof(int32_t);
+
+	if (!bp->en.acc)
+		return;
+	tabby_song_mem_free(bp->mem, bp->en.acc, bytes);
+	tabby_song_mem_free(bp->mem, bp->en.drop, bytes);
+}
+
+static void acc_take(struct bass_engine *en, unsigned rate)
+{
+	en->rate = rate;
+	en->acc_values = acc_values(rate);
+	en->acc_frames = en->acc_values / en->chans;
+	bass_set_piece(en);
+}
+
+/* The accumulator for a rate, with room for the rates up to max_rate, or only for this
+ * one with a max_rate of 0 */
+static int acc_setup(struct bass_player *bp, unsigned rate, unsigned max_rate)
+{
+	const int room = acc_values(MAX(rate, max_rate));
+
+	if (acc_make(bp, room, &bp->en.acc, &bp->en.drop) < 0) {
+		bp->en.acc = NULL;
+		return -1;
 	}
-	bp->en.acc = acc;
-	bp->en.drop = drop;
-	bp->en.acc_values = values;
-	bp->en.acc_frames = values / bp->en.chans;
-	bp->en.rate = rate;
-	bass_set_piece(&bp->en);
+	bp->en.acc_room = room;
+	bp->reserved = max_rate != 0;
+	acc_take(&bp->en, rate);
 	return 0;
 }
 
@@ -1159,13 +1187,53 @@ static void mixer_reset(struct bass_player *bp)
 	compute_gain(bp);
 }
 
+/* Brings n frames that are mixed already to another rate, each from the nearest one. to
+ * is another buffer, or the same one. Returns how many there are now, room at the most. */
+static int resample(const int32_t *from, int32_t *to, int n, int chans, unsigned was, unsigned rate, int room)
+{
+	const int got = (int)MIN(((int64_t)n * rate + was / 2) / was, room);
+	int i, k, c;
+
+	for (i = 0; i < got; i++) {
+		/* in one buffer, no frame may be written before it's read */
+		k = rate > was ? got - 1 - i : i;
+		for (c = 0; c < chans; c++)
+			to[k * chans + c] = from[MIN((int)((int64_t)k * was / rate), n - 1) * chans + c];
+	}
+	return got;
+}
+
 int bass_player_set_rate(struct bass_player *bp, unsigned rate)
 {
-	if (rate == bp->en.rate)
+	struct bass_engine *en = &bp->en;
+	const unsigned was = en->rate;
+	const int used = en->acc_used, pending = en->pending, room = acc_values(rate);
+	int32_t *acc = en->acc, *drop = en->drop;
+	int i;
+
+	if (rate == was)
 		return 0;
-	if (acc_setup(bp, rate) < 0)
+	if (!bp->reserved && acc_make(bp, room, &acc, &drop) < 0)
 		return -1;
-	mixer_reset(bp);
+	/* the ends of faded voices, and in mono the frames mixed ahead of the last call */
+	en->acc_used = resample(en->acc, acc, used, en->chans, was, rate, room / en->chans);
+	if (bp->reserved) {
+		if (en->acc_used < used)
+			memset(acc + en->acc_used * en->chans, 0, (size_t)((used - en->acc_used) * en->chans) * sizeof(*acc));
+	} else {
+		acc_free(bp);
+		en->acc = acc;
+		en->drop = drop;
+		en->acc_room = room;
+	}
+	acc_take(en, rate);
+	en->pending = (int)MIN(((int64_t)pending * rate + was / 2) / was, en->acc_frames);
+	bp->span_left = 0;
+	/* the rest of the tick lasts as long as before */
+	if (bp->tick_left > 0)
+		bp->tick_left = (int)MAX(((int64_t)bp->tick_left * rate + was / 2) / was, 1);
+	for (i = 0; i < voice_count(bp); i++)
+		bass_voice_new_rate(en, &voice_at(bp, i)->v, was);
 	return 0;
 }
 
@@ -2720,7 +2788,7 @@ void bass_player_edit_finish(struct bass_player *bp)
 }
 
 struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset, uint32_t behavior,
-	unsigned rate, struct tabby_song_mem *mem, int *err)
+	unsigned rate, unsigned max_rate, struct tabby_song_mem *mem, int *err)
 {
 	struct bass_player *bp;
 	struct bass_records r;
@@ -2754,7 +2822,7 @@ struct bass_player *bass_player_create(const tabby_song_sequence *q, int ruleset
 	bp->en.bg = bp->bg;
 	bp->en.nbg = MAX_BG_VOICES;
 	memset(&r, 0, sizeof(r));
-	if (prepare_samples(bp, bp->bank, &r) < 0 || acc_setup(bp, rate) < 0) {
+	if (prepare_samples(bp, bp->bank, &r) < 0 || acc_setup(bp, rate, max_rate) < 0) {
 		bp->smp = r.smp;
 		bp->nsmp = r.nsmp;
 		bp->smp_bytes = r.smp_bytes;
@@ -2803,10 +2871,7 @@ void bass_player_destroy(struct bass_player *bp)
 	free_old_records(bp);
 	free_samples(bp, bp->smp, bp->nsmp, bp->smp_bytes);
 	bass_song_release(&bp->song, mem);
-	if (bp->en.acc) {
-		tabby_song_mem_free(mem, bp->en.acc, (size_t)bp->en.acc_values * sizeof(int32_t));
-		tabby_song_mem_free(mem, bp->en.drop, (size_t)bp->en.acc_values * sizeof(int32_t));
-	}
+	acc_free(bp);
 	tabby_song_bank_release(bp->rec_bank);
 	tabby_song_instruments_release(bp->rec_ins);
 	tabby_song_mem_free(mem, bp, sizeof(*bp));

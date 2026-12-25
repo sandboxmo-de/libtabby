@@ -9,10 +9,11 @@
  * A player reads a sequence, the instrument set it's bound to and the bank
  * that set is bound to, and never writes to any of them, so any number of
  * players can share them. Everything a player needs is allocated in
- * tabby_player_create() (and in tabby_player_set_options() for a new rate);
- * render, seek, position, mute and solo never allocate.
+ * tabby_player_create(), and without a max_rate also in tabby_player_set_options()
+ * for a new rate; render, seek, position, mute and solo never allocate.
  *
- * Threads: render may run on an audio thread; every other call belongs to one
+ * Threads: render may run on an audio thread, and with a max_rate so may
+ * tabby_player_set_options(), as it says there; every other call belongs to one
  * control thread. A host that mixes on an audio thread makes the calls on a
  * player, and tabby_edit_commit(), under the lock its callback holds.
  * Creating a player doesn't need the lock, and different players may render on
@@ -107,6 +108,10 @@ struct tabby_player_options {
 	                              of the song's compatibility flags count as set, and a few of the
 	                              tracker's own rules apply in every song, such as for pitch slides
 	                              at their limits, random panbrello and retriggers. */
+	unsigned max_rate;         /* the highest rate the player will be set to later, up to 192000.
+	                              Create reserves what that rate needs, so a new rate allocates
+	                              and frees nothing, and tabby_player_set_options() can be called
+	                              from a render thread. 0 reserves nothing. */
 };
 
 /* rate 48000, 2 channels, seed 1, loops 0, amplify 50, playthrough
@@ -129,8 +134,20 @@ int tabby_player_ruleset(const tabby_player *p);
 
 /* Changes the flags a rule set lets change while playing, the amplify level,
  * the loop count, the rate, the event ring and the voice limit, between render calls.
- * The rule set, the channel count, the seed, the allocator, tracker_mute and
- * tracker_compat need a new player. On an error nothing changes. */
+ * The rule set, the channel count, the seed, the allocator, max_rate, tracker_mute and
+ * tracker_compat need a new player. On an error nothing changes.
+ *
+ * Under the BASS rules a new rate allocates, unless the player was created with a
+ * max_rate. With one, a rate above it is the argument error, and the call never
+ * allocates or frees, so a render thread can make it between two render calls, under the
+ * lock that render holds, whether or not an edit is open. It can change everything there
+ * that this call changes at all, apart from flags: those are for the control thread,
+ * with no edit open. Without a max_rate the whole call is.
+ *
+ * A new rate counts from the next frame. Under the BASS rules the rest of the current
+ * tick lasts as long as it would have, and notes keep their pitch. Under the IT rules the
+ * tick keeps the frames it had left, and notes get their steps for the new rate at the
+ * next tick. */
 int tabby_player_set_options(tabby_player *p, const struct tabby_player_options *opt);
 
 /* Writes up to frames frames and returns how many it wrote: all of them, or

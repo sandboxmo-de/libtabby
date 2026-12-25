@@ -42,7 +42,7 @@
  * Threads: render runs on the audio thread, under the host's lock and not while
  * the followed player renders. Every other call belongs to the control thread.
  * Those marked "lock" are made under the lock. Only create, and set_options for
- * a new rate, allocate. */
+ * a new rate in a pool without a max_rate, allocate. */
 
 #ifndef TABBY_PREVIEW_H_
 #define TABBY_PREVIEW_H_
@@ -73,6 +73,7 @@ struct tabby_preview_options {
 	int midi_events;           /* IT rules: post them. Asking for them later than at
 	                              create is an argument error. */
 	int tracker_compat;        /* IT rules, as for a player */
+	unsigned max_rate;         /* as for a player: with one, a new rate allocates nothing */
 };
 
 /* The IT rules, rate 48000, 2 channels, 32 voices, and the rest as
@@ -83,8 +84,9 @@ void tabby_preview_options_default(struct tabby_preview_options *opt);
 int tabby_preview_create(tabby_preview **out, const struct tabby_preview_options *opt);
 /* lock, unless nothing renders the pool any more. Notes let go of their banks. */
 void tabby_preview_destroy(tabby_preview *v);
-/* lock. The rule set, the voice count, the allocator and tracker_compat need a new
- * pool. A new rate or channel count stops every note. While a player is followed, its
+/* lock. The rule set, the voice count, the allocator, max_rate and tracker_compat need
+ * a new pool. A new rate or channel count stops every note. A pool with a max_rate can get
+ * new options on the audio thread, but not a rate above it. While a player is followed, its
  * mixing options, behavior flags, tracker_compat and gain are used in place of these. */
 int tabby_preview_set_options(tabby_preview *v, const struct tabby_preview_options *opt);
 

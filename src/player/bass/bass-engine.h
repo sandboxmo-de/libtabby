@@ -262,7 +262,8 @@ struct bass_engine {
 	/* mixer */
 	int32_t *acc;           /* (rate >> 6) * 4 + 4 values */
 	int32_t *drop;          /* the same size: muted voices mix here and it's never read */
-	int acc_values;
+	int acc_values;         /* what the rate uses of them */
+	int acc_room;           /* what they have */
 	int acc_frames;         /* acc_values / chans */
 	int acc_used;           /* frames of acc that may not be 0 */
 	int chans;              /* 2, or 1 for BASS's mono mix (SPEC-player-bass 6.6) */
@@ -483,6 +484,9 @@ void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, 
 /* Brings a voice that has run past an end back into its loop, as the mixer does
  * before it reads; 0 when the voice ends there instead */
 int bass_voice_bound(const struct bass_engine *en, struct bass_voice *v);
+/* Carries a voice over to the engine's rate from another: the pitch, what's left of a
+ * volume ramp and the filter. The next tick works them out from the note again. */
+void bass_voice_new_rate(const struct bass_engine *en, struct bass_voice *v, unsigned was);
 
 /* Whether a voice is left out of the output: a channel's own voice, or a
  * background voice of a muted channel (SPEC-player 7.2) */

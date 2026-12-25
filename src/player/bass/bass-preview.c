@@ -177,7 +177,7 @@ static void destroy(tabby_preview *v)
 	tabby_song_mem_free(m, po->src, sizeof(*po->src) * (n + 1));
 	tabby_song_mem_free(m, po->windows, (size_t)BASS_WINDOW_BYTES * n);
 	tabby_song_mem_free(m, po->kinds, sizeof(*po->kinds) * n);
-	tabby_song_mem_free(m, po->en.acc, sizeof(int32_t) * (size_t)po->en.acc_values);
+	tabby_song_mem_free(m, po->en.acc, sizeof(int32_t) * (size_t)po->en.acc_room);
 	tabby_song_mem_free(m, po, sizeof(*po));
 	v->rule = NULL;
 }
@@ -203,7 +203,8 @@ static int create(tabby_preview *v)
 	po->windows = (uint8_t *)tabby_song_mem_zalloc(m, (size_t)BASS_WINDOW_BYTES * n);
 	po->kinds = (struct tabby_bass_kind *)tabby_song_mem_zalloc(m, sizeof(*po->kinds) * n);
 	en->acc_values = acc_values(v->opt.rate);
-	en->acc = (int32_t *)tabby_song_mem_zalloc(m, sizeof(int32_t) * (size_t)en->acc_values);
+	en->acc_room = acc_values(MAX(v->opt.rate, v->opt.max_rate));
+	en->acc = (int32_t *)tabby_song_mem_zalloc(m, sizeof(int32_t) * (size_t)en->acc_room);
 	if (!po->ch || !po->live || !po->instruments || !po->samples || !po->smp || !po->src || !po->windows || !po->kinds
 	    || !en->acc)
 		return TABBY_PLAYER_ERR_NOMEM;
@@ -241,15 +242,19 @@ static int options(tabby_preview *v, const struct tabby_preview_options *o)
 	struct bass_engine *en = &po->en;
 	int s;
 
-	if (o->rate != en->rate) {
+	if (o->rate != en->rate && v->opt.max_rate) {
+		memset(en->acc, 0, sizeof(int32_t) * (size_t)en->acc_values);
+		en->acc_values = acc_values(o->rate);
+		en->rate = o->rate;
+	} else if (o->rate != en->rate) {
 		const int values = acc_values(o->rate);
 		int32_t *acc = (int32_t *)tabby_song_mem_zalloc(&v->mem, sizeof(int32_t) * (size_t)values);
 
 		if (!acc)
 			return TABBY_PLAYER_ERR_NOMEM;
-		tabby_song_mem_free(&v->mem, en->acc, sizeof(int32_t) * (size_t)en->acc_values);
+		tabby_song_mem_free(&v->mem, en->acc, sizeof(int32_t) * (size_t)en->acc_room);
 		en->acc = acc;
-		en->acc_values = values;
+		en->acc_values = en->acc_room = values;
 		en->rate = o->rate;
 	} else if (o->channels != en->chans) {
 		memset(en->acc, 0, sizeof(int32_t) * (size_t)en->acc_values);

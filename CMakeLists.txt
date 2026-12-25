@@ -390,7 +390,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_SILENT_XM_FILES)
 		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES}
 			${TABBY_SILENT_XM_FILES})
-		foreach(c events mute rebind mono fuzz)
+		foreach(c events mute rebind max-rate mono fuzz)
 			add_test(NAME player-${c} COMMAND tabby-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
 		endforeach()

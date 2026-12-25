@@ -390,6 +390,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test events $(PLAYER_FILES)
 	$(TESTDIR)/player-test mute $(PLAYER_FILES)
 	$(TESTDIR)/player-test rebind $(PLAYER_FILES)
+	$(TESTDIR)/player-test max-rate $(PLAYER_FILES)
 
 # The IT-rules player: its own earlier renders, the output forms, seeks, events, mute, rebinding,
 # options, saved states (exactness, refusals, edited songs), the out-of-memory sweep and
@@ -522,6 +523,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan events $(PLAYER_FILES)
 	$(TESTDIR)/player-test-asan mute $(PLAYER_FILES)
 	$(TESTDIR)/player-test-asan rebind $(PLAYER_FILES)
+	$(TESTDIR)/player-test-asan max-rate $(PLAYER_FILES)
 
 # Rebuilds the BASS player's pitch and waveform tables and compares with the committed ones.
 # The generator checks its anchor values and fails if this machine's arithmetic gives others.

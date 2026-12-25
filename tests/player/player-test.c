@@ -10,6 +10,8 @@
  *   player-test write DIR LIST      writes LIST from the current renders
  *   player-test oom DIR             fails each allocation of create and set_options in turn
  *   player-test options DIR         argument errors of create and set_options
+ *   player-test max-rate FILE...    a max_rate: rates that change in the middle of a tick, with
+ *                                   an allocator that fails
  *   player-test formats DIR         the 32-bit forms against the 16-bit form
  *   player-test hashes SECONDS FILE...  prints render hashes of any modules, for
  *                                   comparing two builds of the player
@@ -53,9 +55,11 @@
 
 #include "samebits/f64.h"
 #include "player/bass/bass.h"
+#include "player/player-internal.h"
 #include "tabby/asset.h"
 #include "tabby/edit.h"
 #include "tabby/player.h"
+#include "tabby/preview.h"
 #include "tabby/song.h"
 #include "sha256.h"
 
@@ -1966,7 +1970,7 @@ static int comes_round(const void *d, size_t size, int ruleset, int *order)
 		return -1;
 	mem.a = *tabby_song_libc_allocator();
 	mem.bytes = 0;
-	bp = bass_player_create(song.sequence, ruleset, 0, 8000, &mem, &err);
+	bp = bass_player_create(song.sequence, ruleset, 0, 8000, 0, &mem, &err);
 	if (!bp) {
 		tabby_song_release(&song);
 		return -1;
@@ -2506,8 +2510,279 @@ static int restarts(const char *dir)
 	return bad != 0;
 }
 
+/* ------------------------------------------------------------------------ */
+/* max_rate */
+
+struct strict {
+	unsigned long calls;
+	size_t live;
+	int closed;             /* every allocation fails */
+	int closed_calls;       /* allocations and frees while closed */
+};
+
+static void *s_alloc(void *user, size_t size)
+{
+	struct strict *c = user;
+
+	c->calls++;
+	if (c->closed) {
+		c->closed_calls++;
+		return NULL;
+	}
+	c->live += size;
+	return malloc(size ? size : 1);
+}
+
+static void s_free(void *user, void *ptr, size_t size)
+{
+	struct strict *c = user;
+
+	if (!ptr)
+		return;
+	c->closed_calls += c->closed;
+	c->live -= size;
+	free(ptr);
+}
+
+/* Creates a player on song with an allocator of its own */
+static tabby_player *strict_player(struct tabby_song *song, struct tabby_player_options *po, unsigned max_rate,
+	struct strict *c, struct tabby_song_allocator *a)
+{
+	tabby_player *p = NULL;
+
+	memset(c, 0, sizeof(*c));
+	a->alloc = s_alloc;
+	a->free = s_free;
+	a->user = c;
+	po->allocator = a;
+	po->max_rate = max_rate;
+	return tabby_player_create(&p, song->sequence, po) == TABBY_PLAYER_OK ? p : NULL;
+}
+
+#define EXPECT(x, what) do { \
+		if (!(x)) { \
+			fprintf(stderr, "FAIL max-rate %s, rules %d, %d channels: %s\n", file, rules, channels, what); \
+			bad++; \
+		} \
+	} while (0)
+
+/* A note on a song channel, or a preview's lane */
+static void test_note(struct tabby_note *n, int channel, int key)
+{
+	memset(n, 0, sizeof(*n));
+	n->size = sizeof(*n);
+	n->channel = channel;
+	n->start = TABBY_NOTE_NEXT_FRAME;
+	n->cell.note = (uint8_t)key;
+	n->cell.instrument = 1;
+}
+
+static int max_rate_file(const char *file, int rules, int channels)
+{
+	static const unsigned changes[] = { 48000, 192000, 4000, 191999, 44100, 8000, 96000, 22050, 48000, 44100 };
+	static float x[2 * 3000], y[2 * 3000];
+	struct tabby_song song;
+	struct tabby_player_options po, oa, ob;
+	struct tabby_preview_options vo, wo;
+	struct strict ca, cb, cv, cw;
+	struct tabby_song_allocator aa, ab, av, aw;
+	struct tabby_note n;
+	tabby_player *a, *b;
+	tabby_preview *v = NULL, *w = NULL;
+	tabby_edit *e = NULL;
+	uint32_t id;
+	size_t kept;
+	int i, k, bad = 0;
+
+	if (import(file, rules, &song) != TABBY_SONG_OK)
+		return 0;
+	tabby_player_options_default(&po);
+	po.ruleset = rules;
+	po.rate = 44100;
+	po.channels = channels;
+	po.loops = -1;
+	oa = ob = po;
+	a = strict_player(&song, &oa, 192000, &ca, &aa);
+	b = strict_player(&song, &ob, 0, &cb, &ab);
+	if (!a || !b) {
+		tabby_player_destroy(a);
+		tabby_player_destroy(b);
+		tabby_song_release(&song);
+		return 0;
+	}
+	/* 2 buffers of (rate >> 6) * 4 + 4 values */
+	EXPECT(ca.live - cb.live == (rules == TABBY_SONG_RULES_IT ? 0 : 2 * 4 * 4 * ((192000u >> 6) - (44100u >> 6))),
+		"the memory");
+	EXPECT(tabby_player_bytes(a) == ca.live && tabby_player_bytes(b) == cb.live, "the bytes");
+
+	/* previews that follow each */
+	tabby_preview_options_default(&vo);
+	vo.ruleset = rules;
+	vo.rate = 44100;
+	vo.channels = channels;
+	vo.voices = 8;
+	wo = vo;
+	memset(&cv, 0, sizeof(cv));
+	memset(&cw, 0, sizeof(cw));
+	av = aa;
+	av.user = &cv;
+	aw = aa;
+	aw.user = &cw;
+	vo.allocator = &av;
+	vo.max_rate = 192000;
+	wo.allocator = &aw;
+	if (tabby_preview_create(&v, &vo) != TABBY_PLAYER_OK || tabby_preview_create(&w, &wo) != TABBY_PLAYER_OK)
+		return 1;
+	tabby_preview_follow(v, a);
+	tabby_preview_follow(w, b);
+
+	kept = ca.live;
+	for (i = 0; i < 40; i++) {
+		const size_t frames = 137 + 311 * (size_t)(i % 9);
+		size_t got;
+
+		/* a held key, on both players and pools */
+		if (i % 8 == 3) {
+			test_note(&n, 1, 60 + i % 12);
+			k = tabby_player_note_on(a, &n, &id);
+			EXPECT(tabby_player_note_on(b, &n, &id) == k, "a note");
+			test_note(&n, 0, 64);
+			k = tabby_preview_note_on(v, &n, &id);
+			EXPECT(tabby_preview_note_on(w, &n, &id) == k, "a preview");
+		}
+		/* with no change of the rate up to here, max_rate changes nothing */
+		got = tabby_player_render(a, x, frames, TABBY_PLAYER_FLOAT);
+		EXPECT(tabby_player_render(b, y, frames, TABBY_PLAYER_FLOAT) == got
+			&& !memcmp(x, y, got * (size_t)channels * sizeof(*x)), "the output");
+		tabby_preview_render(v, x, frames, TABBY_PLAYER_FLOAT);
+		tabby_preview_render(w, y, frames, TABBY_PLAYER_FLOAT);
+		EXPECT(!memcmp(x, y, frames * (size_t)channels * sizeof(*x)), "a preview's output");
+		if (i < 5)
+			continue;
+
+		ca.closed = cv.closed = 1;
+		/* above it nothing changes, which the next render shows */
+		oa.rate = 192001;
+		EXPECT(tabby_player_set_options(a, &oa) == TABBY_PLAYER_ERR_ARGUMENT, "above the highest rate there is");
+		oa.rate = ob.rate = vo.rate = wo.rate = changes[i % 10];
+		EXPECT(tabby_player_set_options(a, &oa) == TABBY_PLAYER_OK, "a new rate");
+		EXPECT(tabby_preview_set_options(v, &vo) == TABBY_PLAYER_OK, "a preview's new rate");
+		ca.closed = cv.closed = 0;
+		EXPECT(tabby_player_set_options(b, &ob) == TABBY_PLAYER_OK, "a new rate without a max_rate");
+		EXPECT(tabby_preview_set_options(w, &wo) == TABBY_PLAYER_OK, "a preview's without one");
+		EXPECT(tabby_player_next_tick(a) == tabby_player_next_tick(b), "the rest of the tick");
+	}
+	EXPECT(!ca.closed_calls && !cv.closed_calls && ca.live == kept, "an allocation or a free");
+
+	/* a new maximum, or none, needs a new player */
+	oa.max_rate = 0;
+	EXPECT(tabby_player_set_options(a, &oa) == TABBY_PLAYER_ERR_ARGUMENT, "another max_rate");
+	oa.max_rate = 192000;
+	vo.max_rate = 0;
+	EXPECT(tabby_preview_set_options(v, &vo) == TABBY_PLAYER_ERR_ARGUMENT, "a preview's other max_rate");
+
+	/* an edit that's open, prepared and committed */
+	if (tabby_edit_begin(&e, song.sequence) == TABBY_SONG_OK) {
+		EXPECT(tabby_player_set_options(b, &ob) == TABBY_PLAYER_ERR_BUSY, "an edit without a max_rate");
+		if (rules != TABBY_SONG_RULES_IT) {
+			oa.flags = rules == TABBY_SONG_RULES_BASS20 ? BASS_B_PRESET_20 ^ BASS_B_STOPBACK : BASS_B_PRESET_18 ^ BASS_B_STOPBACK;
+			EXPECT(tabby_player_set_options(a, &oa) == TABBY_PLAYER_ERR_BUSY, "new flags during an edit");
+			oa.flags = 0;
+		}
+		for (k = 0; k < 3; k++) {
+			ca.closed = 1;
+			oa.rate = changes[k];
+			EXPECT(tabby_player_set_options(a, &oa) == TABBY_PLAYER_OK, "a new rate during an edit");
+			ca.closed = 0;
+			tabby_player_render(a, x, 333, TABBY_PLAYER_FLOAT);
+			if (k == 0) {
+				tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+				EXPECT(tabby_edit_prepare(e) == TABBY_SONG_OK, "prepare");
+			} else if (k == 1) {
+				EXPECT(tabby_edit_commit(e) == TABBY_SONG_OK, "commit");
+			}
+		}
+		tabby_edit_end(e);
+	}
+	EXPECT(!ca.closed_calls, "an allocation or a free during an edit");
+
+	tabby_preview_destroy(v);
+	tabby_preview_destroy(w);
+	tabby_player_destroy(a);
+	tabby_player_destroy(b);
+	EXPECT(!ca.live && !cb.live && !cv.live && !cw.live, "a leak");
+
+	/* a max_rate between the two: the rate above it fails, and the player goes on */
+	oa = ob = po;
+	oa.rate = 48001;
+	EXPECT(!strict_player(&song, &oa, 48000, &ca, &aa) && !ca.calls, "a max_rate below the rate");
+	oa.rate = 44100;
+	EXPECT(!strict_player(&song, &oa, 192001, &ca, &aa) && !ca.calls, "a max_rate that's too high");
+	a = strict_player(&song, &oa, 48000, &ca, &aa);
+	b = strict_player(&song, &ob, 0, &cb, &ab);
+	if (!a || !b)
+		return 1;
+	for (i = 0; i < 6; i++) {
+		const size_t got = tabby_player_render(a, x, 1501, TABBY_PLAYER_FLOAT);
+
+		EXPECT(tabby_player_render(b, y, 1501, TABBY_PLAYER_FLOAT) == got
+			&& !memcmp(x, y, got * (size_t)channels * sizeof(*x)), "the output after a refused rate");
+		ca.closed = 1;
+		oa.rate = 48001;
+		oa.loops = i;
+		EXPECT(tabby_player_set_options(a, &oa) == TABBY_PLAYER_ERR_ARGUMENT, "a rate above max_rate");
+		ca.closed = 0;
+	}
+	/* the tick's rest keeps its length, and goes on where it was: at twice the rate, every
+	 * other frame is about the one that the old rate would have had */
+	if (rules != TABBY_SONG_RULES_IT) {
+		const uint32_t left = tabby_player_next_tick(b);
+
+		ob.rate = 88200;
+		tabby_player_set_options(b, &ob);
+		EXPECT(tabby_player_next_tick(b) == 2 * left, "the length of the tick's rest");
+		if (left > 0 && left <= 1500) {
+			double most = 0, far = 0;
+			size_t s, c;
+
+			tabby_player_render(a, x, left, TABBY_PLAYER_FLOAT);
+			tabby_player_render(b, y, 2 * left, TABBY_PLAYER_FLOAT);
+			for (s = 0; s < left; s++)
+				for (c = 0; c < (size_t)channels; c++) {
+					const double was = x[s * (size_t)channels + c], now = y[2 * s * (size_t)channels + c];
+
+					most += was * was;
+					far += (was - now) * (was - now);
+				}
+			EXPECT(far <= most * 0.1, "the tick's rest sounds different");
+		}
+	}
+	tabby_player_destroy(a);
+	tabby_player_destroy(b);
+	EXPECT(!ca.closed_calls && !ca.live && !cb.live, "a leak or an allocation");
+	tabby_song_release(&song);
+	return bad;
+}
+
+static int max_rate(int nfiles, char **files)
+{
+	static const int rules[] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+	int i, k, bad = 0;
+
+	for (i = 0; i < nfiles; i++)
+		for (k = 0; k < 6; k++)
+			bad += max_rate_file(files[i], rules[k / 2], 1 + (k & 1));
+	if (bad)
+		fprintf(stderr, "FAIL max-rate: %d\n", bad);
+	else
+		printf("ok   player max-rate: %d files\n", nfiles);
+	return bad != 0;
+}
+
 int main(int argc, char **argv)
 {
+	if (argc >= 2 && !strcmp(argv[1], "max-rate"))
+		return max_rate(argc - 2, argv + 2);
 	if (argc == 3 && !strcmp(argv[1], "s6x-row"))
 		return s6x_row(argv[2]);
 	if (argc == 3 && !strcmp(argv[1], "restarts"))
@@ -2571,7 +2846,7 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
-		"       | seeks|events|mute|rebind FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
+		"       | seeks|events|mute|rebind|max-rate FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
 		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | rates LIST DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | s6x-row DIR | restarts DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

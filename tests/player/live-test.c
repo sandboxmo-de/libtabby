@@ -2477,6 +2477,8 @@ struct shared {
 	pthread_mutex_t lock;
 	tabby_player *p;
 	tabby_preview *v;
+	struct tabby_player_options po;
+	struct tabby_preview_options vo;
 	int stop;
 	unsigned long frames;
 };
@@ -2506,9 +2508,10 @@ static void look(struct shared *s)
 	CHECK(tabby_preview_snapshot(s->v, voices, 16) >= 0, "a pool's snapshot");
 }
 
-/* What a host's audio callback does */
+/* What a host's audio callback does, on a device whose rate changes now and then */
 static void *callback(void *arg)
 {
+	static const unsigned device[] = { 48000, 8000, 96000, 44100 };
 	struct shared *s = arg;
 	int32_t mix[2 * 512];
 	int stop = 0;
@@ -2516,6 +2519,11 @@ static void *callback(void *arg)
 	while (!stop) {
 		memset(mix, 0, sizeof(mix));
 		take(s);
+		if (s->frames % (512 * 7) == 0) {
+			s->po.rate = s->vo.rate = device[s->frames / (512 * 7) % 4];
+			CHECK(!s->p || tabby_player_set_options(s->p, &s->po) == TABBY_PLAYER_OK, "the device's rate");
+			CHECK(tabby_preview_set_options(s->v, &s->vo) == TABBY_PLAYER_OK, "a pool at the device's rate");
+		}
 		if (s->p)
 			tabby_player_render(s->p, mix, 512, TABBY_PLAYER_S32_ADD);
 		tabby_preview_render(s->v, mix, 512, TABBY_PLAYER_S32_ADD);
@@ -2547,6 +2555,9 @@ static void threads(int n, char **files)
 			po.playthrough = 0;
 			po.loops = -1;
 			pool_options(&vo, rules[k].ruleset);
+			po.max_rate = vo.max_rate = 96000;
+			s.po = po;
+			s.vo = vo;
 			s.p = player_on(&song, &po);
 			if (!s.p || tabby_preview_create(&s.v, &vo) != TABBY_PLAYER_OK) {
 				tabby_player_destroy(s.p);

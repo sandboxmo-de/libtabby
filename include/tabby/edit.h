@@ -28,7 +28,8 @@
  * a commit has to exclude them all.
  *
  * While an edit is open, creating a player on its assets,
- * tabby_player_rebind() and tabby_player_set_options() give the busy error.
+ * tabby_player_rebind() and tabby_player_set_options() give the busy error. A
+ * player with a max_rate takes new options then too, other than new flags.
  * Binding the assets, and destroying a player on them, have to wait until
  * the edit has ended. */
 
