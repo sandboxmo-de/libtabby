@@ -358,7 +358,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${kind}-*.s3m)
 			list(APPEND TABBY_S3M_FILES ${files})
 		endforeach()
-		file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*.mo3)
+		file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3s-off-*.mo3)
 		list(APPEND TABBY_S3M_FILES ${files})
 		# only for the edit test
 		list(FILTER TABBY_S3M_FILES EXCLUDE REGEX "/p-s3m-add-volumes\\.s3m$")
