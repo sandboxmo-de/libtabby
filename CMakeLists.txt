@@ -29,6 +29,15 @@ if(TABBY_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 	set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+# A path that's set on the command line or in the cache, or as a plain variable by a project that adds
+# libtabby as a subdirectory. A plain variable has to be left alone: until policy CMP0126 (CMake 3.21),
+# set(... CACHE ...) removes it when it makes the cache entry.
+macro(tabby_path_setting name type doc)
+	if(NOT DEFINED ${name} OR "${${name}}" STREQUAL "$CACHE{${name}}")
+		set(${name} "" CACHE ${type} "${doc}")
+	endif()
+endmacro()
+
 option(TABBY_AX "Build the Wii AX voice renderer" ON)
 option(TABBY_DECODE "Build the decode-to-PCM call (tabby/decode.h)" ON)
 option(TABBY_DECODE_WAV "Decode RIFF WAVE files" ON)
@@ -41,7 +50,7 @@ option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs 
 option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
 option(TABBY_PLAYER "Build the players (tabby/player.h); needs TABBY_SONG" ON)
 option(TABBY_BUILD_TOOLS "Build tabby-dump and tabby-play" ${TABBY_TOP_LEVEL})
-set(TABBY_CONFIG "" CACHE FILEPATH
+tabby_path_setting(TABBY_CONFIG FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
 option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
 option(TABBY_INSTALL "Add the install rules and the find_package(tabby) config" ${TABBY_TOP_LEVEL})
@@ -116,7 +125,7 @@ endif()
 # The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
 # github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to libtabby.
 # SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
-set(SAMEBITS_DIR "" CACHE PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
+tabby_path_setting(SAMEBITS_DIR PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
 	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c
 		src/player/bass/bass-mix.c src/player/bass/bass-model.c
@@ -552,7 +561,7 @@ endif()
 # names the folder that holds the framework's include/sbx. The headers' SBX_PROFILE has to be the app's:
 # set it for both, or leave it at the default in both.
 
-set(SANDBOX_DIR "" CACHE PATH "The Sandbox app framework's folder, for its headers; empty leaves its sound back end out")
+tabby_path_setting(SANDBOX_DIR PATH "The Sandbox app framework's folder, for its headers; empty leaves its sound back end out")
 set(TABBY_SANDBOX OFF)
 if(SANDBOX_DIR)
 	get_filename_component(TABBY_SANDBOX_DIR "${SANDBOX_DIR}" ABSOLUTE)
@@ -563,6 +572,7 @@ if(SANDBOX_DIR)
 		message(FATAL_ERROR "tabby: the Sandbox back end needs TABBY_SFX and TABBY_DECODE")
 	endif()
 	set(TABBY_SANDBOX ON)
+	message(STATUS "tabby: the Sandbox back end (tabby::sbx) is built with the headers in ${TABBY_SANDBOX_DIR}/include")
 	add_library(tabby-sbx STATIC ports/sandbox/tabby-sbx.c ports/sandbox/tabby-sbx-files.c)
 	add_library(tabby::sbx ALIAS tabby-sbx)
 	set_target_properties(tabby-sbx PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF EXPORT_NAME sbx)
@@ -582,6 +592,8 @@ if(SANDBOX_DIR)
 			add_test(NAME sbx-${c} COMMAND tabby-sbx-test ${c})
 		endforeach()
 	endif()
+else()
+	message(STATUS "tabby: the Sandbox back end isn't built, since SANDBOX_DIR isn't set")
 endif()
 
 # ---------------------------------------------------------------------------------------------
