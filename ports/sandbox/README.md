@@ -92,7 +92,7 @@ bank of files, under ids of the same sort:
 tabby_sbx_songs *songs;
 
 tabby_sbx_songs_create(&songs, NULL);
-tabby_sbx_songs_add(songs, sbx_id("level1"), bytes, size, TABBY_SBX_STYLE_DEFAULT);
+tabby_sbx_songs_add(songs, sbx_id("level1"), bytes, size, TABBY_SBX_STYLE_DEFAULT, 0);
 tabby_sbx_songs_part(songs, &part);
 audio->vt->bank_load(audio, sbx_id("mod"), &part, 1, &bank);
 
@@ -128,6 +128,12 @@ rate changes, a song under a BASS style gets new buffers there.
 Measured with about 130 modules on a desktop Mac at 48000 Hz; a console takes several times as long. Under
 the IT rules most of it is the player reading the patterns and running through the song once to find where it
 loops.
+
+**Players made ahead** move that into `tabby_sbx_songs_add()`. Its last argument is how many to make for the
+song. Each one serves one `play`, which then only sets the output rate if it isn't 48000 Hz and goes to `start`, under 0.05 ms
+on that Mac. When they're used up `play` makes its own. A player isn't used twice: `frame` frees it when its
+song has ended. Each takes the memory a playing song does, from the prepare call on: on average 0.7 MB under the
+IT rules and 0.2 MB under BASS's, and up to the 5.4 and 0.5 MB in the table.
 
 **When the output's rate changes**, a song goes on at the new one. Under a BASS style the change cuts the
 current tick short, as in BASS, and the player's buffers go with the rate. `max_song_rate` (48000 by default)

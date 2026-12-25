@@ -1533,7 +1533,7 @@ static uint8_t *make_mod(uint32_t seed, size_t *size)
 	return d;
 }
 
-static tabby_sbx_songs *make_songs(int style, SbxAudioPart *part)
+static tabby_sbx_songs *make_songs_ready(int style, uint32_t ready, SbxAudioPart *part)
 {
 	static const char *const names[] = { "song", "other", "a" };
 	tabby_sbx_songs *s;
@@ -1545,7 +1545,7 @@ static tabby_sbx_songs *make_songs(int style, SbxAudioPart *part)
 		size_t n;
 		uint8_t *d = make_mod(1000 + (uint32_t)i, &n);
 
-		if (tabby_sbx_songs_add(s, id_of(names[i]), d, n, style) != SBX_OK)
+		if (tabby_sbx_songs_add(s, id_of(names[i]), d, n, style, ready) != SBX_OK)
 			abort();
 		memset(d, 0xee, n);
 		free(d);
@@ -1553,6 +1553,11 @@ static tabby_sbx_songs *make_songs(int style, SbxAudioPart *part)
 	if (tabby_sbx_songs_part(s, part) != SBX_OK)
 		abort();
 	return s;
+}
+
+static tabby_sbx_songs *make_songs(int style, SbxAudioPart *part)
+{
+	return make_songs_ready(style, 0, part);
 }
 
 static SbxBank load_songs(SbxAudio *a, const SbxAudioPart *part)
@@ -2071,6 +2076,59 @@ static int test_song_rate(void)
 	return 1;
 }
 
+/* Players made ahead: the same sound, whatever the output rate, order and
+ * loop setting, and nothing allocated by play() while they last */
+static int test_song_ready(void)
+{
+	static const uint32_t rates[] = { 48000, 32000 };
+	int style, k;
+
+	for (style = TABBY_SBX_STYLE_IT; style <= TABBY_SBX_STYLE_BASS18; style++) {
+		for (k = 0; k < 2; k++) {
+			SbxAudioPart part;
+			tabby_sbx_songs *songs = make_songs_ready(style, 2, &part);
+			SbxVoiceParams p = params(1024, 0);
+			struct counting c = { 0, 0, 0 };
+			struct tabby_sfx_allocator al = { count_alloc, count_free, NULL };
+			struct tabby_sbx_options o;
+			SbxAudio *a;
+			SbxBank b;
+			SbxVoice v;
+			long calls, loud = 0;
+			int i;
+
+			al.user = &c;
+			tabby_sbx_options_default(&o);
+			o.allocator = &al;
+			CHECK(tabby_sbx_create(&a, &o) == SBX_OK);
+			b = load_songs(a, &part);
+			a->vt->render(a, out, 1, 2, rates[k]);
+			calls = c.calls;
+			for (i = 0; i < 4; i++) {
+				const int order = i * 2 % 5;
+				struct reference q = make_reference(style, 0, order, i & 1 ? 0 : -1, rates[k]);
+
+				p.start = (uint32_t)order;
+				p.loop = i & 1;
+				CHECK(a->vt->play(a, b, id_of("song"), &p, &v) == SBX_OK);
+				/* the last two are made by play */
+				CHECK((c.calls == calls) == (i < 2));
+				CHECK(same_as(a, &q, 1, 20000, rates[k], &loud));
+				a->vt->stop(a, v);
+				a->vt->render(a, out, 2 * RAMP, 2, rates[k]);
+				a->vt->frame(a);
+				tabby_player_destroy(q.p);
+			}
+			CHECK(loud > 10000);
+			tabby_sbx_destroy(a);
+			CHECK(!c.live);
+			/* the others' players haven't been used */
+			tabby_sbx_songs_destroy(songs);
+		}
+	}
+	return 1;
+}
+
 static int test_song_files(void)
 {
 	struct counting c = { 0, 0, 0 };
@@ -2090,22 +2148,23 @@ static int test_song_files(void)
 	al.user = &c;
 	CHECK(tabby_sbx_songs_create(NULL, NULL) == SBX_ERR_INVALID_ARG);
 	CHECK(tabby_sbx_songs_create(&s, &al) == SBX_OK);
-	CHECK(tabby_sbx_songs_add(s, 1, NULL, n, 0) == SBX_ERR_INVALID_ARG);
-	CHECK(tabby_sbx_songs_add(s, 1, d, n, -1) == SBX_ERR_INVALID_ARG);
-	CHECK(tabby_sbx_songs_add(s, 1, d, n, 4) == SBX_ERR_INVALID_ARG);
-	CHECK(tabby_sbx_songs_add(s, 1, "not a song", 10, 0) == SBX_ERR_UNSUPPORTED);
-	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0) == SBX_OK);
-	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, NULL, n, 0, 0) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, -1, 0) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 4, 0) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0, 65) == SBX_ERR_INVALID_ARG);
+	CHECK(tabby_sbx_songs_add(s, 1, "not a song", 10, 0, 0) == SBX_ERR_UNSUPPORTED);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0, 0) == SBX_OK);
+	CHECK(tabby_sbx_songs_add(s, 1, d, n, 0, 0) == SBX_ERR_INVALID_ARG);
 	/* cut anywhere: an error or a song */
 	for (i = 0; i < n; i += i < 1100 ? 7 : 101) {
 		cut = malloc(i + !i);
 		memcpy(cut, d, i);
-		r = tabby_sbx_songs_add(s, 1000 + (SbxId)i, cut, i, 0);
+		r = tabby_sbx_songs_add(s, 1000 + (SbxId)i, cut, i, 0, 0);
 		CHECK(r == SBX_OK || r == SBX_ERR_INVALID_ARG || r == SBX_ERR_UNSUPPORTED);
 		free(cut);
 	}
 	CHECK(tabby_sbx_songs_part(s, &part) == SBX_OK && part.role == id_of("mod"));
-	CHECK(tabby_sbx_songs_add(s, 2, d, n, 0) == SBX_ERR_BUSY);
+	CHECK(tabby_sbx_songs_add(s, 2, d, n, 0, 0) == SBX_ERR_BUSY);
 	tabby_sbx_songs_destroy(s);
 	CHECK(!c.live);
 
@@ -2116,7 +2175,7 @@ static int test_song_files(void)
 
 		c.calls = 0;
 		c.fail_at = k;
-		r = tabby_sbx_songs_add(s, 5, d, n, TABBY_SBX_STYLE_BASS20);
+		r = tabby_sbx_songs_add(s, 5, d, n, TABBY_SBX_STYLE_BASS20, 2);
 		c.fail_at = 0;
 		if (r == SBX_OK)
 			break;
@@ -2128,19 +2187,23 @@ static int test_song_files(void)
 	o.allocator = &al;
 	CHECK(tabby_sbx_create(&a, &o) == SBX_OK);
 	b = load_songs(a, &part);
-	for (k = 1; ; k++) {
-		const long live = c.live;
+	/* with the two players made ahead, which a failure leaves for later, and
+	 * one that play makes */
+	for (i = 0; i < 3; i++) {
+		for (k = 1; ; k++) {
+			const long live = c.live;
 
-		c.calls = 0;
-		c.fail_at = k;
-		r = a->vt->play(a, b, 5, &p, &v);
-		calls = c.calls;
-		c.fail_at = 0;
-		if (r == SBX_OK)
-			break;
-		CHECK(r == SBX_ERR_NO_MEMORY && !v && c.live == live);
+			c.calls = 0;
+			c.fail_at = k;
+			r = a->vt->play(a, b, 5, &p, &v);
+			calls = c.calls;
+			c.fail_at = 0;
+			if (r == SBX_OK)
+				break;
+			CHECK(r == SBX_ERR_NO_MEMORY && !v && c.live == live);
+		}
+		CHECK(i < 2 ? k == 3 && calls == 4 : k > 5 && calls < 100);
 	}
-	CHECK(k > 1 && calls < 100);
 	tabby_sbx_destroy(a);
 	tabby_sbx_songs_destroy(s);
 	tabby_sbx_songs_destroy(NULL);
@@ -2285,7 +2348,7 @@ static void soak_step(void)
 		if (!soak.banks[bank].id && bank >= SOAK_BANKS - 2) {
 			SbxAudioPart part;
 
-			soak.banks[bank].songs = make_songs((int)(rnd(&soak.seed) % 4), &part);
+			soak.banks[bank].songs = make_songs_ready((int)(rnd(&soak.seed) % 4), rnd(&soak.seed) % 3, &part);
 			soak.banks[bank].id = load_songs(soak.a, &part);
 		} else if (!soak.banks[bank].id) {
 			soak.banks[bank].data = make_bank(s, 4, &soak.banks[bank].size);
@@ -2672,6 +2735,7 @@ static const struct {
 	{ "song_params", test_song_params },
 	{ "song_fades", test_song_fades },
 	{ "song_rate", test_song_rate },
+	{ "song_ready", test_song_ready },
 	{ "song_files", test_song_files },
 	{ "files", test_files },
 	{ "soak", test_soak },

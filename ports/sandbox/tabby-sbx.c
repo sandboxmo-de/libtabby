@@ -310,7 +310,7 @@ static void collect(struct backend *b)
 		struct app_voice *v = &b->voices[ev.id];
 
 		if (ev.type == EVENT_SONG_RATE) {
-			v->song_rate = v->ops->set(v->song, ev.detail, v->loop, b->max_song_rate, &b->a, 0) ? ev.detail : 0;
+			v->song_rate = v->ops->set(v->song, ev.detail, v->loop, b->max_song_rate, 0) ? ev.detail : 0;
 			v->back_pending = 1;
 			b->pending = 1;
 			continue;
@@ -718,7 +718,7 @@ static SbxResult sbx_play(SbxAudio *a, SbxBank bank, SbxId sound, const SbxVoice
 		v->sound_loops = 1;
 		take_params(v, params);
 		c.rate = tabby_load_relaxed(&b->song_rate);
-		r = v->ops->open(entry, start, v->loop, c.rate, b->max_song_rate, &b->a, &c.song);
+		r = v->ops->open((struct tabby_sbx_song *)entry, start, v->loop, c.rate, b->max_song_rate, &b->a, &c.song);
 		if (r != SBX_OK)
 			return r;
 		c.ops = v->ops;
@@ -994,7 +994,7 @@ static void song_follow(struct backend *b, uint32_t slot)
 
 	if (!v->song || v->away || v->song_rate == rate)
 		return;
-	if (v->ops->set(v->song, rate, v->repeats, b->max_song_rate, &b->a, 1)) {
+	if (v->ops->set(v->song, rate, v->repeats, b->max_song_rate, 1)) {
 		song_has_rate(v, rate);
 		return;
 	}
@@ -1189,7 +1189,7 @@ static void run_commands(struct backend *b)
 				/* at the rate it has, so this can't fail; one that's away
 				 * gets it when it's back */
 				if (!v->away && v->repeats != c->loop)
-					(void)v->ops->set(v->song, v->song_rate, c->loop, b->max_song_rate, &b->a, 0);
+					(void)v->ops->set(v->song, v->song_rate, c->loop, b->max_song_rate, 0);
 				v->repeats = c->loop;
 			} else {
 				(void)tabby_sfx_voice_set_frequency(b->pool, v->id, c->hz);
@@ -1221,7 +1221,7 @@ static void run_commands(struct backend *b)
 				break;
 			}
 			song_has_rate(v, c->rate);
-			(void)v->ops->set(v->song, v->song_rate, v->repeats, b->max_song_rate, &b->a, 0);
+			(void)v->ops->set(v->song, v->song_rate, v->repeats, b->max_song_rate, 0);
 			/* the output may have changed again */
 			song_follow(b, c->slot);
 			break;

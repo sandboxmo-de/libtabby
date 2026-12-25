@@ -123,18 +123,26 @@ enum {
 };
 
 /* allocator NULL means malloc and free. Its functions are called on the
- * thread that prepares. */
+ * thread that prepares, and for players made ahead also where the back end's
+ * own allocator is. */
 SbxResult tabby_sbx_songs_create(tabby_sbx_songs **out, const struct tabby_sfx_allocator *allocator);
 
 /* Reads one module, size bytes at data, and adds it under id, the number
- * play() takes. The bytes aren't needed afterwards. On an error the bank is
- * as it was:
+ * play() takes. The bytes aren't needed afterwards.
+ *
+ * ready is how many players to make for it now, 0 to
+ * TABBY_SBX_SONG_READY_MAX. Each serves one play(), which then has little to
+ * do; when they're used up, or with 0, play() makes its own. Each takes as
+ * much memory as the song does while it plays (README.md), from here on until
+ * its play() has ended or this is destroyed. On an error the bank is as it was:
  *
  *   SBX_ERR_INVALID_ARG  a bad argument, an id that's taken, or a damaged file or one with no orders
  *   SBX_ERR_UNSUPPORTED  not a module this build reads, or one the style can't play
  *   SBX_ERR_NO_MEMORY    the allocator ran out
  *   SBX_ERR_BUSY         tabby_sbx_songs_part() has already been called */
-SbxResult tabby_sbx_songs_add(tabby_sbx_songs *s, SbxId id, const void *data, size_t size, int style);
+SbxResult tabby_sbx_songs_add(tabby_sbx_songs *s, SbxId id, const void *data, size_t size, int style,
+	uint32_t ready);
+#define TABBY_SBX_SONG_READY_MAX 64
 
 /* The finished bank. Its memory belongs to s, so keep s until the back end
  * is done with the bank. Nothing can be added after this. */
