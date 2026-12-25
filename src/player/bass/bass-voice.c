@@ -2999,7 +2999,7 @@ static void key_on(struct bass_chan *ch)
 static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
 	const struct cell_effects *e)
 {
-	const int slides = e->porta && ch->v.on;
+	const int slides = e->porta && ch->v.on, new = is_it(en) && (en->flags & BASS_FMT_ITNEW);
 
 	if (c->note == BASS_NOTE_CUT) {
 		if (!e->retrigs)
@@ -3009,24 +3009,38 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 		ch->no_note = !slides;
 		return;
 	}
-	if (slides) {
-		if (c->instr)
+	if (!c->instr && !is_it(en)) {
+		/* in an MO3 made from an S3M the note goes on without sound */
+		ch->vol = 0;
+		ch->short_ramp = 1;
+		volume_set(ch);
+		if (!slides) {
+			ch->keyon = 0;
+			ch->no_note = 1;
+		}
+		return;
+	}
+	if (slides && (!c->instr || ch->keyon || new)) {
+		if (c->instr) {
 			sample_defaults(en, ch, -1, c->instr);
-		else if (!is_it(en))
-			note_off(en, ch, 0);
+			if (!new)
+				ch->named = ch->slid_smp = c->instr;
+		}
 		return;
 	}
 	volume_set(ch);
-	if (!c->instr || (en->flags & BASS_FMT_ITNEW)) {
+	if (!c->instr || new) {
 		if (!c->instr || ch->keyon)
 			ch->off_plain = !c->instr;
 		note_off(en, ch, 0);
 		ch->no_note = !c->instr;
 		return;
 	}
-	/* With old effects one with a number is a number alone, but after another key
-	 * off it stops the note, and does nothing to one that a Qxy plays again. */
-	ch->no_note = 0;
+	/* With old effects, and in an S3M, one with a number is a number alone, but after
+	 * another key off it stops the note, and does nothing to one that a Qxy plays
+	 * again. */
+	if (ch->keyon)
+		ch->no_note = 0;
 	if (!sample_info(en, c->instr)) {
 		no_sample(en, ch, 0, c->instr);
 	} else if (ch->keyon) {
@@ -3079,7 +3093,8 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 		return;
 
 	smpnum = map_note(en, ch->ins, n, &mapped);
-	other = (c->instr || it) && smpnum != ch->smpnum;
+	/* in an S3M's MO3 the number of a key off counts as the sample that plays */
+	other = (c->instr || it) && smpnum != (it ? ch->smpnum : ch->slid_smp);
 	if (it) {
 		/* the number that the cells named last starts nothing alone, even after a
 		 * Gxx that let another sample play on */
@@ -3375,7 +3390,8 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
 	 * cell held the channel's current note, the last one that started, so
 	 * the slide turns back toward it */
-	if ((en->b & BASS_B_GXX_INS_NOTE) && is_it(en) && c->instr && !c->note && !ch->no_note) {
+	if ((en->b & BASS_B_GXX_INS_NOTE) && (is_it(en) || is_s3m(en)) && c->instr
+	    && !c->note && !ch->no_note) {
 		for (i = 0; i < c->ncmd; i++) {
 			if (c->cmd[i][0] == BC_TONEPORTA) {
 				struct bass_cell t = *c;
