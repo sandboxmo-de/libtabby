@@ -27,7 +27,10 @@
  *   live-test played FILE...      the record of the samples and instruments played
  *   live-test oom FILE...         every allocation of a pool failed in turn
  *   live-test pool-fuzz FILE...   random previews, banks dropped at once, players that go
- *   live-test threads FILE...     renders on one thread, notes and transport on another (RT_THREADS)
+ *   live-test threads FILE...     renders on one thread, notes, transport and edits on another
+ *                                 (RT_THREADS)
+ *   live-test turns FILE...       the same calls with the two threads taking turns at the lock,
+ *                                 so a call waits for one render at most
  *   live-test bench FILE          what a pool costs, and its memory */
 
 #include <stddef.h>
@@ -2475,6 +2478,8 @@ static void pool_fuzz(int n, char **files)
 #ifdef RT_THREADS
 struct shared {
 	pthread_mutex_t lock;
+	pthread_mutex_t next;      /* held by the thread that gets the lock next */
+	int turns;
 	tabby_player *p;
 	tabby_preview *v;
 	struct tabby_player_options po;
@@ -2483,9 +2488,17 @@ struct shared {
 	unsigned long frames;
 };
 
+/* A thread that gives the lock back can have it again before one that waits for it wakes up.
+ * With turns, the one that waits goes first. */
 static void take(void *user)
 {
-	pthread_mutex_lock(&((struct shared *)user)->lock);
+	struct shared *s = user;
+
+	if (s->turns)
+		pthread_mutex_lock(&s->next);
+	pthread_mutex_lock(&s->lock);
+	if (s->turns)
+		pthread_mutex_unlock(&s->next);
 }
 
 static void give(void *user)
@@ -2534,7 +2547,36 @@ static void *callback(void *arg)
 	return NULL;
 }
 
-static void threads(int n, char **files)
+/* The player's calls that random_call() doesn't make */
+static void other_call(tabby_player *p)
+{
+	static uint8_t state[1 << 18];
+	static size_t size;
+	static const tabby_player *whose;
+	struct tabby_player_position pos;
+	int count;
+
+	switch (draw() % 9) {
+	case 0: tabby_player_mute(p, (int)(draw() % 64), draw() & 1); break;
+	case 1: tabby_player_solo(p, (int)(draw() % 64), draw() & 1); break;
+	case 2: tabby_player_position(p, &pos); break;
+	case 3: tabby_player_ended(p); break;
+	case 4: tabby_player_duration(p); break;
+	case 5: tabby_player_orders(p, &count); break;
+	case 6: tabby_player_bytes(p); break;
+	case 7: CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "a rebind"); break;
+	default:
+		if (whose == p && size && size <= sizeof(state) && draw() % 2) {
+			tabby_player_load_state(p, state, size);
+		} else {
+			size = tabby_player_save_state(p, state, sizeof(state));
+			whose = p;
+		}
+		break;
+	}
+}
+
+static void beside_renders(int n, char **files, int turns)
 {
 	unsigned long made = 0, frames = 0;
 	int i, k, j;
@@ -2564,7 +2606,9 @@ static void threads(int n, char **files)
 				tabby_song_release(&song);
 				continue;
 			}
+			s.turns = turns;
 			pthread_mutex_init(&s.lock, NULL);
+			pthread_mutex_init(&s.next, NULL);
 			pthread_create(&t, NULL, callback, &s);
 			for (j = 0; j < 400; j++, made++) {
 				tabby_edit *e;
@@ -2572,17 +2616,25 @@ static void threads(int n, char **files)
 				take(&s);
 				if (j == 20)
 					tabby_preview_follow(s.v, s.p);
+				if (j > 20 && j < 350 && draw() % 8 == 0)
+					tabby_preview_follow(s.v, draw() % 2 ? s.p : NULL);
 				if (j == 350) {
 					tabby_player_destroy(s.p);
 					s.p = NULL;
 				}
-				if (s.p && draw() % 2)
-					random_call(s.p, &song, played);
-				else
+				if (s.p && draw() % 2) {
+					if (draw() % 4)
+						random_call(s.p, &song, played);
+					else
+						other_call(s.p);
+				} else
 					random_preview(s.v, &song, ids, (int)vo.voices);
 				look(&s);
 				give(&s);
 				tabby_preview_collect(s.v);
+				/* another player of the song comes and goes without the lock */
+				if (j == 200)
+					tabby_player_destroy(player_on(&song, &po));
 				if (draw() % 8 == 0 && tabby_edit_begin(&e, song.sequence) == TABBY_SONG_OK) {
 					struct tabby_song_cell *c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_IT);
 
@@ -2599,9 +2651,20 @@ static void threads(int n, char **files)
 			tabby_preview_destroy(s.v);
 			tabby_player_destroy(s.p);
 			pthread_mutex_destroy(&s.lock);
+			pthread_mutex_destroy(&s.next);
 			tabby_song_release(&song);
 		}
 	printf("     %lu calls beside %lu frames\n", made, frames);
+}
+
+static void threads(int n, char **files)
+{
+	beside_renders(n, files, 0);
+}
+
+static void turns(int n, char **files)
+{
+	beside_renders(n, files, 1);
 }
 #endif
 
@@ -2707,7 +2770,7 @@ int main(int argc, char **argv)
 		{ "pool-fuzz", pool_fuzz }, { "snapshot", snapshot }, { "played", played },
 		{ "formats", formats }, { "bench", bench },
 #ifdef RT_THREADS
-		{ "threads", threads },
+		{ "threads", threads }, { "turns", turns },
 #endif
 	};
 	const char *const seed = getenv("LIVE_SEED");
