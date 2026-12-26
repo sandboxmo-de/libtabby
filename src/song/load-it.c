@@ -516,21 +516,42 @@ static void convert_effect(int e, int p, uint32_t cwtv, int ruleset, struct tabb
 	c->param[1] = (uint8_t)p;
 }
 
+/* What each channel's next entry can refer back to. IT rules start every pattern with a blank
+ * one, and under BASS's it goes on from pattern to pattern (8.3). */
+struct packed_state {
+	uint8_t mask[64];
+	uint8_t have[64];   /* bit k: kind k (note, instrument, volume, effect) was read */
+	struct tabby_song_cell prev[64];
+};
+
+static void packed_start(struct packed_state *ps, int ruleset)
+{
+	int c;
+
+	memset(ps, 0, sizeof(*ps));
+	if (ruleset == TABBY_SONG_RULES_IT)
+		return;
+	/* BASS starts from bytes of 0, a C-0 and a volume of 0, as if they had been read */
+	for (c = 0; c < 64; c++) {
+		ps->have[c] = 15;
+		ps->prev[c].note = convert_note(0, ruleset);
+		convert_volume(0, &ps->prev[c]);
+	}
+}
+
 /* One pass over a pattern's packed data. With cells NULL it only works out
  * the width (one more than the highest channel any entry writes); otherwise
- * it fills the cells, width channels per row. */
+ * it fills the cells, width channels per row. *written gets the channels with
+ * an instrument or effect byte, whatever its value. */
 static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_song_cell *cells,
-	uint32_t width, uint32_t cwtv)
+	uint32_t width, uint32_t cwtv, struct packed_state *ps, uint64_t *written)
 {
 	struct tabby_rd *rd = &imp->rd;
-	uint8_t mask[64];
-	struct tabby_song_cell prev[64];
-	uint8_t have[64];   /* bit k: kind k (note, instrument, volume, effect) read in this pattern */
+	uint8_t *const mask = ps->mask, *const have = ps->have;
+	struct tabby_song_cell *const prev = ps->prev;
 	uint32_t r = 0, maxw = 0;
 
-	memset(mask, 0, sizeof(mask));
-	memset(prev, 0, sizeof(prev));
-	memset(have, 0, sizeof(have));
+	*written = 0;
 	while (r < rows) {
 		int c = tabby_rd_byte(rd), ch, m;
 		struct tabby_song_cell dummy, *cell;
@@ -558,6 +579,8 @@ static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_son
 			memset(&dummy, 0, sizeof(dummy));
 			cell = &dummy;
 		}
+		if (m & (2 | 8))
+			*written |= (uint64_t)1 << ch;
 		if (m & 1) {
 			cell->note = convert_note(tabby_rd_byte(rd) & 0xFF, imp->ruleset);
 			prev[ch].note = cell->note;
@@ -609,26 +632,34 @@ static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_son
 	return maxw;
 }
 
-static void read_pattern(struct tabby_import *imp, uint32_t p, uint32_t offset, uint32_t cwtv)
+static void read_pattern(struct tabby_import *imp, uint32_t p, uint32_t offset, uint32_t cwtv,
+	struct packed_state *ps)
 {
 	struct tabby_rd *rd = &imp->rd;
 	struct tabby_rd mark;
+	struct packed_state before;
 	uint32_t rows, width;
+	uint64_t written;
 	struct tabby_song_cell *cells;
 
 	tabby_rd_seek(rd, offset);
 	tabby_rd_u16le(rd);           /* byte count, ignored */
 	rows = tabby_rd_u16le(rd);
 	tabby_rd_seek_rel(rd, 4);
+	if (imp->ruleset == TABBY_SONG_RULES_IT)
+		packed_start(ps, imp->ruleset);
 	mark = *rd;
-	width = unpack(imp, rows, NULL, 0, cwtv);
+	before = *ps;
+	width = unpack(imp, rows, NULL, 0, cwtv, ps, &written);
 	cells = tabby_import_pattern(imp, p, rows, width);
 	/* the first pass already left the reader where the second would; a
 	 * pattern without cells (empty, or left out) keeps it there */
 	if (!cells)
 		return;
+	imp->q->patterns[p].written = written;
 	*rd = mark;
-	unpack(imp, rows, cells, width, cwtv);
+	*ps = before;
+	unpack(imp, rows, cells, width, cwtv, ps, &written);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -691,6 +722,7 @@ int tabby_import_it(struct tabby_import *imp)
 	uint32_t insoff[255], smpoff[255], patoff[240];
 	uint32_t nins, nsmp, i, hist = 0, lowest;
 	int old_midi, bero = 0, cp;
+	struct packed_state packed;
 	uint8_t name[26];
 	size_t nlen;
 
@@ -923,10 +955,11 @@ int tabby_import_it(struct tabby_import *imp)
 	if (tabby_import_pattern_slots(imp, 240) != 0)
 		return TABBY_IMPORT_NOMEM;
 	st->raw_pattern_count = (uint16_t)h.patnum;
+	packed_start(&packed, imp->ruleset);
 	for (i = 0; i < h.patnum; i++) {
 		if (patoff[i] == 0)
 			continue;
-		read_pattern(imp, i, patoff[i], h.cwtv);
+		read_pattern(imp, i, patoff[i], h.cwtv, &packed);
 		if (imp->nomem)
 			return TABBY_IMPORT_NOMEM;
 	}

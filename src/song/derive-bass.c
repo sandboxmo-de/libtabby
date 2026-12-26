@@ -422,6 +422,11 @@ static void scan_it(const tabby_song_sequence *q, const struct tabby_bass_song *
 
 	if (too_long(bs, q, p))
 		return;
+	/* a byte in the file counts even when it's 0 and its cell shows nothing */
+	if (!pat->edited) {
+		out->used = pat->written;
+		return;
+	}
 	for (r = 0; r < (size_t)pat->rows; r++)
 		for (c = 0; c < pat->width; c++) {
 			const struct tabby_song_cell *cell = &pat->cells[r * pat->width + c];
