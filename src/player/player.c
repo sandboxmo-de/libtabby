@@ -49,6 +49,9 @@ struct tabby_player {
 	uint64_t mute, solo;
 	struct visits visits;
 	struct visits edited;      /* an open edit's, or after its commit the one it replaced */
+#if TABBY_CHECK_BORROWED
+	struct tabby_points_check check;
+#endif
 };
 
 void tabby_player_post(tabby_event_ring *ring, uint32_t type, int order, int row, uint32_t frame, uint64_t at)
@@ -483,6 +486,9 @@ static void link_assets(tabby_player *p)
 		if (a.insset[i])
 			tabby_song_link_add(&a.insset[i]->users, &p->on_insset[i], &p->user);
 	}
+#if TABBY_CHECK_BORROWED
+	memset(&p->check, 0, sizeof(p->check));
+#endif
 }
 
 static void unlink_assets(tabby_player *p)
@@ -720,12 +726,45 @@ int tabby_player_set_options(tabby_player *p, const struct tabby_player_options 
 	return TABBY_PLAYER_OK;
 }
 
+#if TABBY_CHECK_BORROWED
+/* The next part of the points the player's banks borrow */
+static void check_points(tabby_player *p)
+{
+	size_t left = TABBY_CHECK_SLICE;
+	struct tabby_player_assets a;
+	uint32_t samples;
+
+	memset(&a, 0, sizeof(a));
+	if (p->it)
+		it_player_assets(p->it, &a);
+	else
+		bass_player_assets(p->bass, &a);
+	/* once around both banks at most */
+	for (samples = tabby_song_bank_count(a.bank[0]) + tabby_song_bank_count(a.bank[1]); samples && left; samples--) {
+		uint32_t n = (uint32_t)p->check.turn;
+		int i = 0;
+
+		if (n >= tabby_song_bank_count(a.bank[0])) {
+			n -= tabby_song_bank_count(a.bank[0]);
+			i = 1;
+		}
+		if (n >= tabby_song_bank_count(a.bank[i]))
+			p->check.turn = 0;
+		else
+			p->check.turn += tabby_points_step(&p->check, a.bank[i], n + 1, &left);
+	}
+}
+#endif
+
 size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format)
 {
 	if (!p || !out)
 		return 0;
 	if (format < TABBY_PLAYER_S16 || format > TABBY_PLAYER_S32)
 		return 0;
+#if TABBY_CHECK_BORROWED
+	check_points(p);
+#endif
 	if (p->it)
 		return it_player_render(p->it, out, frames, format);
 	return bass_player_render(p->bass, out, frames, format);

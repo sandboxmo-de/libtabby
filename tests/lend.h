@@ -15,6 +15,7 @@
 #define TABBY_TEST_LEND_H
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
@@ -192,6 +193,14 @@ static int lender_borrow(void *user, struct tabby_song_points *p)
 	return 1;
 }
 
+/* For borrow_changed in an import whose points stay as they are */
+static inline void lender_changed(void *user, uint32_t number)
+{
+	(void)user;
+	fprintf(stderr, "FAIL lent sample %u changed\n", (unsigned)number);
+	abort();
+}
+
 #ifdef LEND_IMPORT
 /* tabby_song_import(), and with TABBY_TEST_BORROW set in the environment, of a song that
  * borrows all its points. What one file lends is kept until the test ends. */
@@ -236,6 +245,7 @@ static int lend_import(const void *data, size_t size, const struct tabby_song_op
 	}
 	o.borrow = lender_borrow;
 	o.borrow_user = &k->l;
+	o.borrow_changed = lender_changed;
 	return tabby_song_import(data, size, &o, song);
 }
 #endif

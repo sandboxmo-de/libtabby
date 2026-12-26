@@ -1067,11 +1067,15 @@ static void *assets_alloc(const struct tabby_song_allocator *a, size_t size)
 }
 
 /* Fresh, empty assets for one importer's try */
-static int assets_create(struct tabby_import *imp, const struct tabby_song_allocator *a)
+static int assets_create(struct tabby_import *imp, const struct tabby_song_allocator *a, const struct tabby_song_options *o)
 {
 	imp->q = (tabby_song_sequence *)assets_alloc(a, sizeof(*imp->q));
 	imp->ins = (tabby_song_instruments *)assets_alloc(a, sizeof(*imp->ins));
 	imp->bank = (tabby_song_bank *)assets_alloc(a, sizeof(*imp->bank));
+	if (imp->bank) {
+		imp->bank->borrow_changed = o->borrow_changed;
+		imp->bank->borrow_user = o->borrow_user;
+	}
 	if (imp->q) {
 		tabby_song_sequence *q = imp->q;
 		int i;
@@ -1248,7 +1252,7 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		imp.borrow = o.borrow;
 		imp.borrow_user = o.borrow_user;
 		imp.scratch.a = *a;
-		if (assets_create(&imp, a) != 0) {
+		if (assets_create(&imp, a, &o) != 0) {
 			assets_destroy(&imp);
 			return TABBY_SONG_ERR_NOMEM;
 		}
@@ -1309,12 +1313,16 @@ int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_s
 	const struct tabby_song_allocator *a = opt && opt->allocator ? opt->allocator : tabby_song_libc_allocator();
 	int ruleset = opt ? opt->ruleset : TABBY_SONG_RULES_DEFAULT;
 	struct tabby_song_settings *st;
+	struct tabby_song_options o;
 	struct tabby_import imp;
 	int i;
 
 	if (!out)
 		return TABBY_SONG_ERR_ARGUMENT;
 	memset(out, 0, sizeof(*out));
+	tabby_song_options_default(&o);
+	if (opt)
+		memcpy(&o, opt, opt->size < sizeof(o) ? opt->size : sizeof(o));
 	if (ruleset < TABBY_SONG_RULES_DEFAULT || ruleset > TABBY_SONG_RULES_BASS18 || !a->alloc || !a->free)
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (ruleset == TABBY_SONG_RULES_DEFAULT)
@@ -1322,7 +1330,7 @@ int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_s
 	if (!tabby_song_ruleset_built(ruleset))
 		return TABBY_SONG_ERR_RULESET;
 	memset(&imp, 0, sizeof(imp));
-	if (assets_create(&imp, a) != 0 || tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {
+	if (assets_create(&imp, a, &o) != 0 || tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {
 		assets_destroy(&imp);
 		return TABBY_SONG_ERR_NOMEM;
 	}

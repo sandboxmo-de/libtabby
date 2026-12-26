@@ -743,6 +743,9 @@ int tabby_edit_commit(tabby_edit *e)
 		return TABBY_SONG_ERR_BUSY;
 	q = e->q;
 	now = e->now;
+#if TABBY_CHECK_BORROWED
+	tabby_points_check(e->bank, 0);
+#endif
 	for (u = gather(e); u; u = u->chain)
 		u->leave(u, &e->change);
 	tabby_edit_bank_swap(e);

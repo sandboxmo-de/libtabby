@@ -49,6 +49,7 @@ option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs TABBY_DECODE and TABBY_SFX" ON)
 option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
 option(TABBY_PLAYER "Build the players (tabby/player.h); needs TABBY_SONG" ON)
+option(TABBY_CHECK_BORROWED "Debugging: notice borrowed sample points the host changed (borrow_changed in tabby/song.h)" OFF)
 option(TABBY_BUILD_TOOLS "Build tabby-dump and tabby-play" ${TABBY_TOP_LEVEL})
 tabby_path_setting(TABBY_CONFIG FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")

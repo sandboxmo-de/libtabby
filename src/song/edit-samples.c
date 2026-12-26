@@ -630,6 +630,10 @@ void tabby_song_bank_let_go(tabby_song_bank *b, uint32_t n, int how)
 
 	if (!b || n > b->count)
 		return;
+#if TABBY_CHECK_BORROWED
+	tabby_points_check(b, n);
+#endif
+	b->changes++;
 	g.bank = b;
 	g.n = n;
 	g.stop = how == TABBY_LET_GO_STOP;
@@ -661,6 +665,9 @@ static void fill_lent(struct tabby_bank_build *bb, uint32_t i)
 		tabby_song_edge_it_fill(s, &now->edge_it[i], now->edge_it[i].before);
 	if (now->edge_bass)
 		now->edge_bass[i].count = tabby_song_edge_bass_list(s, now->edge_bass[i].ov);
+#if TABBY_CHECK_BORROWED
+	now->data_size[i] = tabby_points_sum(s);
+#endif
 }
 
 void tabby_edit_bank_swap(tabby_edit *e)
@@ -676,6 +683,7 @@ void tabby_edit_bank_swap(tabby_edit *e)
 	for (st = e->samples; st; st = st->next)
 		if (bb->what[st->n - 1] & TABBY_EDIT_LENT)
 			fill_lent(bb, st->n - 1);
+	b->changes++;
 	b->samples = now->samples;
 	b->data_size = now->data_size;
 	b->edge_it = now->edge_it;

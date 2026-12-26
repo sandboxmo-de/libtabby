@@ -375,8 +375,77 @@ int tabby_import_borrow(struct tabby_import *imp, uint32_t n, int estimate, int 
 	s->flags = (s->flags & ~format) | p.flags;
 	s->data = p.points;
 	s->ownership = TABBY_POINTS_BORROWED;
+#if TABBY_CHECK_BORROWED
+	imp->bank->data_size[n - 1] = tabby_points_sum(s);
+#endif
 	return 1;
 }
+
+#if TABBY_CHECK_BORROWED
+/* Takes bytes from p into the sum. All parts but the last are a multiple of 8 long. */
+static uint64_t sum_part(uint64_t sum, const uint8_t *p, size_t bytes)
+{
+	while (bytes) {
+		const size_t n = bytes < 8 ? bytes : 8;
+		uint64_t w = 0;
+
+		memcpy(&w, p, n);
+		sum = (sum ^ w) * 0x9E3779B97F4A7C15u;
+		sum ^= sum >> 32;
+		p += n;
+		bytes -= n;
+	}
+	return sum;
+}
+
+size_t tabby_points_sum(const struct tabby_song_sample *s)
+{
+	return (size_t)sum_part(1, (const uint8_t *)s->data, s->length * tabby_song_frame_bytes(s));
+}
+
+int tabby_points_step(struct tabby_points_check *k, const tabby_song_bank *b, uint32_t n, size_t *left)
+{
+	const struct tabby_song_sample *s = tabby_song_bank_sample(b, n);
+	size_t bytes, part;
+
+	if (!s || s->ownership != TABBY_POINTS_BORROWED)
+		return 1;
+	if (k->bank != b || k->n != n || k->changes != b->changes) {
+		k->bank = b;
+		k->n = n;
+		k->changes = b->changes;
+		k->at = 0;
+		k->sum = 1;
+	}
+	bytes = s->length * tabby_song_frame_bytes(s) - k->at;
+	part = *left & ~(size_t)7;
+	if (part > bytes)
+		part = bytes;
+	k->sum = sum_part(k->sum, (const uint8_t *)s->data + k->at, part);
+	k->at += part;
+	*left -= part;
+	if (part < bytes) {
+		*left = 0;
+		return 0;
+	}
+	if ((size_t)k->sum != b->data_size[n - 1] && b->borrow_changed)
+		b->borrow_changed(b->borrow_user, n);
+	k->bank = NULL;
+	return 1;
+}
+
+void tabby_points_check(const tabby_song_bank *b, uint32_t n)
+{
+	uint32_t i;
+
+	for (i = n ? n : 1; i <= (n ? n : b->count); i++) {
+		struct tabby_points_check k = { 0 };
+		size_t all = SIZE_MAX;
+
+		tabby_points_step(&k, b, i, &all);
+	}
+}
+#endif
 
 /* Whether BASS reads other points than the IT rules do from what the reader is at */
 static int bass_differs(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f, uint32_t len)

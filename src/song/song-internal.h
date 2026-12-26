@@ -107,7 +107,12 @@ struct tabby_song_bank {
 	uint32_t count;
 	uint32_t cap;                         /* records allocated; at least count */
 	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */
-	size_t *data_size;                    /* bytes of each sample's data, 0 for borrowed points */
+	/* bytes of each sample's own data. Borrowed points have 0, or with TABBY_CHECK_BORROWED
+	 * their checksum. */
+	size_t *data_size;
+	void (*borrow_changed)(void *user, uint32_t number);   /* the host's, or NULL */
+	void *borrow_user;
+	uint32_t changes;                     /* counts what can change the checksums */
 	unsigned edges;                       /* TABBY_EDGES_* */
 	struct tabby_edge_it *edge_it;        /* count records, or NULL */
 	struct tabby_edge_bass *edge_bass;
@@ -380,6 +385,25 @@ static inline size_t tabby_song_frame_bytes(const struct tabby_song_sample *s)
 {
 	return (size_t)1 << (((s->flags & TABBY_SAMPLE_16BIT) != 0) + ((s->flags & TABBY_SAMPLE_STEREO) != 0));
 }
+
+#if TABBY_CHECK_BORROWED
+/* Where a player or a pool is in checking borrowed points. It reads a part per render call and
+ * writes nothing to the bank, which other threads' players can be reading too. */
+struct tabby_points_check {
+	const tabby_song_bank *bank;
+	uint32_t n, changes;
+	size_t at;                /* bytes of the sample's points */
+	uint64_t sum;
+	int turn;                 /* the owner's: which bank or record is next */
+};
+#define TABBY_CHECK_SLICE 65536   /* bytes per render call */
+size_t tabby_points_sum(const struct tabby_song_sample *s);
+/* Goes on with sample n for at most *left bytes and takes what it read off that. Returns 1
+ * when the sample is done, which one that borrows nothing is at once. */
+int tabby_points_step(struct tabby_points_check *k, const tabby_song_bank *b, uint32_t n, size_t *left);
+/* Checks sample n's points, or everyone's with n 0 */
+void tabby_points_check(const tabby_song_bank *b, uint32_t n);
+#endif
 
 /* Defaults of SPEC-song 8.1 and 10.1 */
 void tabby_song_sample_defaults(struct tabby_song_sample *s);

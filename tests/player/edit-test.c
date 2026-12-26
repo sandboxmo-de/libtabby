@@ -4212,6 +4212,7 @@ static int go_open(struct go_side *s, const char *path, int ruleset, struct lend
 	if (l) {
 		so.borrow = lender_borrow;
 		so.borrow_user = l;
+		so.borrow_changed = lender_changed;
 	}
 	e = tabby_song_import(d, size, &so, &s->song);
 	free(d);
@@ -4540,6 +4541,11 @@ static void go_arguments(int ruleset, const char *r)
 	tabby_edit_end(e);
 	CHECK(tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_BORROWED && song.bank->samples[0].length == 50
 		&& song.bank->samples[0].data == (const char *)points + 1, "%s: the later call counts", r);
+	/* a loop is fitted to the sample while its points are away too */
+	tabby_song_bank_let_go(song.bank, 1, TABBY_LET_GO_KEEP);
+	loops_to(song.sequence, 10, 90, TABBY_SAMPLE_LOOP);
+	CHECK(song.bank->samples[0].loop_start == 10 && song.bank->samples[0].loop_end == 50
+		&& tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_LET_GO, "%s: a loop without points", r);
 	tabby_edit_begin(&e, song.sequence);
 	tabby_edit_sample_borrow(e, 1, points, 50, TABBY_DATA_16BIT);
 	d = tabby_edit_sample_data(e, 1, 70, 0);
@@ -4554,6 +4560,132 @@ static void go_arguments(int ruleset, const char *r)
 	tabby_song_release(&song);
 }
 
+#if TABBY_CHECK_BORROWED
+static unsigned long told[4];     /* samples 1 to 3, and any other number */
+
+static void changed(void *user, uint32_t number)
+{
+	(void)user;
+	told[number >= 1 && number <= 3 ? number - 1 : 3]++;
+}
+
+/* Whether only sample n was reported since the last call, or with n 0 nothing was */
+static int only(uint32_t n)
+{
+	int i, ok = 1;
+
+	for (i = 0; i < 4; i++)
+		ok &= !told[i] == (i + 1 != (int)n);
+	memset(told, 0, sizeof(told));
+	return ok;
+}
+
+/* Three samples are lent, and single bytes of them change: the first, the last, and others. Each
+ * change is noticed by a player, a preview, a commit and a let-go, for its own sample. */
+static void go_noticed(int ruleset, const char *r)
+{
+	enum { FRAMES = 100003 };
+	static int16_t points[3][2 * FRAMES];
+	static const uint32_t flags[3] = { 0, TABBY_DATA_16BIT, TABBY_DATA_16BIT | TABBY_DATA_STEREO };
+	static const uint32_t bytes[3] = { FRAMES, 2 * FRAMES, 4 * FRAMES };
+	static float x[2 * 64];
+	struct tabby_song_options so;
+	struct tabby_preview_options vo;
+	struct tabby_note on;
+	struct tabby_song song, other;
+	tabby_preview *pool = NULL;
+	tabby_player *p;
+	tabby_edit *e;
+	int i, k, m;
+
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	so.borrow_changed = changed;
+	CHECK(tabby_song_create_empty(&so, &song) == TABBY_SONG_OK && tabby_edit_begin(&e, song.sequence) == TABBY_SONG_OK, "%s: song", r);
+	for (i = 0; i < 3; i++) {
+		tabby_edit_sample_borrow(e, 1 + (uint32_t)i, points[i], FRAMES, flags[i]);
+		tabby_edit_sample(e, 1 + (uint32_t)i)->flags |= TABBY_SAMPLE_LOOP;
+		tabby_edit_sample(e, 1 + (uint32_t)i)->loop_end = FRAMES;
+	}
+	tabby_edit_pattern(e, 0, 64, TABBY_FORM_SOURCE);
+	tabby_edit_orders(e, (const uint8_t[]){ 0 }, 1, TABBY_FORM_SOURCE, TABBY_KEEP_ORDER_NUMBER);
+	/* until the commit they can change */
+	CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", r);
+	points[1][500] ^= 7;
+	CHECK(tabby_edit_commit(e) == TABBY_SONG_OK, "%s: commit", r);
+	tabby_edit_end(e);
+	p = player_on(&song, ruleset, 0, NULL);
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	CHECK(p && tabby_preview_create(&pool, &vo) == TABBY_PLAYER_OK, "%s: players", r);
+	if (bad)
+		return;
+	memset(&on, 0, sizeof(on));
+	on.size = sizeof(on);
+	on.channel = TABBY_LANE_AUTO;
+	on.cell.note = 61;
+	on.bank = song.bank;
+	for (on.sample = 1; on.sample <= 3; on.sample++)
+		tabby_preview_note_on(pool, &on, NULL);
+	for (i = 0; i < 3; i++)
+		for (k = 0; k < 5; k++) {
+			uint8_t *const at = (uint8_t *)points[i] + (k == 0 ? 0 : k == 1 ? bytes[i] - 1 : k == 2 ? 65536 : draw() % bytes[i]);
+
+			for (m = 0; m < 40; m++) {
+				tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+				tabby_preview_render(pool, x, 64, TABBY_PLAYER_FLOAT);
+			}
+			CHECK(only(0), "%s: nothing changed", r);
+			*at ^= 0x10;
+			/* there are 700,021 bytes, looked through at 64 KB a call, so twice around is enough */
+			for (m = 0; m < 24; m++)
+				tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+			CHECK(only(1 + (uint32_t)i), "%s: a player, sample %d, change %d", r, i + 1, k);
+			for (m = 0; m < 24; m++)
+				tabby_preview_render(pool, x, 64, TABBY_PLAYER_FLOAT);
+			CHECK(only(1 + (uint32_t)i), "%s: a preview, sample %d, change %d", r, i + 1, k);
+			tabby_edit_begin(&e, song.sequence);
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(only(1 + (uint32_t)i), "%s: a commit, sample %d, change %d", r, i + 1, k);
+			*at ^= 0x10;
+			for (m = 0; m < 12; m++) {
+				tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+				tabby_preview_render(pool, x, 64, TABBY_PLAYER_FLOAT);
+			}
+			memset(told, 0, sizeof(told));
+		}
+	/* changed too early: the let-go of that sample says so, and then it can */
+	points[0][9] ^= 1;
+	points[2][9] ^= 1;
+	tabby_song_bank_let_go(song.bank, 3, TABBY_LET_GO_KEEP);
+	CHECK(only(3), "%s: a let-go", r);
+	points[2][9] ^= 1;
+	points[0][9] ^= 1;
+	/* the numbers follow a move */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_map_samples(e, (const uint32_t[]){ 3, 1, 2 }, 3, 1);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && only(0), "%s: moved", r);
+	points[1][70000] ^= 1;
+	for (m = 0; m < 24; m++)
+		tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+	CHECK(only(3), "%s: after a move", r);
+	/* the bank a player's notes stay on after a rebind counts too */
+	points[1][70000] ^= 1;
+	ramp_song(&other, ruleset);
+	tabby_song_sequence_bind(song.sequence, song.instruments, other.bank);
+	CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "%s: rebind", r);
+	points[0][70] ^= 1;
+	for (m = 0; m < 24; m++)
+		tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+	CHECK(only(2), "%s: the bank before a rebind", r);
+	tabby_song_release(&other);
+	tabby_preview_destroy(pool);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+	memset(points, 0, sizeof(points));
+}
+#endif
+
 static void let_go(int n, char **files)
 {
 	unsigned long kept = 0, went = 0, silent = 0, unfaded = 0;
@@ -4561,6 +4693,10 @@ static void let_go(int n, char **files)
 
 	for (k = 0; k < RULES; k++)
 		go_arguments(rules[k].ruleset, rules[k].name);
+#if TABBY_CHECK_BORROWED
+	for (k = 0; k < RULES; k++)
+		go_noticed(rules[k].ruleset, rules[k].name);
+#endif
 	for (k = 1; k < RULES; k++)
 		go_carried(rules[k].ruleset, rules[k].name);
 	for (i = 0; i < n && bad < 20; i++)

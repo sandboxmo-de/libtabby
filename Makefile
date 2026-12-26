@@ -459,6 +459,15 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 
+# The build that notices borrowed points the host changed, with every point borrowed
+$(TESTDIR)/edit-test-checked: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DTABBY_CHECK_BORROWED=1 $(CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
+
+check-edit-checked: $(TESTDIR)/edit-test-checked
+	for c in same samples moves previews let-go oom fuzz; do \
+		TABBY_TEST_BORROW=1 $(TESTDIR)/edit-test-checked $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
 		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
@@ -573,7 +582,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-song-borrow check-bass-tables check-player check-it-player check-edit check-player-borrow check-live check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-song-borrow check-bass-tables check-player check-it-player check-edit check-player-borrow check-edit-checked check-live check-reach
 
 # The sound back end for the Sandbox app framework (ports/sandbox/README.md), a library of its own beside
 # libtabby.a. It needs the framework's headers: SANDBOX_DIR is the folder that holds include/sbx. The app's
@@ -639,5 +648,5 @@ clean:
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
-	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan check-live-tsan-long bench-live \
+	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-checked check-edit-tsan check-live check-live-asan check-live-tsan check-live-tsan-long bench-live \
 	check-reach sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan

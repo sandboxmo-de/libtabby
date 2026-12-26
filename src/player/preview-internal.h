@@ -110,6 +110,9 @@ struct tabby_preview {
 	/* assets only the pool still has, for collect */
 	tabby_song_bank *dead_banks;
 	tabby_song_instruments *dead_sets;
+#if TABBY_CHECK_BORROWED
+	struct tabby_points_check check;
+#endif
 };
 
 /* For the rule sets' render: starts and ticks everything that's due, and

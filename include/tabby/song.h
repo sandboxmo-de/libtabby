@@ -143,6 +143,15 @@ struct tabby_song_options {
 	 * A failed import can have asked too, and keeps nothing. */
 	int (*borrow)(void *user, struct tabby_song_points *p);
 	void *borrow_user;
+	/* For debugging, in a build with TABBY_CHECK_BORROWED (tabby/config.h): called when
+	 * lent points aren't what they were, with the number the sample has then. Each render
+	 * call of a player or a preview looks through a part of the points its bank borrows,
+	 * and a commit and tabby_song_bank_let_go() through all of them, or all that go. It's
+	 * called from there, under the host's lock and maybe on the audio thread, and mustn't
+	 * call libtabby; stopping the program is fine. It comes again for as long as the points
+	 * differ. Freed memory that nothing has written to looks the same, and reading it can
+	 * be what stops the program. Other builds never call it. (NULL) */
+	void (*borrow_changed)(void *user, uint32_t number);
 };
 
 enum {
