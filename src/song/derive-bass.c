@@ -1014,7 +1014,7 @@ static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, int ru
 }
 
 /* An instrument's, from its stored record, in a file of nsmp samples (10.4) */
-static void mo3_instrument(const uint8_t *r, uint32_t nsmp, struct tabby_bass_instrument *o)
+static void mo3_instrument(const uint8_t *r, uint32_t nsmp, int xm, struct tabby_bass_instrument *o)
 {
 	const uint8_t *v = r + 4 + 480 + 318;
 	uint32_t pan;
@@ -1047,6 +1047,7 @@ static void mo3_instrument(const uint8_t *r, uint32_t nsmp, struct tabby_bass_in
 	o->sweep = v[1];
 	o->depth = v[2];
 	o->rate = v[3];
+	o->mute = xm && (mo3_le32(r) & 2);
 }
 
 /* Instrument n of a set in an MO3 song: from the file's record, or from its fields once
@@ -1060,7 +1061,7 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 
 	if (!in || !(in->edited & TABBY_EDITED_FIELDS)) {
 		if (r)
-			mo3_instrument(r, nsmp, o);
+			mo3_instrument(r, nsmp, xm, o);
 		return r != NULL;
 	}
 	it_instrument(in, nsmp, o);
@@ -1080,6 +1081,8 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 	o->sweep = in->vib_sweep;
 	o->depth = in->vib_depth;
 	o->rate = in->vib_rate;
+	/* -1 when nobody has set it */
+	o->mute = in->mute < 0 ? r && (mo3_le32(r) & 2) : in->mute == 1;
 	return 1;
 }
 
