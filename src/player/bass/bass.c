@@ -992,16 +992,18 @@ static void volume_acts(struct bass_player *bp, int before)
 			bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
 }
 
-/* IT: a Vxx or Wxy did the same for the channels up to its own, and for the others from
- * the next tick on */
+/* IT: a Vxx or Wxy did the same in its channel's turn. A tremolo or tremor that acts on this
+ * tick keeps its volume, and to the right of that channel so does one of the tick before. */
 static void volumes_worked_out(struct bass_player *bp)
 {
 	int c;
 
-	for (c = 0; c <= bp->en.volumes_until; c++)
-		bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
-	for (; c < 64; c++)
-		bp->ch[c].trem_set = 0;
+	for (c = 0; c < 64; c++) {
+		struct bass_chan *ch = &bp->ch[c];
+
+		if (ch->trem_tick != bp->en.ticks && (c <= bp->en.volumes_until || ch->trem_tick + 1 != bp->en.ticks))
+			ch->trem_ofs = ch->trem_set = 0;
+	}
 }
 
 static void run_tick(struct bass_player *bp)
@@ -1087,6 +1089,7 @@ static void run_tick(struct bass_player *bp)
 	if (vol)
 		volume_acts(bp, 1);
 	bp->en.volumes_until = -1;
+	bp->en.ticks++;
 	for (c = 0; c < nchan; c++) {
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);

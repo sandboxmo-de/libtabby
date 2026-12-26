@@ -1840,6 +1840,7 @@ static void do_tremolo(struct bass_engine *en, struct bass_chan *ch, int tick)
 	v = (ch->trem_depth * abs(w)) >> ((it || is_s3m(en)) ? 7 : 6);
 	ch->trem_ofs = (w < 0) ? -v : v;
 	ch->trem_set = ch->vol_set = 1;
+	ch->trem_tick = en->ticks;
 	ch->trem_pos = (ch->trem_pos + ch->trem_speed) & 255;
 }
 
@@ -1984,8 +1985,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			amt = ch->mem_vc;
 		/* when a row repeats, or at an S6x's second tick 0, the fine ones do nothing
 		 * and the others slide on tick 0 too */
-		if (kind < 2 ? tick || ch->again : !tick && !ch->again)
+		if (kind < 2 ? tick || ch->again : !tick && !ch->again) {
+			/* but the others end a held volume there */
+			if (kind >= 2)
+				volume_set(ch);
 			break;
+		}
 		if (kind == 0 || kind == 2)
 			ch->vol += amt;
 		else if (kind == 1 || kind == 3)
@@ -2279,6 +2284,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		ch->vol_set = 1;
 		ch->short_ramp = 1;
 		ch->trem_here = 1;
+		ch->trem_tick = en->ticks;
 		break;
 	case BC_CHANVOL:
 		if (!tick) {

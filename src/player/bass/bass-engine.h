@@ -156,7 +156,8 @@ struct bass_chan {
 	                         * also one that's empty or that a 9xx was past the end of */
 	int failed;             /* the last note start found nothing to play */
 	int trem_set;           /* a tremolo's volume holds until something sets the volume; in an S3M too */
-	int trem_here, trem_before;     /* S3M: this row and the one before have a tremolo or tremor */
+	int trem_here, trem_before;     /* S3M, IT: this row and the one before have a tremolo or tremor */
+	unsigned trem_tick;     /* bass_engine's ticks when one was last on */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
 	int slide_dir;          /* where the period of the last target set was: 1 above the channel's, -1
@@ -245,6 +246,7 @@ struct bass_engine {
 	int speed, tempo, gvol;
 	int gvol_acts;          /* XM: a Gxx or Hxy acts on this tick */
 	int mem_w;              /* IT: the last Wxy's parameter */
+	unsigned ticks;         /* counts the ticks played */
 	int volumes_until;      /* IT: the last channel whose Vxx or Wxy had the volumes worked out on
 	                         * this tick, -1 for none */
 	int reps;               /* repetitions of the row (SEx) */
