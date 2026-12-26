@@ -2563,7 +2563,7 @@ static void follow_samples(struct bass_player *bp, const struct tabby_bank_chang
 
 		if (numbers) {
 			ch->ins = (int)tabby_new_number(change, (uint32_t)ch->ins);
-			ch->named = (int)tabby_new_number(change, (uint32_t)ch->named);
+			ch->ignored = (int)tabby_new_number(change, (uint32_t)ch->ignored);
 			ch->cell.instr = (uint16_t)tabby_new_number(change, ch->cell.instr);
 		}
 		if (numbers || lv->direct)
