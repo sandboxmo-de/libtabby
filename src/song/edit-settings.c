@@ -178,6 +178,16 @@ static int raw_channel(const tabby_song_sequence *q, int n, const struct tabby_s
 		if (panned && n < 32)
 			c->raw_pan = (uint8_t)(c->pan > 255 ? 15 : (c->pan + 8) / 17);
 		break;
+	case TABBY_SONG_FORMAT_PSM:
+		if (panned)
+			c->raw_pan = (uint8_t)((c->pan > 255 ? 255 : c->pan) ^ 128);
+		if (c->volume != was->volume)
+			c->raw_volume = (uint8_t)(c->volume ? 4 * c->volume - 1 : 0);
+		break;
+	case TABBY_SONG_FORMAT_PSM16:
+		if (panned && n < 32)
+			c->raw_pan = (uint8_t)((c->raw_pan & 0xF0) | (15 - (c->pan * 15 + 128) / 256));
+		break;
 	case TABBY_SONG_FORMAT_MDL:
 		if (panned && n < 32)
 			c->raw_pan = (uint8_t)((c->raw_pan & 0x80) | (c->pan > 254 ? 127 : c->pan / 2));

@@ -67,6 +67,8 @@ enum tabby_song_format {
 	TABBY_SONG_FORMAT_ULT,
 	TABBY_SONG_FORMAT_FAR,
 	TABBY_SONG_FORMAT_MDL,
+	TABBY_SONG_FORMAT_PSM,
+	TABBY_SONG_FORMAT_PSM16,
 };
 
 /* Rule sets. The import rule set decides the few places where Impulse
@@ -201,11 +203,12 @@ struct tabby_song {
 };
 
 /* Imports a module. Detection tries the importers in a fixed order (669,
- * MOD with a tag, S3M, FAR, XM, IT, MTM, MO3, MDL, OKT, ULT, STM, then MOD without a tag if untagged_mod is
- * set), and the first that claims the file decides the result. On success
- * out holds the three assets, bound together, and the bank already has the
- * edge records for the import's rule set. On any error out is zeroed and
- * nothing the call allocated is left. opt may be NULL.
+ * MOD with a tag, S3M, FAR, XM, IT, MTM, MO3, MDL, OKT, PSM, PSM16, ULT, STM,
+ * then MOD without a tag if untagged_mod is set), and the first that claims
+ * the file decides the result. On success out holds the three assets, bound
+ * together, and the bank already has the edge records for the import's rule
+ * set. On any error out is zeroed and nothing the call allocated is left. opt
+ * may be NULL.
  *
  * In TABBY_SONG_OOM_PARTIAL mode only an allocation the import can't go on
  * without gives TABBY_SONG_ERR_NOMEM: the asset objects, the song record and
@@ -213,9 +216,11 @@ struct tabby_song {
  * list itself, and the edge records. Anything else that doesn't fit is left
  * out and listed in out->omitted.
  *
- * Only the IT rules play 669, FAR, MDL, OKT, ULT and STM, and BASS 2.0 refuses an MTM whose last
- * order is past 127. Such a file imports under any rule set asked for, is
- * read as the IT rules read it, and has TABBY_SONG_RULES_IT in its profile; tabby_song_sequence_rulesets() says so beforehand. */
+ * Only the IT rules play 669, FAR, MDL, OKT, PSM, PSM16, ULT and STM, and
+ * BASS 2.0 refuses an MTM whose last order is past 127. Such a file imports
+ * under any rule set asked for, is read as the IT rules read it, and has
+ * TABBY_SONG_RULES_IT in its profile; tabby_song_sequence_rulesets() says so
+ * beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out);
 
@@ -376,7 +381,7 @@ struct tabby_song_settings {
 	uint16_t global_volume;           /* 0..510 */
 	uint8_t mixing_volume;
 	uint8_t pan_separation;
-	uint16_t restart;                 /* where an XM, MOD, 669, FAR or MDL starts again, as stored */
+	uint16_t restart;                 /* where an XM, MOD, 669, FAR, MDL or PSM starts again, as stored */
 	uint8_t channel_count;            /* XM's, MOD's and MTM's stored count; 0 for other formats */
 	uint16_t raw_speed;               /* the header fields before any clamp */
 	uint16_t raw_tempo;
@@ -431,7 +436,7 @@ struct tabby_song_channel {
 	uint8_t volume;      /* 0..64 */
 	uint8_t flags;       /* TABBY_CHANNEL_* */
 	uint8_t raw_pan;     /* the header's bytes; MTM's and ULT's pan is 0..15,
-	                        FAR's is its low nibble, and MDL's bits 0 to 6 */
+	                        FAR's and PSM16's are the low nibble, and MDL's bits 0 to 6 */
 	uint8_t raw_volume;
 	uint8_t setting;     /* S3M's channel setting; 0 for other formats */
 	uint8_t mute_edited; /* 1 once an edit has changed the muted flag, as for a sample's edited */
@@ -517,6 +522,8 @@ enum {
 	TABBY_CMD_FAR_VOLUME = 0x130,
 	/* MDL's volume, 1..255, in slot 2. Slots 0 and 1 have the two commands. */
 	TABBY_CMD_MDL_VOLUME = 0x131,
+	/* PSM's volume, 0..255 in half steps of IT's. PSM16 has IT's set volume. */
+	TABBY_CMD_PSM_VOLUME = 0x132,
 	/* XM effects by number, 0..255: 0..35 are FT2's 0..9, A..Z */
 	TABBY_CMD_XM_FX = 0x200,
 	/* ProTracker effects 0..F, which MTM has too */
@@ -542,6 +549,8 @@ enum {
 	TABBY_CMD_MO3 = 0x400,
 	/* OKT effects by number, 0..255; Oktalyzer's keys 0..9 and A..Z are 0..35 */
 	TABBY_CMD_OKT_FX = 0x500,
+	/* PSM and PSM16 commands by number, 0..255; the two formats number them differently */
+	TABBY_CMD_PSM_FX = 0x600,
 };
 #define TABBY_CMD_IT_LETTER(c) (TABBY_CMD_IT_A + ((c) - 'A'))
 #define TABBY_CMD_XM_EFFECT(n) (TABBY_CMD_XM_FX + (n))

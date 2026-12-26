@@ -315,6 +315,7 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (s.volume != was->volume)
 		s.raw_volume = (uint8_t)(s.origin == TABBY_SONG_FORMAT_FAR ? s.volume / 16
+			: s.origin == TABBY_SONG_FORMAT_PSM ? (s.volume ? (s.volume - 1) / 2 : 0)
 			: s.origin != TABBY_SONG_FORMAT_ULT && s.origin != TABBY_SONG_FORMAT_MDL ? s.volume / 4 : s.volume > 255 ? 255 : s.volume);
 	if (s.pan != was->pan || (s.flags ^ was->flags) & TABBY_SAMPLE_PAN)
 		s.raw_pan = raw_pan(&s);

@@ -144,8 +144,7 @@ static int make_cell(struct tabby_song_cell *c, const int b[4])
 		c->note = (uint16_t)(note + 48);
 		c->instrument = (uint16_t)((b[1] + 1) & 255);
 	} else if (note) {
-		c->note = note <= 120 ? (uint16_t)note : note == 254 ? TABBY_NOTE_CUT : note == 255 ? TABBY_NOTE_OFF
-			: TABBY_NOTE_FADE;
+		c->note = tabby_import_raw_note(note);
 	}
 	if (b[2] < 0) {
 		c->param[1] = 255;

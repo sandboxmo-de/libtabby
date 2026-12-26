@@ -1,0 +1,1090 @@
+@ it
+[load]
+result ok
+format psm16
+ruleset it
+[profile]
+source psm16
+codepage cp437
+[song]
+flags oldfx,compatgxx
+speed 6
+tempo 125
+globalvol 128
+mixvol 48
+raw 6 125 128 48
+pansep 128
+restart 0
+created -
+facts -
+[channels]
+0 256 64 - 0 64 0
+1 0 64 - 15 64 0
+2 120 64 - 8 64 0
+3 256 64 - 80 64 0
+4 128 64 mute 0 64 0
+5 128 64 mute 0 64 0
+6 128 64 mute 0 64 0
+7 128 64 mute 0 64 0
+8 128 64 mute 0 64 0
+9 128 64 mute 0 64 0
+10 128 64 mute 0 64 0
+11 128 64 mute 0 64 0
+12 128 64 mute 0 64 0
+13 128 64 mute 0 64 0
+14 128 64 mute 0 64 0
+15 128 64 mute 0 64 0
+16 128 64 mute 0 64 0
+17 128 64 mute 0 64 0
+18 128 64 mute 0 64 0
+19 128 64 mute 0 64 0
+20 128 64 mute 0 64 0
+21 128 64 mute 0 64 0
+22 128 64 mute 0 64 0
+23 128 64 mute 0 64 0
+24 128 64 mute 0 64 0
+25 128 64 mute 0 64 0
+26 128 64 mute 0 64 0
+27 128 64 mute 0 64 0
+28 128 64 mute 0 64 0
+29 128 64 mute 0 64 0
+30 128 64 mute 0 64 0
+31 128 64 mute 0 64 0
+32 128 64 mute 0 64 0
+33 128 64 mute 0 64 0
+34 128 64 mute 0 64 0
+35 128 64 mute 0 64 0
+36 128 64 mute 0 64 0
+37 128 64 mute 0 64 0
+38 128 64 mute 0 64 0
+39 128 64 mute 0 64 0
+40 128 64 mute 0 64 0
+41 128 64 mute 0 64 0
+42 128 64 mute 0 64 0
+43 128 64 mute 0 64 0
+44 128 64 mute 0 64 0
+45 128 64 mute 0 64 0
+46 128 64 mute 0 64 0
+47 128 64 mute 0 64 0
+48 128 64 mute 0 64 0
+49 128 64 mute 0 64 0
+50 128 64 mute 0 64 0
+51 128 64 mute 0 64 0
+52 128 64 mute 0 64 0
+53 128 64 mute 0 64 0
+54 128 64 mute 0 64 0
+55 128 64 mute 0 64 0
+56 128 64 mute 0 64 0
+57 128 64 mute 0 64 0
+58 128 64 mute 0 64 0
+59 128 64 mute 0 64 0
+60 128 64 mute 0 64 0
+61 128 64 mute 0 64 0
+62 128 64 mute 0 64 0
+63 128 64 mute 0 64 0
+[orders]
+length 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+[patterns]
+pattern 0 rows 1 width 1 hash 96ece65f243aedaa119ae6f9e50e9f50731b658e262f1863e929c6e85e597153
+0 0 B-2 000 .. .. .. ..
+pattern 1 rows 1 width 2 hash 2b13de01cba13c13336b59dd6d0d8c94ed0afbaf6cd2c9aab2d272328f4e2fa6
+0 1 C-3 001 .. .. .. ..
+pattern 2 rows 1 width 3 hash 2d8027a13b3d096b9fa635025bbaeb5ba660af142a200e36c97dcfdd74f38f4d
+0 2 C#3 002 .. .. .. ..
+pattern 3 rows 1 width 4 hash b67d905906a1906846dab6228a0dfe247b974de13f3e7a01ee4327b24022902f
+0 3 D-3 003 .. .. .. ..
+pattern 4 rows 1 width 5 hash 62055d15590d4c14f8ae0f183ac4f162c584e942054f38a55eeac949ad102163
+0 4 D#3 004 .. .. .. ..
+pattern 5 rows 1 width 6 hash 7c9bde25acd407070601ce424222a17944db53141b34a64abc07daed7b5591f9
+0 5 E-3 005 .. .. .. ..
+pattern 6 rows 1 width 7 hash f5eef91ac77add0a6a844fcf519e29f44bef706016dbf80aacae00af511fa4a6
+0 6 F-3 006 .. .. .. ..
+pattern 7 rows 1 width 8 hash 9571092796850b4f42736f63416de5febf8737820cdaaf2deaeb28fe80ecfbc3
+0 7 F#3 007 .. .. .. ..
+pattern 8 rows 1 width 9 hash 516d3e2b3fa61e9b2010091f8843dcce728006aa79b136dc1c8996212a57a31c
+0 8 G-3 008 .. .. .. ..
+pattern 9 rows 1 width 10 hash d8e407b64d3eb9b5d0dcf84aa2912c98e4093f4bb217afafaa393b4cfe24fd74
+0 9 G#3 009 .. .. .. ..
+pattern 10 rows 1 width 11 hash 9cecd50e7cbd6ef628a5c9adcde3d2e5c878dbe112830566c9668d76ab2ba8b4
+0 10 A-3 010 .. .. .. ..
+pattern 11 rows 1 width 12 hash bd4606293679f72bb76e533520c3630beb9568f8116bdea4580957d22df5c5d8
+0 11 A#3 011 .. .. .. ..
+pattern 12 rows 1 width 13 hash 5583b57e07ed04ad4d50a51172b2bba96f389800843baf38dfb681f7ee0b1565
+0 12 B-3 012 .. .. .. ..
+pattern 13 rows 1 width 14 hash 7d3f30617a4c0e79f420b1c60df9da803aefb64cfa9d513a8c1913f78236409e
+0 13 C-4 013 .. .. .. ..
+pattern 14 rows 1 width 15 hash 03fe4ee6dc0073d90e80d933260e524ddd7600f0c9546a63046070b438db6fcc
+0 14 C#4 014 .. .. .. ..
+pattern 15 rows 1 width 16 hash 02ecc19d405bc2be583ee316b83a4ca3bc6be29c8b56153cd04e9eb9e24198f7
+0 15 D-4 015 .. .. .. ..
+pattern 16 rows 1 width 17 hash ceef9832f1c524f38bfb19f988329b6c3c11e18e9ee33368b5fd9cc0902af395
+0 16 D#4 016 .. .. .. ..
+pattern 17 rows 1 width 18 hash 59b661bcf59b986ff6000eb041b0c83f2b5e422281353d0c6c1d0fa6ea7f4a3a
+0 17 E-4 017 .. .. .. ..
+pattern 18 rows 1 width 19 hash fc6b31df7e030a2354f877f5c67b4d34d4b3031b3b350d5a63c6e5d172c553e6
+0 18 F-4 018 .. .. .. ..
+pattern 19 rows 1 width 20 hash da667b8951622b7e3b0c013ab17675d659ad4b0d948808594a247cd10b8e7d04
+0 19 F#4 019 .. .. .. ..
+pattern 20 rows 1 width 21 hash 7fa0c9c6629a227f9374ece1a39638e21ff5fa868e7dffa7cb668a55d13daaa7
+0 20 G-4 020 .. .. .. ..
+pattern 21 rows 1 width 22 hash 1cb1ac1d7572396024bc8a6f6a7b57cede5d71db8e1ffe4b3be381db628813a5
+0 21 G#4 021 .. .. .. ..
+pattern 22 rows 1 width 23 hash 9b8ca4c94b8d72ee4bec7edad2c1681a9024fe10635c8bd13251580b2896a54d
+0 22 A-4 022 .. .. .. ..
+pattern 23 rows 1 width 24 hash c0f579c89e940d52d0abf2165844a3013744334cb66121b81bb412fc90da2881
+0 23 A#4 023 .. .. .. ..
+pattern 24 rows 1 width 25 hash 3c2ecd3ff26ee39eb68203e465cb193cfdf9b9add0202994db4956d221ba5091
+0 24 B-4 024 .. .. .. ..
+pattern 25 rows 1 width 26 hash 4f00ad426dd9316daca2612a222f6ef809d8c3cbc2cf44347ab701bae4bacd2e
+0 25 C-5 025 .. .. .. ..
+pattern 26 rows 1 width 27 hash 17b943414e79493ab4e079ba67d2fde647c1f891b9cae6b3e686420ddfaa20f4
+0 26 C#5 026 .. .. .. ..
+pattern 27 rows 1 width 28 hash e71430b4a4fc88f66c165a0fccc588342401b0f83fd9c267489f678308ce2608
+0 27 D-5 027 .. .. .. ..
+pattern 28 rows 1 width 29 hash b11a134d07723eea1741b9973bda3256b069bcf56451a2d56180ef4061188fca
+0 28 D#5 028 .. .. .. ..
+pattern 29 rows 1 width 30 hash 123ae130d0a494ae3c9a304b16ffd303cd4afd8077444c5dba8cc3fcf777514b
+0 29 E-5 029 .. .. .. ..
+pattern 30 rows 1 width 31 hash 03623367f016661ee9046ddb5c1f11b9861f6e6b336b4244fcaa28ae614097d8
+0 30 F-5 030 .. .. .. ..
+pattern 31 rows 1 width 32 hash a0b44280cca8ce65c1e44884d156f103ffcf57f4de70b0d4e2db19853ece86b7
+0 31 F#5 031 .. .. .. ..
+pattern 32 rows 1 width 1 hash 07933f0bb9832802e7932ac921e1a99ee97e756c27e6eb3011279f575b813819
+0 0 G-5 032 .. .. .. ..
+pattern 33 rows 1 width 2 hash 9ebeacd40fdca27ad9af6a4a3b5819738b1605ef015fff43433a44ab6724f787
+0 1 G#5 033 .. .. .. ..
+pattern 34 rows 1 width 3 hash a7964418293f04cfd686a7c5f3dd24738c2a71d4a8f1ce75bb11706b191eb2a6
+0 2 A-5 034 .. .. .. ..
+pattern 35 rows 1 width 4 hash 6006bd116105448737ff6dce7ac19c5b900af99e2bb7427d06ef65510cfbab86
+0 3 A#5 035 .. .. .. ..
+pattern 36 rows 1 width 5 hash db1cf1734fc0522be7424ae0020ddae12b8470fe3f6b16dd9eff28de86cfb985
+0 4 B-5 036 .. .. .. ..
+pattern 37 rows 1 width 6 hash 9f0a289940a6a72d4c6b136685fbd8f0d4a66c05f13791a07ed20f38d1352031
+0 5 C-6 037 .. .. .. ..
+pattern 38 rows 1 width 7 hash 4168c8147bb783253a91d3785d723307b982047cb74f013e0e98f2ecad0f4045
+0 6 C#6 038 .. .. .. ..
+pattern 39 rows 1 width 8 hash 72c6fd0e242dd5580730f6da72b04529fae608753485a30523d6257ae77cf92c
+0 7 D-6 039 .. .. .. ..
+pattern 40 rows 1 width 9 hash 70bc8047a274634cf6dbc1c9fbd02490435ee5a6d151038fe14b6cdd160190bc
+0 8 D#6 040 .. .. .. ..
+pattern 41 rows 1 width 10 hash e1493a593969ec13ef4e1d3bcc28c55843b7903cfa9dbcd9e1fe31c2a4ebc530
+0 9 E-6 041 .. .. .. ..
+pattern 42 rows 1 width 11 hash 84590da909bbf24871dfec081f663ab4eebdf7aa6cdd32b730af753d50c3d9d7
+0 10 F-6 042 .. .. .. ..
+pattern 43 rows 1 width 12 hash 6d26bdc49c7ce828351d832156470629b081d9ae98b511f8a2c34e5632664fe3
+0 11 F#6 043 .. .. .. ..
+pattern 44 rows 1 width 13 hash edd94df9cfccd6a85e471f2ad4f0f6920542ce3495138fc8b20f0f5907274c92
+0 12 G-6 044 .. .. .. ..
+pattern 45 rows 1 width 14 hash fde57cb1ef24a2fc40052d622d428b6e6dc0950ca68e3d61218a639e46d96fd0
+0 13 G#6 045 .. .. .. ..
+pattern 46 rows 1 width 15 hash 482bfe264ffbad1b56ca108926bd6173216eaa1b184618a38020ef4cf9246a4d
+0 14 A-6 046 .. .. .. ..
+pattern 47 rows 1 width 16 hash 498db76edd4f0383b11ceb97cd7849da42f38e9ad52d78bfbc766ce220bd98ef
+0 15 A#6 047 .. .. .. ..
+pattern 48 rows 1 width 17 hash ab19cf7dd3d57efb79859fa0a367e442ef068512fe00cd83a949c96c5f102429
+0 16 B-6 048 .. .. .. ..
+pattern 49 rows 1 width 18 hash 2793d25818452e0e6adb91d05fc2de37170e01381c889806242ae3373f63757b
+0 17 C-7 049 .. .. .. ..
+pattern 50 rows 1 width 19 hash 2afa63b004e4ee6f81a904f44debf66a44e99d611db2af2530b86d6443a1d9cf
+0 18 C#7 050 .. .. .. ..
+pattern 51 rows 1 width 20 hash f3a2b3c4dbc47d52aa278599695c0e3092e0a956449d7810849c427f3987a39f
+0 19 D-7 051 .. .. .. ..
+pattern 52 rows 1 width 21 hash 1cba83a3f012a8f757894446164d0293eb241664485cf255e3e155d0b1da3921
+0 20 D#7 052 .. .. .. ..
+pattern 53 rows 1 width 22 hash 2f6253044a7afcb942c040af3f6ffc6dc4fde6a19c9d6bb4e9198aa475782120
+0 21 E-7 053 .. .. .. ..
+pattern 54 rows 1 width 23 hash fbb8ab4a1a510be7b1dbe67135387f167161ed3865124f9dde4518da59a3a369
+0 22 F-7 054 .. .. .. ..
+pattern 55 rows 1 width 24 hash 70ee3bf39f1ca9b461f67cbc109df0628dbca7117bb5e83e90e0bb70f8f0fb15
+0 23 F#7 055 .. .. .. ..
+pattern 56 rows 1 width 25 hash 967f49d4e84a87417ab4c5de1cb1ef6db6c8caff29e9172ad203bbf5e0e54c55
+0 24 G-7 056 .. .. .. ..
+pattern 57 rows 1 width 26 hash ca520e21c7c3bed0ad51d9754ca5e2a0bebc826431d471e54666b438335cd463
+0 25 G#7 057 .. .. .. ..
+pattern 58 rows 1 width 27 hash ab46cf685cb0724c5d266a259743fb384b6f6c512f9056c9943f025beeabf420
+0 26 A-7 058 .. .. .. ..
+pattern 59 rows 1 width 28 hash 8ace75eb90a06620231063cb6f01091b037b1ccd67d3b65eb73f2ecbb17a8fab
+0 27 A#7 059 .. .. .. ..
+pattern 60 rows 1 width 29 hash 3c731697e51977839877401a1b0687a8cee074e279fdbcff675fafbb969d925c
+0 28 B-2 060 .. .. .. ..
+pattern 61 rows 1 width 30 hash a37f3e2cbebb5d37993b2dfd3c89d66b859e16e353a4159c997fff1185bc3107
+0 29 C-3 061 .. .. .. ..
+pattern 62 rows 1 width 31 hash 414dbf502c49629d554c2b0ab618a7da63956c179c9ed9a6bf7a0afe5a40b9d5
+0 30 C#3 062 .. .. .. ..
+pattern 63 rows 1 width 32 hash a59833e39e424effe3fe862d78918ae8e530d711bbbf05b07791f8409c1ebd98
+0 31 D-3 063 .. .. .. ..
+pattern 64 rows 1 width 1 hash 93747192bf0287d9acb7ae478eb9da26b80844020dab0f265d72b7ac8a9ecec7
+0 0 D#3 064 .. .. .. ..
+pattern 65 rows 1 width 2 hash 431c6dcdf6afc337d0b8e49162a6c398cb5448ebea2bcd56dd9805c8d3cc79d4
+0 1 E-3 065 .. .. .. ..
+pattern 66 rows 1 width 3 hash b9336e30028efa2d409fbb2fac3e350fafee16f61f7b6510decd96c92466096a
+0 2 F-3 066 .. .. .. ..
+pattern 67 rows 1 width 4 hash 6f355c1ee98f1c8e97809101265d59c31ac002894666df02c452e920028500dd
+0 3 F#3 067 .. .. .. ..
+pattern 68 rows 1 width 5 hash 401b341490c9787e65dcf65ff002d7990e5194b25651dbc7c77fb00d80fc90a3
+0 4 G-3 068 .. .. .. ..
+pattern 69 rows 1 width 6 hash edda03a98070611a2123184664f20b80a41f56a92eca9ec7913c6aaee770fd61
+0 5 G#3 069 .. .. .. ..
+pattern 70 rows 1 width 7 hash f7811d4a2875f1f4616bc021771b3b17a61d7fec7dca392d2c2f3a7f94cc75e7
+0 6 A-3 070 .. .. .. ..
+pattern 71 rows 1 width 8 hash faa7c363b788190ed5b6f6f1b8254189645b74f2187588fb16309cb39c4e94c7
+0 7 A#3 071 .. .. .. ..
+pattern 72 rows 1 width 9 hash 69a412b2e9464ec2167d99c5c22256472e888e33cad1968efce23baa7f9bf6b9
+0 8 B-3 072 .. .. .. ..
+pattern 73 rows 1 width 10 hash 8a54ad4140a15be0094da0327e2f921ba48f7a58350207d363676b7b5a82cafc
+0 9 C-4 073 .. .. .. ..
+pattern 74 rows 1 width 11 hash 390229482a91030ab28fe4385697245e8ef383e5c0cf2572b2637b6b5a2b1db4
+0 10 C#4 074 .. .. .. ..
+pattern 75 rows 1 width 12 hash 60b7055c6920735fcfccc33f086cbbf93eda04df39793c8628ea7e8a123ada55
+0 11 D-4 075 .. .. .. ..
+pattern 76 rows 1 width 13 hash 703ddaaf5772a099bcee3b974728aa438f7f6ceb15c74ce17d00ade0315d54fd
+0 12 D#4 076 .. .. .. ..
+pattern 77 rows 1 width 14 hash 683968983f72ad42b75cf02d6253f9dfffc1bea69ad2a02b2a85e6a76326bbf0
+0 13 E-4 077 .. .. .. ..
+pattern 78 rows 1 width 15 hash a42eccbf2b605b095631cd329f37bcbc164c2c694dc858aea9ef31b7fcd3faa6
+0 14 F-4 078 .. .. .. ..
+pattern 79 rows 1 width 16 hash e25da59dd73cc525f3368ce8470b110383ee0dd2d697d2d3b85049b3315f6814
+0 15 F#4 079 .. .. .. ..
+pattern 80 rows 1 width 17 hash fa305bd0ea698a9422c38ea2a4f521cf44f8e32054c3529d3df73404a9477f01
+0 16 G-4 080 .. .. .. ..
+pattern 81 rows 1 width 18 hash 708d2699a1effc93f8272f35623f81da705d10f0bcddce3314a24be4c36b1a10
+0 17 G#4 081 .. .. .. ..
+pattern 82 rows 1 width 19 hash a223db6990585cdabade963a45f9b10ec310e6c7845c4b249f64861da00a5851
+0 18 A-4 082 .. .. .. ..
+pattern 83 rows 1 width 20 hash 74c597efada7d0d4e286be7438cd7d35158302bc3d5df45db71c183fedfa16d0
+0 19 A#4 083 .. .. .. ..
+pattern 84 rows 1 width 21 hash 47c67d00bab6257772eb226bdb8e3143531a4159ae8bf02e60d9c05e54b2f439
+0 20 B-4 084 .. .. .. ..
+pattern 85 rows 1 width 22 hash f165a7daff87e18854c32c38da45093b82b6c26e72f0eddbb025c15464fdf0fb
+0 21 C-5 085 .. .. .. ..
+pattern 86 rows 1 width 23 hash 0ef6267a22f8833d561ef6f9f648841a415116c96b35e6386fa4144953f7a54e
+0 22 C#5 086 .. .. .. ..
+pattern 87 rows 1 width 24 hash 25e11bc41b6cbba7f9f9514f50b0460411ed19c57c67d3390076700e03217f6b
+0 23 D-5 087 .. .. .. ..
+pattern 88 rows 1 width 25 hash 1c01bab31a80716feeaffbb83b44180bddb13b6a5694b9d1e4507fb747fa9aec
+0 24 D#5 088 .. .. .. ..
+pattern 89 rows 1 width 26 hash a5c833cd527e68848a05a12386e8d592ff1b1f1851d63c743ca27919eced43a9
+0 25 E-5 089 .. .. .. ..
+pattern 90 rows 1 width 27 hash 1047e5441a3a08616c1a9896e5669c0a48176b62053a8c16426cc9cb26be7863
+0 26 F-5 090 .. .. .. ..
+pattern 91 rows 1 width 28 hash 8b47d7e5239346ac5ca8ce4607e62bf8455f64b3f2688a3ecfece75b080a3473
+0 27 F#5 091 .. .. .. ..
+pattern 92 rows 1 width 29 hash 859cda5a6870a6fb0ea93de1176a25ed1d2ea7f14af287fe576d0c8411ff0efa
+0 28 G-5 092 .. .. .. ..
+pattern 93 rows 1 width 30 hash 408f6aabefe7e2f9f72027fb25700d3269a930c2af912017b5ef98f6477777f0
+0 29 G#5 093 .. .. .. ..
+pattern 94 rows 1 width 31 hash 08c9b2c387855bbdaf6d1e12e7ca02ec4bbece4b22f97a2d4813c09660167e1b
+0 30 A-5 094 .. .. .. ..
+pattern 95 rows 1 width 32 hash 1aa88add6948280a45f22702232aa4599d6e06d05e5b9924fd99d36ea8fcb15e
+0 31 A#5 095 .. .. .. ..
+pattern 96 rows 1 width 1 hash fa1303f566b86226ee4d5bbae97b5d447ccb40e3efbe302db9555258d9c55f0d
+0 0 B-5 096 .. .. .. ..
+pattern 97 rows 1 width 2 hash 2fbf982367ff8ba753176f81e0382b83a51e47c981b2fa34e15f5ee92bd70bf6
+0 1 C-6 097 .. .. .. ..
+pattern 98 rows 1 width 3 hash f6998a43c0402d6e45b9f7324fdb341d9573e98ca3653db09f36eb895881baf9
+0 2 C#6 098 .. .. .. ..
+pattern 99 rows 1 width 4 hash f5212f7618a73e2cd335ac5b95702e5ff7c5626bf370ac009d7ae144c2eacebc
+0 3 D-6 099 .. .. .. ..
+pattern 100 rows 1 width 5 hash 961c0a1060559b5c4f4a752a54a3f79043266cb860bc0a32f544e038e6da775d
+0 4 D#6 100 .. .. .. ..
+pattern 101 rows 1 width 6 hash 49d216678e7587665ff69114b4fff15a8f8fdfebbf5037f41c5e1fb844a1a231
+0 5 E-6 101 .. .. .. ..
+pattern 102 rows 1 width 7 hash acbf101517af123521dda6b49d8a110ec5d0f94aacbeeef57ff420f7db0ed7e1
+0 6 F-6 102 .. .. .. ..
+pattern 103 rows 1 width 8 hash 523c90144e5aa1cc4d9739f0bc0e3d68788968450b385499eebfe6c1449b9edb
+0 7 F#6 103 .. .. .. ..
+pattern 104 rows 1 width 9 hash 7ad31bdad452f213785137d4ce87044131c72b1171296b53c738bd30113c99b8
+0 8 G-6 104 .. .. .. ..
+pattern 105 rows 1 width 10 hash 4c93b41975b8df1ad137ff30e2c56e215fefe02bc228b038331b94f4e203f254
+0 9 G#6 105 .. .. .. ..
+pattern 106 rows 1 width 11 hash 8253604a59e8e4e253f3cc99f46ddb97b00b8c155326afbe3686da6f97bf319c
+0 10 A-6 106 .. .. .. ..
+pattern 107 rows 1 width 12 hash c051b1327b5fad9936a4ae75111ba72796fc2a1a4e27c83713ed9b1110da0451
+0 11 A#6 107 .. .. .. ..
+pattern 108 rows 1 width 13 hash 4092413eccead3a48a378afa77889126afa748e3699a6f4ae65344ed428f72c6
+0 12 B-6 108 .. .. .. ..
+pattern 109 rows 1 width 14 hash a18ebf33017815d3e23563c07c9128b9243cdadcea3b4260ecb3934ab1c1121f
+0 13 C-7 109 .. .. .. ..
+pattern 110 rows 1 width 15 hash 92b3693eea944d96b8298b118bc1c8cfa0a929ac9290f736950926de1435ac8b
+0 14 C#7 110 .. .. .. ..
+pattern 111 rows 1 width 16 hash fed23b6a9bbb07155b5823626f3ce1443f59db70674a97bc6bc53330ba5c61f7
+0 15 D-7 111 .. .. .. ..
+pattern 112 rows 1 width 17 hash d21c8c9f5d362c564ba2957d1cf3446fb89b85317771a2e70043dde9a79e8961
+0 16 D#7 112 .. .. .. ..
+pattern 113 rows 1 width 18 hash 382c63868f9dcc1342d85550c2ba40a17c4e35b9d8d49a3d9491221920bfd2bd
+0 17 E-7 113 .. .. .. ..
+pattern 114 rows 1 width 19 hash 8900e9b9172f7320a269ae8aa4d223953a6a91c13b1546d13df5d7d84eb143b1
+0 18 F-7 114 .. .. .. ..
+pattern 115 rows 1 width 20 hash 07d4f9a98c04640733a9ca9c556d63b74db0adeb26bee67f17fd34da9b74bb3f
+0 19 F#7 115 .. .. .. ..
+pattern 116 rows 1 width 21 hash a9b6f79d5d4f0340680a29c252d8449feeb4facc949d7ad7f2fbb0c325f83a73
+0 20 G-7 116 .. .. .. ..
+pattern 117 rows 1 width 22 hash 97ebec060c1b4df87dc6c4c41fd05c2c9d82624410bab023842c2b4731733abc
+0 21 G#7 117 .. .. .. ..
+pattern 118 rows 1 width 23 hash 1fc5400d6e2ae83ebb4bfd927df208235381da6699e2fbc775881a5ac8d8e276
+0 22 A-7 118 .. .. .. ..
+pattern 119 rows 1 width 24 hash c188c3cd038ecaa85a952802f543c3eb059c8905cedcc8360bc1ae2d63fb46d9
+0 23 A#7 119 .. .. .. ..
+pattern 120 rows 1 width 25 hash 76b085ca1900468ef40cd40bb3f4d7432ae2f4c48b2d65603457aac82f3b0d1c
+0 24 B-2 120 .. .. .. ..
+pattern 121 rows 1 width 26 hash fac4f063395237ab94e0f320bb0a3fc1753a254bcc73ccbed211d20cfcb73696
+0 25 C-3 121 .. .. .. ..
+pattern 122 rows 1 width 27 hash d0132c454f7dd8c8a85fe423691a8c2d1ee034b64b275dc9f51d86994aaef749
+0 26 C#3 122 .. .. .. ..
+pattern 123 rows 1 width 28 hash d386d45a158a919825a6446ad50da8c332ef24a2adf497e0d4d6bbc91388209c
+0 27 D-3 123 .. .. .. ..
+pattern 124 rows 1 width 29 hash f41f398fa6a2c8750ecb70e29192a9571c2467e4a05bd15762063f49321d2594
+0 28 D#3 124 .. .. .. ..
+pattern 125 rows 1 width 30 hash 07623ba1d291a84f2fd5876abaf210ee1dd23eeaee7fa7db162f62f3c6ac8a61
+0 29 E-3 125 .. .. .. ..
+pattern 126 rows 1 width 31 hash 211dd53b673b64cd4caf6d33595b0d52afbac0bcee24e6ba29233efaaa7f6fdc
+0 30 F-3 126 .. .. .. ..
+pattern 127 rows 1 width 32 hash 7e59bb67d79a51c3e2cdb808d97ddd6b6ab433d56dad83237cf18b1dfb0e1fb6
+0 31 F#3 127 .. .. .. ..
+pattern 128 rows 1 width 1 hash 5e645f4f601baed27dc61e5d077ba9f5ad896ebdf300ae1c5e18299fe568862c
+0 0 G-3 128 .. .. .. ..
+pattern 129 rows 1 width 2 hash e0ac09ab010520bc2bb47bf197755e8c361cd24871b8c459dd9e873fd89d3c46
+0 1 G#3 129 .. .. .. ..
+pattern 130 rows 1 width 3 hash 7dfaa0225332854d281f0555b21e39465172957889637a9b3f183f5e27147ab2
+0 2 A-3 130 .. .. .. ..
+pattern 131 rows 1 width 4 hash fc585e6d2fb02c0d829bc203ed343a011fa3a36ff80d7d01a353d2452badc7d3
+0 3 A#3 131 .. .. .. ..
+pattern 132 rows 1 width 5 hash e4dbbe1e1757de3987730cef8a03266750b0f584f168a62b8a3e3d987712d820
+0 4 B-3 132 .. .. .. ..
+pattern 133 rows 1 width 6 hash 74aa76163070cc61a567e445ec3d08082a6bf73de3a765937dcc8dcfa35e5d60
+0 5 C-4 133 .. .. .. ..
+pattern 134 rows 1 width 7 hash 5f322455b7e99a456b9b6da968f10a86dec54329b470cfefb39987887f3116b6
+0 6 C#4 134 .. .. .. ..
+pattern 135 rows 1 width 8 hash 4b18b3156d7445c65343e2b091d0fb307025948a70c199c48d628498817d0518
+0 7 D-4 135 .. .. .. ..
+pattern 136 rows 1 width 9 hash 0370a81d63de9cc36ac8a370cb2cbb46089ada95a7de64ca5006c510e8437fb9
+0 8 D#4 136 .. .. .. ..
+pattern 137 rows 1 width 10 hash b3f07453ee00754678719caacba87746227c5f86be8257716f67273ba7b9dc85
+0 9 E-4 137 .. .. .. ..
+pattern 138 rows 1 width 11 hash fa068552c58f1403200f0fec4ec358baa46bfb6eda312a1fefa4e5049bec06c1
+0 10 F-4 138 .. .. .. ..
+pattern 139 rows 1 width 12 hash e59fb5ebe8c4c027333917faf49b04a7e3abb3630ecb6f6ec30b7f4bf62442ea
+0 11 F#4 139 .. .. .. ..
+pattern 140 rows 1 width 13 hash 74fe2b651418d682ef44a0fd82f55cac47906924a3e59c077e45a03b4d6d9fda
+0 12 G-4 140 .. .. .. ..
+pattern 141 rows 1 width 14 hash 9d6714da0f03c07f500378db705a3e0ae351d5a4f360f8ca62036c89980b52e2
+0 13 G#4 141 .. .. .. ..
+pattern 142 rows 1 width 15 hash d5b8b8c6ac9aab570c61f339bd77d2e208929d0bd7c6d0c6fb36242445449910
+0 14 A-4 142 .. .. .. ..
+pattern 143 rows 1 width 16 hash f4ed7ea318808e86a7a432f61f8508523bc88dcfbfbd226b4d724090a9d0d09f
+0 15 A#4 143 .. .. .. ..
+pattern 144 rows 1 width 17 hash 780eee1af6b5bc78769e4a31793482cd63511070a2f05a3acf628e0c59c4d21b
+0 16 B-4 144 .. .. .. ..
+pattern 145 rows 1 width 18 hash c93082d3c077e04079e7799fa4e0847d3a8211e5e5b122f8b6e943faa7fdb615
+0 17 C-5 145 .. .. .. ..
+pattern 146 rows 1 width 19 hash 7a07c5f61fd4bdaa93f01b7a14103ad66e0798afe7f24ecc3935017e8575e19a
+0 18 C#5 146 .. .. .. ..
+pattern 147 rows 1 width 20 hash 26faed9b9f13b35bd21f79387b4187750631156bef8dba34815737dc12d09fed
+0 19 D-5 147 .. .. .. ..
+pattern 148 rows 1 width 21 hash 1a9acd7f3b248303d5849d9ee188bb421f3e2feb04fda6ee3a32d79bb41acc9f
+0 20 D#5 148 .. .. .. ..
+pattern 149 rows 1 width 22 hash 7496ecd8568c22767ff7a5b1f4c897288b8e58b9d045c808f1d8ccd0ddfc8334
+0 21 E-5 149 .. .. .. ..
+pattern 150 rows 1 width 23 hash 596d20cd244a8d3174e913404569b56ac7a1765312aaa441a905b99d37fe9ea3
+0 22 F-5 150 .. .. .. ..
+pattern 151 rows 1 width 24 hash 778a072459c6e11c3df04306c7443da2766959991b7e0d1f5e80fa458bc1ca65
+0 23 F#5 151 .. .. .. ..
+pattern 152 rows 1 width 25 hash ae3728e269a551861ef187d71a2fb2adf6b336aac436673f8d4749362d546f88
+0 24 G-5 152 .. .. .. ..
+pattern 153 rows 1 width 26 hash c9388a15dbb4587153627d3a6b80da71dfe1c7d497257a82b36b4b5c24cf480c
+0 25 G#5 153 .. .. .. ..
+pattern 154 rows 1 width 27 hash 0b72277936afba8f006d6c3e3d8dbdb7a4a53dc16c1bb8ffddb552b2a3c24c5e
+0 26 A-5 154 .. .. .. ..
+pattern 155 rows 1 width 28 hash ccd1576e9b333526f6dbced3900f5a50697a0612c30ef002887c246b176ca90b
+0 27 A#5 155 .. .. .. ..
+pattern 156 rows 1 width 29 hash 3830dc954e23ae2fd5e84fd39b04cdd42352c4b99d40389a6b3bde37577b56c7
+0 28 B-5 156 .. .. .. ..
+pattern 157 rows 1 width 30 hash caf9ae1918d11027b5467375048824b0d507954ee00a4d0650696f8c2a4056f9
+0 29 C-6 157 .. .. .. ..
+pattern 158 rows 1 width 31 hash 364763549cfbe5d4c43ee54d3df28ab148943936bb68672134094f3d51385cd4
+0 30 C#6 158 .. .. .. ..
+pattern 159 rows 1 width 32 hash dcf89c96b907e8ad513135dbca30db039714ac2eb67f3d591aaf6ab3f17633ee
+0 31 D-6 159 .. .. .. ..
+pattern 160 rows 1 width 1 hash 3e1704ae8526ab64df18ecfab004d07b7e945ec697b0d3c648d9dbdbee035adc
+0 0 D#6 160 .. .. .. ..
+pattern 161 rows 1 width 2 hash 25161251a2421276569c98614a6487d40d4470cdd56a8267d8c1d258163389a8
+0 1 E-6 161 .. .. .. ..
+pattern 162 rows 1 width 3 hash 0ee4bedd1830eb14371e7f92891ae0c5bf2ccf7f47d6eb33048a028acf9dcbb6
+0 2 F-6 162 .. .. .. ..
+pattern 163 rows 1 width 4 hash f9cb0d0967584976dc6dc85f84bd8da29837fbe44520d0504c61087b43efc621
+0 3 F#6 163 .. .. .. ..
+pattern 164 rows 1 width 5 hash c39812b21d9ef0465ee75d8fd310846308d92edb56d97fa035aff714c769f5b6
+0 4 G-6 164 .. .. .. ..
+pattern 165 rows 1 width 6 hash ba9cc51b04eb01d472a2d7bb91754b0ecbf0e0841c74a63d4468374c9721b40f
+0 5 G#6 165 .. .. .. ..
+pattern 166 rows 1 width 7 hash c887b29adc67e4fb07631a7e2c041800ac066c78943beaf060fb3f8087943a32
+0 6 A-6 166 .. .. .. ..
+pattern 167 rows 1 width 8 hash da216246f3b0695c6e94ce0417022286c87790fbd5634cb99e0bb81c348d50bd
+0 7 A#6 167 .. .. .. ..
+pattern 168 rows 1 width 9 hash 04ffb999e39c940fa28ff551840bc674577eb97c3ab8194cc8d4e3a8bb2ac14f
+0 8 B-6 168 .. .. .. ..
+pattern 169 rows 1 width 10 hash dbf597b8c05b130d4b85c0d21b7b89d78e7e653e31dd555b1fa1a32ac3b35cc1
+0 9 C-7 169 .. .. .. ..
+pattern 170 rows 1 width 11 hash d59ae8f13d9ec2d0c4655483b1d89821ed081bb4ca2e8fd1cf2504bfa492accd
+0 10 C#7 170 .. .. .. ..
+pattern 171 rows 1 width 12 hash 4a8173849267c7d35782772e432d9fdf87f586c5f8f31ec2282bf66d108409dd
+0 11 D-7 171 .. .. .. ..
+pattern 172 rows 1 width 13 hash 8cebea87d886d91b103a97ccead1b59de5a547f6a96636804f28cf7d6a457e7f
+0 12 D#7 172 .. .. .. ..
+pattern 173 rows 1 width 14 hash 8fdd8e8f678a5957dc88569109d98dd2a44f404b1012c60d43c2576243a0908b
+0 13 E-7 173 .. .. .. ..
+pattern 174 rows 1 width 15 hash 99c36e51ae079c1c0815d4a3bf02dd4f40f40d3300e770b259ffd746912c146a
+0 14 F-7 174 .. .. .. ..
+pattern 175 rows 1 width 16 hash be28c78065d7e7cd18e88dc101a13f9955e8566e4ead39f58090d89eabc20a2e
+0 15 F#7 175 .. .. .. ..
+pattern 176 rows 1 width 17 hash 0de93b16a62d5ca45521e5725dafa144a27cca828a754d5d90b9ecdc35c3616f
+0 16 G-7 176 .. .. .. ..
+pattern 177 rows 1 width 18 hash 68f396da913172d3c4f801b6dc5962988c5688f5901293e1e77893d7dbb62276
+0 17 G#7 177 .. .. .. ..
+pattern 178 rows 1 width 19 hash fe1543b24b6f6530b0efa09b2d22c0e745d9315af1b729dd2027671b9723490f
+0 18 A-7 178 .. .. .. ..
+pattern 179 rows 1 width 20 hash 6f267d03d213026f1421c005f28298b0edd38d1ca7d0e51f479d25a0a2d3d87a
+0 19 A#7 179 .. .. .. ..
+pattern 180 rows 1 width 21 hash 803fe8ed7f49eccd5057d5ad3b4ff10e3fa2b6b5cb1c7eeb12c01f4b2bc6b637
+0 20 B-2 180 .. .. .. ..
+pattern 181 rows 1 width 22 hash 732631b626dffee8590576fec4973689d2d0da38abbcaeae1ed29f5becc58d71
+0 21 C-3 181 .. .. .. ..
+pattern 182 rows 1 width 23 hash e3fc4ff4e192d6226893bc9d5d744b4aa6bee952aa867e7ba8dcef94b6090730
+0 22 C#3 182 .. .. .. ..
+pattern 183 rows 1 width 24 hash 19f424df6a0147e57e8b26da8ee8847f63e341fddca70380b3cf3a348fd24757
+0 23 D-3 183 .. .. .. ..
+pattern 184 rows 1 width 25 hash 9b09e9bb2e572d78253af3376102dbc0605b8a6ca21ae1b7da273b09a56bd8e6
+0 24 D#3 184 .. .. .. ..
+pattern 185 rows 1 width 26 hash eceba98ed0826501bed50161f8dcab10d4796abecad4a0159fd6f5142aa88ff1
+0 25 E-3 185 .. .. .. ..
+pattern 186 rows 1 width 27 hash 17ba2d096fa76ef6f3a30581db8addd26cc8c313e9fbf163c6923c092ce7aa1f
+0 26 F-3 186 .. .. .. ..
+pattern 187 rows 1 width 28 hash 852bf3293ce0932691ebce608fb6263f3f4cd62187f495855ba460b070c5ad40
+0 27 F#3 187 .. .. .. ..
+pattern 188 rows 1 width 29 hash 38abfc80ef7bc09005859fdbc6bbd1e8298ca2f8923409b08733041542eea53c
+0 28 G-3 188 .. .. .. ..
+pattern 189 rows 1 width 30 hash d79ff6f6b04fb66e8e104b5072a3c5a6f97a08d3d9772debca91da61de1c7475
+0 29 G#3 189 .. .. .. ..
+pattern 190 rows 1 width 31 hash 4ad3bd200840e3de9ec9a9e3bf6de5328b7445ae60c3b38dc72bf9e684ae4167
+0 30 A-3 190 .. .. .. ..
+pattern 191 rows 1 width 32 hash dc18e15d1caa4a6f58a8913df5fa34074e1f9bbc12854ade8c525071fd94b50e
+0 31 A#3 191 .. .. .. ..
+pattern 192 rows 1 width 1 hash 80939fe60e0a288c9e69b548a55830a5a2b3de6dbdd48ad1f60464974cfcb3d4
+0 0 B-3 192 .. .. .. ..
+pattern 193 rows 1 width 2 hash 066f456b392739dbb38448f47390ff1ba6ae808307a9a80ac93158aee857e641
+0 1 C-4 193 .. .. .. ..
+pattern 194 rows 1 width 3 hash 705857aa1ac23815dc9937ca928dbc7aaf9e09d401a8688960615d33b76e18c6
+0 2 C#4 194 .. .. .. ..
+pattern 195 rows 1 width 4 hash 39a293f640074c8c9307d3a9624f12f5ef941d2d010859c6739427e6805a9fd8
+0 3 D-4 195 .. .. .. ..
+pattern 196 rows 1 width 5 hash ac02acdbebd197bb60750ecc561dd993261ca825b099234fcd2242775c186adf
+0 4 D#4 196 .. .. .. ..
+pattern 197 rows 1 width 6 hash 272af42f89a1d1c926ba903fdd795e62170d1bda306d5d570ac610a48ab1a39d
+0 5 E-4 197 .. .. .. ..
+pattern 198 rows 1 width 7 hash 7d44c322961244c1b4e70dbc498963be80d42dcffb5cc1ba03d59343d7bac394
+0 6 F-4 198 .. .. .. ..
+pattern 199 rows 1 width 8 hash 916dbd45d9aba008b473c03e2379724566d5a99fbc1595109ec8f5df9d0d4652
+0 7 F#4 199 .. .. .. ..
+pattern 200 rows 1 width 9 hash 45f9a81d9dc3f71ab85ff67764b41780116fc10b45ce68cb72a1016db23c885c
+0 8 G-4 200 .. .. .. ..
+pattern 201 rows 1 width 10 hash b08814d345e6c44e22a3bb7a8e35fb2dccb5199867882fc61c51c0fa24903f9f
+0 9 G#4 201 .. .. .. ..
+pattern 202 rows 1 width 11 hash 1873299a6785bcb804cb17a35a609778dde4c70bb53485c651935dbd6d7882c2
+0 10 A-4 202 .. .. .. ..
+pattern 203 rows 1 width 12 hash ee728f750e4d964712fdcb5f254e2431745c9e2623b9424ffa1fdd79fdf32299
+0 11 A#4 203 .. .. .. ..
+pattern 204 rows 1 width 13 hash 480c6a80ebb99fbf6bdaf31db02ad7a4849a5f2caf5c190e9330ffa5f26157af
+0 12 B-4 204 .. .. .. ..
+pattern 205 rows 1 width 14 hash 9ccd07a14212630675d373e3a56a02af1f527131c7343f964237eb17b59eb6aa
+0 13 C-5 205 .. .. .. ..
+pattern 206 rows 1 width 15 hash 39dc7c760ce9246ee00011cef4c16c6c79ec333306dac50f7a39fd19d64c9955
+0 14 C#5 206 .. .. .. ..
+pattern 207 rows 1 width 16 hash 81c213aed101cc8be274c4a57f0a8e2074b183f52b3344b90eaac23bfd2c60b5
+0 15 D-5 207 .. .. .. ..
+pattern 208 rows 1 width 17 hash c04ade90f3d03e14a8b12a5e5580c68d46fb98f2d2889509db2549e3998bba1a
+0 16 D#5 208 .. .. .. ..
+pattern 209 rows 1 width 18 hash 426d66f74b61ee1b0407cd92c617fc483a58480b89c37534a64c4e4a1467047a
+0 17 E-5 209 .. .. .. ..
+pattern 210 rows 1 width 19 hash bbf68aa8b2cb684af805aad858f24249e022581f0e522f7ff56b05e7f5460410
+0 18 F-5 210 .. .. .. ..
+pattern 211 rows 1 width 20 hash c2266dd7d3f8ad613df3d2ebd34ac4cf5a4d9d0bb136f2698ea22b6fefc05461
+0 19 F#5 211 .. .. .. ..
+pattern 212 rows 1 width 21 hash 3d315d034a52c105ba3fa32215b5ef154e1ac521bba0cfd97b6ed227fb9808ee
+0 20 G-5 212 .. .. .. ..
+pattern 213 rows 1 width 22 hash 57093519df8ac26824dcd68d11cdd1b5d0aca2355cdfd806a579764772c193ae
+0 21 G#5 213 .. .. .. ..
+pattern 214 rows 1 width 23 hash f68ce101be602accc7e254f2128503ab35e31f1e36fd0bcc7038c15c581556f9
+0 22 A-5 214 .. .. .. ..
+pattern 215 rows 1 width 24 hash f9bd1e6e57c6994d7df87bb084802f2df4e298017f75adf591003d0090ca8a1a
+0 23 A#5 215 .. .. .. ..
+pattern 216 rows 1 width 25 hash 3333fe074dbe544c4284cfb84fd2927c965991650a63b46c4a75c09b40c1b334
+0 24 B-5 216 .. .. .. ..
+pattern 217 rows 1 width 26 hash b939c7361f8aed73401c5fc75953646c622a01bb7cc9ebe09d4cff77c0f3340f
+0 25 C-6 217 .. .. .. ..
+pattern 218 rows 1 width 27 hash 588fd45422b572f6cf708fbe29b01a8ca8b3be2fbfffbed91b2a064108b54e11
+0 26 C#6 218 .. .. .. ..
+pattern 219 rows 1 width 28 hash cbde5b955fd7d89cdb45cb4f47727a80048f70fed7dce1caaed152ea591c7b62
+0 27 D-6 219 .. .. .. ..
+pattern 220 rows 1 width 29 hash 04f7a79effb4a6d099e962b0bd7eba8098fb5ceacb5b8093edfb35428e76bb7e
+0 28 D#6 220 .. .. .. ..
+pattern 221 rows 1 width 30 hash a21e01ce4ca34211275928d02c703514a83f6bff000cd2bb0bb3540486e7f7f0
+0 29 E-6 221 .. .. .. ..
+pattern 222 rows 1 width 31 hash bd1a53d78d7c31c21f5f6833beb91e0f3e03d39a357978fd9460821bc3a12489
+0 30 F-6 222 .. .. .. ..
+pattern 223 rows 1 width 32 hash d56555b97c643e2cb1700a51c34db43a144d3bdceecbb4a5c19c0b3fc5f32b87
+0 31 F#6 223 .. .. .. ..
+pattern 224 rows 1 width 1 hash 1f1b03a7bd620454434c87271b38d7cd3a4917b54d197178fa27f69a3d594270
+0 0 G-6 224 .. .. .. ..
+pattern 225 rows 1 width 2 hash 82b0d05c45e05d8b96aebb5cc6da98fc50a17b46691680c5e19c524be3abcdfb
+0 1 G#6 225 .. .. .. ..
+pattern 226 rows 1 width 3 hash c247395df6f6a3d5d0872cdc5d14e2dc61a3346410fb5e209bfe7be876c8bb33
+0 2 A-6 226 .. .. .. ..
+pattern 227 rows 1 width 4 hash 9f0415fa3664e68254f3577a957c221d8bba819dbe3e4b1180ff0cda8c93caa4
+0 3 A#6 227 .. .. .. ..
+pattern 228 rows 1 width 5 hash 4d8b195d026afb1b43dc773cd401b96905e9a31190c7970db3cc5766ebb449e8
+0 4 B-6 228 .. .. .. ..
+pattern 229 rows 1 width 6 hash 05532c67c4cc14b2d4efcda0ee954bb7e86822020dc90368710da7210d49d5e4
+0 5 C-7 229 .. .. .. ..
+pattern 230 rows 1 width 7 hash dc183516757bfdf75492b2ddebd97cd4aec976f8addd2b3422eee77e8d407674
+0 6 C#7 230 .. .. .. ..
+pattern 231 rows 1 width 8 hash f029321c94bc899abc1726e28793f4ac359a41f39482895ceb88faab8e2a1f98
+0 7 D-7 231 .. .. .. ..
+pattern 232 rows 1 width 9 hash 1c8543bf94239769577a15422dfa7501ebbee3389a5a7b5aa5bdc569c8c6f47e
+0 8 D#7 232 .. .. .. ..
+pattern 233 rows 1 width 10 hash 15fdb21741272a7387ce8f1c67077a931852aa8347b31d272ad36cf0230e3ed9
+0 9 E-7 233 .. .. .. ..
+pattern 234 rows 1 width 11 hash ad8ee4710834d284fdc64d3cf6cbd156bf29a68a60f2e8b55363fca1a7fadc1f
+0 10 F-7 234 .. .. .. ..
+pattern 235 rows 1 width 12 hash 0c44fbbb0718630d032f1ce8fe22013b6e2113c50d4cd6203e11ac5db06625b8
+0 11 F#7 235 .. .. .. ..
+pattern 236 rows 1 width 13 hash 93edaf781404eb3de40efe31a37d778599cf0c766239b4e56eb63d3288d5206c
+0 12 G-7 236 .. .. .. ..
+pattern 237 rows 1 width 14 hash 09a5ae8272a7309f8e1e03a2a7d1c10294292f4b314f0f0167e83b3e01ca0775
+0 13 G#7 237 .. .. .. ..
+pattern 238 rows 1 width 15 hash 8d5a5aaf45cb846d71c6fc3292113fefffc6b841186dd6fcb48db21a814ff5aa
+0 14 A-7 238 .. .. .. ..
+pattern 239 rows 1 width 16 hash 8fa7b244442a41e1a44e4909fc5534f5a6d0856877664c72c41b6b2e0ad6fe13
+0 15 A#7 239 .. .. .. ..
+[samples]
+count 0
+[derive it]
+orders 1
+000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+pattern 0 rows 1 width 1 hash 8e1b86cdc2fb30aee6da676a0da861ac1445ab8596e417486aeefb4b0f294fa1
+0 0 B-2 000 .. ..
+pattern 1 rows 1 width 2 hash 84b04f345f8835dd398e1eaf09e54d75c14abb48491956d15a37df44ab3f6986
+0 1 C-3 001 .. ..
+pattern 2 rows 1 width 3 hash 945589f33fbf4392f58b3f08947401a5c2e992f4cff0530d7e5096d4dd5e4224
+0 2 C#3 002 .. ..
+pattern 3 rows 1 width 4 hash 4dd4e1c100b2694584b3c4b40eafc97d7307aea6f7d7008dda489086ed91aca6
+0 3 D-3 003 .. ..
+pattern 4 rows 1 width 5 hash fad02fc947704449e1dc1c8e94d9a6c59a7ed77ba92b1b42a31352a2f5c6613f
+0 4 D#3 004 .. ..
+pattern 5 rows 1 width 6 hash 601a8443008486ffc689f6c66df4feef20da7cee4f1ed37663d63925cced756d
+0 5 E-3 005 .. ..
+pattern 6 rows 1 width 7 hash aa46a338e051a2d66dd457e262acdd46bc5edcfc667c6b3b0e77f65bc9ac8c1d
+0 6 F-3 006 .. ..
+pattern 7 rows 1 width 8 hash 11b6d3518a445d27c75f7c81ff045eb4077f3542c6e6a976db2bccb6708b2ef8
+0 7 F#3 007 .. ..
+pattern 8 rows 1 width 9 hash ae7e709a452f29a6e7a396d3705bcb234a82ec5a5cbd8552f2c04bc5784aad6e
+0 8 G-3 008 .. ..
+pattern 9 rows 1 width 10 hash e310cd8b0a0de1a54312802dac0db07f693cb3bfeca7de42560f1893b9eb93f7
+0 9 G#3 009 .. ..
+pattern 10 rows 1 width 11 hash a6766ae11ae3521cfc211ec7dfde4ae2a920711fb00bb90f2af19a0fcdea3b52
+0 10 A-3 010 .. ..
+pattern 11 rows 1 width 12 hash d6b6bdf588ca03a2dd3584378d744031595038d029acda1e299695749d7a8cac
+0 11 A#3 011 .. ..
+pattern 12 rows 1 width 13 hash 19fe31ba576f5b27713c54ab7b2ca8ed14bb71ab66e1c30ca8de169cd49808e6
+0 12 B-3 012 .. ..
+pattern 13 rows 1 width 14 hash 2e4e6e2cf252e72574ac018de0d692cc380eb567965a871d3ca49546545a0779
+0 13 C-4 013 .. ..
+pattern 14 rows 1 width 15 hash 9cc9840851e73968f67069ede293f4286f5ed0c6e800ae25d368d013bcea5983
+0 14 C#4 014 .. ..
+pattern 15 rows 1 width 16 hash 580709026c313d01ca273ce2b05ca3a7f7418045f87833cd0616ab857a127423
+0 15 D-4 015 .. ..
+pattern 16 rows 1 width 17 hash 941539d00034d6726e4df8e9e3044a46518d70297399acdb98949c0f60e77036
+0 16 D#4 016 .. ..
+pattern 17 rows 1 width 18 hash 74ec50154a2d69d1c916562e08b59c5eccee574dadc14713636e3c35a908b5a9
+0 17 E-4 017 .. ..
+pattern 18 rows 1 width 19 hash 954734882d852f7855e306f91dcb34a1172b78c41720e54da3a495fafcba591a
+0 18 F-4 018 .. ..
+pattern 19 rows 1 width 20 hash 048abc3f298ac4157ce92099ecba8efdb5049f02d4782165595834f0d742777b
+0 19 F#4 019 .. ..
+pattern 20 rows 1 width 21 hash c013ebbe236d73cef06b710a4d132e0adc436052ac329e1fb53b94a2321652a4
+0 20 G-4 020 .. ..
+pattern 21 rows 1 width 22 hash 9e71eff4930b6beca89bfae1dcad9fb32aa9a5bb55597df75f5c944246c530ae
+0 21 G#4 021 .. ..
+pattern 22 rows 1 width 23 hash b0be8e15eb01ea8471a5cf2b0fa59ff0a18bcc3d18a3e93cfcb8f5c1f1adea48
+0 22 A-4 022 .. ..
+pattern 23 rows 1 width 24 hash 47efea83f86a410506311a60656901cd03bf1f8ec2952351b6febab4faf389d1
+0 23 A#4 023 .. ..
+pattern 24 rows 1 width 25 hash 753e32576495bbed59880cc1c56106e8d17b9d6ef5ff860103c66d4fd6f8d546
+0 24 B-4 024 .. ..
+pattern 25 rows 1 width 26 hash 62f66d6b0fca2bbd36c77acb3c528254ef30a897f6f4690cb6147c3d11b71315
+0 25 C-5 025 .. ..
+pattern 26 rows 1 width 27 hash e55cb4db095691623bfd5a22a4fb6c28fa1fe366543ca6817b056911ac49eade
+0 26 C#5 026 .. ..
+pattern 27 rows 1 width 28 hash df0d624a6d926da8ba87feac67f0463d8c31b784635d2909371927dfd60de21d
+0 27 D-5 027 .. ..
+pattern 28 rows 1 width 29 hash 6864447880547fb6667baa7e1d8507660b45fe50e0c33d75cc9f6fd0ce8918e1
+0 28 D#5 028 .. ..
+pattern 29 rows 1 width 30 hash 016fce55202bced364cb1741e21e0a3d6ebb971f88e51f5e873b53ccc771e857
+0 29 E-5 029 .. ..
+pattern 30 rows 1 width 31 hash aede4707eeda048571c20972e364d8824f076d54ebb7ecd3cc84e6852db39b17
+0 30 F-5 030 .. ..
+pattern 31 rows 1 width 32 hash 0563760a1ff2272c60885290a3ccbfe274491eb2c8819881c370b99d14822fb3
+0 31 F#5 031 .. ..
+pattern 32 rows 1 width 1 hash 6620d0a654d401d0d1efd4ee14e653d0bf2ce6deedfb13e3091e7ed7c7372d75
+0 0 G-5 032 .. ..
+pattern 33 rows 1 width 2 hash 8167ffcbbf595c0abd96128174a3fb8791fb4356e7243a9c71d817d78a64bd0e
+0 1 G#5 033 .. ..
+pattern 34 rows 1 width 3 hash ea3c82566ce6cf596496d63ac80c6360ff88402898a76e0f2b0288ae1c4d8763
+0 2 A-5 034 .. ..
+pattern 35 rows 1 width 4 hash 36b8f1aec9e76d0a555b993e53825c2bb136e81f8dae62961829df8e233f795b
+0 3 A#5 035 .. ..
+pattern 36 rows 1 width 5 hash f9b4fd14fab1ab943d06a0b20f9533aed00b957cdb3600505a33fb270f924056
+0 4 B-5 036 .. ..
+pattern 37 rows 1 width 6 hash 3eda3b55b8f1984ac216ce170f7165ef0a6434fbc257767f8d7921b690fb7982
+0 5 C-6 037 .. ..
+pattern 38 rows 1 width 7 hash c93275a691134efdf22a9cc75cf5b9722825cd388374a8965a0cb5ff8185759e
+0 6 C#6 038 .. ..
+pattern 39 rows 1 width 8 hash d342021d70db232b30672436f919fe88462badc134986e9513cc035260d820c7
+0 7 D-6 039 .. ..
+pattern 40 rows 1 width 9 hash 20ba80b359f7e08c430f37a1db89ee828725d6751659aa6aa4be0a37b2f90127
+0 8 D#6 040 .. ..
+pattern 41 rows 1 width 10 hash 9315a3017643b9c36235606cda8f77651f4444a1e9e3bd548af4ef131140811a
+0 9 E-6 041 .. ..
+pattern 42 rows 1 width 11 hash c04d6982ed84822910d0256cef2e6d3ff9e5609540eba8f2160e1cd3350d3372
+0 10 F-6 042 .. ..
+pattern 43 rows 1 width 12 hash 3196b6567f8e02989a10a4c496ac64e7e71799bd2eaaa2b00ef1753771c46ca4
+0 11 F#6 043 .. ..
+pattern 44 rows 1 width 13 hash b90e8ccdc54a5c359b63c1f3ca68f551c9222acf7bbd7cb569088968379b9cd6
+0 12 G-6 044 .. ..
+pattern 45 rows 1 width 14 hash 448a8ec636fee3328cfac3b1c88cf4ec6d45649bfc1f52ad734d736e949cc0cc
+0 13 G#6 045 .. ..
+pattern 46 rows 1 width 15 hash 4e309707f11b3448cc62afe98ee1fb6f50270909f4ea8752857a14675053df59
+0 14 A-6 046 .. ..
+pattern 47 rows 1 width 16 hash a8af868373210bf434f312b2d37cc6998c394c371aa88e9f6da3d484e29beff7
+0 15 A#6 047 .. ..
+pattern 48 rows 1 width 17 hash 7e33cd50726be1db43082df50a20efad732fd3814dc068bfd81c6b9a22392284
+0 16 B-6 048 .. ..
+pattern 49 rows 1 width 18 hash c94919e3c560f29c469b0ee8ea2ba89b1103dbb710aed7c78db6a8917f24f8c2
+0 17 C-7 049 .. ..
+pattern 50 rows 1 width 19 hash 3ebb0d2c7dafd1ce94f317bb90dc73f8523c386948c5ee066574ce38683b383b
+0 18 C#7 050 .. ..
+pattern 51 rows 1 width 20 hash 125e6f1c2d7cab1fc6beb68de9b0892de5597e59b7fc8f128d8c445bf149a569
+0 19 D-7 051 .. ..
+pattern 52 rows 1 width 21 hash bbf071b3abcadd30e3da70c15ba81d947fdde1fbc880ec51a14df8b271c15663
+0 20 D#7 052 .. ..
+pattern 53 rows 1 width 22 hash 08d85318e580a3d136c217805ca4ea1c01d7ae4e3150f4911de34267726dcb20
+0 21 E-7 053 .. ..
+pattern 54 rows 1 width 23 hash e74d9a0af3543ad565ed0369d1f7bed5ca6eb168fcfb54c29d50116ab642aa94
+0 22 F-7 054 .. ..
+pattern 55 rows 1 width 24 hash 61c592d2888571ca6aeacb73b0ac3f392af9a054f56deb7e4760cb1f02142373
+0 23 F#7 055 .. ..
+pattern 56 rows 1 width 25 hash 17cc207edecef4f1db59b75eca708f55f9e0b244dbd3c36ce0201cde561f1725
+0 24 G-7 056 .. ..
+pattern 57 rows 1 width 26 hash e67d0a31c5cd86a98901fdafa5676010192ee5a666e2861ba2d1e45700ff1017
+0 25 G#7 057 .. ..
+pattern 58 rows 1 width 27 hash 0de7361204f440196a8151ebebd6c4c14adb7fb145ab4c8788e1c30824b82615
+0 26 A-7 058 .. ..
+pattern 59 rows 1 width 28 hash 32b3789750e7572406517f3afd7930be8a983356c3a50647c5192d02db02d0bf
+0 27 A#7 059 .. ..
+pattern 60 rows 1 width 29 hash c9f327fd2e5f213999faf4f193affc0a73e210fc065d4c634ce667f060406f8f
+0 28 B-2 060 .. ..
+pattern 61 rows 1 width 30 hash cd9843fec3ec810381110cd2ec50c4f6269f25487ce44131493155852dd3ac27
+0 29 C-3 061 .. ..
+pattern 62 rows 1 width 31 hash 336853f7fdd2de2ec0e4a7b684c537f7c38fc2250a54dd95380828489cdf4225
+0 30 C#3 062 .. ..
+pattern 63 rows 1 width 32 hash bf3a0dbb46f40791b7cb2c5b9c1b3e838550f844bfe3058b5ddaa2da10fa60a0
+0 31 D-3 063 .. ..
+pattern 64 rows 1 width 1 hash 12840dd8b83edbf1c6648d3a83f2dfd162ce1604d4dc52054acf101d05f8b697
+0 0 D#3 064 .. ..
+pattern 65 rows 1 width 2 hash 3d248a134cde0ba122d3981bcf39011ae17d0961852054854244add7a63a7332
+0 1 E-3 065 .. ..
+pattern 66 rows 1 width 3 hash edd1aea77e2ef4c8d714da6ea95e558afc4a45fc2f88835f637e397dd88caf4d
+0 2 F-3 066 .. ..
+pattern 67 rows 1 width 4 hash 4dc06317f0d34b6c9d152e0fa7a97170a9c80fa6758190ea7a30455e4e9b2ab2
+0 3 F#3 067 .. ..
+pattern 68 rows 1 width 5 hash 52f83ba61183895b1bc14942e62e7e2413383765dec9d26ed55b3ab71d13053e
+0 4 G-3 068 .. ..
+pattern 69 rows 1 width 6 hash c4fd7e453fbfacf3a97c0c94f8c8c29129a9676b7a1e72f638f5b21b0cf2028d
+0 5 G#3 069 .. ..
+pattern 70 rows 1 width 7 hash f23a748f83d6e4d90e27792408444b7fccdd4295641e1569e37f2f414b44d9d6
+0 6 A-3 070 .. ..
+pattern 71 rows 1 width 8 hash ba0ee46e09829fc5636a84e717fae76d439e65f42e9c545eca4c3513d66d1f1f
+0 7 A#3 071 .. ..
+pattern 72 rows 1 width 9 hash eb06835cab4ba6daa2b144a91377a6ad2007d177c643636949ba4981d57f19b7
+0 8 B-3 072 .. ..
+pattern 73 rows 1 width 10 hash b8f8dc3b278ea3165c4d8e0f002602bf4adf08e3f6fbed5ee9edf95690eb4178
+0 9 C-4 073 .. ..
+pattern 74 rows 1 width 11 hash b371332d1f5b6378e21a983719e683d8febae62203f1eaf5d5ba967c992145f9
+0 10 C#4 074 .. ..
+pattern 75 rows 1 width 12 hash 0da4c4b0e5f5b6916d4feff4013e4830c1ba82df5a25b4547d5e7552295d9955
+0 11 D-4 075 .. ..
+pattern 76 rows 1 width 13 hash 2235985c5f35c1610a41f2ea051a7eff299cbe86870000a35ab14ee93f2debfc
+0 12 D#4 076 .. ..
+pattern 77 rows 1 width 14 hash a4e6f9cff18855b11a837e04cb1da85b7979a5e9c39714b893271133e31d98fc
+0 13 E-4 077 .. ..
+pattern 78 rows 1 width 15 hash 533668092284fbf5327dceeaa6cf29a8cbbfb4d26eb2af3a92bc093296448b79
+0 14 F-4 078 .. ..
+pattern 79 rows 1 width 16 hash 86e88b02f550707c196d9f6092c13828f9803c4b1b8fc0e33f5268382aa2bf0f
+0 15 F#4 079 .. ..
+pattern 80 rows 1 width 17 hash 6c624bf2d75b79c43ecf51b3ae8b05e1a4005d7ee3c9e659c79f31ae11474a62
+0 16 G-4 080 .. ..
+pattern 81 rows 1 width 18 hash 9fac14211de3f48435262f0874c9995baff01ea137aa85a6e2c2571e2648cb55
+0 17 G#4 081 .. ..
+pattern 82 rows 1 width 19 hash eec6b9d6f9817d34c9f76d5333a233d1fff807273d568f30fd104df0e44f1639
+0 18 A-4 082 .. ..
+pattern 83 rows 1 width 20 hash 60ba07d780173c380e6b5f2bc73e64c45ec209b72a15ef7a8376f97d0eb0d59a
+0 19 A#4 083 .. ..
+pattern 84 rows 1 width 21 hash f6b973979cb6c39654fa35bee3df2c07026f79519a76155080b5897754f34d0b
+0 20 B-4 084 .. ..
+pattern 85 rows 1 width 22 hash 4e23e2b74b5ea6319d039659f4150851708a17f8f25b2133d65c4ba99c42c85e
+0 21 C-5 085 .. ..
+pattern 86 rows 1 width 23 hash a760a1b61428091b4c0535fec207431febff41740cfde8f0ea7ce84565795d3a
+0 22 C#5 086 .. ..
+pattern 87 rows 1 width 24 hash 1299d0452118bc295ca781dad4acddf520657c8d74df90df0d58311f36275e30
+0 23 D-5 087 .. ..
+pattern 88 rows 1 width 25 hash 31b5159f74749f9eebfca3da66749c2d675f7a8baf9c9bc970f37346e57e7566
+0 24 D#5 088 .. ..
+pattern 89 rows 1 width 26 hash c1609df9d742c58e08d3913fe7d6bf7a34451c7ba15910ad7391c1fe07ecb1f1
+0 25 E-5 089 .. ..
+pattern 90 rows 1 width 27 hash ead4317411e0cc886c3f94627ae949f65b12f7f8a133dc75a7a8c2954450c332
+0 26 F-5 090 .. ..
+pattern 91 rows 1 width 28 hash dae749d11cdaa4b4db307621c8858d6423679753112f38890fa4a2334bccc15e
+0 27 F#5 091 .. ..
+pattern 92 rows 1 width 29 hash 4a4e10c62737a46d4ca63291c952187e06f7ae9471983a6b1545a4924f8eb645
+0 28 G-5 092 .. ..
+pattern 93 rows 1 width 30 hash cd4c548070cfe36116a36417145830061f59fc3b76881b89cbbfa68d672fce09
+0 29 G#5 093 .. ..
+pattern 94 rows 1 width 31 hash 3b254dafa278ac2a3c92edb4d0f5eb31047161e2feba2d9715747441df04e5f6
+0 30 A-5 094 .. ..
+pattern 95 rows 1 width 32 hash a7ad0355e5aa6113bed0b06d496ce9391f068b1069899c92cb583bac0e7204c5
+0 31 A#5 095 .. ..
+pattern 96 rows 1 width 1 hash a4805190fb52684dca77d6d64de6494ca2f0af7f89ef34b7fa7c5a8454331f8a
+0 0 B-5 096 .. ..
+pattern 97 rows 1 width 2 hash d6d532a57d6fe2087a4a893d474bf648e7841259a4fdc42365aed7b6d88179e8
+0 1 C-6 097 .. ..
+pattern 98 rows 1 width 3 hash 751c6e3235fa6b45f50d472e0f73b371dc0ec8fe175c12c284054835e05f10de
+0 2 C#6 098 .. ..
+pattern 99 rows 1 width 4 hash b59811504f9cb997bd7ccd3e7eb34dea59550721bc87bd5ca500d6e62ee88122
+0 3 D-6 099 .. ..
+pattern 100 rows 1 width 5 hash 472c8d62cf7541cb7b5eda0c0819a9a7961c96039948462efa09853b42f0c9de
+0 4 D#6 100 .. ..
+pattern 101 rows 1 width 6 hash 9fd090a316c637235d6c6c46191ab9c447c6cda8c0b5f43666da9d03f809bb12
+0 5 E-6 101 .. ..
+pattern 102 rows 1 width 7 hash 0c227f4a22a91cc7aa376ef6af6ddb00c0934f4e558dec6ded38e87d0ad0e1fc
+0 6 F-6 102 .. ..
+pattern 103 rows 1 width 8 hash d51e41759eb74753c1ea8acb4f2d8194af1f54a6d9f571a94aee2de98beda0fb
+0 7 F#6 103 .. ..
+pattern 104 rows 1 width 9 hash 16a935978d2a9ea81679b98e38f4e5321afa5f941033fd65011e22bb0c79ef79
+0 8 G-6 104 .. ..
+pattern 105 rows 1 width 10 hash 28238eb27233528bdacd35c4ac39fc992cabd88162ede179fe4205181fedd3d8
+0 9 G#6 105 .. ..
+pattern 106 rows 1 width 11 hash dc40b6302537b664ffd83c6a83ce6e22c1ceccc19232783e2a3b490985c39bac
+0 10 A-6 106 .. ..
+pattern 107 rows 1 width 12 hash 8b4d4f85839ba86bd71700e697efce4e74195be3fd8338ca0ff58c7e18993049
+0 11 A#6 107 .. ..
+pattern 108 rows 1 width 13 hash ba13337c09647deb4295da2d9a30334a23ccdc951e0a9277c64e7e2b613cffe7
+0 12 B-6 108 .. ..
+pattern 109 rows 1 width 14 hash c268451a2b1a16b60fe7934de0c6a6bad21dbcaead745add4f991ac677ad2055
+0 13 C-7 109 .. ..
+pattern 110 rows 1 width 15 hash dbe0fa944b77679d7fd6bee80ff93a467359bbca93dc6dab4ae531138249d1d0
+0 14 C#7 110 .. ..
+pattern 111 rows 1 width 16 hash 83468d26c9513f3a8c39191a46394673c1dcee132865b8d0afec9f7d86b8d818
+0 15 D-7 111 .. ..
+pattern 112 rows 1 width 17 hash e121bb2d48871dbcbd8959f77c8c2d6009fa3c5842de16ac8d04d1aa500e3891
+0 16 D#7 112 .. ..
+pattern 113 rows 1 width 18 hash 0c34318d8476b9fae578068e6148b7f8a7fd97e6f94fff8f95c0ae5f375ad8f2
+0 17 E-7 113 .. ..
+pattern 114 rows 1 width 19 hash 7a1681eddba6fb149ad2c037a3b1761c892dce3af6c20090184c6c367b41c739
+0 18 F-7 114 .. ..
+pattern 115 rows 1 width 20 hash 0752441c66dce5ec33b10cc026358fdaad7d32a6446a4f162260f63d4f6218f5
+0 19 F#7 115 .. ..
+pattern 116 rows 1 width 21 hash 92a179a834dc70250146a161a88ef77d99e6e210d66a9936898c7476c26ecfca
+0 20 G-7 116 .. ..
+pattern 117 rows 1 width 22 hash b8b49fead7d4765ef3ae528c1e4c9c269e908f783147a1b960e7b5a5a84b0505
+0 21 G#7 117 .. ..
+pattern 118 rows 1 width 23 hash 9666742ebe24ae0f374e0ff58bb3dcd9eb6d9a7864c95fe3a7a0923fd5189af0
+0 22 A-7 118 .. ..
+pattern 119 rows 1 width 24 hash 00630d73e94e744d189d24a6d135e79564f549dec827771bf76be3174ae21b6b
+0 23 A#7 119 .. ..
+pattern 120 rows 1 width 25 hash 55b518ab7d268a40f1cfb9b5701862a082525087ba9ed661bda26807ef6dd4fa
+0 24 B-2 120 .. ..
+pattern 121 rows 1 width 26 hash b2ae40eb05850a679c7ca77304b9485172c1465bd5ec0e950cc5a3cf3116e2da
+0 25 C-3 121 .. ..
+pattern 122 rows 1 width 27 hash 160befdfcfa10e4e3df2119d4f937b48b00bd2d4259b9c66f56315349b49547e
+0 26 C#3 122 .. ..
+pattern 123 rows 1 width 28 hash 8a94e057f6b5557618b7d6ee4fe12f218ea7be5b8b3ce61b9e3951e25922196b
+0 27 D-3 123 .. ..
+pattern 124 rows 1 width 29 hash 4139bf2950da585b654d3eda6433f48b06a39eccd3f02f1024f278f89b0b2cad
+0 28 D#3 124 .. ..
+pattern 125 rows 1 width 30 hash accc0c31dea2117aff94631e7c4c07ca2a1b83a1d1c4ca5683f2abd99b1194d8
+0 29 E-3 125 .. ..
+pattern 126 rows 1 width 31 hash 7380286d2d73da8f56750d258172cccb95740c36d2d7dd86aeb150eb764f679a
+0 30 F-3 126 .. ..
+pattern 127 rows 1 width 32 hash a221d159c26c0c109da3a498bbad40defa30d318d911d1cb40f70a178328c707
+0 31 F#3 127 .. ..
+pattern 128 rows 1 width 1 hash 391c21723c34c684e62308b782d181d32645c23823c96dc4d555758b3c4da088
+0 0 G-3 128 .. ..
+pattern 129 rows 1 width 2 hash 4f2677e7069fb41dd275d9319ed7acd06a192f4e2b52ffd7211796171bbd2785
+0 1 G#3 129 .. ..
+pattern 130 rows 1 width 3 hash 931f0505d609b33c305a3414f480ef8c4a6bfb0b627ce03473b939a0f7ae4817
+0 2 A-3 130 .. ..
+pattern 131 rows 1 width 4 hash 9713c1e785a26aa2962217666b8cf88abc8eade38e8b14100d5fbde8f872bd4c
+0 3 A#3 131 .. ..
+pattern 132 rows 1 width 5 hash eeda895affb325dc6c782c33821065f1574bc8a53c001d1f44e1fedeae842713
+0 4 B-3 132 .. ..
+pattern 133 rows 1 width 6 hash fa5e23e5402f3705da0f389631f662859d13d7a522366b8ccd65089fe503ad12
+0 5 C-4 133 .. ..
+pattern 134 rows 1 width 7 hash ddc73ee4b150815c66cca7902e6570048c0038f1b73d3f966474df379b1ea1fd
+0 6 C#4 134 .. ..
+pattern 135 rows 1 width 8 hash f3076d20287b72dda81d4bbc49a928803eb50181f48ec339d94ac03e0778c0e8
+0 7 D-4 135 .. ..
+pattern 136 rows 1 width 9 hash 68f3b122f40ba404d1fca8bf946a5358cf2ba443130440089f77ce0f94ee52c9
+0 8 D#4 136 .. ..
+pattern 137 rows 1 width 10 hash d7e6bf60ca28b091889df8f14b1f8e4218de8f88099a0bde79af14955d719d4f
+0 9 E-4 137 .. ..
+pattern 138 rows 1 width 11 hash 1fb15ee85353daaceba2e00072439177fd35a7c53d2baeabba69f2400c4ba5f8
+0 10 F-4 138 .. ..
+pattern 139 rows 1 width 12 hash 08a68b2d0af9d4da4c9075def151485c9b611d85077a101ccc4b4fc05bf8f7c5
+0 11 F#4 139 .. ..
+pattern 140 rows 1 width 13 hash 4ddae6601aece4513608e67409af8a4cf19b5a25c5de9093681bee0bc524e036
+0 12 G-4 140 .. ..
+pattern 141 rows 1 width 14 hash 8213f85bb6f230bd520042a656bc183268d39426a1476717b294fd2da301557c
+0 13 G#4 141 .. ..
+pattern 142 rows 1 width 15 hash f489a8bab724c29f429e2f40aa525d10b271aaf2356eb41f2dc26bda4ff89ee2
+0 14 A-4 142 .. ..
+pattern 143 rows 1 width 16 hash 0f340e86e000adeef59ca29fac8a1f2ab0fb13806285e838fefe4247bced3b26
+0 15 A#4 143 .. ..
+pattern 144 rows 1 width 17 hash ff27d5cf28c2a19cac81ef68f5adeccaa5278d78c60418cfe12528cdc8c90a56
+0 16 B-4 144 .. ..
+pattern 145 rows 1 width 18 hash 03a1259b0e10b55a6241ce7561fb153ef4202be984001eadbef12a3219f16f46
+0 17 C-5 145 .. ..
+pattern 146 rows 1 width 19 hash e03a41be981a71d7d095cccf4588aaff72d2a6b141fd3029cf37417de06f3beb
+0 18 C#5 146 .. ..
+pattern 147 rows 1 width 20 hash 46df3768144113d6f55dce072d3500425fc36113c4b2837ae3dd928bfd2e5bf8
+0 19 D-5 147 .. ..
+pattern 148 rows 1 width 21 hash 65cb0479d924cdae51ed7b0cb06f2171a01b4a6108c1b4a0bedbed554d30be60
+0 20 D#5 148 .. ..
+pattern 149 rows 1 width 22 hash 2373402263e3b48e6955e66cf3d75989570f238af55c9dd85372784f0deaf5be
+0 21 E-5 149 .. ..
+pattern 150 rows 1 width 23 hash 42cd78311c96f8a0065e37ee836edea4a6a9b628b84c291a57a1e450d486bcd0
+0 22 F-5 150 .. ..
+pattern 151 rows 1 width 24 hash 3ec478d3618a30a28bbe0cf2ce6975f0022afac059b1e97f47c183686ff7c893
+0 23 F#5 151 .. ..
+pattern 152 rows 1 width 25 hash 7b231366a7fcc86878ca141d0464532749c93d0e6d8aa43e6581e45a9f499fcb
+0 24 G-5 152 .. ..
+pattern 153 rows 1 width 26 hash 8545094175443e274b656e1a164b5ba5b38cbe9514b935325379aa35f360f311
+0 25 G#5 153 .. ..
+pattern 154 rows 1 width 27 hash aa3de8b4a06aee1b164599515f77e06b9220b3094c9a4edf9f0f35f0a06979c5
+0 26 A-5 154 .. ..
+pattern 155 rows 1 width 28 hash dede61d8a77ac6a876f57f52869f82d09bce06665705da8225f50b8e0655bb21
+0 27 A#5 155 .. ..
+pattern 156 rows 1 width 29 hash eb20516f88ffa808768d0ae21531b74a42bc245b1f73d5596edf3659702c53a5
+0 28 B-5 156 .. ..
+pattern 157 rows 1 width 30 hash f458593825318c2200b94248d38c9c7d3e13f1cc516e508dd3ab3f5cdc29f579
+0 29 C-6 157 .. ..
+pattern 158 rows 1 width 31 hash 5911a421e80cb32db35e730ae50065dc674bdd6098809b0e410298d4434e1458
+0 30 C#6 158 .. ..
+pattern 159 rows 1 width 32 hash a50d9ec20805797bb62f759c421457a7635c4f273caa9e6f4055f58958a6a935
+0 31 D-6 159 .. ..
+pattern 160 rows 1 width 1 hash 72ac63151d3daa66d4978fb45c7de1a762fa9c5fba99abfebb02dc61bb80ba06
+0 0 D#6 160 .. ..
+pattern 161 rows 1 width 2 hash 82fd6d29d123dc973d8949bc367e9809207bcb66df5aff931a6383c26ccf0ade
+0 1 E-6 161 .. ..
+pattern 162 rows 1 width 3 hash 3790b4cb2bbf21a4dde0e7bd672d525a22864c3598d5332406fa1dbde3f26690
+0 2 F-6 162 .. ..
+pattern 163 rows 1 width 4 hash 2e3126c3cedfbce26342de1bcb64852d9dad2d6a8b3247f68c60eab8c03a30a5
+0 3 F#6 163 .. ..
+pattern 164 rows 1 width 5 hash 544c19f3365cb2c5faf3a3d61af6bd547477fcb5ebb3d434a6851ed8fe4e6ffa
+0 4 G-6 164 .. ..
+pattern 165 rows 1 width 6 hash c312fd9c46702679760fa48f97f851d5c1e6e370d4f689efd2c430b9fb028b45
+0 5 G#6 165 .. ..
+pattern 166 rows 1 width 7 hash 82dba2df08efc8a73cfb52fe5aa5499993f20285db5b3d28f4c5a6130700f2b3
+0 6 A-6 166 .. ..
+pattern 167 rows 1 width 8 hash 5fa3720c8277fff7d16f68279cb9613e5539701adbb7be88353ad1a6af5304b0
+0 7 A#6 167 .. ..
+pattern 168 rows 1 width 9 hash 16a1ba59f0a609547bcadb9643b6828dc526d2bcfc6978b5e0ac35670c75fc28
+0 8 B-6 168 .. ..
+pattern 169 rows 1 width 10 hash 1c6795e94c7f88e33ffe674f505f021b5235060448441a186455f2fcd7ec3849
+0 9 C-7 169 .. ..
+pattern 170 rows 1 width 11 hash 22472980817108c28143a6c398f5a1d64861db32061f35f54fc6eaa66b728941
+0 10 C#7 170 .. ..
+pattern 171 rows 1 width 12 hash bde23b7493eef99fce70ab59a2784adfb7d11434766b5060a6ed6884f46631ed
+0 11 D-7 171 .. ..
+pattern 172 rows 1 width 13 hash 19d13bdf077b170af88bfd4219d56b9c598cfad8afc2b6f9f2c677b014f673c8
+0 12 D#7 172 .. ..
+pattern 173 rows 1 width 14 hash 76e23204eb9361ba95545986fec06e537b1c38788c317d88f956768531a16f97
+0 13 E-7 173 .. ..
+pattern 174 rows 1 width 15 hash 096ce7be43014371a75df02b149a0c6161bb318c7891b223b095bdba71483139
+0 14 F-7 174 .. ..
+pattern 175 rows 1 width 16 hash a310dea34a4576b519a21465a16330c9fff673e5401db86a335f48e162b034ca
+0 15 F#7 175 .. ..
+pattern 176 rows 1 width 17 hash 4196c4765ad448128d5b46b92d21ba1223c4cfd6e838a2b057026ed1d2ab1ce8
+0 16 G-7 176 .. ..
+pattern 177 rows 1 width 18 hash 7a8bef5a75aa36f2b65af0883569c156fa2fc7631ee36e7c3ae0068dd51ac767
+0 17 G#7 177 .. ..
+pattern 178 rows 1 width 19 hash 802bf050ddff4538197132c50cddc7aa46fd7fb1161f7ac9d926cd3bf06106f3
+0 18 A-7 178 .. ..
+pattern 179 rows 1 width 20 hash 96c88be7f7492b62152587867f23aeff4eea61d024adc11c1b7c95be9a2276fc
+0 19 A#7 179 .. ..
+pattern 180 rows 1 width 21 hash 9c4ee424d2c41e0c542ed421d02570120e1c2a677b985606af541aa284b7a689
+0 20 B-2 180 .. ..
+pattern 181 rows 1 width 22 hash fd4ab2891e312f6546d0ca26a8b0d26c20af6e5d152c959e55035db57f208999
+0 21 C-3 181 .. ..
+pattern 182 rows 1 width 23 hash 97426f31eb73573b09e73481d44f89f5c3327b2ccd450fc702ac08ed0e2f0f4f
+0 22 C#3 182 .. ..
+pattern 183 rows 1 width 24 hash 17ef43ced8fefc10b68b5530b42c2058aae20e918a22376979d5cb0c5684d80b
+0 23 D-3 183 .. ..
+pattern 184 rows 1 width 25 hash 793a5964933d1401660716e6f6c5b63f71a0ef8837407b072cb4d2d1577ea4c8
+0 24 D#3 184 .. ..
+pattern 185 rows 1 width 26 hash be22353246b920deb0f3488e13c749fd50c92a4dcd7a867d9ed392480e316509
+0 25 E-3 185 .. ..
+pattern 186 rows 1 width 27 hash cf8c2cb525f94e2c18c22019d5994485151e6a0a8aa85eace758ab4599f16714
+0 26 F-3 186 .. ..
+pattern 187 rows 1 width 28 hash 4db020abfcadad88cb9c6eb9961ad7ca145243f0a47f9bdb66ff1bcec360453a
+0 27 F#3 187 .. ..
+pattern 188 rows 1 width 29 hash 2f6e9a188e3572fcc0a5803a14e8721023191e1572fa6a62622acd70cb2d3d56
+0 28 G-3 188 .. ..
+pattern 189 rows 1 width 30 hash 97034cf9688e60f73b161dea47b113d65bf7bd17b83f3803cd8ede9cb3c6a1b6
+0 29 G#3 189 .. ..
+pattern 190 rows 1 width 31 hash fe12d82335802af94bb984ef83cae2c27e7129c19ed5291d8c9ee86bc733a3ac
+0 30 A-3 190 .. ..
+pattern 191 rows 1 width 32 hash 50b67f610c8c9174963fd0f23cfe5e42ee1afc9164006c6433a893be80ac7077
+0 31 A#3 191 .. ..
+pattern 192 rows 1 width 1 hash 4ad4b8031477d569ed5bf23d9701911a692cbfd29f250820ecdc86deadae3abf
+0 0 B-3 192 .. ..
+pattern 193 rows 1 width 2 hash 59879d1d05466352c36c25373b0c3ae1df2ba43d1c15ba349bd19558368569b0
+0 1 C-4 193 .. ..
+pattern 194 rows 1 width 3 hash 84d9f2db8282588d2386917ee43839a2d6a7645322cf0735eb1df12700088d6c
+0 2 C#4 194 .. ..
+pattern 195 rows 1 width 4 hash c41dd9b169732a432576fe39cd7ed70fa4d8659a36d4167f15d4185800450e97
+0 3 D-4 195 .. ..
+pattern 196 rows 1 width 5 hash d54780e20368b6f566469c6579c704d180e7219c99f2a84e6948d465d5f7cafb
+0 4 D#4 196 .. ..
+pattern 197 rows 1 width 6 hash d68d9bcee67bfc3637a285a9580af4990c864f87c93fd281aefa262265cba450
+0 5 E-4 197 .. ..
+pattern 198 rows 1 width 7 hash 38b63664c4c92d9b94808f825cb85821ff9a462af7cb21a78c954a3f62a86e70
+0 6 F-4 198 .. ..
+pattern 199 rows 1 width 8 hash f38ba832595b79d4770822a2fa591cc8b877f6979a0e1bbd5a99ff16592f34ae
+0 7 F#4 199 .. ..
+pattern 200 rows 1 width 9 hash d4c2208570c07e08a6f571765df07bdbde9e33efb6f90ebb3912b3f737b3d92a
+0 8 G-4 200 .. ..
+pattern 201 rows 1 width 10 hash 3dab017512d4c19ad6a8d63e6c6f61199424039cb00d3660e76035d020df55a3
+0 9 G#4 201 .. ..
+pattern 202 rows 1 width 11 hash a742badbc9e2058a70e8d24bfae7e7877b71f535385816b42ed3799ca23f2937
+0 10 A-4 202 .. ..
+pattern 203 rows 1 width 12 hash 62ede9b41225d017261cb479ebdac1f2fe82a81b05b7f7bd8d4d23bb360e3867
+0 11 A#4 203 .. ..
+pattern 204 rows 1 width 13 hash 9261e672ade5a56ccd971ac8e7f3222135aad6748d98dd22e041a6c097b64352
+0 12 B-4 204 .. ..
+pattern 205 rows 1 width 14 hash 722c39ccf2e457d5d8900fc9e2794f75b7fc483d3f892e9985aebc07753737f8
+0 13 C-5 205 .. ..
+pattern 206 rows 1 width 15 hash 4303baa7df2af20c2ea6f89836c66cdde88297fa1a3f1a319f7480018ab8191f
+0 14 C#5 206 .. ..
+pattern 207 rows 1 width 16 hash 1f394f419abefa7bed0c73eba9ac51cf1dbf6a7bfda73a8dd3319b8cebf5da86
+0 15 D-5 207 .. ..
+pattern 208 rows 1 width 17 hash d83ce9ba72b236909c7645b2a83118a2a5b8f374f2cbd49d4e46eb078369aee1
+0 16 D#5 208 .. ..
+pattern 209 rows 1 width 18 hash 8950850b2f24b222f2a17f540d47b9c9dd8272993f3e34b737c71d997af22b3c
+0 17 E-5 209 .. ..
+pattern 210 rows 1 width 19 hash 17d27a734649b3cdb5b34e19c479cf7de4a6a12f2e3f174a802be038a438d23b
+0 18 F-5 210 .. ..
+pattern 211 rows 1 width 20 hash 0a631ce613b2eae428821cb7c620cc51da502ad10d9d49e69fca66095b6b2db7
+0 19 F#5 211 .. ..
+pattern 212 rows 1 width 21 hash 375f7419c5bd81965cf08477a61e400d6ae7a3e64ab60dc87f5f6498c5391295
+0 20 G-5 212 .. ..
+pattern 213 rows 1 width 22 hash cc591d606c94fe8f1ab8db2becc858186fcb3f2b384eccf717fa401ff8e5fd7f
+0 21 G#5 213 .. ..
+pattern 214 rows 1 width 23 hash b2e145d62c3ca424e89ed3edf955dfb2001013219114d8f26917e2dd8bb0a743
+0 22 A-5 214 .. ..
+pattern 215 rows 1 width 24 hash 494453dfad4ff15114373b09fc36f3b092ba188f25c172d08e6a2ad26ab3ad99
+0 23 A#5 215 .. ..
+pattern 216 rows 1 width 25 hash a2c44812096bea57acdf6a1540d079779566325032fe4530e843f2f295e603fa
+0 24 B-5 216 .. ..
+pattern 217 rows 1 width 26 hash fec5e48797f28eb28ef8b2423a48955535173c267cacaa15aaee9e87574fe5bd
+0 25 C-6 217 .. ..
+pattern 218 rows 1 width 27 hash 9c3e86b99fee83e5e183ae64d3290a4bef7b0b1781936670e97a7064a7373803
+0 26 C#6 218 .. ..
+pattern 219 rows 1 width 28 hash b30a49369c8cd3098a29e045715a9d85dd51a6a52894b067c38d3501bc6985e7
+0 27 D-6 219 .. ..
+pattern 220 rows 1 width 29 hash b589090e6b3943fba7416572a76bdd7e202567c2dce217946dbc95aa63c6c568
+0 28 D#6 220 .. ..
+pattern 221 rows 1 width 30 hash 53c11a2784eee3183d4ffa964258b2f3cb8820032721eb83cfd63f532e980a9b
+0 29 E-6 221 .. ..
+pattern 222 rows 1 width 31 hash 8a53996135c1d1ec718bb0186382edf926771db27549c420c8ab0189e59d2883
+0 30 F-6 222 .. ..
+pattern 223 rows 1 width 32 hash cb8c442a51051d8b08a7955d6f29f5d304852338c05f054e9168a6279716170f
+0 31 F#6 223 .. ..
+pattern 224 rows 1 width 1 hash aba25f5ce1eceedce35f71e9750363c3025a1e291e32f879b6eac28b5f32346d
+0 0 G-6 224 .. ..
+pattern 225 rows 1 width 2 hash ff1b97d3a1080222af3daf79521df5a0e77e3487dc667bc8fe51f4c553c52a12
+0 1 G#6 225 .. ..
+pattern 226 rows 1 width 3 hash cec57f36e31c452c2247ec279f40be020121cc404190ea366dd4308187511fb5
+0 2 A-6 226 .. ..
+pattern 227 rows 1 width 4 hash a953efe09139582c5864ab8d7b7e7ad8b6815a6757bc5a6866d61d73d9e30d66
+0 3 A#6 227 .. ..
+pattern 228 rows 1 width 5 hash 0aa924624888ae19d2f49c48779f50662055f706ab4db46c4209a536a9178dd2
+0 4 B-6 228 .. ..
+pattern 229 rows 1 width 6 hash f92d84a3c1bd145b6b272e475e63681e9051baea93517d4a858688c0244b4e88
+0 5 C-7 229 .. ..
+pattern 230 rows 1 width 7 hash 668b920874cf1746c42eebd247d7fcdef5352a0e3189283aa1761d6ab67abc4b
+0 6 C#7 230 .. ..
+pattern 231 rows 1 width 8 hash 931f9888f417218ba14421842ef8886439ddfec67b5a7bfb46e5e8f08652e118
+0 7 D-7 231 .. ..
+pattern 232 rows 1 width 9 hash bf20d89a4babfb485ca3f854ff884d275e3d99542f26b25e2620b7ba0d5f77c2
+0 8 D#7 232 .. ..
+pattern 233 rows 1 width 10 hash ab5d2e8801efb579b84f060cbb529532fa0f9652c10508c9bc2b57e05f3bd5ca
+0 9 E-7 233 .. ..
+pattern 234 rows 1 width 11 hash 8f893d49111a057608504656c183959b95ce9c9da60db9ba8f202aaf1455a9be
+0 10 F-7 234 .. ..
+pattern 235 rows 1 width 12 hash 0f65da10bbf2d4e6e604c4a185d4c9e6c250cb4ebc2622377d025ba61fb45a33
+0 11 F#7 235 .. ..
+pattern 236 rows 1 width 13 hash 40d7d8bcbae9c1ccf3eb5664a12d660f1b8c054c21e48433dccf522e03b0007b
+0 12 G-7 236 .. ..
+pattern 237 rows 1 width 14 hash 833f60f96746c951ffb41a839f0742b5f46bd259d84875ba358c9aa362ecbaa6
+0 13 G#7 237 .. ..
+pattern 238 rows 1 width 15 hash b72c7dfcf98763963a0048a96adf7bd02c541b51d0003831c1271beea1b06c33
+0 14 A-7 238 .. ..
+pattern 239 rows 1 width 16 hash 23838a966b8c369fba3ba63dd6cef6d7f27037eb105e0493418193f45fbb126e
+0 15 A#7 239 .. ..
+[text]
+title "test"
+message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+[derive bass]
+unavailable
+[info]
+bassread none

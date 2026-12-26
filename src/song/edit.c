@@ -162,6 +162,7 @@ uint32_t tabby_edit_source_channels(int format)
 	case TABBY_SONG_FORMAT_OKT: return 8;
 	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_MDL:
+	case TABBY_SONG_FORMAT_PSM16:
 	case TABBY_SONG_FORMAT_ULT: return 32;
 	case TABBY_SONG_FORMAT_STM: return 4;
 	case TABBY_SONG_FORMAT_FAR: return 17;
@@ -180,6 +181,7 @@ static uint32_t source_rows(int format)
 	case TABBY_SONG_FORMAT_OKT: return 200;
 	case TABBY_SONG_FORMAT_FAR: return 1023;
 	case TABBY_SONG_FORMAT_MDL: return 256;
+	case TABBY_SONG_FORMAT_PSM16: return 255;
 	}
 	return 65535;
 }
@@ -571,6 +573,9 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	} else if (format == TABBY_SONG_FORMAT_ULT) {
 		vol_ok |= in_range(vol, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
 		fx_ok |= in_range(fx, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
+	} else if (format == TABBY_SONG_FORMAT_PSM || format == TABBY_SONG_FORMAT_PSM16) {
+		vol_ok |= format == TABBY_SONG_FORMAT_PSM ? vol == TABBY_CMD_PSM_VOLUME : vol == TABBY_CMD_IT_VOLUME && c->param[0] <= 64;
+		fx_ok |= in_range(fx, TABBY_CMD_PSM_FX, TABBY_CMD_PSM_FX + 255);
 	} else if (format == TABBY_SONG_FORMAT_FAR) {
 		vol_ok |= vol == TABBY_CMD_FAR_VOLUME;
 		fx_ok |= (in_range(fx, TABBY_CMD_FAR_FX, TABBY_CMD_FAR_FX + 15) && c->param[1] < 16)

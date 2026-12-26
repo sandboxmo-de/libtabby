@@ -836,6 +836,110 @@ static void mdl_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 }
 
 /* ------------------------------------------------------------------------ */
+/* PSM and PSM16 cells (SPEC-load-psm 2.3 and 3.3) */
+
+/* Command c of a PSM with parameter p. Sinaria's variant has other scales. */
+static struct cmd psm_effect(int c, int p, int sinaria)
+{
+	const int x = p >> 4, y = p & 15, porta = sinaria ? p : p < 4 ? 0xF0 + p : p >> 2;
+	struct cmd r;
+
+	r.c = TABBY_ITR_FX_NONE;
+	r.p = 0;
+	switch (c) {
+	case 0x01: r.c = FX('D'); r.p = (sinaria ? 16 * y : (p & 0x1E) << 3) + 15; break;
+	case 0x02: r.c = FX('D'); r.p = sinaria ? 16 * y : p << 3 & 0xF0; break;
+	case 0x03: r.c = FX('D'); r.p = 0xF0 | (sinaria ? p : p >> 1); break;
+	case 0x04: r.c = FX('D'); r.p = sinaria ? y : p < 2 ? 0xF0 + p : p >> 1 & 15; break;
+	case 0x0B: r.c = FX('F'); r.p = 0xF0 | porta; break;
+	case 0x0C: r.c = FX('F'); r.p = porta; break;
+	case 0x0D: r.c = FX('E'); r.p = 0xF0 | porta; break;
+	case 0x0E: r.c = FX('E'); r.p = porta; break;
+	case 0x0F: r.c = FX('G'); r.p = sinaria ? p : p >> 2; break;
+	case 0x10: r.c = FX('L'); r.p = p & 0xF0; break;
+	case 0x11: r.c = FX('S'); r.p = 0x10 + (p & 1); break;
+	case 0x12: r.c = FX('L'); r.p = x; break;
+	case 0x13: r.c = FX('S'); r.p = p; break;
+	case 0x15: r.c = FX('H'); r.p = p; break;
+	case 0x16: r.c = FX('S'); r.p = 0x30 + y; break;
+	case 0x17: r.c = FX('K'); r.p = p & 0xF0; break;
+	case 0x18: r.c = FX('K'); r.p = p; break;
+	case 0x1F: r.c = FX('R'); r.p = p; break;
+	case 0x20: r.c = FX('S'); r.p = 0x40 + y; break;
+	case 0x29: r.c = FX('O'); r.p = p; break;
+	case 0x2A: r.c = FX('Q'); r.p = p; break;
+	case 0x2B: r.c = FX('S'); r.p = 0xC0 + y; break;
+	case 0x2C: r.c = FX('S'); r.p = 0xD0 + y; break;
+	case 0x33: r.c = FX('B'); r.p = p >> 1; break;
+	case 0x34: r.c = FX('C'); break;
+	case 0x35: r.c = FX('S'); r.p = 0xB0 + y; break;
+	case 0x36: r.c = FX('S'); r.p = 0xE0 + y; break;
+	case 0x3D: r.c = FX('A'); r.p = p; break;
+	case 0x3E: r.c = FX('T'); r.p = p; break;
+	case 0x47: r.c = FX('J'); r.p = p; break;
+	case 0x48: r.c = FX('S'); r.p = 0x20 + y; break;
+	case 0x49: r.c = FX('S'); r.p = 0x80 + y; break;
+	}
+	return r;
+}
+
+static struct cmd psm16_effect(int c, int p)
+{
+	/* the commands that keep their parameter, and S's, which have a high digit in front of the low one */
+	static const struct { uint8_t c; char letter; uint8_t special; } table[] = {
+		{ 0x0B, 'F', 0 }, { 0x0D, 'E', 0 }, { 0x0E, 'G', 0 }, { 0x0F, 'S', 0x10 }, { 0x14, 'H', 0 }, { 0x15, 'S', 0x30 },
+		{ 0x1E, 'R', 0 }, { 0x1F, 'S', 0x40 }, { 0x28, 'O', 0 }, { 0x2A, 'S', 0xC0 }, { 0x2B, 'S', 0xD0 }, { 0x32, 'B', 0 },
+		{ 0x33, 'C', 0 }, { 0x34, 'S', 0xB0 }, { 0x35, 'S', 0xE0 }, { 0x3C, 'A', 0 }, { 0x3D, 'T', 0 }, { 0x46, 'J', 0 },
+		{ 0x47, 'S', 0x20 }, { 0x48, 'S', 0x80 },
+	};
+	const int y = p & 15;
+	struct cmd r;
+	size_t i;
+
+	r.c = TABBY_ITR_FX_NONE;
+	r.p = 0;
+	switch (c) {
+	case 0x01: r.c = FX('D'); r.p = 16 * y + 15; break;
+	case 0x02: r.c = FX('D'); r.p = 16 * y; break;
+	case 0x03: r.c = FX('D'); r.p = 0xF0 | p; break;
+	case 0x04: r.c = FX('D'); r.p = y; break;
+	case 0x0A: r.c = FX('F'); r.p = 0xF0 | p; break;
+	case 0x0C: r.c = FX('E'); r.p = 0xF0 | p; break;
+	case 0x10: r.c = FX('L'); r.p = 16 * y; break;
+	case 0x11: r.c = FX('L'); r.p = y; break;
+	case 0x16: r.c = FX('K'); r.p = 16 * y; break;
+	case 0x17: r.c = FX('K'); r.p = y; break;
+	case 0x29: r.c = FX('Q'); r.p = y; break;
+	}
+	for (i = 0; i < sizeof(table) / sizeof(table[0]); i++)
+		if (table[i].c == c) {
+			r.c = FX(table[i].letter);
+			r.p = table[i].letter == 'S' ? table[i].special + y : p;
+		}
+	return r;
+}
+
+static void psm_cell(const tabby_song_sequence *q, const struct tabby_song_cell *in, struct tabby_itr_cell *out)
+{
+	const int old = q->profile.format == TABBY_SONG_FORMAT_PSM16;
+
+	memset(out, 0, sizeof(*out));
+	out->note = in->note;
+	out->instrument = in->instrument;
+	if (in->type[0] == TABBY_CMD_PSM_VOLUME || in->type[0] == TABBY_CMD_IT_VOLUME) {
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = (uint8_t)(in->type[0] == TABBY_CMD_IT_VOLUME ? in->param[0] : (imin(in->param[0], 127) + 1) / 2);
+	}
+	if (in->type[1] >= TABBY_CMD_PSM_FX && in->type[1] <= TABBY_CMD_PSM_FX + 255) {
+		const int c = in->type[1] - TABBY_CMD_PSM_FX;
+		const struct cmd r = old ? psm16_effect(c, in->param[1]) : psm_effect(c, in->param[1], q->facts[0]);
+
+		out->ft = (uint8_t)r.c;
+		out->fp = (uint8_t)r.p;
+	}
+}
+
+/* ------------------------------------------------------------------------ */
 /* S3M cells (SPEC-load-s3m 6.1) */
 
 void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
@@ -1762,6 +1866,7 @@ static uint32_t rewrite_order(const tabby_song_sequence *q)
 	case TABBY_SONG_FORMAT_669:
 	case TABBY_SONG_FORMAT_FAR:
 	case TABBY_SONG_FORMAT_MDL:
+	case TABBY_SONG_FORMAT_PSM:
 		return R;
 	case TABBY_SONG_FORMAT_MOD: {
 		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest pattern of
@@ -1829,6 +1934,10 @@ static void source_cell(const tabby_song_sequence *q, unsigned gus, const struct
 		break;
 	case TABBY_SONG_FORMAT_MDL:
 		mdl_cell(in, out, &s->dropped);
+		break;
+	case TABBY_SONG_FORMAT_PSM:
+	case TABBY_SONG_FORMAT_PSM16:
+		psm_cell(q, in, out);
 		break;
 	case TABBY_SONG_FORMAT_ULT:
 		ult_cell(in, out, &s->dropped);

@@ -501,6 +501,9 @@ int tabby_import_reserve_omissions(struct tabby_import *imp, uint32_t n);
 int tabby_import_samples(struct tabby_import *imp, uint32_t count);
 int tabby_import_instrument_slots(struct tabby_import *imp, uint32_t count);
 struct tabby_song_instrument *tabby_import_instrument(struct tabby_import *imp, uint32_t n);
+/* The note for a byte that a format uses as Schism numbers notes: 1 to 120, 254 a cut,
+ * 255 a key off, and a fade for the others */
+uint16_t tabby_import_raw_note(int b);
 int tabby_import_pattern_slots(struct tabby_import *imp, uint32_t slots);
 /* Allocates pattern p with rows rows and width channels per row, all empty.
  * NULL with no cells when rows or width is 0, or when the cells didn't fit
@@ -578,6 +581,10 @@ int tabby_import_far(struct tabby_import *imp);
 int tabby_probe_far(const void *data, size_t size);
 int tabby_import_mdl(struct tabby_import *imp);
 int tabby_probe_mdl(const void *data, size_t size);
+int tabby_import_psm(struct tabby_import *imp);
+int tabby_probe_psm(const void *data, size_t size);
+int tabby_import_psm16(struct tabby_import *imp);
+int tabby_probe_psm16(const void *data, size_t size);
 int tabby_import_okt(struct tabby_import *imp);
 int tabby_probe_okt(const void *data, size_t size);
 int tabby_import_ult(struct tabby_import *imp);

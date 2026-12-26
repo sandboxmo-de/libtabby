@@ -23,7 +23,7 @@
  *                                 and that asking changes nothing
  *   live-test formats FILE...     an edit, a preview, a snapshot, a rebind, a sample past the
  *                                 count, a tracker key and mutes in a song in each of the
- *                                 formats 669, MTM, STM, OKT, ULT, FAR and MDL
+ *                                 formats 669, MTM, STM, OKT, ULT, FAR, MDL and PSM
  *   live-test played FILE...      the record of the samples and instruments played
  *   live-test oom FILE...         every allocation of a pool failed in turn
  *   live-test pool-fuzz FILE...   random previews, banks dropped at once, players that go
@@ -1996,7 +1996,8 @@ static void snapshot(int n, char **files)
 	printf("     %lu snapshots, %lu voices, %lu levels\n", shots, voices, levels);
 }
 
-/* The first sample that starts with a sound and plays for a while, or 0 */
+/* The first sample that starts with a sound and plays for a while, or 0. A loop of a few
+ * frames ends at higher notes, and a sample with a very low rate at once. */
 static uint32_t audible(const tabby_song_bank *bank)
 {
 	uint32_t i, k;
@@ -2004,7 +2005,8 @@ static uint32_t audible(const tabby_song_bank *bank)
 	for (i = 1; i <= tabby_song_bank_count(bank); i++) {
 		const struct tabby_song_sample *s = tabby_song_bank_sample(bank, i);
 
-		if (!s || !s->data || !s->volume
+		if (!s || !s->data || !s->volume || s->c5speed < 1000 || s->c5speed > 1000000
+		    || (s->flags & TABBY_SAMPLE_LOOP && s->loop_end - s->loop_start < 4)
 		    || (s->length <= 256 && !(s->flags & (TABBY_SAMPLE_LOOP | TABBY_SAMPLE_SUSTAIN))))
 			continue;
 		for (k = 0; k < s->length && k < 64; k++)
@@ -2074,7 +2076,8 @@ static void format_past_count(const char *file, int k, const struct tabby_song_c
 	if (import(file, r, &song) != TABBY_SONG_OK)
 		return;
 	past.instrument = (uint16_t)(tabby_song_bank_count(song.bank) + 1);
-	if (past.instrument <= 235 && !(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS) && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
+	if (past.instrument <= 235 && !(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS)
+	    && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
 	    && (p = player_on(&song, &po)) != NULL) {
 		do {
 			tabby_player_render(p, x, 512, TABBY_PLAYER_FLOAT);
@@ -2171,9 +2174,10 @@ static void format_mute(const char *file, int k, const struct tabby_song_cell *c
  * Both are heard, and both snapshots name the sample. */
 static void formats(int n, char **files)
 {
-	enum { FORMATS = 7 };
+	enum { FORMATS = 9 };
 	static const int want[] = { TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_STM,
-		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL };
+		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL,
+		TABBY_SONG_FORMAT_PSM, TABBY_SONG_FORMAT_PSM16 };
 	static struct tabby_player_voice v[VOICES];
 	int songs[FORMATS][RULES] = { { 0 } }, i, k, f;
 
@@ -2199,6 +2203,9 @@ static void formats(int n, char **files)
 			memset(&cell, 0, sizeof(cell));
 			cell.note = 61;
 			cell.instrument = (uint16_t)audible(song.bank);
+			/* a song at no volume, or with a first tick longer than format_key()'s blocks */
+			if (!tabby_song_sequence_settings(song.sequence)->mixing_volume || tabby_song_sequence_settings(song.sequence)->tempo < 64)
+				cell.instrument = 0;
 			if (tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS) {
 				/* an instrument that plays the sample with its own number */
 				const struct tabby_song_instrument *in = tabby_song_instruments_get(song.instruments, cell.instrument);

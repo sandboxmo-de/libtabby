@@ -185,6 +185,7 @@ static uint32_t row_limit(const tabby_song_sequence *q, int form)
 		case TABBY_SONG_FORMAT_OKT: return 200;
 		case TABBY_SONG_FORMAT_FAR: return 1023;
 		case TABBY_SONG_FORMAT_MDL: return 256;
+		case TABBY_SONG_FORMAT_PSM16: return 255;
 		}
 	return 65535;
 }
@@ -199,6 +200,7 @@ static uint32_t channel_limit(const tabby_song_sequence *q, int form)
 		case TABBY_SONG_FORMAT_OKT: return 8;
 		case TABBY_SONG_FORMAT_MTM:
 		case TABBY_SONG_FORMAT_MDL:
+		case TABBY_SONG_FORMAT_PSM16:
 		case TABBY_SONG_FORMAT_ULT: return 32;
 		case TABBY_SONG_FORMAT_STM: return 4;
 		case TABBY_SONG_FORMAT_FAR: return 17;
@@ -283,11 +285,12 @@ static void edit_669(void)
 	tabby_song_release(&song);
 }
 
-/* An MTM, an STM, a FAR and an MDL song without samples or patterns of their own */
+/* An MTM, an STM, a FAR, an MDL and two kinds of PSM song without samples or patterns of their own */
 static void edit_mtm_stm(void)
 {
 	uint8_t f[1040 + 128];
 	struct tabby_song song;
+	int i;
 
 	memset(f, 0, sizeof(f));
 	memcpy(f, "MTM", 3);
@@ -328,6 +331,27 @@ static void edit_mtm_stm(void)
 	CHECK(edit_cell(song.sequence, 1, 64, 32, TABBY_CMD_MDL_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "MDL: channel 32");
 	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_IT_LETTER('B')) == TABBY_SONG_ERR_ARGUMENT, "MDL: an IT effect");
 	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_MDL_VOLUME) == TABBY_SONG_ERR_ARGUMENT, "MDL: a volume as an effect");
+	tabby_song_release(&song);
+
+	CHECK(tabby_song_import("PSM \0\0\0\0FILE", 12, NULL, &song) == TABBY_SONG_OK, "PSM import");
+	CHECK(edit_cell(song.sequence, 1, 1000, 63, TABBY_CMD_PSM_FX + 255) == TABBY_SONG_OK, "PSM: a full pattern");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_PSM_FX + 256) == TABBY_SONG_ERR_ARGUMENT, "PSM: command 256");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_IT_LETTER('B')) == TABBY_SONG_ERR_ARGUMENT, "PSM: an IT effect");
+	tabby_song_release(&song);
+
+	memset(f, 0, sizeof(f));
+	memcpy(f, "PSM\xFE", 4);
+	f[63] = 0x1A;
+	f[65] = 0x10;
+	f[67] = 6;
+	f[68] = 125;
+	for (i = 70; i < 82; i += 2)
+		f[i] = 1;
+	CHECK(tabby_song_import(f, 102, NULL, &song) == TABBY_SONG_OK, "PSM16 import");
+	CHECK(edit_cell(song.sequence, 1, 255, 31, TABBY_CMD_PSM_FX + 255) == TABBY_SONG_OK, "PSM16: a full pattern");
+	CHECK(edit_cell(song.sequence, 1, 256, 0, TABBY_CMD_PSM_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "PSM16: 256 rows");
+	CHECK(edit_cell(song.sequence, 1, 64, 32, TABBY_CMD_PSM_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "PSM16: channel 32");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_PSM_VOLUME) == TABBY_SONG_ERR_ARGUMENT, "PSM16: a volume as an effect");
 	tabby_song_release(&song);
 }
 
@@ -1241,7 +1265,8 @@ static void slides(int n, char **files)
 {
 	static const int formats[] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_MOD,
 		TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_STM, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_OKT,
-		TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL, TABBY_SONG_FORMAT_MO3 };
+		TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL, TABBY_SONG_FORMAT_PSM, TABBY_SONG_FORMAT_PSM16,
+		TABBY_SONG_FORMAT_MO3 };
 	unsigned long cells = 0;
 	int i, k, form, slot, up, songs = 0, okt = 0;
 
@@ -5068,6 +5093,10 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 		c->type[1] = (uint16_t)(TABBY_CMD_MDL_FX + draw() % 22);
 		c->type[2] = (uint16_t)(draw() % 2 ? TABBY_CMD_MDL_VOLUME : 0);
 		c->param[2] = (uint8_t)(c->type[2] ? 1 + draw() % 255 : 0);
+	} else if (format == TABBY_SONG_FORMAT_PSM || format == TABBY_SONG_FORMAT_PSM16) {
+		c->type[0] = format == TABBY_SONG_FORMAT_PSM ? TABBY_CMD_PSM_VOLUME : TABBY_CMD_IT_VOLUME;
+		c->param[0] = (uint8_t)(format == TABBY_SONG_FORMAT_PSM ? draw() : draw() % 65);
+		c->type[1] = (uint16_t)(TABBY_CMD_PSM_FX + draw() % 80);
 	} else if (format == TABBY_SONG_FORMAT_OKT) {
 		c->type[1] = (uint16_t)(TABBY_CMD_OKT_FX + draw() % 40);
 	} else {
@@ -5467,6 +5496,10 @@ static void raw_header(const char *path)
 		CHECK(c->raw_pan == ((was.raw_pan & 0xF0) | (c->pan == 200 ? 12 : 2)), "%s: raw pan %d", path, c->raw_pan);
 	else if (format == TABBY_SONG_FORMAT_MDL)
 		CHECK(c->raw_pan == ((was.raw_pan & 128) | (c->pan == 200 ? 100 : 20)), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_PSM)
+		CHECK(c->raw_pan == (c->pan == 200 ? 72 : 168), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_PSM16)
+		CHECK(c->raw_pan == ((was.raw_pan & 0xF0) | (c->pan == 200 ? 3 : 13)), "%s: raw pan %d", path, c->raw_pan);
 	else if (format == TABBY_SONG_FORMAT_ULT)
 		CHECK(c->raw_pan == (h[0] < 3 ? was.raw_pan : c->pan == 200 ? 12 : 2), "%s: raw pan %d", path, c->raw_pan);
 	else if (format == TABBY_SONG_FORMAT_MO3 && n >= 422)
@@ -5923,7 +5956,7 @@ static void threads(int n, char **files)
 /* One IT cell in the source form (SPEC-edit 3.4) */
 
 static const char *const format_names[] = {
-	"none", "it", "s3m", "xm", "mod", "mo3", "mtm", "669", "stm", "okt", "ult", "far", "mdl",
+	"none", "it", "s3m", "xm", "mod", "mo3", "mtm", "669", "stm", "okt", "ult", "far", "mdl", "psm", "psm16",
 };
 
 /* A pattern staged in the source form, and what the cells read as */
@@ -6184,6 +6217,8 @@ static void source_cells(struct cell_song *s, int all)
 	case TABBY_SONG_FORMAT_ULT: base = TABBY_CMD_ULT_FX; n = 16; break;
 	case TABBY_SONG_FORMAT_FAR: base = TABBY_CMD_FAR_FX; n = 16; break;
 	case TABBY_SONG_FORMAT_MDL: base = TABBY_CMD_MDL_FX; n = 22; break;
+	case TABBY_SONG_FORMAT_PSM:
+	case TABBY_SONG_FORMAT_PSM16: base = TABBY_CMD_PSM_FX; n = 0x4C; break;
 	case TABBY_SONG_FORMAT_MO3: base = TABBY_CMD_MO3 + 3; n = 51; break;
 	}
 	if (f == TABBY_SONG_FORMAT_S3M) {
@@ -6249,7 +6284,10 @@ static void source_cells(struct cell_song *s, int all)
 						}
 						there_and_back(s, &c);
 					}
-			} else if (f == TABBY_SONG_FORMAT_669 || f == TABBY_SONG_FORMAT_STM) {
+			} else if (f == TABBY_SONG_FORMAT_PSM) {
+				c = make_cell(0, 0, TABBY_CMD_PSM_VOLUME, p, base + k, p);
+				there_and_back(s, &c);
+			} else if (f == TABBY_SONG_FORMAT_PSM16 || f == TABBY_SONG_FORMAT_669 || f == TABBY_SONG_FORMAT_STM) {
 				c = make_cell(0, 0, TABBY_CMD_IT_VOLUME, p % 65, base + k, p);
 				there_and_back(s, &c);
 			} else if (f == TABBY_SONG_FORMAT_FAR) {
@@ -6377,6 +6415,11 @@ static void random_source_cell(struct cell_song *s, struct tabby_song_cell *c)
 	case TABBY_SONG_FORMAT_OKT: *c = make_cell(note, ins, 0, 0, TABBY_CMD_OKT_FX + n % 32, p); break;
 	case TABBY_SONG_FORMAT_FAR: *c = make_cell(note, ins, TABBY_CMD_FAR_VOLUME, p, TABBY_CMD_FAR_FX + n % 16, (n >> 8) % 16); break;
 	case TABBY_SONG_FORMAT_MDL: *c = make_cell(note, ins, TABBY_CMD_MDL_FX + n % 16, p, TABBY_CMD_MDL_FX + (n >> 8) % 22, p); break;
+	case TABBY_SONG_FORMAT_PSM:
+	case TABBY_SONG_FORMAT_PSM16:
+		*c = make_cell(note, ins, s->format == TABBY_SONG_FORMAT_PSM ? TABBY_CMD_PSM_VOLUME : TABBY_CMD_IT_VOLUME, p % 65,
+			TABBY_CMD_PSM_FX + n % 0x4A, p);
+		break;
 	case TABBY_SONG_FORMAT_ULT: *c = make_cell(note, ins, TABBY_CMD_ULT_FX + n % 16, p, TABBY_CMD_ULT_FX + (n >> 8) % 16, p); break;
 	case TABBY_SONG_FORMAT_S3M: *c = make_cell(note, ins, draw() % 2 ? TABBY_CMD_IT_VOLUME : 0, p % 65, TABBY_CMD_IT_A + n % 23, p); break;
 	default: *c = make_cell(note, ins, TABBY_CMD_MO3 + 3 + n % 50, p, draw() % 2 ? TABBY_CMD_MO3 + 3 + (n >> 8) % 50 : 0, p); break;
@@ -6603,7 +6646,8 @@ static void it_cell_tests(int n, char **files, int all)
 		/* one song of each format, which BASS plays if it can */
 		if (seen[format] || (!(plays & (1u << TABBY_SONG_RULES_BASS20))
 		    && format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT && format != TABBY_SONG_FORMAT_ULT
-		    && format != TABBY_SONG_FORMAT_FAR && format != TABBY_SONG_FORMAT_MDL))
+		    && format != TABBY_SONG_FORMAT_FAR && format != TABBY_SONG_FORMAT_MDL
+		    && format != TABBY_SONG_FORMAT_PSM && format != TABBY_SONG_FORMAT_PSM16))
 			continue;
 		seen[format] = 1;
 		if (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_STM)
@@ -6613,9 +6657,9 @@ static void it_cell_tests(int n, char **files, int all)
 		for (k = 0; format == TABBY_SONG_FORMAT_MO3 && k < 5; k++)
 			cells_of(files[i], from[k], all);
 	}
-	for (i = TABBY_SONG_FORMAT_S3M, k = 0; i <= TABBY_SONG_FORMAT_MDL; i++)
+	for (i = TABBY_SONG_FORMAT_S3M, k = 0; i <= TABBY_SONG_FORMAT_PSM16; i++)
 		k += seen[i];
-	CHECK(k == 11, "%d of the 11 formats have a song", k);
+	CHECK(k == 13, "%d of the 13 formats have a song", k);
 	CHECK(short_mtm > 0, "no MTM with a break for its short patterns");
 }
 
@@ -8020,7 +8064,8 @@ static void note_range(void)
 {
 	static const int formats[] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_MOD,
 		TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_STM, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_OKT,
-		TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL, TABBY_SONG_FORMAT_MO3 };
+		TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL, TABBY_SONG_FORMAT_PSM, TABBY_SONG_FORMAT_PSM16,
+		TABBY_SONG_FORMAT_MO3 };
 	static const struct { int from, last; } made[] = { { TABBY_SONG_FORMAT_IT, 120 }, { TABBY_SONG_FORMAT_XM, 132 },
 		{ TABBY_SONG_FORMAT_MOD, 189 }, { TABBY_SONG_FORMAT_S3M, 132 }, { TABBY_SONG_FORMAT_MTM, 190 } };
 	struct tabby_song_cell c;

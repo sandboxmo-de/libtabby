@@ -626,6 +626,13 @@ static void column_effect(const struct job *j, struct list *l, struct cmd f)
 	case TABBY_SONG_FORMAT_STM: stm_effect(l, f); return;
 	case TABBY_SONG_FORMAT_669: effect_669(l, f); return;
 	case TABBY_SONG_FORMAT_OKT: okt_effect(l, f); return;
+	case TABBY_SONG_FORMAT_PSM:
+	case TABBY_SONG_FORMAT_PSM16:
+		if (f.type == TABBY_CMD_NONE && !f.p)
+			add(l, TABBY_CMD_NONE, 0);
+		else if (f.type != TABBY_CMD_NONE)
+			find_effect(j, l, f, TABBY_CMD_PSM_FX, 0x4A, 256, -1);
+		return;
 	case TABBY_SONG_FORMAT_FAR:
 		/* a break at the row it's on, which only FAR's pattern header has */
 		if ((f.type == TABBY_CMD_NONE || f.type == LETTER('C')) && !f.p)
@@ -650,6 +657,8 @@ static void column_volume(const struct job *j, struct list *l, struct cmd v)
 		add(l, TABBY_CMD_NONE, 0);
 	else if (j->format == TABBY_SONG_FORMAT_XM)
 		xm_volume(l, v);
+	else if (j->format == TABBY_SONG_FORMAT_PSM && v.type == TABBY_CMD_IT_VOLUME && v.p <= 64)
+		add(l, TABBY_CMD_PSM_VOLUME, v.p ? 2 * v.p - 1 : 0);
 	else if (j->format == TABBY_SONG_FORMAT_FAR && v.type == TABBY_CMD_IT_VOLUME && v.p <= 60)
 		add(l, TABBY_CMD_FAR_VOLUME, v.p / 4);
 	else if (v.p <= 64 && (v.type == TABBY_CMD_IT_VOLUME
