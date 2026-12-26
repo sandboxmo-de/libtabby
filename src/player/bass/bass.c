@@ -2058,9 +2058,7 @@ static void apply_flags(struct bass_player *bp)
 	bass_pitch_tables(&bp->en);
 	if (bp->seq->profile.format == TABBY_SONG_FORMAT_IT && (bp->bs->flags & BASS_FMT_LINEAR)) {
 		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
-			const uint32_t c5s = tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed;
-			const uint32_t c5 = c5s ? c5s : 8363;
-			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(c5,
+			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed,
 				x1 ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20);
 		}
 	}
