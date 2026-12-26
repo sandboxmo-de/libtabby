@@ -1422,7 +1422,7 @@ static int xm_autovibrato(struct bass_chan *ch)
  * that started last when a note without a number brings in another one. */
 static int32_t fade_rate(const struct bass_engine *en, const struct bass_chan *ch)
 {
-	const struct bass_instrument *ip = is_xm(en) ? ch->fade_ip : ch->ip;
+	const struct bass_instrument *ip = is_xm(en) ? ch->fade_ip : ch->voice_ip;
 
 	return ip ? (int32_t)ip->fadeout : 0;
 }
@@ -3086,6 +3086,35 @@ static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct 
 		ch->no_note = 0;
 }
 
+/* An S3M's or IT's Gxx slides to note n of the cell, which is note mapped of its sample */
+static void slide_to_note(struct bass_engine *en, struct bass_chan *ch, int n, int mapped)
+{
+	const int period = note_period(en, play_note_number(en, ch, mapped), ch);
+
+	/* the highest notes have none, and the pitch stays */
+	set_target(ch, period || n < notes_end(en) ? period : ch->period);
+	ch->last_note = n;
+	if (en->live)
+		ch->id = en->live->id;
+}
+
+/* After a key off, another number beside a Gxx with its own memory stops the note. When a Qxy
+ * plays it again, it slides on instead, and the number waits for a note without one. Returns
+ * whether it does. */
+static int retrig_saves_slide(struct bass_engine *en, struct bass_chan *ch, int num, const struct cell_effects *e)
+{
+	if (!e->retrigs) {
+		/* the Qxy counts this tick too */
+		if (e->qxy)
+			ch->retrig--;
+		bass_voice_stop(en, ch, 1);
+		return 0;
+	}
+	ch->ignored = num;
+	ch->no_note = 1;
+	return 1;
+}
+
 /* In sample mode, a key off in an IT */
 static void it_sample_off(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
 	const struct cell_effects *e)
@@ -3189,7 +3218,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 {
 	const int it = is_it(en), shared = !it || (en->flags & BASS_FMT_GXXSHARES);
 	const int playing = ch->v.on, note = c->note && c->note < BASS_NOTE_CUT;
-	const int n = note ? c->note - 1 : ch->start_note;
+	const int n = note ? c->note - 1 : ch->start_note, was = ch->ins;
 	struct cell_effects e;
 	int num, same, smpnum, slides, other, mapped;
 
@@ -3223,7 +3252,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 
 	/* a slide that can't start another sample leaves the number waiting */
 	num = c->instr ? c->instr : it && (shared || !slides) ? ch->ignored : 0;
-	same = !num || num == ch->ins;
+	same = !num || num == was;
 	if (it)
 		drop_panbrello(en, ch, c, e.porta, !same);
 	if (num) {
@@ -3240,9 +3269,10 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 		other = c->instr && smpnum != ch->slid_smp;
 	} else if (note && slides) {
 		if (!shared && c->instr && !same && ch->off_plain) {
-			/* after a key off, another number stops the note when Gxx has its
-			 * own memory */
-			bass_voice_stop(en, ch, 1);
+			if (retrig_saves_slide(en, ch, num, &e)) {
+				ch->ins = was;
+				slide_to_note(en, ch, n, n);
+			}
 			return;
 		}
 		other = shared && (!same || ((en->b & BASS_B_EFFECTS_1X)
@@ -3258,13 +3288,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 		sample_defaults(en, ch, n, smpnum);
 	if (note) {
 		if (slides && (!other || !shared)) {
-			const int period = note_period(en, play_note_number(en, ch, n), ch);
-
-			/* the highest notes have none, and the pitch stays */
-			set_target(ch, period || n < notes_end(en) ? period : ch->period);
-			ch->last_note = n;
-			if (en->live)
-				ch->id = en->live->id;
+			slide_to_note(en, ch, n, n);
 			if (it && c->instr) {
 				/* whether a key off without a number was the last one stays */
 				ch->keyon = 1;
@@ -3424,8 +3448,11 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	si = sample_info(en, smpnum);
 
 	if (note && slides && !shared && !same && c->instr && ch->off_plain) {
-		/* Gxx with its own memory leaves no released note to another instrument */
-		bass_voice_stop(en, ch, 1);
+		if (retrig_saves_slide(en, ch, num, &e)) {
+			/* the envelopes go on in this instrument's points, and it stays the channel's */
+			slide_to_note(en, ch, n, mapped);
+			return;
+		}
 		restart_it_envelopes(ch, 1);
 		ch->no_note = 1;
 		return;
