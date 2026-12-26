@@ -3629,6 +3629,9 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 {
 	ch->arp_ofs = 0;
 	ch->wait_tick = en->ticks;
+	/* its tremolo or tremor of the row before still counts as this tick's */
+	if (ch->trem_before)
+		ch->trem_tick = en->ticks;
 	if (!ch->vc_vib)
 		ch->vib_ofs = 0;
 	if (is_xm(en))
