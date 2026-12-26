@@ -1,4 +1,5 @@
 libtabby.a
+libtabby-sbx.a
 *.o
 /build/
 /build-*/

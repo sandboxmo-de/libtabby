@@ -213,6 +213,7 @@ struct tdt_wav {
 	int smpl;                /* add a smpl chunk with loop_start..loop_last */
 	uint32_t loop_start, loop_last, loop_type;
 	int junk_before_fmt;     /* an odd-length chunk, padded */
+	int odd_before_data;     /* one of 33 bytes, without its pad byte */
 };
 
 static void tdt_make_wav(struct tdt_buf *b, const struct tdt_wav *w)
@@ -260,6 +261,11 @@ static void tdt_make_wav(struct tdt_buf *b, const struct tdt_wav *w)
 		tdt_le32(b, w->loop_last);
 		tdt_le32(b, 0);
 		tdt_le32(b, 0);
+	}
+	if (w->odd_before_data) {
+		tdt_bytes(b, "dep ", 4);
+		tdt_le32(b, 33);
+		tdt_bytes(b, "a chunk without the pad byte here", 33);
 	}
 	tdt_bytes(b, "data", 4);
 	tdt_le32(b, w->data_len_field ? w->data_len_field : (uint32_t)w->data_len);
@@ -722,6 +728,120 @@ static testresult_t test_tabby_decode_wav_structure(void)
 	tdt_s16_wav(&b, &w, data, 0);
 	TDT_CHECK(tabby_decode(b.d, b.n, NULL, &pcm) == TABBY_DECODE_ERR_EMPTY);
 	TDT_CHECK(tabby_decode(b.d, b.n - 8, NULL, &pcm) == TABBY_DECODE_ERR_CORRUPT);
+	free(b.d);
+	return TDT_PASS;
+}
+
+/* ------------------------------------------------------------------------ */
+/* chunks of odd length without their pad byte */
+
+/* RIFF, WAVE and the chunks in `list`, one letter each: f the format, d the data (200 bytes, or
+ * 201 for D), s a loop, x three bytes of something else. After an odd one comes a pad byte of
+ * `pad`, or none when it's -1. */
+static void tdt_make_chunks(struct tdt_buf *b, const char *list, int pad)
+{
+	int i;
+
+	tdt_init(b);
+	tdt_bytes(b, "RIFF", 4);
+	tdt_le32(b, 0);
+	tdt_bytes(b, "WAVE", 4);
+	for (; *list; list++) {
+		const int bits = strchr(list, 'D') || !strchr(list, 'd') ? 8 : 16;
+
+		switch (*list) {
+		case 'f':
+			tdt_bytes(b, "fmt ", 4);
+			tdt_le32(b, 16);
+			tdt_le16(b, 1);
+			tdt_le16(b, 1);
+			tdt_le32(b, 22050);
+			tdt_le32(b, 22050 * bits / 8);
+			tdt_le16(b, bits / 8);
+			tdt_le16(b, bits);
+			break;
+		case 'd':
+		case 'D':
+			tdt_bytes(b, "data", 4);
+			tdt_le32(b, *list == 'd' ? 200 : 201);
+			for (i = 0; i < (*list == 'd' ? 200 : 201); i++)
+				tdt_u8(b, (uint8_t)(i * 29 + 7));
+			if (*list == 'D' && pad >= 0)
+				tdt_u8(b, (uint8_t)pad);
+			break;
+		case 's':
+			tdt_bytes(b, "smpl", 4);
+			tdt_le32(b, 60);
+			for (i = 0; i < 15; i++)
+				tdt_le32(b, i == 7 ? 1 : i == 11 ? 5 : i == 12 ? 40 : 0);
+			break;
+		default:
+			tdt_bytes(b, "xtra", 4);
+			tdt_le32(b, 3);
+			tdt_bytes(b, "abc", 3);
+			if (pad >= 0)
+				tdt_u8(b, (uint8_t)pad);
+			break;
+		}
+	}
+	tdt_put_le32_at(b, 4, (uint32_t)(b->n - 8));
+}
+
+static testresult_t test_tabby_decode_wav_no_pad(void)
+{
+	static const struct {
+		const char *list;
+		int loop;     /* found without the pad bytes too */
+	} cases[] = {
+		{ "fxd", 0 }, { "xfd", 0 }, { "xfxd", 0 }, { "fxxxd", 0 }, { "fxsd", 1 }, { "xfsxd", 1 }, { "fxds", 1 }, { "fxD", 0 },
+		/* these have a sound when they're read by the rule, and that reading stands: the loop
+		 * behind the data isn't where the rule has it */
+		{ "fD", 0 }, { "fDs", 0 },
+		/* here the data is only found without the rule, and then so is the loop */
+		{ "fxDs", 1 },
+	};
+	struct tdt_buf b, padded;
+	struct tabby_pcm x, y;
+	struct tabby_decode_info info;
+	size_t i, k;
+
+	for (i = 0; i < ARRAY_SIZE(cases); i++) {
+		tdt_make_chunks(&b, cases[i].list, -1);
+		tdt_make_chunks(&padded, cases[i].list, 0);
+		if (tabby_decode(b.d, b.n, NULL, &x) != TABBY_DECODE_OK) {
+			printf("chunks %s without padding\n", cases[i].list);
+			return TDT_FAIL;
+		}
+		TDT_CHECK(tabby_decode(padded.d, padded.n, NULL, &y) == TABBY_DECODE_OK);
+		TDT_CHECK(x.frames == y.frames && x.rate == y.rate && x.codec == y.codec && !x.truncated);
+		TDT_CHECK(!memcmp(x.s16, y.s16, x.frames * sizeof(*x.s16)));
+		TDT_CHECK(y.has_loop == (strchr(cases[i].list, 's') != NULL));
+		TDT_CHECK(x.has_loop == cases[i].loop);
+		TDT_CHECK(!x.has_loop || (x.loop_start == 5 && x.loop_end == 41));
+		TDT_CHECK(tabby_decode_probe(b.d, b.n, NULL, &info) == TABBY_DECODE_OK);
+		TDT_CHECK(info.frames == x.frames && info.has_loop == x.has_loop && info.rate == x.rate);
+		tabby_decode_free(&x);
+		tabby_decode_free(&y);
+		free(b.d);
+		free(padded.d);
+	}
+
+	/* a pad byte that isn't 0 is still one, in front of the data and of something else */
+	for (k = 0; k < 256; k++) {
+		tdt_make_chunks(&b, "fxd", (int)k);
+		TDT_CHECK(tabby_decode(b.d, b.n, NULL, &x) == TABBY_DECODE_OK && x.frames == 100);
+		tabby_decode_free(&x);
+		free(b.d);
+	}
+
+	/* no data in either reading */
+	tdt_make_chunks(&b, "fxsx", -1);
+	TDT_CHECK(tabby_decode(b.d, b.n, NULL, &x) == TABBY_DECODE_ERR_CORRUPT);
+	free(b.d);
+	/* a format the reader doesn't take says so there too */
+	tdt_make_chunks(&b, "xfd", -1);
+	b.d[12 + 11 + 8] = 2;
+	TDT_CHECK(tabby_decode(b.d, b.n, NULL, &x) == TABBY_DECODE_ERR_UNSUPPORTED);
 	free(b.d);
 	return TDT_PASS;
 }
@@ -1211,7 +1331,7 @@ static testresult_t test_tabby_decode_malformed(void)
 	uint8_t data[TDT_FRAMES * 2 * 8];
 	int16_t s16[TDT_FRAMES * 2];
 	float f32[TDT_FRAMES * 2];
-	struct tdt_buf bases[12];
+	struct tdt_buf bases[13];
 	struct tdt_wav w;
 	struct tdt_alloc a;
 	uint32_t seed = 0x5eed1234;
@@ -1248,9 +1368,11 @@ static testresult_t test_tabby_decode_malformed(void)
 	tdt_bytes(&bases[10], f0v_stereo, sizeof(f0v_stereo));
 	tdt_init(&bases[11]);
 	tdt_bytes(&bases[11], f0v_pole, sizeof(f0v_pole));
+	/* odd chunks without a pad byte */
+	tdt_make_chunks(&bases[12], "xfxsxxDx", -1);
 
 	/* every prefix of the small files, and a spread of them for the big ones */
-	for (b = 0; b < 12; b++) {
+	for (b = 0; b < 13; b++) {
 		for (n = 0; n <= bases[b].n; n += (n < 600 || bases[b].n < 1000) ? 1 : 37) {
 			testresult_t t;
 			memset(&a, 0, sizeof(a));
@@ -1263,8 +1385,8 @@ static testresult_t test_tabby_decode_malformed(void)
 	}
 
 	/* mutations: a few bytes changed, mostly in the headers, sometimes cut */
-	for (m = 0; m < 4800; m++) {
-		struct tdt_buf *base = &bases[m % 12];
+	for (m = 0; m < 5200; m++) {
+		struct tdt_buf *base = &bases[m % 13];
 		uint8_t *d = malloc(base->n);
 		int changes = 1 + (int)(tdt_rand(&seed) % 8), k;
 		testresult_t t;
@@ -1274,7 +1396,7 @@ static testresult_t test_tabby_decode_malformed(void)
 		for (k = 0; k < changes; k++) {
 			const uint32_t r = tdt_rand(&seed);
 			/* the floor 0 streams' setup headers end within 440 bytes */
-			const size_t head = m % 12 >= 9 ? 440 : 96;
+			const size_t head = m % 13 >= 9 && m % 13 < 12 ? 440 : 96;
 			const size_t span = (r & 1) ? (n < head ? n : head) : n;
 			const size_t at = (tdt_rand(&seed) % span);
 			switch ((r >> 1) % 4) {
@@ -1296,7 +1418,7 @@ static testresult_t test_tabby_decode_malformed(void)
 		}
 	}
 
-	for (b = 0; b < 12; b++)
+	for (b = 0; b < 13; b++)
 		free(bases[b].d);
 	return TDT_PASS;
 }
@@ -1510,6 +1632,7 @@ static const struct {
 	{ "g711", test_tabby_decode_g711 },
 	{ "rounding", test_tabby_decode_rounding },
 	{ "wav_structure", test_tabby_decode_wav_structure },
+	{ "wav_no_pad", test_tabby_decode_wav_no_pad },
 	{ "arguments", test_tabby_decode_arguments },
 	{ "mp3", test_tabby_decode_mp3 },
 	{ "vorbis", test_tabby_decode_vorbis },

@@ -61,8 +61,9 @@ tabby_sfx_destroy(s);
 | `interpolation` | `TABBY_SFX_INTERP_NEAREST` or `_LINEAR` | `_LINEAR` |
 | `max_banks` | effects bank slots (`docs/assets.md`), 0-65535 | 0 |
 
-The rate is fixed for the pool's life. The consumer it was written for runs
-at 22050, 44100 or 48000 Hz, and the tests cover those three. The struct
+`tabby_sfx_set_rate(s, rate)` changes the rate between mix calls, for a
+program whose audio device can change. Voices keep their position and pitch
+and carry on at the new rate; nothing is allocated. The struct
 starts with its `size`, so later versions can add fields at the end;
 fields past a caller's `size` keep their defaults. NULL options mean all
 defaults.
@@ -122,8 +123,15 @@ this call or any other, so the program:
 
 A 16-bit buffer passed without copying has to be 2-byte aligned.
 
-Sounds are immutable as far as the pool goes: their length, format and rate
-never change. `tabby_sfx_sound_free()` gives up the program's hold on one.
+`tabby_sfx_sound_set_loop(s, sound, start, end)` sets the frames a looping
+voice repeats, from `start` up to but not including `end`, for every voice on
+the sound. Until it's called that's the whole sound. A looping voice plays
+from its position to `end` and goes on from `start`, so what comes before
+`start` is heard once. A voice at or past `end` when it plays on goes straight
+back into the loop. Turn a voice's loop off with `tabby_sfx_voice_play(s, v, 0)`
+and it plays on through `end` to the end of the sound.
+
+A sound's length, format and rate never change. `tabby_sfx_sound_free()` gives up the program's hold on one.
 Its ID stops working at once, so no new voices can be made from it, but
 voices already playing it carry on, the way duplicates of a released
 DirectSound buffer keep the shared memory alive. The slot, and the copy if
@@ -145,7 +153,7 @@ voice and frees its slot.
 | `tabby_sfx_voice_set_pan(s, v, cb)` | `SetPan` | -10000 (right silent) to 10000 (left silent) |
 | `tabby_sfx_voice_set_frequency(s, v, hz)` | `SetFrequency` | 100 to 200000 Hz, or 0 for the sound's own rate |
 | `tabby_sfx_voice_set_position(s, v, frame)` | `SetCurrentPosition` | the next frame to play, below the sound's length |
-| `tabby_sfx_voice_play(s, v, loop)` | `Play` | start from the current position, looping the whole sound if `loop` |
+| `tabby_sfx_voice_play(s, v, loop)` | `Play` | start from the current position, looping the sound if `loop` |
 | `tabby_sfx_voice_stop(s, v)` | `Stop` | stop where it is |
 | `tabby_sfx_voice_status(s, v, &frame)` | `GetStatus`, `GetCurrentPosition` | status bits and the frame |
 
@@ -343,8 +351,9 @@ each case:
 - **Resampling.** Nothing says how a buffer played at another frequency is
   interpolated. The pool uses linear interpolation by default (what the
   ports' current float mixer does) or nearest-frame, both specified below.
-- **The loop seam.** With looping on, the frame after the last one is
-  frame 0, so interpolation reads frame 0 there, at any frequency. Without
+- **The loop seam.** With looping on, the frame after the loop's last one is
+  its first (frame 0 unless the sound was given a loop of its own), so
+  interpolation reads that there, at any frequency. Without
   looping the last frame is held for the interpolation, as the float mixer
   does.
 - **Where a voice stops.** The pages say a buffer that doesn't loop stops
@@ -381,8 +390,8 @@ Per voice and output frame, with all values integers:
    the frame, and `f = (p >> 16) & 0xffff` the top 16 bits of its
    fraction.
 2. **Samples.** `a` is frame `i` and `b` is frame `i + 1`; past the last
-   frame `b` is frame 0 for a looping voice and frame `i` again for one
-   that isn't. Both are 16-bit values: an 8-bit sample `u` counts as
+   frame `b` is the loop's first frame for a looping voice (frame 0 without
+   a loop of its own) and frame `i` again for one that isn't. Both are 16-bit values: an 8-bit sample `u` counts as
    `(u - 128) * 256`. Stereo sounds do this for each channel; a mono
    sound's value goes to both sides.
 3. **Interpolation.** Linear: `x = a * 65536 + (b - a) * f`. Nearest:
@@ -393,9 +402,9 @@ Per voice and output frame, with all values integers:
    62 bits.
 5. **Step.** `p += step`, with `step = floor((frequency * 2^32 + rate / 2)
    / rate)`, the frequency over the output rate rounded to 32 fractional
-   bits. When `p` reaches the end (the length times 2^32), a looping voice
-   subtracts the length until it's back inside, and one that isn't
-   looping stops there with `p` at the end.
+   bits. When `p` reaches the end of the loop (times 2^32), a looping voice
+   subtracts the loop's length until it's back inside, and one that isn't
+   looping stops at the end of the sound with `p` there.
 
 With a step of exactly 1 (frequency equal to the output rate), volume 0
 and pan 0, the contribution is the sample itself.
@@ -509,6 +518,10 @@ first sfx commit, devkitPPC with GCC 16).
 - the loop seam at 22050, 44100 and 48000 Hz with frequencies from 22050 to
   199999 against the arithmetic written out in the test, halfway across the
   seam at half speed, the held last frame, and a one-frame sound;
+- loops inside a sound: 7 loops at 5 frequencies, audible and silent and with
+  both interpolations, against the arithmetic written out in the test, the
+  loop turned off part way, and a voice that begins past its loop;
+- changing the output rate in the middle of a voice, there and back;
 - a 24-voice scene (random formats, rates, frequencies, volumes, pans,
   starts, and a stop, move or change part way through) that has to give
   the same mix with the voices made in three orders, in one block or

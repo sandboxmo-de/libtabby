@@ -72,6 +72,9 @@ enum {
 #define TABBY_SFX_FREQUENCY_MIN 100
 #define TABBY_SFX_FREQUENCY_MAX 200000
 
+/* the output rates a pool can have, in Hz */
+#define TABBY_SFX_RATE_MIN 4000
+#define TABBY_SFX_RATE_MAX 192000
 /* the most sounds and voices a pool can have */
 #define TABBY_SFX_MAX_SLOTS 65535
 /* the longest sound, in frames */
@@ -97,7 +100,7 @@ struct tabby_sfx_allocator {
  * defaults. */
 struct tabby_sfx_options {
 	size_t size;          /* sizeof(struct tabby_sfx_options) */
-	uint32_t rate;        /* output rate, 4000-192000 (44100); fixed for the pool's life */
+	uint32_t rate;        /* output rate, 4000-192000 (44100); tabby_sfx_set_rate() changes it */
 	uint32_t max_sounds;  /* sound slots, 1-65535 (256) */
 	uint32_t max_voices;  /* voice slots, 1-65535 (64) */
 	int behaviour;        /* TABBY_SFX_DSOUND (the only one so far) */
@@ -119,8 +122,12 @@ void tabby_sfx_destroy(tabby_sfx *s);
 
 const char *tabby_sfx_error_string(int error);
 
-/* the output rate the pool was made with */
+/* the output rate */
 uint32_t tabby_sfx_rate(const tabby_sfx *s);
+/* Changes the output rate between mix calls, for a device that changes its
+ * own. Voices keep their position and pitch and carry on at the new rate.
+ * Nothing is allocated. */
+int tabby_sfx_set_rate(tabby_sfx *s, uint32_t rate);
 /* how many voices are playing now */
 uint32_t tabby_sfx_voices_playing(const tabby_sfx *s);
 
@@ -141,6 +148,14 @@ uint32_t tabby_sfx_voices_playing(const tabby_sfx *s);
  * read it. A 16-bit buffer passed without copying must be 2-byte aligned. */
 int tabby_sfx_sound_from_pcm(tabby_sfx *s, const void *pcm, uint32_t frames, int bits,
 	int channels, uint32_t rate, int copy, tabby_sfx_sound_id *out);
+
+/* Sets which frames a looping voice repeats, start up to but not including
+ * end, for every voice on the sound; it's the whole sound to begin with. A
+ * looping voice plays from its position to end and goes on from start, so
+ * whatever is before start is heard once. One that's at or past end when it
+ * plays on goes straight back into the loop. A voice that isn't looping
+ * plays to the end of the sound. */
+int tabby_sfx_sound_set_loop(tabby_sfx *s, tabby_sfx_sound_id sound, uint32_t start, uint32_t end);
 
 /* Gives up the caller's hold on a sound. The ID stops working at once (no
  * new voices from it), but voices already made from it keep playing, as
@@ -173,8 +188,8 @@ int tabby_sfx_voice_set_pan(tabby_sfx *s, tabby_sfx_voice_id voice, int32_t pan)
 int tabby_sfx_voice_set_frequency(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t frequency);
 int tabby_sfx_voice_set_position(tabby_sfx *s, tabby_sfx_voice_id voice, uint32_t frame);
 
-/* Starts the voice from its position, looping the whole sound if loop is
- * set. On a playing voice it only changes whether it loops. A voice that ran
+/* Starts the voice from its position, looping the sound (its loop, if
+ * tabby_sfx_sound_set_loop() gave it one, or all of it) if loop is set. On a playing voice it only changes whether it loops. A voice that ran
  * out at the end of its sound starts again from frame 0. */
 int tabby_sfx_voice_play(tabby_sfx *s, tabby_sfx_voice_id voice, int loop);
 /* Stops the voice where it is; play carries on from there. */

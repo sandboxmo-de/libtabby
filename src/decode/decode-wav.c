@@ -24,6 +24,10 @@
  * inside WAVE_FORMAT_EXTENSIBLE. The first loop of a smpl chunk becomes the
  * loop points. RIFX (big-endian RIFF) and RF64 are recognised and refused.
  *
+ * RIFF pads a chunk of odd length with a byte, which some old programs leave
+ * out before the next chunk. A file that has no format or data when it's read
+ * by the rule is read again allowing for that.
+ *
  * Every chunk length is checked against what's left of the data before it's
  * used. A data chunk that claims more than is there is cut to what is there,
  * and the result is marked truncated. */
@@ -48,6 +52,7 @@ struct wav_scan {
 	int codec, channels, bytes;  /* bytes: one sample's container */
 	uint32_t rate;
 	int have_fmt, have_data, truncated;
+	int odd;                     /* a chunk of odd length has others after it */
 	uint64_t data_off, data_len;
 	int have_smpl;
 	uint32_t loop_start, loop_last; /* loop_last is played too */
@@ -119,7 +124,29 @@ static void wav_parse_smpl(const uint8_t *p, uint32_t len, struct wav_scan *s)
 	s->loop_last = tabby_dec_le32(p + 36 + 12);
 }
 
-static int wav_scan(struct tabby_dec_src *src, struct wav_scan *s)
+static int wav_needed(const uint8_t *id)
+{
+	return !memcmp(id, "fmt ", 4) || !memcmp(id, "data", 4);
+}
+
+/* Whether the chunk after one of odd length, which ends at pos, starts right
+ * there and not after a pad byte. The format and data chunks settle it, and
+ * otherwise whether there's an id at pos: a pad byte is normally 0. */
+static int wav_pad_missing(struct tabby_dec_src *src, uint64_t pos)
+{
+	size_t got, i;
+	const uint8_t *d = tabby_dec_src_get(src, pos, 5, &got);
+
+	if (got < 5 || wav_needed(d + 1))
+		return 0;
+	for (i = 0; i < 4; i++)
+		if (d[i] < 0x20 || d[i] > 0x7E)
+			return 0;
+	return 1;
+}
+
+/* Reads the chunks. With loose set, a pad byte can be missing. */
+static int wav_walk(struct tabby_dec_src *src, struct wav_scan *s, int loose)
 {
 	const uint64_t n = src->size;
 	const uint8_t *d;
@@ -189,12 +216,28 @@ static int wav_scan(struct tabby_dec_src *src, struct wav_scan *s)
 		step = (uint64_t)len + (len & 1);
 		if (step >= avail)
 			break;
+		if (len & 1) {
+			s->odd = 1;
+			if (loose && wav_pad_missing(src, body + len))
+				step = len;
+		}
 		pos = body + step;
 	}
 
 	if (!s->have_fmt || !s->have_data)
 		return TABBY_DECODE_ERR_CORRUPT;
 	return TABBY_DECODE_OK;
+}
+
+/* The reading with every pad byte comes first and stands wherever it finds a
+ * sound, even if a later chunk, such as a loop, is out of place in it. */
+static int wav_scan(struct tabby_dec_src *src, struct wav_scan *s)
+{
+	int r = wav_walk(src, s, 0);
+
+	if (r == TABBY_DECODE_ERR_CORRUPT && s->odd && !src->starved)
+		r = wav_walk(src, s, 1);
+	return r;
 }
 
 /* frames in the data chunk, and the loop clipped to them */

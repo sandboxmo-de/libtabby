@@ -21,7 +21,7 @@ Read them before opening anything outside this repository.
 | Path | What's there |
 |---|---|
 | `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers), `edit.h` (changing a song while it plays), `player.h` (the IT-rules and BASS-rules players, with transport and recorded notes for a tracker), `preview.h` (trying samples and instruments out beside a song) |
-| `ports/` | code tied to one platform, a folder each; `ports/wii/` is the software AX voice renderer and its generated polyphase table, built on every platform as part of the library |
+| `ports/` | code tied to one platform, a folder each; `ports/wii/` is the software AX voice renderer and its generated polyphase table, built on every platform as part of the library; `ports/sandbox/` is an optional sound back end for the Sandbox app framework, a library of its own (see its README) |
 | `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the module importers (IT, XM, S3M, MOD, MO3, 669, MTM, STM, OKT and ULT) and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
 | `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from the changes to stb_vorbis in `PATCHES.md`, which include floor type 0 for files from early encoders |
 | `tools/` | generators for the committed tables and test vectors, the reach check, and `tabby-dump` (the song model's structural dump; `make tabby-dump` builds it as `build/tabby-dump`) |
@@ -32,6 +32,7 @@ Read them before opening anything outside this repository.
 | `tests/ax/` | the AX renderer's table check, the black-box probe and its expected facts |
 | `tests/decode/` | the decode calls' tests, vectors and expected hashes |
 | `tests/sfx/` | the effects pool's unit cases, the bank and event cases, `sfx-check` and its expected output |
+| `tests/sbx/` | the Sandbox back end's cases, with random calls beside a rendering thread |
 | `tests/stream/` | the stream, ring and music player tests and their longer MP3 and Vorbis vectors |
 | `tests/song/` | the song model's unit cases, the synthetic module files of every format and their expected dump lines (written by the `tools/gen-*-vectors.py` scripts), the allocation-failure sweep and fuzz-lite |
 | `tests/reach/` | the program the reach check links |
@@ -61,6 +62,7 @@ make check-live-asan   # the same for transport, recorded notes and previews
 make check-live-tsan   # notes and transport beside a rendering thread, under ThreadSanitizer
 make bench-live        # a preview pool's memory and what its render calls cost
 make check-edit-tsan   # edits beside rendering threads, under ThreadSanitizer
+make sbx SANDBOX_DIR=...   # the Sandbox back end, libtabby-sbx.a (check-sbx, check-sbx-asan and check-sbx-tsan test it)
 ```
 
 or with CMake (3.16 or later):
@@ -73,7 +75,7 @@ cmake -B build-wii -DCMAKE_TOOLCHAIN_FILE=$DEVKITPRO/cmake/Wii.cmake   # Wii, li
 The CMake build makes one static library, `tabby` (alias `tabby::tabby`). Its options are
 `TABBY_AX`, `TABBY_SFX`, `TABBY_DECODE`, `TABBY_DECODE_WAV`, `TABBY_DECODE_AU`,
 `TABBY_DECODE_MP3`, `TABBY_DECODE_VORBIS`, `TABBY_DECODE_FLAC`, `TABBY_STREAM`, `TABBY_SONG`, `TABBY_PLAYER` (all on; `TABBY_STREAM` needs
-`TABBY_DECODE` and `TABBY_SFX`), `SAMEBITS_DIR` (above), `TABBY_CONFIG` (a project header, as with
+`TABBY_DECODE` and `TABBY_SFX`), `SAMEBITS_DIR` (above), `SANDBOX_DIR` (`ports/sandbox/README.md`), `TABBY_CONFIG` (a project header, as with
 make), `TABBY_BUILD_TESTS`, `TABBY_BUILD_TOOLS` (`tabby-dump`) and `TABBY_INSTALL` (on when libtabby is the top-level project).
 
 A project can use it from a subdirectory:
@@ -91,7 +93,7 @@ find_package(tabby 0.0 REQUIRED COMPONENTS decode)
 target_link_libraries(game PRIVATE tabby::tabby)
 ```
 
-The components are `ax`, `sfx`, `decode`, `stream`, `decode_wav`, `decode_au`, `decode_mp3`,
+The components are `ax`, `sfx`, `decode`, `stream`, `sbx`, `decode_wav`, `decode_au`, `decode_mp3`,
 `decode_vorbis` and `decode_flac`.
 
 The library is C99 and builds with `-ffp-contract=off`, so floating-point results don't depend

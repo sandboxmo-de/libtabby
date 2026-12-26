@@ -150,7 +150,7 @@ $(TESTDIR)/decode-test: tests/decode/decode-test.c tests/decode/decode-vectors.h
 		tests/decode/floor0-vectors.h include/tabby/decode.h libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -o $@ $< libtabby.a -lm
 
-DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis vorbis_floor0 flac error_string allocator
+DECODE_CASES = wav_encodings au_encodings g711 rounding wav_structure wav_no_pad arguments mp3 vorbis vorbis_floor0 flac error_string allocator
 
 # stb_vorbis's setup tables, made with its own value of pi. It includes the decoder's source.
 $(TESTDIR)/vorbis-tables-test: tests/decode/vorbis-tables-test.c src/bundled/stb_vorbis/stb_vorbis.c | $(TESTDIR)
@@ -547,8 +547,64 @@ check-reach: libtabby.a | $(TESTDIR)
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
 	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-edit check-live check-reach
 
+# The sound back end for the Sandbox app framework (ports/sandbox/README.md), a library of its own beside
+# libtabby.a. It needs the framework's headers: SANDBOX_DIR is the folder that holds include/sbx. The app's
+# SBX_PROFILE goes in CFLAGS.
+SBX_LIB = libtabby-sbx.a
+SBX_HEADERS = ports/sandbox/tabby-sbx.h ports/sandbox/tabby-sbx-internal.h
+SBX_CFLAGS = -Isrc -Iports/sandbox -I$(SANDBOX_DIR)/include
+SBX_OBJS = ports/sandbox/tabby-sbx.o ports/sandbox/tabby-sbx-files.o ports/sandbox/tabby-sbx-songs.o
+SBX_TEST_SRCS = tests/sbx/sbx-test.c $(SBX_OBJS:.o=.c) $(SRCS) $(SAMEBITS_SRCS)
+SBX_TEST_CFLAGS = $(SBX_CFLAGS) $(SAMEBITS_CFLAGS) -Wno-unused-function
+ifneq ($(SANDBOX_DIR),)
+sbx: $(SBX_LIB)
+
+$(SBX_OBJS): %.o: %.c $(SBX_HEADERS) $(HEADERS) $(TABBY_CONFIG) \
+		$(wildcard $(SANDBOX_DIR)/include/sbx/*.h) build/sandbox-config
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(SBX_LIB): $(SBX_OBJS)
+	rm -f $@
+	$(AR) rcs $@ $^
+
+build/sandbox-config: FORCE
+	@mkdir -p build
+	@echo "$(abspath $(SANDBOX_DIR)) $(CFLAGS)" | cmp -s - $@ || echo "$(abspath $(SANDBOX_DIR)) $(CFLAGS)" > $@
+
+$(TESTDIR)/sbx-test: tests/sbx/sbx-test.c tests/decode/decode-vectors.h $(SBX_LIB) libtabby.a | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_CFLAGS) $(CFLAGS) -o $@ $< $(SBX_LIB) libtabby.a -lm
+
+# render() called in the middle of the app's calls, at every access to the queues between them
+$(TESTDIR)/sbx-test-hook: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_TEST_CFLAGS) -DTABBY_ATOMIC_HOOK $(SAN_CFLAGS) -o $@ $(SBX_TEST_SRCS) -lm
+
+check-sbx-hook: $(TESTDIR)/sbx-test-hook
+	$(TESTDIR)/sbx-test-hook interrupts
+
+check-sbx: $(TESTDIR)/sbx-test check-sbx-hook
+	$(TESTDIR)/sbx-test
+
+# Its random calls again beside a rendering thread, under AddressSanitizer and under ThreadSanitizer
+$(TESTDIR)/sbx-test-asan: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_TEST_CFLAGS) -DSBT_THREADS $(SAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
+
+$(TESTDIR)/sbx-test-tsan: $(SBX_TEST_SRCS) $(SBX_HEADERS) $(HEADERS) build/sandbox-config | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SBX_TEST_CFLAGS) -DSBT_THREADS $(TSAN_CFLAGS) -pthread -o $@ $(SBX_TEST_SRCS) -lm
+
+check-sbx-asan: $(TESTDIR)/sbx-test-asan
+	$(TESTDIR)/sbx-test-asan
+
+check-sbx-tsan: $(TESTDIR)/sbx-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/sbx-test-tsan threads
+
+check: check-sbx
+else
+sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan:
+	$(error the Sandbox back end needs the framework's headers: set SANDBOX_DIR to the folder that holds include/sbx)
+endif
+
 clean:
-	rm -f $(OBJS) libtabby.a
+	rm -f $(OBJS) libtabby.a $(SBX_OBJS) $(SBX_LIB)
 	rm -rf $(TESTDIR)
 
 .PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-fuzz-long check-song-generated \
@@ -556,4 +612,4 @@ clean:
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
 	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan bench-live \
-	check-reach
+	check-reach sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan

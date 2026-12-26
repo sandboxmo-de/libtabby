@@ -29,6 +29,15 @@ if(TABBY_TOP_LEVEL AND NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 	set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
 endif()
 
+# A path that's set on the command line or in the cache, or as a plain variable by a project that adds
+# libtabby as a subdirectory. A plain variable has to be left alone: until policy CMP0126 (CMake 3.21),
+# set(... CACHE ...) removes it when it makes the cache entry.
+macro(tabby_path_setting name type doc)
+	if(NOT DEFINED ${name} OR "${${name}}" STREQUAL "$CACHE{${name}}")
+		set(${name} "" CACHE ${type} "${doc}")
+	endif()
+endmacro()
+
 option(TABBY_AX "Build the Wii AX voice renderer" ON)
 option(TABBY_DECODE "Build the decode-to-PCM call (tabby/decode.h)" ON)
 option(TABBY_DECODE_WAV "Decode RIFF WAVE files" ON)
@@ -41,7 +50,7 @@ option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs 
 option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
 option(TABBY_PLAYER "Build the players (tabby/player.h); needs TABBY_SONG" ON)
 option(TABBY_BUILD_TOOLS "Build tabby-dump and tabby-play" ${TABBY_TOP_LEVEL})
-set(TABBY_CONFIG "" CACHE FILEPATH
+tabby_path_setting(TABBY_CONFIG FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
 option(TABBY_BUILD_TESTS "Build the tests and register them with CTest" ${TABBY_TOP_LEVEL})
 option(TABBY_INSTALL "Add the install rules and the find_package(tabby) config" ${TABBY_TOP_LEVEL})
@@ -116,7 +125,7 @@ endif()
 # The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
 # github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to libtabby.
 # SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
-set(SAMEBITS_DIR "" CACHE PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
+tabby_path_setting(SAMEBITS_DIR PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
 if(TABBY_SONG AND TABBY_PLAYER)
 	list(APPEND TABBY_SOURCES src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c
 		src/player/bass/bass-mix.c src/player/bass/bass-model.c
@@ -266,7 +275,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_executable(tabby-decode-test tests/decode/decode-test.c)
 		set_target_properties(tabby-decode-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_link_libraries(tabby-decode-test PRIVATE tabby)
-		foreach(c wav_encodings au_encodings g711 rounding wav_structure arguments mp3 vorbis vorbis_floor0 flac
+		foreach(c wav_encodings au_encodings g711 rounding wav_structure wav_no_pad arguments mp3 vorbis vorbis_floor0 flac
 		          error_string allocator)
 			add_test(NAME decode-${c} COMMAND tabby-decode-test ${c})
 		endforeach()
@@ -302,7 +311,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			target_link_libraries(${t} PRIVATE tabby)
 		endforeach()
 		foreach(c options sound_errors voice_errors gain_table volume_pan formats nearest
-		          status_timing loop_seam order_and_blocks silent_position sound_sharing
+		          status_timing loop_seam order_and_blocks loop_region rate_change gain_ramp silent_position sound_sharing
 		          last_frame stream bass_values allocator)
 			add_test(NAME sfx-${c} COMMAND tabby-sfx-test ${c})
 		endforeach()
@@ -549,6 +558,50 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 endif()
 
 # ---------------------------------------------------------------------------------------------
+# The sound back end for the Sandbox app framework (ports/sandbox/README.md), built when SANDBOX_DIR
+# names the folder that holds the framework's include/sbx. The headers' SBX_PROFILE has to be the app's:
+# set it for both, or leave it at the default in both.
+
+tabby_path_setting(SANDBOX_DIR PATH "The Sandbox app framework's folder, for its headers; empty leaves its sound back end out")
+set(TABBY_SANDBOX OFF)
+if(SANDBOX_DIR)
+	get_filename_component(TABBY_SANDBOX_DIR "${SANDBOX_DIR}" ABSOLUTE)
+	if(NOT EXISTS "${TABBY_SANDBOX_DIR}/include/sbx/audio.h")
+		message(FATAL_ERROR "tabby: there's no include/sbx/audio.h in SANDBOX_DIR (${SANDBOX_DIR})")
+	endif()
+	if(NOT TABBY_SFX OR NOT TABBY_DECODE)
+		message(FATAL_ERROR "tabby: the Sandbox back end needs TABBY_SFX and TABBY_DECODE")
+	endif()
+	set(TABBY_SANDBOX ON)
+	message(STATUS "tabby: the Sandbox back end (tabby::sbx) is built with the headers in ${TABBY_SANDBOX_DIR}/include")
+	add_library(tabby-sbx STATIC ports/sandbox/tabby-sbx.c ports/sandbox/tabby-sbx-files.c)
+	add_library(tabby::sbx ALIAS tabby-sbx)
+	if(TABBY_SONG AND TABBY_PLAYER)
+		target_sources(tabby-sbx PRIVATE ports/sandbox/tabby-sbx-songs.c)
+	endif()
+	set_target_properties(tabby-sbx PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF EXPORT_NAME sbx)
+	target_include_directories(tabby-sbx PUBLIC
+		$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/ports/sandbox>
+		$<BUILD_INTERFACE:${TABBY_SANDBOX_DIR}/include>
+		$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/tabby>)
+	target_include_directories(tabby-sbx PRIVATE ${PROJECT_SOURCE_DIR}/src)
+	target_link_libraries(tabby-sbx PUBLIC tabby)
+
+	if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING
+			AND TABBY_DECODE_WAV AND TABBY_DECODE_AU AND TABBY_DECODE_MP3 AND TABBY_DECODE_VORBIS
+			AND TABBY_SONG AND TABBY_PLAYER)
+		add_executable(tabby-sbx-test tests/sbx/sbx-test.c)
+		set_target_properties(tabby-sbx-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
+		target_link_libraries(tabby-sbx-test PRIVATE tabby-sbx)
+		foreach(c load names volume_pan ramps params pitch loop loop_param fade release steal full formats memory blocks songs song_params song_fades song_rate song_ready song_files files soak)
+			add_test(NAME sbx-${c} COMMAND tabby-sbx-test ${c})
+		endforeach()
+	endif()
+else()
+	message(STATUS "tabby: the Sandbox back end isn't built, since SANDBOX_DIR isn't set")
+endif()
+
+# ---------------------------------------------------------------------------------------------
 # Install and the package config
 
 if(TABBY_INSTALL)
@@ -577,6 +630,10 @@ if(TABBY_INSTALL)
 	if(TABBY_SONG AND TABBY_PLAYER)
 		list(APPEND TABBY_PUBLIC_HEADERS include/tabby/asset.h include/tabby/player.h include/tabby/preview.h)
 		list(REMOVE_DUPLICATES TABBY_PUBLIC_HEADERS)
+	endif()
+	if(TABBY_SANDBOX)
+		install(TARGETS tabby-sbx EXPORT tabbyTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+		list(APPEND TABBY_PUBLIC_HEADERS ports/sandbox/tabby-sbx.h)
 	endif()
 	install(FILES ${TABBY_PUBLIC_HEADERS} DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/tabby)
 

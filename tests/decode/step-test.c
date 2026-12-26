@@ -120,6 +120,30 @@ static uint8_t *ts_au(uint32_t frames, int channels, uint32_t rate, uint32_t see
 	return d;
 }
 
+/* A mono 16-bit WAV of seeded noise with a chunk of 33 bytes between the format and the data, without
+ * the pad byte the chunk should have */
+static uint8_t *ts_wav_no_pad(uint32_t frames, uint32_t seed, size_t *n)
+{
+	static const char extra[] = "dep !\0\0\0" "a chunk without the pad byte here";
+	const size_t more = sizeof(extra) - 1;
+	uint8_t head[TABBY_DECODE_WAV_HEADER_BYTES], *d;
+	uint32_t i, riff;
+
+	*n = sizeof(head) + more + (size_t)frames * 2;
+	d = malloc(*n);
+	if (!d || tabby_decode_write_wav_header(head, frames, 1, 22050) != TABBY_DECODE_OK)
+		abort();
+	memcpy(d, head, 36);
+	memcpy(d + 36, extra, more);
+	memcpy(d + 36 + more, head + 36, 8);
+	riff = (uint32_t)*n - 8;
+	for (i = 0; i < 4; i++)
+		d[4 + i] = (uint8_t)(riff >> (8 * i));
+	for (i = 0; i < 2 * frames; i++)
+		d[sizeof(head) + more + i] = (uint8_t)ts_rand(&seed);
+	return d;
+}
+
 static void ts_make_files(void)
 {
 	size_t k, n;
@@ -132,6 +156,8 @@ static void ts_make_files(void)
 	ts_add("wav_cache_mono", ts_built[1], n, 0);
 	ts_built[2] = ts_au(5000, 2, 8000, 3, &n);
 	ts_add("au_s24", ts_built[2], n, 0);
+	ts_built[3] = ts_wav_no_pad(3001, 5, &n);
+	ts_add("wav_no_pad", ts_built[3], n, 0);
 	ts_add("cbr_mono", tdv_cbr_mono, sizeof(tdv_cbr_mono), 1);
 	ts_add("vbr_stereo", tdv_vbr_stereo, sizeof(tdv_vbr_stereo), 1);
 	ts_add("vorbis_stereo", tdv_vorbis_stereo, sizeof(tdv_vorbis_stereo), 0);
