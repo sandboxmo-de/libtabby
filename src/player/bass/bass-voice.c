@@ -776,7 +776,7 @@ static void bg_note_off(struct bass_chan *b)
 {
 	b->keyon = 0;
 	voice_set_loop(b);
-	if (!vol_env_runs(b) || (b->ip->env[0].flags & BASS_ENV_LOOP) || b->env[0].ended)
+	if (!vol_env_runs(b) || b->env[0].loop || b->env[0].ended)
 		b->fading = 1;
 }
 
@@ -1207,7 +1207,7 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 		if (ch->v.step < 0)
 			ch->v.step = -ch->v.step;
 	}
-	if (!vol_env_runs(ch) || (ch->ip->env[0].flags & BASS_ENV_LOOP) || ch->env[0].ended)
+	if (!vol_env_runs(ch) || ch->env[0].loop || ch->env[0].ended)
 		ch->fading = 1;
 }
 
