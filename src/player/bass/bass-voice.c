@@ -3668,17 +3668,16 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * the repeats the effects run on those ticks as
 		 * on any tick but 0. */
 		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
-			if (is_it(en) && !first && ch->av_on)
-				it_autovibrato(en, ch);
 			before_delayed_cell(en, ch, tick, first);
-			/* the volume column of an IT's repeated row acts all the same */
-			if (is_it(en) && !first && !en->added) {
-				ch->gxx_waits = !tick;
-				channel_effects(en, ch, &ch->cell, tick + 1, 1);
+			if (!is_it(en) || first || en->added) {
+				if (is_it(en) && !first && ch->av_on)
+					it_autovibrato(en, ch);
+				return;
 			}
-			return;
-		}
-		if (tick == ch->delay) {
+			/* the volume column of an IT's repeated row acts all the same */
+			et = tick + 1;
+			ch->gxx_waits = !tick;
+		} else if (tick == ch->delay) {
 			channel_row(en, ch, &ch->cell, first);
 			et = 0;
 			late = !first;
