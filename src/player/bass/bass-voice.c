@@ -3063,7 +3063,7 @@ static void it_sample_off(struct bass_engine *en, struct bass_chan *ch, const st
 		return;
 	}
 	/* With old effects one with a number is a number alone, but while numbers do nothing it
-	 * stops the note, unless a Qxy plays that again. */
+	 * stops the note. When a Qxy plays that again, the key only goes off. */
 	if (!sample_info(en, c->instr)) {
 		ch->ins = c->instr;
 		ch->ignored = 0;
@@ -3072,6 +3072,8 @@ static void it_sample_off(struct bass_engine *en, struct bass_chan *ch, const st
 		ch->ignored = c->instr;
 		if (!e->retrigs)
 			bass_voice_stop(en, ch, 1);
+		else if (ch->keyon)
+			note_off(en, ch, 0);
 	} else {
 		if (c->instr != ch->ins && !(en->b & BASS_B_EFFECTS_1X))
 			ch->panbr_on = 0;
@@ -3129,16 +3131,16 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 	}
 }
 
-/* 1.x starts the tremor again with a number. In an IT that takes new effects for one that does
- * nothing after a key off, and old ones for a key off's. */
+/* 1.x starts the tremor again with a number. In an IT one that does nothing after a key off or
+ * cut doesn't, nor does one past the last instrument, or a key off's with new effects. */
 static void number_and_tremor(const struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
 	const struct cell_effects *e)
 {
-	const int new = (en->flags & BASS_FMT_ITNEW) != 0;
-
 	if (!c->instr || !(en->b & BASS_B_EFFECTS_1X) || (c->note == BASS_NOTE_CUT && e->retrigs))
 		return;
-	if (is_it(en) && ((c->note == BASS_NOTE_OFF && new) || (!c->note && ch->no_note && !new)))
+	if (is_it(en) && ((c->note == BASS_NOTE_OFF && (en->flags & BASS_FMT_ITNEW))
+	    || ((!c->note || c->note == BASS_NOTE_OFF) && ch->no_note)
+	    || (it_ins_mode(en) && !direct(en) && c->instr > en->ninstruments)))
 		return;
 	restart_tremor(ch);
 }
@@ -3304,7 +3306,7 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 		return;
 	}
 	/* With old effects one with a number is a number alone, but while numbers do nothing it
-	 * stops the note, unless a Qxy plays that again. */
+	 * stops the note. When a Qxy plays that again, the key only goes off. */
 	if (!direct(en) && c->instr > en->ninstruments) {
 		bass_voice_stop(en, ch, 1);
 		ch->ins = c->instr;
@@ -3314,6 +3316,8 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 		ch->ignored = c->instr;
 		if (!e->retrigs)
 			bass_voice_stop(en, ch, 1);
+		else if (ch->keyon)
+			note_off(en, ch, 0);
 		return;
 	}
 	if (c->instr != ch->ins && !(en->b & BASS_B_EFFECTS_1X))
