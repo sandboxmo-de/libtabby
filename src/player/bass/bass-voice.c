@@ -947,8 +947,14 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	if (!si)
 		return 0; /* an empty note map slot does nothing */
 	if (it_ins_mode(en) && !sample_plays(en, smpnum)) {
-		old_note_action(en, ch, gxx_restart);
+		if (gxx_restart)
+			bass_voice_stop(en, ch, 1);
+		else
+			old_note_action(en, ch, 0);
 		ch->v.on = 0;
+		/* a number alone can play it later */
+		ch->last_note = ch->start_note = n;
+		ch->note = note;
 		return 0;
 	}
 
@@ -2996,7 +3002,7 @@ static void look_at_effects(struct bass_engine *en, struct bass_chan *ch, const 
  * sample's own, else the channel's */
 static void sample_pan(const struct bass_engine *en, struct bass_chan *ch, int smpnum)
 {
-	if (is_it(en) && sample_plays(en, smpnum))
+	if (is_it(en) && sample_info(en, smpnum))
 		ch->pan = en->samples[smpnum].pan >= 0 ? en->samples[smpnum].pan : ch->chpan;
 }
 
@@ -3010,7 +3016,7 @@ static void sample_note(struct bass_engine *en, struct bass_chan *ch, int n, con
 	if (!sample_plays(en, smpnum)) {
 		no_sample(en, ch, 0, smpnum);
 		/* a number alone can play it later */
-		if (how != START_BY_GXX)
+		if (is_it(en) || how != START_BY_GXX)
 			ch->start_note = n;
 		return;
 	}
@@ -3036,7 +3042,7 @@ static void sample_defaults(struct bass_engine *en, struct bass_chan *ch, int n,
 	const int plays = sample_plays(en, smpnum);
 
 	instrument_defaults(en, ch, n, plays && !is_it(en));
-	if (plays) {
+	if (plays || (is_it(en) && sample_info(en, smpnum))) {
 		ch->sgv = en->samples[smpnum].global_volume;
 		ch->sgv_smp = smpnum;
 	}
@@ -3456,7 +3462,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		ch->no_note = 1;
 		return;
 	}
-	if (note && slides && sample_plays(en, smpnum)) {
+	if (note && slides && si) {
 		/* With Gxx sharing E/F's memory, another instrument (in 1.x also another
 		 * sample of the same one, see plain_off for a key off) starts its sample at
 		 * the old pitch and the slide goes on */
@@ -3470,7 +3476,10 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 			const int period = ch->period;
 
 			ch->no_note = 0;
-			trigger_note(en, ch, n, e.offset, e.has_offset, START_BY_GXX);
+			if (!trigger_note(en, ch, n, e.offset, e.has_offset, START_BY_GXX)) {
+				instrument_defaults(en, ch, n, 0);
+				return;
+			}
 			ch->period = ch->gliss_pos = period;
 			set_target(ch, note_period(en, play_note_number(en, ch, ch->note), ch));
 		} else {
