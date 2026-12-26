@@ -254,7 +254,7 @@ static int make_bass(tabby_song_bank *b)
 		e->ov = (struct tabby_edge_override *)tabby_song_mem_alloc(&b->mem, sizeof(*e->ov) * n);
 		if (!e->ov)
 			return -1;
-		e->count = n;
+		e->count = e->room = n;
 		tabby_song_edge_bass_list(s, e->ov);
 	}
 	b->edges |= TABBY_EDGES_BASS;

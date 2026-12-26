@@ -658,14 +658,17 @@ int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n);
  *
  * TABBY_LET_GO_KEEP leaves the notes on the sample as they are. If the edit is committed
  * before the next render or seek, they carry on in the new waveform. Otherwise they stop
- * there, under the BASS rules without the short fade a note cut has.
+ * there. An edit that comes in between can also stop one, by taking the sample out for
+ * example. Under the BASS rules neither has the short fade of a note cut, whose points are
+ * gone.
  * TABBY_LET_GO_STOP stops them now, as a note cut does.
  *
  * To change points in place, prepare first, so running out of memory shows before they
  * change: begin an edit, stage the sample's new waveform, prepare, let go with KEEP, change
  * the points, commit. The edit keeps the waveforms it was given itself, even at the same
  * address. Other edits can come in between; the sample stays silent until one gives it a
- * waveform. A sample with points of the bank's own keeps them, and only STOP does anything.
+ * waveform. A note that starts on it before then has no sound to the end, even if the
+ * points come while it lasts. A sample with points of the bank's own keeps them, and only STOP does anything.
  *
  * It never fails or allocates. It belongs to the control thread, and the lock that render
  * holds has to be held around it. */

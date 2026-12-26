@@ -111,6 +111,34 @@ static inline int lender_take(struct lender *l, uint32_t n)
 #endif
 }
 
+/* Changes sample n's points where they are */
+static inline int lender_change(struct lender *l, uint32_t n)
+{
+	struct lent_sample *s = &l->s[n - 1];
+	const size_t count = (size_t)s->frames << ((s->flags & TABBY_SAMPLE_STEREO) != 0);
+	size_t i;
+#ifndef _WIN32
+	const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+#endif
+
+	if (!s->block)
+		return 0;
+#ifndef _WIN32
+	if (mprotect((char *)s->block + page, s->block_bytes - 2 * page, PROT_READ | PROT_WRITE))
+		return -1;
+#endif
+	for (i = 0; i < count; i++)
+		if (s->flags & TABBY_SAMPLE_16BIT)
+			((int16_t *)(uintptr_t)s->points)[i] = (int16_t)(((const int16_t *)s->points)[i] / 2 - 3000);
+		else
+			((int8_t *)(uintptr_t)s->points)[i] = (int8_t)(((const int8_t *)s->points)[i] / 2 - 12);
+#ifndef _WIN32
+	return mprotect((char *)s->block + page, s->block_bytes - 2 * page, PROT_READ);
+#else
+	return 0;
+#endif
+}
+
 /* A lender with the points of bank b. 0, or -1 when there's no memory. */
 static int lender_make(struct lender *l, const tabby_song_bank *b)
 {

@@ -39,6 +39,7 @@ struct tabby_staged_sample {
 	uint32_t frames, data_flags;    /* TABBY_DATA_* */
 	void *data;
 	size_t data_bytes;
+	const void *lent;               /* or the host's points */
 };
 
 /* The bank as prepare builds it: a new table of records beside the one that plays.

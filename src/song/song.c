@@ -812,7 +812,7 @@ static void bank_free_edges(tabby_song_bank *b, unsigned which)
 	if ((which & TABBY_EDGES_BASS) && b->edge_bass) {
 		for (i = 0; i < b->count; i++)
 			tabby_song_mem_free(&b->mem, b->edge_bass[i].ov,
-				sizeof(*b->edge_bass[i].ov) * b->edge_bass[i].count);
+				sizeof(*b->edge_bass[i].ov) * b->edge_bass[i].room);
 		tabby_song_mem_free(&b->mem, b->edge_bass, sizeof(*b->edge_bass) * (b->count ? b->count : 1));
 		b->edge_bass = NULL;
 		b->edges &= ~TABBY_EDGES_BASS;

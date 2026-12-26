@@ -4154,6 +4154,11 @@ enum {
 	GO_KEEP_PREPARED,  /* the edit is prepared first */
 	GO_STOP,
 	GO_STOP_PREPARED,
+	GO_IN_PLACE,       /* let go, the points change where they are, and they're lent again */
+	GO_IN_PLACE_PREPARED, /* the edit that lends them again, with other loops, is prepared first */
+	GO_TRADE,          /* two and two samples trade points */
+	GO_TRADE_STOP,
+	GO_FAILED,         /* an edit that lends other points fails in every way it can */
 	GO_ONE_BY_ONE,     /* sample by sample, and an edit of other values comes in between */
 	GO_LOOPS_PREPARED, /* an edit that leaves most waveforms alone is prepared */
 	GO_MOVE,           /* the samples move after it */
@@ -4186,7 +4191,7 @@ static void go_note(struct go_side *s, uint32_t n, int note)
 	tabby_preview_note_on(s->pool, &on, NULL);
 }
 
-static int go_open(struct go_side *s, const char *path, int ruleset, struct lender *l)
+static int go_open(struct go_side *s, const char *path, int ruleset, struct lender *l, const struct tabby_song_allocator *mem)
 {
 	struct tabby_preview_options vo;
 	struct tabby_song_options so;
@@ -4203,6 +4208,7 @@ static int go_open(struct go_side *s, const char *path, int ruleset, struct lend
 	fclose(f);
 	tabby_song_options_default(&so);
 	so.ruleset = ruleset;
+	so.allocator = mem;
 	if (l) {
 		so.borrow = lender_borrow;
 		so.borrow_user = l;
@@ -4277,11 +4283,77 @@ static void go_take(struct go_side *s, struct lender *l, uint32_t n, int how, co
 	}
 }
 
+/* The same for all of them, when they stay readable */
+static void go_take_back(struct go_side *s, int how, const char *what)
+{
+	uint32_t n;
+
+	if (s->lent)
+		tabby_song_bank_let_go(s->song.bank, 0, how);
+	for (n = 1; n <= tabby_song_bank_count(s->song.bank); n++)
+		CHECK(tabby_song_bank_ownership(s->song.bank, n) != TABBY_POINTS_BORROWED, "%s: sample %u's owner", what, (unsigned)n);
+}
+
+/* Gives sample n the points the lender has for sample from: lent, or on the other side a copy */
+static void go_points(tabby_edit *e, const struct go_side *s, const struct lender *l, uint32_t n, uint32_t from, uint32_t flags)
+{
+	const struct lent_sample *p = &l->s[from - 1];
+	void *d;
+
+	flags |= (p->flags & TABBY_SAMPLE_16BIT ? TABBY_DATA_16BIT : 0) | (p->flags & TABBY_SAMPLE_STEREO ? TABBY_DATA_STEREO : 0);
+	if (!p->points)
+		return;
+	if (s->lent) {
+		tabby_edit_sample_borrow(e, n, p->points, p->frames, flags);
+	} else if ((d = tabby_edit_sample_data(e, n, p->frames, flags)) != NULL) {
+		memcpy(d, p->points, lend_bytes(p->frames, p->flags));
+	}
+}
+
+static void go_change(const struct go_side *s, struct lender *l)
+{
+	uint32_t n;
+
+	for (n = 1; s->lent && n <= l->count; n++)
+		CHECK(lender_change(l, n) == 0, "changing points");
+}
+
+/* Edits that lend every sample other points and can't be prepared: one allocation after
+ * another fails, then a value is wrong. The last one can, and ends without a commit. */
+static void go_fail(struct go_side *s, const struct lender *l, struct counting *c, const char *what)
+{
+	static const int16_t other[64];
+	unsigned long k = 1;
+	int error = TABBY_SONG_ERR_NOMEM, wrong;
+
+	for (wrong = 0; wrong < 2; k = wrong ? 0 : k + 1) {
+		const size_t live = c->live;
+		tabby_edit *e = NULL;
+		uint32_t n;
+
+		c->fail_at = k ? c->calls + k : 0;
+		error = tabby_edit_begin(&e, s->song.sequence);
+		for (n = 1; e && n <= l->count && n <= 40; n++)
+			tabby_edit_sample_borrow(e, n, other, 64, n & 1 ? TABBY_DATA_16BIT : TABBY_DATA_STEREO);
+		if (e && wrong)
+			tabby_edit_sample(e, 1)->volume = 2000;
+		if (e)
+			error = tabby_edit_prepare(e);
+		tabby_edit_end(e);
+		c->fail_at = 0;
+		CHECK(c->live == live, "%s: %ld bytes left", what, (long)(c->live - live));
+		CHECK(error == (wrong ? TABBY_SONG_ERR_ARGUMENT : error == TABBY_SONG_OK ? TABBY_SONG_OK : TABBY_SONG_ERR_NOMEM),
+			"%s: the failed edit gave %d", what, error);
+		wrong = wrong ? 2 : error == TABBY_SONG_OK;
+	}
+}
+
 /* One side's part of an operation. from has the waveforms, and isn't edited yet. */
 static void go_edits(struct go_side *s, struct lender *l, const tabby_song_bank *from, int op, const char *what)
 {
 	const uint32_t count = tabby_song_bank_count(from);
 	const int stops = op == GO_STOP || op == GO_STOP_PREPARED;
+	const uint32_t trades = op == GO_TRADE_STOP ? TABBY_DATA_STOP_VOICES : 0;
 	const int how = stops ? TABBY_LET_GO_STOP : TABBY_LET_GO_KEEP;
 	/* where nothing is lent, the edit itself stops the notes */
 	const uint32_t flags = stops && !s->lent ? TABBY_DATA_STOP_VOICES : 0;
@@ -4303,6 +4375,31 @@ static void go_edits(struct go_side *s, struct lender *l, const tabby_song_bank 
 		go_all(e, from, flags);
 		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
 		go_take(s, l, 0, how, what);
+		break;
+	case GO_IN_PLACE:
+		go_take_back(s, how, what);
+		go_change(s, l);
+		for (n = 1; n <= l->count; n++)
+			go_points(e, s, l, n, n, 0);
+		break;
+	case GO_IN_PLACE_PREPARED:
+		for (n = 1; n <= l->count; n++) {
+			go_points(e, s, l, n, n, 0);
+			if (n % 3 == 1 && l->s[n - 1].points) {
+				tabby_edit_sample(e, n)->flags ^= TABBY_SAMPLE_LOOP | TABBY_SAMPLE_PINGPONG;
+				tabby_edit_sample(e, n)->loop_end = l->s[n - 1].frames / 2 + 1;
+			}
+		}
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take_back(s, how, what);
+		go_change(s, l);
+		break;
+	case GO_TRADE:
+	case GO_TRADE_STOP:
+		for (n = 2; n <= l->count; n += 2) {
+			go_points(e, s, l, n - 1, n, trades);
+			go_points(e, s, l, n, n - 1, trades);
+		}
 		break;
 	case GO_ONE_BY_ONE:
 		for (n = 1; n <= count; n++)
@@ -4411,11 +4508,59 @@ static void go_carried(int ruleset, const char *r)
 	}
 }
 
+/* What tabby_edit_sample_borrow() refuses, and which of two calls for a sample counts */
+static void go_arguments(int ruleset, const char *r)
+{
+	static const int16_t points[100] = { 1, 2, 3 };
+	static const struct { int at; uint32_t n, frames, flags; } wrong[] = {
+		{ -1, 1, 50, 0 }, { 0, 1, 0, 0 }, { 1, 1, 50, TABBY_DATA_16BIT }, { 0, 0, 50, 0 }, { 0, 65536, 50, 0 },
+		{ 0, 1, 0x10000001, 0 }, { 0, 1, 50, 8 },
+	};
+	struct tabby_song song;
+	tabby_edit *e;
+	size_t i;
+	void *d;
+
+	ramp_song(&song, ruleset);
+	for (i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+		tabby_edit_begin(&e, song.sequence);
+		CHECK(tabby_edit_sample_borrow(e, wrong[i].n, wrong[i].at < 0 ? NULL : (const char *)points + wrong[i].at,
+			wrong[i].frames, wrong[i].flags) == TABBY_SONG_ERR_ARGUMENT, "%s: wrong points %d are taken", r, (int)i);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_ERR_ARGUMENT, "%s: and prepared", r);
+		tabby_edit_end(e);
+	}
+	CHECK(tabby_edit_sample_borrow(NULL, 1, points, 50, 0) == TABBY_SONG_ERR_ARGUMENT, "%s: no edit", r);
+	/* 8-bit points can be anywhere */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_sample_data(e, 1, 70, TABBY_DATA_16BIT);
+	CHECK(tabby_edit_sample_borrow(e, 1, (const char *)points + 1, 50, 0) == TABBY_SONG_OK
+		&& tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: lent after a copy", r);
+	CHECK(tabby_edit_sample_borrow(e, 1, points, 50, 0) == TABBY_SONG_ERR_BUSY && tabby_edit_commit(e) == TABBY_SONG_OK,
+		"%s: after prepare", r);
+	tabby_edit_end(e);
+	CHECK(tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_BORROWED && song.bank->samples[0].length == 50
+		&& song.bank->samples[0].data == (const char *)points + 1, "%s: the later call counts", r);
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_sample_borrow(e, 1, points, 50, TABBY_DATA_16BIT);
+	d = tabby_edit_sample_data(e, 1, 70, 0);
+	CHECK(d && tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK
+		&& tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_OWN && song.bank->samples[0].length == 70, "%s: a copy after it", r);
+	/* the FM synthesizer's voices have a point of their own */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_sample_borrow(e, 1, points, 50, 0);
+	tabby_edit_sample(e, 1)->flags |= TABBY_SAMPLE_ADLIB;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_OWN,
+		"%s: an AdLib sample with points", r);
+	tabby_song_release(&song);
+}
+
 static void let_go(int n, char **files)
 {
 	unsigned long kept = 0, went = 0, silent = 0, unfaded = 0;
 	int i, k, op;
 
+	for (k = 0; k < RULES; k++)
+		go_arguments(rules[k].ruleset, rules[k].name);
 	for (k = 1; k < RULES; k++)
 		go_carried(rules[k].ruleset, rules[k].name);
 	for (i = 0; i < n && bad < 20; i++)
@@ -4423,6 +4568,8 @@ static void let_go(int n, char **files)
 			for (op = 0; op < GOES && bad < 20; op++) {
 				struct go_side a, b, c;
 				struct lender l;
+				struct counting mc = { 0 };
+				const struct tabby_song_allocator mem = { c_alloc, c_free, &mc };
 				struct tabby_song plain;
 				char what[300];
 				uint32_t count, s;
@@ -4433,11 +4580,11 @@ static void let_go(int n, char **files)
 				j = lender_make(&l, plain.bank);
 				tabby_song_release(&plain);
 				l.only = -2;
-				if (j || go_open(&a, files[i], rules[k].ruleset, NULL) != 0) {
+				if (j || go_open(&a, files[i], rules[k].ruleset, NULL, NULL) != 0) {
 					lender_free(&l);
 					break;
 				}
-				CHECK(go_open(&b, files[i], rules[k].ruleset, &l) == 0, "%s: lent", files[i]);
+				CHECK(go_open(&b, files[i], rules[k].ruleset, &l, &mem) == 0, "%s: lent", files[i]);
 				if (bad)
 					return;
 				snprintf(what, sizeof(what), "%s %s, %d", files[i], rules[k].name, op);
@@ -4453,6 +4600,9 @@ static void let_go(int n, char **files)
 						CHECK(same_call(a.p, b.p, 882), "%s: before", what);
 				on = go_voices(&b);
 				switch (op) {
+				case GO_FAILED:
+					go_fail(&b, &l, &mc, what);
+					break;
 				case GO_REBOUND:
 					/* one that has gone on to other samples lets go of the old ones too */
 					for (j = 0; j < 2; j++) {
@@ -4467,7 +4617,7 @@ static void let_go(int n, char **files)
 						lender_take(&l, s);
 					break;
 				case GO_TWICE:
-					CHECK(go_open(&c, files[i], rules[k].ruleset, &l) == 0, "%s: lent twice", what);
+					CHECK(go_open(&c, files[i], rules[k].ruleset, &l, NULL) == 0, "%s: lent twice", what);
 					tabby_song_bank_let_go(c.song.bank, 0, TABBY_LET_GO_STOP);
 					go_close(&c);
 					break;
@@ -4506,20 +4656,26 @@ static void let_go(int n, char **files)
 					CHECK(go_sounding(&a) == go_sounding(&b), "%s: %d notes, %d with lent points", what,
 						go_sounding(&a), go_sounding(&b));
 					/* a note this edit stops has no points left for BASS's fade */
-					bare = k && op >= GO_ONE_BY_ONE && go_sounding(&a) < (int)s;
+					bare = k && (op == GO_IN_PLACE_PREPARED || op >= GO_ONE_BY_ONE) && go_sounding(&a) < (int)s;
+					if (op >= GO_IN_PLACE && op <= GO_TRADE_STOP)
+						for (s = 1; s <= l.count - (op >= GO_TRADE && l.count & 1); s++)
+							CHECK(!l.s[op >= GO_TRADE ? (s - 1) ^ 1 : s - 1].points || tabby_song_bank_ownership(b.song.bank, s) == TABBY_POINTS_BORROWED,
+								"%s: sample %u isn't lent", what, (unsigned)s);
 					if (op >= GO_ONE_BY_ONE)
 						for (j = 0; j < 2; j++)
 							go_again(side[j], a.song.bank, what);
+					CHECK(edges_right(b.song.bank), "%s: the edge records", what);
 					break;
 				}
 				}
 				unfaded += (unsigned long)bare;
 				if (op < GO_NOTHING && !bare)
 					CHECK(go_render(&a, &b, 25), "%s: after", what);
-				*(op >= GO_NOTHING ? &silent : op == GO_STOP || op == GO_STOP_PREPARED ? &went : &kept)
+				*(op >= GO_NOTHING ? &silent : op == GO_STOP || op == GO_STOP_PREPARED || op == GO_TRADE_STOP ? &went : &kept)
 					+= (unsigned long)on;
 				go_close(&a);
 				go_close(&b);
+				CHECK(!mc.live, "%s: %ld bytes left", what, (long)mc.live);
 				lender_free(&l);
 			}
 	if (!bad)
@@ -4774,9 +4930,16 @@ static void random_samples(tabby_edit *e, const tabby_song_bank *bank)
 		}
 		if (draw() % 2) {
 			const uint32_t frames = draw() % 5 ? 1 + draw() % 6000 : 0, flags = draw() % 8;
-			uint8_t *d = (uint8_t *)tabby_edit_sample_data(e, n, frames, flags);
+			static int16_t lent[4 * 6000 / 2];
+			uint8_t *d = NULL;
 			size_t bytes = (size_t)frames << ((flags & 1) + (flags >> 1 & 1)), b;
 
+			for (b = 0; !lent[0] && b < sizeof(lent) / sizeof(lent[0]); b++)
+				lent[b] = (int16_t)(draw() | 1);
+			if (frames && draw() % 3 == 0)
+				tabby_edit_sample_borrow(e, n, (const int8_t *)lent + 2 * (draw() % 2 * (sizeof(lent) - bytes) / 2), frames, flags);
+			else
+				d = (uint8_t *)tabby_edit_sample_data(e, n, frames, flags);
 			for (b = 0; d && b < bytes; b++)
 				d[b] = (uint8_t)draw();
 		}

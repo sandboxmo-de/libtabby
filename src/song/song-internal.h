@@ -87,7 +87,7 @@ struct tabby_edge_override {
 
 struct tabby_edge_bass {
 	struct tabby_edge_override *ov;
-	uint32_t count;
+	uint32_t count, room;     /* there's memory for room of them */
 };
 
 /* Which edge records a bank has */
