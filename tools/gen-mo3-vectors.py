@@ -811,7 +811,7 @@ for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod'), (F_IT | F_NOTXM, 'it')):
         # only an IT takes the pan of a sample without data
         '[derive bass]', 'samples 2', 'smp 1 %d -3 64 %d 64 1 2 3 4 silent' % (tune, 255 if fl & F_IT else -1),
         'smp 2 %d 0 64 -1 64 0 0 0 0 silent' % (8363 & 0xF8 if fl == 0 else 8363), 'instruments 1',
-        'ins 1 1000 128 -1 3 2 2 -5 70 100 300 133 34 1 2 3 4 0', 'notes ' + notes, 'samples ' + smpmap,
+        'ins 1 1000 128 -1 0 0 0 -5 70 100 300 133 34 1 2 3 4 0', 'notes ' + notes, 'samples ' + smpmap,
         env0, 'env 1 flags 00 nodes 0 sus 0 0 loop 0 0', 'env 2 flags 10 nodes 2 sus 0 0 loop 0 0 0:-32768 9:32767']))
 
 # ---------------------------------------------------------------------------------------------

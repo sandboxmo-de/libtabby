@@ -600,7 +600,7 @@ static int random_pan(struct bass_engine *en, int base, int rp)
  * sample global volume with the instrument's and its random volume (vol),
  * then the random pan (pan); the pan-only pass skips the volume. si is the
  * sample the instrument has for the note, which beside a Gxx needn't be the one
- * that plays, and note the one the pitch-pan is from. */
+ * that plays, and note the one the pitch-pan is from, as a cell has it. */
 static void note_pass(struct bass_engine *en, struct bass_chan *ch, const struct bass_sample_info *si, int vol, int pan,
 	int note)
 {
@@ -2188,14 +2188,14 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		int k, x, y;
 		/* every tick of the row but tick 0 ramps short, J00 too. In an IT the
 		 * tick 0 of a repeat does as well. */
-		if (tick || (it && !first))
+		if ((tick || (it && !first)) && !ch->no_sample)
 			ch->short_ramp = 1;
 		if (it || is_s3m(en)) {
 			if (reads && p)
 				ch->mem_j = p;
 			p = ch->mem_j;
 		}
-		if (!p)
+		if (!p || ch->no_sample)
 			break;
 		if (tick)
 			end_vc_vibrato(ch);
@@ -3412,7 +3412,40 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	restart_it_envelopes(ch, envelopes_carry(ch));
 	take_over_note(ch);
 	ch->slid_smp = smpnum;
-	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->note);
+	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->start_note);
+}
+
+/* whether the cell has a Gxx or Lxx */
+static int has_porta(const struct bass_cell *c)
+{
+	int i;
+
+	for (i = 0; i < c->ncmd; i++)
+		if (c->cmd[i][0] == BC_TONEPORTA || c->cmd[i][0] == BC_TONEPORTAVOL)
+			return 1;
+	return 0;
+}
+
+/* In IT instrument mode, whether the cell plays an instrument whose map names no sample for the
+ * note, or one past the last. Then the number is what later notes without one take, and all else
+ * of the channel's tick 0 is left out. */
+static int names_no_sample(const struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
+{
+	const int note = c->note && c->note < BASS_NOTE_CUT, n = note ? c->note - 1 : ch->start_note;
+	int num = c->instr, mapped;
+
+	if (c->note >= BASS_NOTE_CUT || (!note && (!num || ch->no_note)) || direct(en) || n >= notes_end(en)
+	    || (!num && high_note_first(en, ch)))
+		return 0;
+	if (!num && ((en->flags & BASS_FMT_GXXSHARES) || !ch->v.on || !has_porta(c)))
+		num = ch->ignored;
+	if (!num)
+		num = ch->ins;
+	if (num < 1 || (num <= en->ninstruments && map_note(en, num, n, &mapped)))
+		return 0;
+	ch->ins = num;
+	ch->ignored = 0;
+	return 1;
 }
 
 /* The note and instrument of an IT's cell in instrument mode (SPEC-player-bass 6.13) */
@@ -3425,6 +3458,10 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	const struct bass_sample_info *si;
 	int num, same, slides, smpnum, mapped, restart, from_cell;
 
+	if (names_no_sample(en, ch, c)) {
+		ch->no_sample = 1;
+		return;
+	}
 	ch->row_vol = ch->vol;
 	ch->row_trem = ch->trem_ofs;
 	ch->row_pan = ch->pan;
@@ -3507,7 +3544,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 			/* a sample that starts brings its volume and pan */
 			if (restart) {
 				instrument_defaults(en, ch, n, 0);
-				note_pass(en, ch, si, 1, 1, ch->note);
+				note_pass(en, ch, si, 1, 1, ch->start_note);
 			}
 			return;
 		}
@@ -3525,7 +3562,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		}
 		/* a sample that starts gets the full pass, one that plays on only the volume,
 		 * and the pan when Gxx has its own memory */
-		note_pass(en, ch, si, 1, restart || !shared, restart || !from_cell ? ch->note : mapped);
+		note_pass(en, ch, si, 1, restart || !shared, restart || !from_cell ? ch->start_note : n);
 		return;
 	}
 	if (!note && playing && (slides || same)) {
@@ -3536,7 +3573,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		if (slides ? shared : old)
 			restart_it_envelopes(ch, envelopes_carry(ch));
 		take_over_note(ch);
-		note_pass(en, ch, si, 1, slides ? shared : old, ch->note);
+		note_pass(en, ch, si, 1, slides ? shared : old, ch->start_note);
 		/* another instrument's envelopes go on from where the last one's are, but an
 		 * empty volume envelope ends the note */
 		if (!same && ch->env[0].on && !ch->ip->env[0].nodes)
@@ -3553,9 +3590,9 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	ch->gliss_pos = ch->period;
 	/* a pan-only pass, then with an instrument a full one */
 	if (note)
-		note_pass(en, ch, si, 0, 1, ch->note);
+		note_pass(en, ch, si, 0, 1, ch->start_note);
 	if (c->instr)
-		note_pass(en, ch, si, 1, 1, ch->note);
+		note_pass(en, ch, si, 1, 1, ch->start_note);
 }
 
 static void ins_or_sample_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
@@ -3717,6 +3754,11 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		channel_row(en, ch, &ch->cell, first);
 	}
 	if (is_it(en)) {
+		/* a cell without a sample to play does nothing on its tick 0 */
+		const int lost = ch->no_sample && !et && first;
+
+		if (lost)
+			before_delayed_cell(en, ch, tick, 1);
 		/* a voice that has faded out was still there for the row to find */
 		if (ch->stop_next)
 			faded_out(ch);
@@ -3724,7 +3766,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 			it_autovibrato(en, ch);
 		/* In instrument mode nothing acts beside a note that comes before any number,
 		 * but the ticks after it still learn the parameters. */
-		if (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en))
+		if (lost || (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en)))
 			return;
 	}
 	channel_effects(en, ch, &ch->cell, et, first);
@@ -3842,6 +3884,7 @@ void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell)
 	ch->cell = *cell;
 	ch->trem_before = ch->trem_here;
 	ch->trem_here = 0;
+	ch->no_sample = 0;
 	ch->delay = cell_delay(ch, cell);
 	ch->delayed = ch->delay >= 0;
 	if (ch->delay < 0)

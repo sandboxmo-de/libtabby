@@ -137,6 +137,7 @@ struct tabby_song_pattern {
 	struct tabby_song_cell *cells;  /* rows * width, or NULL */
 	uint8_t form;        /* TABBY_FORM_* */
 	uint8_t edited;      /* made by an edit: always a grid, even in an MO3 song */
+	uint64_t written;    /* IT: the channels with an instrument or effect byte in the file, even a 0 */
 };
 
 /* MO3's tracks form (SPEC-song 7.5, SPEC-load-mo3 5.1), in one block:
@@ -417,6 +418,11 @@ struct tabby_import {
 	tabby_song_bank *bank;
 	struct tabby_song_mem scratch;
 };
+
+/* An IT instrument's NNA, DCT and DCA as BASS has them: an NNA past the last one cuts, and a DCT
+ * or DCA past the last one leaves no duplicate check (SPEC-load-it 11.6, SPEC-load-mo3 10.4) */
+void tabby_bass_note_actions(unsigned stored_nna, unsigned stored_dct, unsigned stored_dca, uint8_t *nna,
+	uint8_t *dct, uint8_t *dca);
 
 /* Importer results */
 enum {

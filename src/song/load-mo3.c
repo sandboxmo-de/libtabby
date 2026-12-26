@@ -734,6 +734,8 @@ static void instrument_form(struct mo3 *m, const uint8_t *r, struct tabby_song_i
 	ins->nna = (uint8_t)(nna % 4);
 	ins->dct = (uint8_t)(dct % 4);
 	ins->dca = (uint8_t)(dca % 3);
+	if (m->imp->ruleset != TABBY_SONG_RULES_IT)
+		tabby_bass_note_actions(nna, dct, dca, &ins->nna, &ins->dct, &ins->dca);
 	ins->vol_swing = (uint8_t)(vsw > 100 ? 100 : vsw);
 	ins->pan_swing = (uint8_t)((psw > 256 ? 256 : psw) / 4);
 	{

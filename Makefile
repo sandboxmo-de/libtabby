@@ -431,6 +431,9 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 # The MO3s with notes above the IT form's highest one
 HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3))
+# MO3s with three samples, for the case that leaves one in the bank
+PAST_BANK_FILES = tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s-it.mo3 \
+	tests/player/mo3-rules/p-mo3-v3-it-gap-tremor18-g1-15-io-it.mo3
 EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews oom fuzz threads
 $(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
@@ -439,6 +442,7 @@ check-edit: $(TESTDIR)/edit-test
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
+	$(TESTDIR)/edit-test past-bank $(PAST_BANK_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -449,6 +453,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
 	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
+	$(TESTDIR)/edit-test-asan past-bank $(PAST_BANK_FILES)
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)

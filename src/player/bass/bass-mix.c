@@ -201,7 +201,7 @@ static inline TABBY_ALWAYS_INLINE void plain_run(const struct bass_voice *v, int
 			sl = group ? (a * (32767 - f) + b * f) >> 15 : a + (((b - a) * f) >> 15);
 		}
 		sr = sl;
-		if (stereo && !surround && !mono) {
+		if (stereo && !mono) {
 			const int32_t c = PT(1, i);
 			sr = c;
 			if (inter) {
@@ -378,7 +378,8 @@ static inline TABBY_ALWAYS_INLINE void filter_run(struct bass_voice *v, int32_t 
 			h1[c] = highpass ? y[c] - x : y[c];
 		}
 		l = low_i32(y[0] * gl, nan);
-		r = mono ? 0 : surround ? (int32_t)-(uint32_t)l : low_i32(y[stereo] * gr, nan);
+		r = mono ? 0 : !surround ? low_i32(y[stereo] * gr, nan)
+			: (int32_t)-(uint32_t)(stereo ? low_i32(y[1] * gl, nan) : l);
 		acc_add(acc, k, mono, l, r);
 		if (ramp) {
 			gl = (float)((float)gl + dl);
