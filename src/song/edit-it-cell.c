@@ -577,6 +577,30 @@ static void s3m_effect(struct list *l, struct cmd f)
 	}
 }
 
+/* The commands from base on that the IT rules read as f, for a format whose
+ * conversion looks at nothing but the cell. It has count commands with
+ * params parameters each. */
+static void find_effect(const struct job *j, struct list *l, struct cmd f, unsigned base, int count, int params)
+{
+	int c, p;
+
+	for (c = 0; c < count; c++)
+		for (p = 0; p < params; p++) {
+			struct tabby_song_cell in, out;
+			struct tabby_itr_cell cell;
+
+			memset(&in, 0, sizeof(in));
+			in.type[1] = (uint16_t)(base + (unsigned)c);
+			in.param[1] = (uint8_t)p;
+			tabby_itr_source_cell(j->q, &in, j->channel, &cell);
+			tabby_itr_to_cell(&cell, &out);
+			if (out.type[1] == f.type && out.param[1] == f.p && !out.type[0]) {
+				add(l, in.type[1], p);
+				return;
+			}
+		}
+}
+
 /* The effect column's commands for an IT effect in a format that has one */
 static void column_effect(const struct job *j, struct list *l, struct cmd f)
 {
@@ -587,6 +611,13 @@ static void column_effect(const struct job *j, struct list *l, struct cmd f)
 	case TABBY_SONG_FORMAT_STM: stm_effect(l, f); return;
 	case TABBY_SONG_FORMAT_669: effect_669(l, f); return;
 	case TABBY_SONG_FORMAT_OKT: okt_effect(l, f); return;
+	case TABBY_SONG_FORMAT_FAR:
+		/* a break at the row it's on, which only FAR's pattern header has */
+		if ((f.type == TABBY_CMD_NONE || f.type == LETTER('C')) && !f.p)
+			add(l, f.type, 0);
+		else
+			find_effect(j, l, f, TABBY_CMD_FAR_FX, 16, 16);
+		return;
 	}
 	if (f.type == TABBY_CMD_NONE) {
 		/* XM's effect 18 is one nothing plays */
@@ -604,6 +635,8 @@ static void column_volume(const struct job *j, struct list *l, struct cmd v)
 		add(l, TABBY_CMD_NONE, 0);
 	else if (j->format == TABBY_SONG_FORMAT_XM)
 		xm_volume(l, v);
+	else if (j->format == TABBY_SONG_FORMAT_FAR && v.type == TABBY_CMD_IT_VOLUME && v.p <= 60)
+		add(l, TABBY_CMD_FAR_VOLUME, v.p / 4);
 	else if (v.p <= 64 && (v.type == TABBY_CMD_IT_VOLUME
 	                       || (v.type == TABBY_CMD_IT_PAN && j->format == TABBY_SONG_FORMAT_S3M)))
 		add(l, v.type, v.p);
@@ -663,6 +696,12 @@ static void propose(const struct job *j, struct cmd v, struct cmd f, struct list
 	}
 	column_volume(j, &vol, v);
 	column_effect(j, &fx, f);
+	/* FAR's full volume is a command, and its volume byte stops short of it */
+	if (j->format == TABBY_SONG_FORMAT_FAR && v.type == TABBY_CMD_IT_VOLUME && v.p == 64 && !f.type && !f.p) {
+		add(&vol, TABBY_CMD_NONE, 0);
+		fx.count = 0;
+		add(&fx, TABBY_CMD_FAR_FX + 10, 15);
+	}
 	was.count = 0;
 	add(&was, j->was.type[1], j->was.param[1]);
 	pairs(l, &vol, &was, 2);
@@ -696,6 +735,7 @@ static int stored_note(const struct job *j, uint16_t note, uint16_t *out)
 		return 1;
 	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_669:
+	case TABBY_SONG_FORMAT_FAR:
 	case TABBY_SONG_FORMAT_ULT:
 		return note <= TABBY_NOTE_LAST;
 	case TABBY_SONG_FORMAT_STM:

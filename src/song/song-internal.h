@@ -511,7 +511,7 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
 /* A CP437 message at the reader's position, n bytes in lines of width bytes,
- * at most 40. It ends before a line that could make it 8000 bytes, by the
+ * at most 132. It ends before a line that could make it 8000 bytes, by the
  * line's width before anything is cut from it, and the reader moves past the
  * rest. Returns as tabby_import_message does. */
 int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t width);
@@ -574,6 +574,8 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_far(struct tabby_import *imp);
+int tabby_probe_far(const void *data, size_t size);
 int tabby_import_okt(struct tabby_import *imp);
 int tabby_probe_okt(const void *data, size_t size);
 int tabby_import_ult(struct tabby_import *imp);

@@ -177,6 +177,10 @@ static int raw_channel(const tabby_song_sequence *q, int n, const struct tabby_s
 		if (panned && n < 32)
 			c->raw_pan = (uint8_t)(c->pan > 255 ? 15 : (c->pan + 8) / 17);
 		break;
+	case TABBY_SONG_FORMAT_FAR:
+		if (panned && n < 16)
+			c->raw_pan = (uint8_t)((c->raw_pan & 0xF0) | (c->pan > 255 ? 15 : (c->pan + 8) / 17));
+		break;
 	case TABBY_SONG_FORMAT_ULT:
 		/* there are pan bytes from version 3 on */
 		if (panned && q->facts[0] >= 3)

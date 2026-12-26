@@ -698,6 +698,44 @@ static void ult_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 }
 
 /* ------------------------------------------------------------------------ */
+/* FAR cells (SPEC-load-far 5) */
+
+/* The pattern break an import puts on the 17th channel is already IT's. */
+static void far_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out)
+{
+	static const char letters[17] = "-FEGQHHDDH-XS--A";
+	const unsigned type = in->type[1];
+	const int y = in->param[1] & 15, n = type >= TABBY_CMD_FAR_FX && type <= TABBY_CMD_FAR_FX + 15
+		? (int)(type - TABBY_CMD_FAR_FX) : 0;
+	int p = y;
+
+	tabby_itr_it_cell(in, out);
+	out->vt = TABBY_ITR_VOL_NONE;
+	out->vp = 0;
+	if (in->type[0] == TABBY_CMD_FAR_VOLUME && (in->param[0] & 15)) {
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = (uint8_t)(4 * (in->param[0] & 15));
+	}
+	if (type == TABBY_CMD_IT_LETTER('C'))
+		return;
+	switch (n) {
+	case 3: p = 4 * y; break;
+	case 4: p = 6 / (1 + y) + 1; break;
+	case 6:
+	case 7:
+	case 11: p = 16 * y; break;
+	case 10:
+		/* slides to a volume over some rows in Farandole. Here it's set. */
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = (uint8_t)(4 * y + 4);
+		break;
+	case 12: p = (6 / (1 + y) + 1) | 13; break;
+	}
+	out->ft = letters[n] == '-' ? TABBY_ITR_FX_NONE : (uint8_t)FX(letters[n]);
+	out->fp = (uint8_t)(letters[n] == '-' ? 0 : p);
+}
+
+/* ------------------------------------------------------------------------ */
 /* S3M cells (SPEC-load-s3m 6.1) */
 
 void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
@@ -1622,6 +1660,7 @@ static uint32_t rewrite_order(const tabby_song_sequence *q)
 	switch (q->profile.format) {
 	case TABBY_SONG_FORMAT_XM:
 	case TABBY_SONG_FORMAT_669:
+	case TABBY_SONG_FORMAT_FAR:
 		return R;
 	case TABBY_SONG_FORMAT_MOD: {
 		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest pattern of
@@ -1683,6 +1722,9 @@ static void source_cell(const tabby_song_sequence *q, unsigned gus, const struct
 		break;
 	case TABBY_SONG_FORMAT_OKT:
 		okt_cell(in, out);
+		break;
+	case TABBY_SONG_FORMAT_FAR:
+		far_cell(in, out);
 		break;
 	case TABBY_SONG_FORMAT_ULT:
 		ult_cell(in, out, &s->dropped);

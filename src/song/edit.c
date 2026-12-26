@@ -163,6 +163,7 @@ uint32_t tabby_edit_source_channels(int format)
 	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_ULT: return 32;
 	case TABBY_SONG_FORMAT_STM: return 4;
+	case TABBY_SONG_FORMAT_FAR: return 17;
 	}
 	return GRID;
 }
@@ -176,6 +177,7 @@ static uint32_t source_rows(int format)
 	case TABBY_SONG_FORMAT_STM:
 	case TABBY_SONG_FORMAT_ULT: return 64;
 	case TABBY_SONG_FORMAT_OKT: return 200;
+	case TABBY_SONG_FORMAT_FAR: return 1023;
 	}
 	return 65535;
 }
@@ -525,7 +527,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	if (!it && format == TABBY_SONG_FORMAT_MOD) {
 		if (c->note > 4095)
 			return 0;
-	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) {
+	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM || format == TABBY_SONG_FORMAT_FAR)) {
 		if (c->note > TABBY_NOTE_LAST)
 			return 0;
 	} else if (c->note > last && c->note < special) {
@@ -562,6 +564,10 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	} else if (format == TABBY_SONG_FORMAT_ULT) {
 		vol_ok |= in_range(vol, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
 		fx_ok |= in_range(fx, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
+	} else if (format == TABBY_SONG_FORMAT_FAR) {
+		vol_ok |= vol == TABBY_CMD_FAR_VOLUME;
+		fx_ok |= (in_range(fx, TABBY_CMD_FAR_FX, TABBY_CMD_FAR_FX + 15) && c->param[1] < 16)
+			|| (fx == TABBY_CMD_IT_LETTER('C') && c->param[1] == 0);
 	} else if (format == TABBY_SONG_FORMAT_OKT) {
 		fx_ok |= in_range(fx, TABBY_CMD_OKT_FX, TABBY_CMD_OKT_FX + 255);
 	} else {

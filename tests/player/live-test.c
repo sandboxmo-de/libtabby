@@ -23,7 +23,7 @@
  *                                 and that asking changes nothing
  *   live-test formats FILE...     an edit, a preview, a snapshot, a rebind, a sample past the
  *                                 count, a tracker key and mutes in a song in each of the
- *                                 formats 669, MTM, STM, OKT and ULT
+ *                                 formats 669, MTM, STM, OKT, ULT and FAR
  *   live-test played FILE...      the record of the samples and instruments played
  *   live-test oom FILE...         every allocation of a pool failed in turn
  *   live-test pool-fuzz FILE...   random previews, banks dropped at once, players that go
@@ -2171,10 +2171,11 @@ static void format_mute(const char *file, int k, const struct tabby_song_cell *c
  * Both are heard, and both snapshots name the sample. */
 static void formats(int n, char **files)
 {
+	enum { FORMATS = 6 };
 	static const int want[] = { TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_STM,
-		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT };
+		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_FAR };
 	static struct tabby_player_voice v[VOICES];
-	int songs[5][RULES] = { { 0 } }, i, k, f;
+	int songs[FORMATS][RULES] = { { 0 } }, i, k, f;
 
 	for (i = 0; i < n; i++)
 		for (k = 0; k < RULES; k++) {
@@ -2193,7 +2194,7 @@ static void formats(int n, char **files)
 
 			if (import(files[i], r, &song) != TABBY_SONG_OK)
 				continue;
-			for (f = 0; f < 5 && song.sequence->profile.format != want[f]; f++)
+			for (f = 0; f < FORMATS && song.sequence->profile.format != want[f]; f++)
 				;
 			memset(&cell, 0, sizeof(cell));
 			cell.note = 61;
@@ -2201,7 +2202,7 @@ static void formats(int n, char **files)
 			options(&po, r);
 			po.loops = -1;
 			pool_options(&vo, r);
-			if (f < 5 && cell.instrument && !(tabby_song_sequence_channel(song.sequence, 0)->flags & TABBY_CHANNEL_MUTED)
+			if (f < FORMATS && cell.instrument && !(tabby_song_sequence_channel(song.sequence, 0)->flags & TABBY_CHANNEL_MUTED)
 			    && (p = player_on(&song, &po)) != NULL) {
 				static float x[2 * 4096];
 
@@ -2234,11 +2235,13 @@ static void formats(int n, char **files)
 			tabby_player_destroy(p);
 			tabby_song_release(&song);
 		}
-	for (f = 0; f < 5; f++)
+	for (f = 0; f < FORMATS; f++)
 		for (k = 0; k < (want[f] == TABBY_SONG_FORMAT_MTM ? RULES : 1); k++)
 			CHECK(songs[f][k] > 0, "%s: no song in format %d", rules[k].name, want[f]);
-	printf("     %d %d %d %d %d songs under the IT rules, %d and %d MTM under BASS's\n", songs[0][0], songs[1][0],
-		songs[2][0], songs[3][0], songs[4][0], songs[1][1], songs[1][2]);
+	printf("    ");
+	for (f = 0; f < FORMATS; f++)
+		printf(" %d", songs[f][0]);
+	printf(" songs under the IT rules, %d and %d MTM under BASS's\n", songs[1][1], songs[1][2]);
 }
 
 static void played(int n, char **files)
