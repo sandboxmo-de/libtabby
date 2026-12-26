@@ -1455,13 +1455,13 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 		restart_late(en, ch);
 }
 
-/* Whether an IT's note goes on with its pitch past the top. A Qxy that starts the sample again
- * saves it, and 2.x then leaves it alone until a cell with something in it. */
+/* Whether an IT's note goes on with its pitch past the top. It does on its first tick, and when
+ * a Qxy starts the sample again, and 2.x then leaves it alone until a cell with something in it. */
 static int goes_on_past_top(const struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_cell *c = &ch->cell;
 
-	if (ch->retrig_tick == en->ticks)
+	if (ch->new_note)
 		ch->past_top = 1;
 	else if ((en->b & BASS_B_EFFECTS_1X) || ((c->note || c->instr || c->ncmd) && ch->wait_tick != en->ticks))
 		ch->past_top = 0;
@@ -2245,7 +2245,6 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				retrig_volume(ch, ch->mem_q >> 4);
 				volume_set(ch);
 				retrigger(en, ch);
-				ch->retrig_tick = en->ticks;
 			}
 		} else if (y && moving && !(tick % y) && ch->v.on) {
 			retrig_volume(ch, ch->mem_q >> 4);
