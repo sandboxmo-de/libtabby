@@ -1022,10 +1022,21 @@ static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, int ru
 	o->silent = s->length == 0 || s->data == NULL || (s->flags & TABBY_SAMPLE_ADLIB);
 }
 
+void tabby_bass_note_actions(unsigned stored_nna, unsigned stored_dct, unsigned stored_dca, uint8_t *nna,
+	uint8_t *dct, uint8_t *dca)
+{
+	const int checks = stored_dct <= 3 && stored_dca <= 2;
+
+	*nna = (uint8_t)(stored_nna <= 3 ? stored_nna : 0);
+	*dct = (uint8_t)(checks ? stored_dct : 0);
+	*dca = (uint8_t)(checks ? stored_dca : 0);
+}
+
 /* An instrument's, from its stored record, in a file of nsmp samples (10.4) */
 static void mo3_instrument(const uint8_t *r, uint32_t nsmp, int xm, struct tabby_bass_instrument *o)
 {
 	const uint8_t *v = r + 4 + 480 + 318;
+	uint8_t nna, dct, dca;
 	uint32_t pan;
 	int k;
 
@@ -1043,11 +1054,12 @@ static void mo3_instrument(const uint8_t *r, uint32_t nsmp, int xm, struct tabby
 	o->gvol = clamp_max(v[10], 128);
 	pan = mo3_le16(v + 11);
 	o->pan = pan <= 256 ? clamp_max((int)pan, 255) : -1;
-	o->nna = v[13] & 3;
+	tabby_bass_note_actions(v[13], v[16], v[17], &nna, &dct, &dca);
+	o->nna = nna;
+	o->dct = dct;
+	o->dca = dca;
 	o->pps = (int8_t)v[14];
 	o->ppc = v[15];
-	o->dct = v[16] & 3;
-	o->dca = v[17] % 3;
 	o->vswing = clamp_max((int)mo3_le16(v + 18), 100);
 	o->pswing = (int)mo3_le16(v + 20);
 	o->cutoff = v[22];

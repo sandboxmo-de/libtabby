@@ -229,7 +229,7 @@ static uint8_t clamp_u8(int v, int lo, int hi)
 	return (uint8_t)(v < lo ? lo : v > hi ? hi : v);
 }
 
-static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrument *ins, int cp)
+static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrument *ins, int cp, int ruleset)
 {
 	uint8_t id[4], file[12], z, nna, dct, dca, fo[2], pps, ppc, gbv, dfp, rv, rp, tv[2], nos, un;
 	uint8_t name[26], ifc, ifr, mch, mpr, bank[2];
@@ -241,7 +241,8 @@ static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrumen
 	RD(&nos, 1); RD(&un, 1); RD(name, 26); RD(&ifc, 1); RD(&ifr, 1); RD(&mch, 1); RD(&mpr, 1);
 	RD(bank, 2);
 #undef RD
-	if (memcmp(id, "IMPI", 4) != 0)
+	/* BASS doesn't look at the mark (11.6) */
+	if (ruleset == TABBY_SONG_RULES_IT && memcmp(id, "IMPI", 4) != 0)
 		return;
 
 	set_names(ins, name, 25, file, cp);
@@ -249,6 +250,8 @@ static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrumen
 	ins->nna = nna % 4;
 	ins->dct = dct % 4;
 	ins->dca = dca % 3;
+	if (ruleset != TABBY_SONG_RULES_IT)
+		tabby_bass_note_actions(nna, dct, dca, &ins->nna, &ins->dct, &ins->dca);
 	ins->fadeout = ((uint32_t)fo[0] | ((uint32_t)fo[1] << 8)) * 32u;
 	{
 		int s = (int8_t)pps;
@@ -383,7 +386,8 @@ static void read_sample(struct tabby_import *imp, uint32_t n, const struct it_he
 	RD(&cvt, 1); RD(&dfp, 1); RD(w, 24); RD(ptr, 4); RD(&vis, 1); RD(&vid, 1); RD(&vir, 1);
 	RD(&vit, 1);
 #undef RD
-	if (memcmp(id, "IMPS", 4) != 0)
+	/* BASS looks at neither the mark nor the version (11.5) */
+	if (imp->ruleset == TABBY_SONG_RULES_IT && memcmp(id, "IMPS", 4) != 0)
 		return;
 
 	length = le32(w);
@@ -400,7 +404,7 @@ static void read_sample(struct tabby_import *imp, uint32_t n, const struct it_he
 		if (flg & 0x80)
 			s->flags |= TABBY_SAMPLE_SUS_PINGPONG;
 	}
-	if (h->cwtv < 0x214)
+	if (imp->ruleset == TABBY_SONG_RULES_IT && h->cwtv < 0x214)
 		flg &= (uint8_t)~4u;
 	tabby_song_to_utf8(name, until_nul(name, 26), cp, 0, s->name, sizeof(s->name));
 	s->name_blank = tabby_song_name_blank(name, 25);
@@ -494,18 +498,19 @@ static void convert_volume(int v, struct tabby_song_cell *c)
 		}
 }
 
-static void convert_effect(int e, int p, uint32_t cwtv, struct tabby_song_cell *c)
+/* BASS has no effect past 26 and doesn't look at the version (11.4) */
+static void convert_effect(int e, int p, uint32_t cwtv, int ruleset, struct tabby_song_cell *c)
 {
-	const int cmd = e & 31;
+	const int it = ruleset == TABBY_SONG_RULES_IT, cmd = it ? e & 31 : e;
 	uint16_t type = TABBY_CMD_NONE;
 
 	if (cmd >= 1 && cmd <= 26)
 		type = (uint16_t)(TABBY_CMD_IT_A + (cmd - 1));
-	else if (cmd == 28)
+	else if (it && cmd == 28)
 		type = TABBY_CMD_IT_LETTER('Z');
-	if (type == TABBY_CMD_IT_LETTER('S') && p >= 0xA0 && p <= 0xAF && cwtv < 0x200)
+	if (it && type == TABBY_CMD_IT_LETTER('S') && p >= 0xA0 && p <= 0xAF && cwtv < 0x200)
 		type = TABBY_CMD_NONE;
-	else if (type == TABBY_CMD_IT_LETTER('V') && p > 0x80 && cwtv >= 0x1000 && cwtv <= 0x1050)
+	else if (it && type == TABBY_CMD_IT_LETTER('V') && p > 0x80 && cwtv >= 0x1000 && cwtv <= 0x1050)
 		p = 0x80;
 	c->type[1] = type;
 	c->param[1] = (uint8_t)p;
@@ -573,7 +578,7 @@ static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_son
 			int e = tabby_rd_byte(rd) & 0xFF;
 			int p = tabby_rd_byte(rd) & 0xFF;
 
-			convert_effect(e, p, cwtv, cell);
+			convert_effect(e, p, cwtv, imp->ruleset, cell);
 			prev[ch].type[1] = cell->type[1];
 			prev[ch].param[1] = cell->param[1];
 			have[ch] |= 8;
@@ -890,13 +895,13 @@ int tabby_import_it(struct tabby_import *imp)
 				tabby_song_instrument_defaults(&spare);
 				ins = &spare;
 				if (h.cmwt >= 0x200)
-					read_instrument_new(rd, ins, cp);
+					read_instrument_new(rd, ins, cp, imp->ruleset);
 				else
 					read_instrument_old(rd, ins, cp);
 				continue;
 			}
 			if (h.cmwt >= 0x200)
-				read_instrument_new(rd, ins, cp);
+				read_instrument_new(rd, ins, cp, imp->ruleset);
 			else
 				read_instrument_old(rd, ins, cp);
 		}

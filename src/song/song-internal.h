@@ -418,6 +418,11 @@ struct tabby_import {
 	struct tabby_song_mem scratch;
 };
 
+/* An IT instrument's NNA, DCT and DCA as BASS has them: an NNA past the last one cuts, and a DCT
+ * or DCA past the last one leaves no duplicate check (SPEC-load-it 11.6, SPEC-load-mo3 10.4) */
+void tabby_bass_note_actions(unsigned stored_nna, unsigned stored_dct, unsigned stored_dca, uint8_t *nna,
+	uint8_t *dct, uint8_t *dca);
+
 /* Importer results */
 enum {
 	TABBY_IMPORT_OK = 0,
