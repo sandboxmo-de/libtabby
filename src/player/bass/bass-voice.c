@@ -3219,7 +3219,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 {
 	const int it = is_it(en), shared = !it || (en->flags & BASS_FMT_GXXSHARES);
 	const int playing = ch->v.on, note = c->note && c->note < BASS_NOTE_CUT;
-	const int n = note ? c->note - 1 : ch->start_note, was = ch->ins;
+	const int n = note ? c->note - 1 : ch->start_note;
 	struct cell_effects e;
 	int num, same, smpnum, slides, other, mapped;
 
@@ -3253,7 +3253,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 
 	/* a slide that can't start another sample leaves the number waiting */
 	num = c->instr ? c->instr : it && (shared || !slides) ? ch->ignored : 0;
-	same = !num || num == was;
+	same = !num || num == ch->ins;
 	if (it)
 		drop_panbrello(en, ch, c, e.porta, !same);
 	if (num) {
@@ -3270,10 +3270,8 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 		other = c->instr && smpnum != ch->slid_smp;
 	} else if (note && slides) {
 		if (!shared && c->instr && !same && ch->off_plain) {
-			if (retrig_saves_slide(en, ch, num, &e)) {
-				ch->ins = was;
+			if (retrig_saves_slide(en, ch, num, &e))
 				slide_to_note(en, ch, n, n);
-			}
 			return;
 		}
 		other = shared && (!same || ((en->b & BASS_B_EFFECTS_1X)
