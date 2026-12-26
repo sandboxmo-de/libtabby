@@ -785,7 +785,8 @@ for fl, name in ((F_IT | F_NOTXM, 'it'), (0, 'xm')):
     it = fl & F_IT
     lines = ['[derive bass]', 'flags %08x' % fl, 'level -5', 'nch 3', 'channels 3', 'speed 7', 'tempo 140',
              'globalvol 100', 'separation 90', 'restart 1', 'orders 1', '000 000 000 *',
-             'chn 0 %s %d 0 0 0' % ('s' if it else '127', 64), 'chn 1 200 %d 0 0 0' % (10 if it else 64),
+             # an XM has no channel pans
+             'chn 0 %s 64 0 0 0' % ('s' if it else '128'), 'chn 1 %s 0 0 0' % ('200 10' if it else '128 64'),
              'sfx 0 2', 'sfx 1 -', 'zxx 1 -', 'zxx 2 1 64', 'patterns 2', 'pattern 0 rows 5', '!pattern 1 *',
              '0 0 11 0 3:1 4:2 5:3 6:4', '0 2 11 0 3:1 4:2 5:3 6:4', '1 1 253 0', '2 0 120 0', '3 0 121 0',
              '4 0 254 0']
@@ -798,7 +799,7 @@ rec = ins_record(pairs=pairs, envs=[e0, envelope(), envelope(flags=0x10, nodes=2
                  vswing=150, pswing=300, cutoff=0x85, reso=0x22)
 smps = [smp_record(word=0x1234567F, transpose=-3, vol=70, pan=256, gvol=70, vib=(1, 2, 3, 4)),
         smp_record(pan=300)]
-for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod')):
+for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod'), (F_IT | F_NOTXM, 'it')):
     m = music(hdr=header(flags=fl, ninst=1, nsmp=2), table=[0] * 4, instruments=[(b'', b'', rec)],
               samples=[(b'', b'', r, None) for r in smps])
     notes = ' '.join(str(5 if n == 5 else n) for n in range(120))
@@ -807,7 +808,8 @@ for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod')):
     # XM-made files keep only bits 3..7 of the word
     tune = 0x1234567F & 0xF8 if fl == 0 else 0x1234567F
     case('d02-bass-records-%s' % name, container(m), all3([
-        '[derive bass]', 'samples 2', 'smp 1 %d -3 64 255 64 1 2 3 4 silent' % tune,
+        # only an IT takes the pan of a sample without data
+        '[derive bass]', 'samples 2', 'smp 1 %d -3 64 %d 64 1 2 3 4 silent' % (tune, 255 if fl & F_IT else -1),
         'smp 2 %d 0 64 -1 64 0 0 0 0 silent' % (8363 & 0xF8 if fl == 0 else 8363), 'instruments 1',
         'ins 1 1000 128 -1 3 2 2 -5 70 100 300 133 34 1 2 3 4 0', 'notes ' + notes, 'samples ' + smpmap,
         env0, 'env 1 flags 00 nodes 0 sus 0 0 loop 0 0', 'env 2 flags 10 nodes 2 sus 0 0 loop 0 0 0:-32768 9:32767']))
