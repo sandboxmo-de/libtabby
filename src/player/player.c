@@ -441,6 +441,16 @@ static void edit_commit(struct tabby_song_user *u, const struct tabby_song_chang
 	}
 }
 
+static void points_go(struct tabby_song_user *u, const struct tabby_let_go *g)
+{
+	tabby_player *p = player_of(u);
+
+	if (!p->it)
+		bass_player_let_go(p->bass, g);
+	else if (g->stop)
+		it_player_let_go(p->it, g);
+}
+
 /* Frees a player that isn't on its sequence's list */
 static void drop(tabby_player *p)
 {
@@ -508,6 +518,7 @@ static void join(tabby_player *p, tabby_song_sequence *sequence)
 	p->user.leave = edit_leave;
 	p->user.commit = edit_commit;
 	p->user.finish = edit_finish;
+	p->user.let_go = points_go;
 	tabby_song_link_add(&sequence->users, &p->on_seq, &p->user);
 	link_assets(p);
 	tabby_song_sequence_retain(sequence);

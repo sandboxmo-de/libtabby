@@ -449,7 +449,7 @@ check-it-player-asan: $(TESTDIR)/it-player-test-asan
 # The MO3s with notes above the IT form's highest one
 HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3))
-EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews oom fuzz threads
+EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go oom fuzz threads
 $(TESTDIR)/edit-test: tests/player/edit-test.c tests/lend.h $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 

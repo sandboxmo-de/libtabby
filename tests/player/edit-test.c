@@ -4146,6 +4146,388 @@ static void previews(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Borrowed points the host takes back */
+
+/* What happens to the points, between two render calls. What's lent goes in all of them. */
+enum {
+	GO_KEEP,           /* let go, then an edit with the same waveforms */
+	GO_KEEP_PREPARED,  /* the edit is prepared first */
+	GO_STOP,
+	GO_STOP_PREPARED,
+	GO_ONE_BY_ONE,     /* sample by sample, and an edit of other values comes in between */
+	GO_LOOPS_PREPARED, /* an edit that leaves most waveforms alone is prepared */
+	GO_MOVE,           /* the samples move after it */
+	GO_MOVE_PREPARED,
+	GO_REBOUND,        /* the player has gone on to another bank, with notes on this one */
+	GO_TWICE,          /* another bank has the same points and plays on */
+	GO_NOTHING,        /* nothing takes their place */
+	GO_NOTHING_PREPARED, /* only an edit that was prepared before, on a tick */
+	GO_FREED,          /* and everything goes, the bank first */
+	GOES
+};
+
+struct go_side {
+	struct tabby_song song, other;
+	tabby_player *p;
+	tabby_preview *pool;
+	int lent;
+};
+
+static void go_note(struct go_side *s, uint32_t n, int note)
+{
+	struct tabby_note on;
+
+	memset(&on, 0, sizeof(on));
+	on.size = sizeof(on);
+	on.channel = TABBY_LANE_AUTO;
+	on.cell.note = (uint16_t)note;
+	on.sample = n;
+	on.bank = s->song.bank;
+	tabby_preview_note_on(s->pool, &on, NULL);
+}
+
+static int go_open(struct go_side *s, const char *path, int ruleset, struct lender *l)
+{
+	struct tabby_preview_options vo;
+	struct tabby_song_options so;
+	size_t size;
+	uint8_t *d;
+	FILE *f = fopen(path, "rb");
+	int e;
+
+	memset(s, 0, sizeof(*s));
+	if (!f)
+		return -1;
+	d = malloc(1 << 22);
+	size = d ? fread(d, 1, 1 << 22, f) : 0;
+	fclose(f);
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	if (l) {
+		so.borrow = lender_borrow;
+		so.borrow_user = l;
+	}
+	e = tabby_song_import(d, size, &so, &s->song);
+	free(d);
+	if (e != TABBY_SONG_OK)
+		return -1;
+	s->lent = l != NULL;
+	s->p = player_on(&s->song, ruleset, 0, NULL);
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	vo.rate = 44100;
+	if (!s->p || tabby_preview_create(&s->pool, &vo) != TABBY_PLAYER_OK) {
+		tabby_player_destroy(s->p);
+		tabby_song_release(&s->song);
+		return -1;
+	}
+	return 0;
+}
+
+static void go_close(struct go_side *s)
+{
+	tabby_preview_destroy(s->pool);
+	tabby_player_destroy(s->p);
+	if (s->other.sequence)
+		tabby_song_release(&s->other);
+	tabby_song_release(&s->song);
+}
+
+/* A few calls on both sides, with the players and the pools compared */
+static int go_render(struct go_side *a, struct go_side *b, int calls)
+{
+	static float x[2][2 * 1024];
+	int ok = 1;
+
+	while (calls-- && ok) {
+		const size_t n = 1 + draw() % 1024;
+
+		ok = same_call(a->p, b->p, n);
+		tabby_preview_render(a->pool, x[0], n, TABBY_PLAYER_FLOAT);
+		tabby_preview_render(b->pool, x[1], n, TABBY_PLAYER_FLOAT);
+		ok &= !memcmp(x[0], x[1], n * 8);
+	}
+	return ok;
+}
+
+static void go_all(tabby_edit *e, const tabby_song_bank *from, uint32_t flags)
+{
+	uint32_t n;
+
+	for (n = 1; n <= tabby_song_bank_count(from); n++)
+		stage_data(e, from, n, flags);
+}
+
+/* On the lent side: takes back sample n's points, or all of them, and checks what's said about it */
+static void go_take(struct go_side *s, struct lender *l, uint32_t n, int how, const char *what)
+{
+	uint32_t i;
+
+	if (!s->lent)
+		return;
+	for (i = n ? n : 1; i <= (n ? n : l->count); i++) {
+		const int was = tabby_song_bank_ownership(s->song.bank, i);
+
+		tabby_song_bank_let_go(s->song.bank, n, how);
+		CHECK((tabby_song_bank_ownership(s->song.bank, i) == TABBY_POINTS_OWN) == (was == TABBY_POINTS_OWN)
+			&& tabby_song_bank_ownership(s->song.bank, i) != TABBY_POINTS_BORROWED, "%s: sample %u's owner", what, (unsigned)i);
+		if (was != TABBY_POINTS_OWN)
+			CHECK(!tabby_song_bank_sample(s->song.bank, i)->data, "%s: sample %u's points", what, (unsigned)i);
+		CHECK(lender_take(l, i) == 0, "%s: pages", what);
+	}
+}
+
+/* One side's part of an operation. from has the waveforms, and isn't edited yet. */
+static void go_edits(struct go_side *s, struct lender *l, const tabby_song_bank *from, int op, const char *what)
+{
+	const uint32_t count = tabby_song_bank_count(from);
+	const int stops = op == GO_STOP || op == GO_STOP_PREPARED;
+	const int how = stops ? TABBY_LET_GO_STOP : TABBY_LET_GO_KEEP;
+	/* where nothing is lent, the edit itself stops the notes */
+	const uint32_t flags = stops && !s->lent ? TABBY_DATA_STOP_VOICES : 0;
+	tabby_edit *e = NULL;
+	uint32_t n, *map;
+	int j;
+
+	CHECK(tabby_edit_begin(&e, s->song.sequence) == TABBY_SONG_OK, "%s: begin", what);
+	if (!e)
+		return;
+	switch (op) {
+	case GO_KEEP:
+	case GO_STOP:
+		go_take(s, l, 0, how, what);
+		go_all(e, from, flags);
+		break;
+	case GO_KEEP_PREPARED:
+	case GO_STOP_PREPARED:
+		go_all(e, from, flags);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take(s, l, 0, how, what);
+		break;
+	case GO_ONE_BY_ONE:
+		for (n = 1; n <= count; n++)
+			go_take(s, l, n, how, what);
+		change_all(e, s->song.bank, 2);
+		break;
+	case GO_LOOPS_PREPARED:
+		change_all(e, s->song.bank, 1);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take(s, l, 0, how, what);
+		break;
+	case GO_NOTHING_PREPARED:
+		tabby_edit_sample(e, 1)->global_volume = 50;
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take(s, l, 0, how, what);
+		break;
+	default:
+		map = calloc(count + 1u, sizeof(*map));
+		for (n = 0; map && n < count; n++)
+			map[n] = count - n;
+		if (op == GO_MOVE)
+			go_take(s, l, 0, how, what);
+		tabby_edit_map_samples(e, map, count, 1);
+		if (op == GO_MOVE_PREPARED) {
+			CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+			go_take(s, l, 0, how, what);
+		}
+		free(map);
+		break;
+	}
+	j = tabby_edit_prepare(e);
+	CHECK((j == TABBY_SONG_OK || j == TABBY_SONG_ERR_BUSY) && tabby_edit_commit(e) == TABBY_SONG_OK, "%s: the edit", what);
+	tabby_edit_end(e);
+}
+
+/* The waveforms, for a bank that was changed without them */
+static void go_again(struct go_side *s, const tabby_song_bank *from, const char *what)
+{
+	tabby_edit *e = NULL;
+
+	CHECK(tabby_edit_begin(&e, s->song.sequence) == TABBY_SONG_OK, "%s: begin again", what);
+	if (!e)
+		return;
+	go_all(e, from, 0);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: again", what);
+}
+
+/* Voices still on the bank */
+static int go_voices(const struct go_side *s)
+{
+	static struct tabby_player_voice v[320];
+	const int n = look(s->p, v, 320);
+	int i, on = 0;
+
+	for (i = 0; i < n && i < 320; i++)
+		on += v[i].bank == s->song.bank && tabby_song_bank_ownership(s->song.bank, v[i].sample) != TABBY_POINTS_OWN;
+	return on;
+}
+
+/* All the voices, the pool's too */
+static int go_sounding(const struct go_side *s)
+{
+	struct tabby_player_voice v;
+
+	return look(s->p, &v, 1) + tabby_preview_snapshot(s->pool, &v, 1);
+}
+
+/* A note of a "mute computer" instrument goes on in the voice that plays, and the ramps by
+ * loudness start from the point it's at. Here that's the first thing after the points went; the
+ * note's own sample is in the bank the player has gone on to. */
+static void go_carried(int ruleset, const char *r)
+{
+	int ticks;
+
+	for (ticks = 118; ticks <= 122; ticks++) {
+		struct tabby_player_options po;
+		struct tabby_player_voice v;
+		struct tabby_song song, other;
+		tabby_player *p = NULL;
+		void *points;
+
+		xm_song(&song, ruleset, 0, 1);
+		xm_song(&other, ruleset, 0, 1);
+		tabby_player_options_default(&po);
+		po.ruleset = ruleset;
+		po.rate = 44100;
+		/* the fade before a new note would stop the voice first */
+		po.flags = BASS_B_RAMPS | ((ruleset == TABBY_SONG_RULES_BASS18 ? BASS_B_PRESET_18 : BASS_B_PRESET_20)
+			& ~BASS_B_FADE_AHEAD);
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: ramps", r);
+		xm_ticks(p, ticks, &v);
+		EDIT_INSTRUMENT(song, 1, in->mute = 1);
+		/* the points are the host's from here on */
+		points = (void *)(uintptr_t)song.bank->samples[0].data;
+		song.bank->samples[0].ownership = TABBY_POINTS_BORROWED;
+		song.bank->data_size[0] = 0;
+		tabby_song_sequence_bind(song.sequence, song.instruments, other.bank);
+		CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "%s: rebind", r);
+		tabby_song_bank_let_go(song.bank, 1, TABBY_LET_GO_KEEP);
+		free(points);
+		xm_ticks(p, 1, &v);
+		CHECK(look(p, &v, 1) == 0 || v.bank != song.bank, "%s: a note goes on without points", r);
+		tabby_player_destroy(p);
+		tabby_song_release(&other);
+		tabby_song_release(&song);
+	}
+}
+
+static void let_go(int n, char **files)
+{
+	unsigned long kept = 0, went = 0, silent = 0, unfaded = 0;
+	int i, k, op;
+
+	for (k = 1; k < RULES; k++)
+		go_carried(rules[k].ruleset, rules[k].name);
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++)
+			for (op = 0; op < GOES && bad < 20; op++) {
+				struct go_side a, b, c;
+				struct lender l;
+				struct tabby_song plain;
+				char what[300];
+				uint32_t count, s;
+				int j, on, bare = 0, start = 2 + (i + op) % 40;
+
+				if (import(files[i], rules[k].ruleset, NULL, &plain) != TABBY_SONG_OK)
+					break;
+				j = lender_make(&l, plain.bank);
+				tabby_song_release(&plain);
+				l.only = -2;
+				if (j || go_open(&a, files[i], rules[k].ruleset, NULL) != 0) {
+					lender_free(&l);
+					break;
+				}
+				CHECK(go_open(&b, files[i], rules[k].ruleset, &l) == 0, "%s: lent", files[i]);
+				if (bad)
+					return;
+				snprintf(what, sizeof(what), "%s %s, %d", files[i], rules[k].name, op);
+				count = tabby_song_bank_count(a.song.bank);
+				for (j = 0; j < 3 && count; j++) {
+					go_note(&a, 1 + (uint32_t)(i + j) % count, 45 + 8 * j);
+					go_note(&b, 1 + (uint32_t)(i + j) % count, 45 + 8 * j);
+				}
+				if (op != GO_NOTHING_PREPARED)
+					CHECK(go_render(&a, &b, start), "%s: before", what);
+				else
+					for (j = 0; j < start; j++)
+						CHECK(same_call(a.p, b.p, 882), "%s: before", what);
+				on = go_voices(&b);
+				switch (op) {
+				case GO_REBOUND:
+					/* one that has gone on to other samples lets go of the old ones too */
+					for (j = 0; j < 2; j++) {
+						struct go_side *t = j ? &b : &a;
+
+						import(files[i], rules[k].ruleset, NULL, &t->other);
+						tabby_song_sequence_bind(t->song.sequence, t->song.instruments, t->other.bank);
+						CHECK(tabby_player_rebind(t->p) == TABBY_PLAYER_OK, "%s: rebind", what);
+						tabby_song_bank_let_go(t->song.bank, 0, TABBY_LET_GO_STOP);
+					}
+					for (s = 1; s <= l.count; s++)
+						lender_take(&l, s);
+					break;
+				case GO_TWICE:
+					CHECK(go_open(&c, files[i], rules[k].ruleset, &l) == 0, "%s: lent twice", what);
+					tabby_song_bank_let_go(c.song.bank, 0, TABBY_LET_GO_STOP);
+					go_close(&c);
+					break;
+				case GO_NOTHING:
+				case GO_NOTHING_PREPARED:
+				case GO_FREED:
+					if (op == GO_NOTHING_PREPARED)
+						go_edits(&b, &l, a.song.bank, op, what);
+					else
+						go_take(&b, &l, 0, op == GO_FREED ? TABBY_LET_GO_STOP : TABBY_LET_GO_KEEP, what);
+					if (op == GO_FREED) {
+						CHECK(!go_voices(&b), "%s: stopped, but %d play", what, go_voices(&b));
+						break;
+					}
+					/* new notes on it too, and a seek */
+					go_note(&b, 1, 60);
+					for (j = 0; j < 30; j++) {
+						static float x[2 * 512];
+
+						const size_t got = tabby_player_render(b.p, x, 1 + draw() % 512, TABBY_PLAYER_FLOAT);
+
+						tabby_preview_render(b.pool, x, 1 + draw() % 512, TABBY_PLAYER_FLOAT);
+						/* an ended song keeps the notes it ended with */
+						if (!j && got)
+							CHECK(!go_voices(&b), "%s: %d play on", what, go_voices(&b));
+						if (j == 20)
+							tabby_player_seek(b.p, 0, 0, TABBY_SEEK_RESET);
+					}
+					break;
+				default: {
+					struct go_side *const side[2] = { &b, &a };
+
+					s = (uint32_t)go_sounding(&a);
+					for (j = 0; j < 2; j++)
+						go_edits(side[j], &l, a.song.bank, op, what);
+					CHECK(go_sounding(&a) == go_sounding(&b), "%s: %d notes, %d with lent points", what,
+						go_sounding(&a), go_sounding(&b));
+					/* a note this edit stops has no points left for BASS's fade */
+					bare = k && op >= GO_ONE_BY_ONE && go_sounding(&a) < (int)s;
+					if (op >= GO_ONE_BY_ONE)
+						for (j = 0; j < 2; j++)
+							go_again(side[j], a.song.bank, what);
+					break;
+				}
+				}
+				unfaded += (unsigned long)bare;
+				if (op < GO_NOTHING && !bare)
+					CHECK(go_render(&a, &b, 25), "%s: after", what);
+				*(op >= GO_NOTHING ? &silent : op == GO_STOP || op == GO_STOP_PREPARED ? &went : &kept)
+					+= (unsigned long)on;
+				go_close(&a);
+				go_close(&b);
+				lender_free(&l);
+			}
+	if (!bad)
+		printf("     %lu notes went on, %lu were stopped, %lu had nothing left; %lu edits without a fade\n", kept, went, silent,
+			unfaded);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Out of memory */
 
 /* An edit that makes every player derive something of each kind */
@@ -7530,7 +7912,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
 #endif

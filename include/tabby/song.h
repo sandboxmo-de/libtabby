@@ -132,8 +132,8 @@ struct tabby_song_options {
 	 * Lent points have to be finished by then. libtabby never writes to them and reads
 	 * nothing outside the frames. They stay the host's, at the same place and unchanged,
 	 * for as long as the bank has them: until it's freed, or an edit that gives the sample
-	 * another waveform, or takes it out, has been committed. Two banks can have the same
-	 * points.
+	 * another waveform, or takes it out, has been committed, or tabby_song_bank_let_go().
+	 * Two banks can have the same points.
 	 *
 	 * With estimate or bass_differs set, the host puts the frames and flags its points
 	 * have into p, and the song plays them as they are. Otherwise the two have to be what
@@ -649,6 +649,28 @@ uint32_t tabby_song_bank_count(const tabby_song_bank *b);
 const struct tabby_song_sample *tabby_song_bank_sample(const tabby_song_bank *b, uint32_t n);
 /* TABBY_POINTS_* for sample n, and TABBY_POINTS_OWN past the count */
 int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n);
+
+/* Takes back what the host lent for sample n, or with n 0 for every sample. After it returns
+ * nothing reads those points: not the bank, a player, a preview or an edit that's prepared.
+ * The host can change or free them, and then gives the sample a waveform again with an edit.
+ * Players have a copy of the pointer, so freeing lent points without this is only safe once
+ * a commit has replaced them, or everything that used the bank has gone.
+ *
+ * TABBY_LET_GO_KEEP leaves the notes on the sample as they are. If the edit is committed
+ * before the next render or seek, they carry on in the new waveform. Otherwise they stop
+ * there, under the BASS rules without the short fade a note cut has.
+ * TABBY_LET_GO_STOP stops them now, as a note cut does.
+ *
+ * To change points in place, prepare first, so running out of memory shows before they
+ * change: begin an edit, stage the sample's new waveform, prepare, let go with KEEP, change
+ * the points, commit. The edit keeps the waveforms it was given itself, even at the same
+ * address. Other edits can come in between; the sample stays silent until one gives it a
+ * waveform. A sample with points of the bank's own keeps them, and only STOP does anything.
+ *
+ * It never fails or allocates. It belongs to the control thread, and the lock that render
+ * holds has to be held around it. */
+enum { TABBY_LET_GO_KEEP = 0, TABBY_LET_GO_STOP = 1 };
+void tabby_song_bank_let_go(tabby_song_bank *b, uint32_t n, int how);
 
 /* ------------------------------------------------------------------------ */
 /* Instruments */

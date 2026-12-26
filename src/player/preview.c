@@ -172,6 +172,13 @@ static void edit_commit(struct tabby_song_user *u, const struct tabby_song_chang
 		v->rules->follow(v, change);
 }
 
+static void points_go(struct tabby_song_user *u, const struct tabby_let_go *g)
+{
+	tabby_preview *v = pool_with(u);
+
+	v->rules->let_go(v, g);
+}
+
 static void edit_finish(struct tabby_song_user *u)
 {
 	(void)u;
@@ -235,6 +242,7 @@ int tabby_preview_create(tabby_preview **out, const struct tabby_preview_options
 	v->user.leave = edit_leave;
 	v->user.commit = edit_commit;
 	v->user.finish = edit_finish;
+	v->user.let_go = points_go;
 	v->slots = (struct preview_slot *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->slots) * o.voices);
 	v->recs = (struct preview_record *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->recs) * o.voices);
 	if (v->slots && v->recs)

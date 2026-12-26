@@ -95,6 +95,22 @@ static void lender_free(struct lender *l)
 	memset(l, 0, sizeof(*l));
 }
 
+/* The host has taken sample n's points back: from here on reading them stops the test, or on
+ * Windows gives noise. 0, or -1 when that fails. */
+static inline int lender_take(struct lender *l, uint32_t n)
+{
+	struct lent_sample *s = &l->s[n - 1];
+
+	if (!s->block)
+		return 0;
+#ifndef _WIN32
+	return mprotect(s->block, s->block_bytes, PROT_NONE);
+#else
+	memset(s->block, 0x55, s->block_bytes);
+	return 0;
+#endif
+}
+
 /* A lender with the points of bank b. 0, or -1 when there's no memory. */
 static int lender_make(struct lender *l, const tabby_song_bank *b)
 {

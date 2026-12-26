@@ -467,7 +467,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		*kept &= (uint8_t)~KEEP_DATA;
 	}
 	/* a record without data keeps the loop its header had */
-	if (s.data)
+	if (s.data || s.ownership == TABBY_POINTS_LET_GO)
 		tabby_song_loop_fixup(&s);
 	else if (what)
 		s.loop_start = s.loop_end = s.sustain_start = s.sustain_end = 0, s.flags &= ~LOOP_FLAGS;
@@ -560,11 +560,49 @@ int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t f
 		return 0;
 	s = &c->now.samples[n - 1];
 	what = c->what[n - 1];
-	if (!s->data || (what & TABBY_EDIT_STOP))
+	if ((!s->data && s->ownership != TABBY_POINTS_LET_GO) || (what & TABBY_EDIT_STOP))
 		return 0;
 	if (!(what & (TABBY_EDIT_DATA | TABBY_EDIT_LOOPS)) || frame < (int64_t)s->length)
 		return 1;
 	return (s->flags & TABBY_SAMPLE_LOOP) || ((s->flags & TABBY_SAMPLE_SUSTAIN) && !released);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Letting go of borrowed points */
+
+static void forget(struct tabby_song_sample *s)
+{
+	s->data = NULL;
+	s->ownership = TABBY_POINTS_LET_GO;
+}
+
+void tabby_song_bank_let_go(tabby_song_bank *b, uint32_t n, int how)
+{
+	tabby_edit *e = b ? b->edit : NULL;
+	struct tabby_bank_build *bb = e && e->state == TABBY_EDIT_PREPARED ? e->bank_build : NULL;
+	struct tabby_staged_sample *st;
+	struct tabby_song_link *l;
+	struct tabby_let_go g;
+	uint32_t i;
+
+	if (!b || n > b->count)
+		return;
+	g.bank = b;
+	g.n = n;
+	g.stop = how == TABBY_LET_GO_STOP;
+	g.edit = bb ? &bb->change : NULL;
+	/* the users stop voices with the points still there, and go by the bank's records */
+	for (l = b->users; l; l = l->next)
+		l->user->let_go(l->user, &g);
+	for (i = 1; bb && i <= bb->count; i++)
+		if (tabby_edit_lets_go(&g, i))
+			forget(&bb->change.now.samples[i - 1]);
+	for (st = e && e->state != TABBY_EDIT_COMMITTED ? e->samples : NULL; st; st = st->next)
+		if (tabby_lets_go(&g, source(e, st->n)))
+			st->was.data = st->rec.data = NULL;
+	for (i = 1; i <= b->count; i++)
+		if (tabby_lets_go(&g, i))
+			forget(&b->samples[i - 1]);
 }
 
 /* ------------------------------------------------------------------------ */
