@@ -2492,6 +2492,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 		}
 		if (er->samples) {
 			ch->slid_smp = (int)tabby_new_number(change, (uint32_t)ch->slid_smp);
+			ch->off_smp = (int)tabby_new_number(change, (uint32_t)ch->off_smp);
 			from = ch->sgv_smp;
 			ch->sgv_smp = (int)tabby_new_number(change, (uint32_t)from);
 			if (ch->sgv_smp && from <= old.nsamples && ch->sgv_smp <= r->nsamples) {

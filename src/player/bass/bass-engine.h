@@ -145,6 +145,8 @@ struct bass_chan {
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
 	/* IT: */
+	int off_smp;            /* 1.x, IT instrument mode: the sample that counts as the playing one after
+	                         * that, 0 for none */
 	int off_plain;          /* the last key off had no number, or a Qxy took the place of a note cut:
 	                         * 1.x starts the sample of a Gxx's note again */
 	int slid_smp;           /* the sample that 1.x compares the sample of a Gxx's note with: the one

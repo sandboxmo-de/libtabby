@@ -3026,6 +3026,21 @@ static void key_on(struct bass_chan *ch)
 	ch->off_plain = 0;
 }
 
+/* A key off without a number, or a note cut that a Qxy takes the place of. In instrument mode
+ * 1.x finds the sample it then takes for the playing one in the next instrument's note n, or,
+ * after the last instrument, takes sample 1 in a song with more than two. */
+static void plain_off(const struct bass_engine *en, struct bass_chan *ch, int n)
+{
+	ch->off_plain = 1;
+	ch->off_smp = 0;
+	if (!(en->b & BASS_B_EFFECTS_1X) || !it_ins_mode(en) || !ch->voice_ip)
+		return;
+	if (ch->voice_ip - en->instruments < en->ninstruments)
+		ch->off_smp = ch->voice_ip[1].sample[n];
+	else if (en->nsamples > 2)
+		ch->off_smp = 1;
+}
+
 /* A note cut in an S3M's or IT's cell. In an IT, one that a Qxy takes the place of counts as a
  * key off for 1.x, and a number beside either waits for a note without one. */
 static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
@@ -3034,7 +3049,7 @@ static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct 
 	const int slides = e->porta && ch->v.on;
 
 	if (e->retrigs) {
-		ch->off_plain = 1;
+		plain_off(en, ch, 36);
 	} else {
 		/* the Qxy counts this tick too */
 		if (e->qxy && ch->v.on)
@@ -3301,8 +3316,10 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 		/* one beside a Gxx leaves what an earlier one did */
 		if (c->instr)
 			ch->ignored = c->instr;
-		else if (!slides)
-			ch->no_note = ch->no_dup = ch->off_plain = 1;
+		else if (!slides) {
+			ch->no_note = ch->no_dup = 1;
+			plain_off(en, ch, 37);
+		}
 		note_off(en, ch, 0);
 		return;
 	}
@@ -3397,10 +3414,10 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	}
 	if (note && slides && sample_plays(en, smpnum)) {
 		/* With Gxx sharing E/F's memory, another instrument (in 1.x also another
-		 * sample of the same one, or any after a plain key off) starts its sample at
+		 * sample of the same one, see plain_off for a key off) starts its sample at
 		 * the old pitch and the slide goes on */
 		restart = shared && smpnum && (!same || ((en->b & BASS_B_EFFECTS_1X)
-			&& (smpnum != ch->slid_smp || ch->off_plain)));
+			&& smpnum != (ch->off_plain ? ch->off_smp : ch->slid_smp)));
 		if (restart) {
 			const int period = ch->period;
 
