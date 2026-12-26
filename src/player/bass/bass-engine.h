@@ -139,7 +139,8 @@ struct bass_chan {
 	int trem_pos, trem_speed, trem_depth, trem_wave;
 	int panbr_pos, panbr_speed, panbr_depth, panbr_wave;
 	int panbr_on;           /* the held panbrello offset applies until the next note */
-	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan */
+	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan, */
+	int ppan_note;          /* and the note it's from */
 	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_w, mem_t, mem_p,
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
