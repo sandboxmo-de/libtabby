@@ -794,7 +794,7 @@ static void move_to_background(struct bass_engine *en, struct bass_chan *ch, int
 		/* the volume and pan the note had before this row's instrument
 		 * reset them; the last tick's tremolo or tremor stays in that
 		 * volume for good */
-		b->vol = CLAMP(ch->row_vol + ch->trem_ofs, 0, 64);
+		b->vol = CLAMP(ch->row_vol + ch->row_trem, 0, 64);
 		b->trem_ofs = 0;
 		b->pan = ch->row_pan;
 		b->panbr_on = ch->row_panbr;
@@ -838,7 +838,7 @@ static void old_note_action(struct bass_engine *en, struct bass_chan *ch, int gx
 	if (nna == 0) {
 		/* the voice itself is restarted by the new note */
 		fade_out(en, ch, is_xm(en) && ch->ip && ch->ip->mute);
-	} else if (CLAMP(ch->row_vol + ch->trem_ofs, 0, 64) && ch->chvol && ch->sgv && ch->v.smp) {
+	} else if (CLAMP(ch->row_vol + ch->row_trem, 0, 64) && ch->chvol && ch->sgv && ch->v.smp) {
 		move_to_background(en, ch, nna);
 	} else {
 		/* a silent voice isn't copied, only replaced */
@@ -3082,6 +3082,7 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	int num, same, smpnum, slides, other, mapped;
 
 	ch->row_vol = ch->vol;
+	ch->row_trem = ch->trem_ofs;
 	ch->row_pan = ch->pan;
 	look_at_effects(en, ch, c, &e);
 	slides = e.porta && playing;
@@ -3270,6 +3271,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	int num, same, slides, smpnum, mapped, restart;
 
 	ch->row_vol = ch->vol;
+	ch->row_trem = ch->trem_ofs;
 	ch->row_pan = ch->pan;
 	look_at_effects(en, ch, c, &e);
 	slides = e.porta && playing;
@@ -3672,6 +3674,7 @@ void bass_set_cell(struct bass_chan *ch, const struct bass_cell *cell)
 void bass_live_replace(struct bass_engine *en, struct bass_chan *ch)
 {
 	ch->row_vol = ch->vol;
+	ch->row_trem = ch->trem_ofs;
 	ch->row_pan = ch->pan;
 	ch->row_panbr = ch->panbr_on;
 	old_note_action(en, ch, 0);

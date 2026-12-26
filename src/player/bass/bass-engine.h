@@ -178,6 +178,7 @@ struct bass_chan {
 	int vol_env_started;    /* the same for just the volume envelope, which an Lxx starts too */
 	int vol_set;            /* something set the volume on this tick */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
+	int row_trem;           /* and what the last tick's tremolo or tremor added to the volume */
 	int row_panbr;          /* IT: whether the held panbrello offset applied then */
 	int retrig;
 	int tremor;
