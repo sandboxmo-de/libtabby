@@ -539,6 +539,15 @@ static void packed_start(struct packed_state *ps, int ruleset)
 	}
 }
 
+/* A byte of an entry. Past the end of the file IT rules have the end marker, stored as 255, and
+ * BASS a 0 (8.1). */
+static int packed_byte(struct tabby_rd *rd, int ruleset)
+{
+	const int b = tabby_rd_byte(rd);
+
+	return b >= 0 ? b : ruleset == TABBY_SONG_RULES_IT ? 255 : 0;
+}
+
 /* One pass over a pattern's packed data. With cells NULL it only works out
  * the width (one more than the highest channel any entry writes); otherwise
  * it fills the cells, width channels per row. *written gets the channels with
@@ -565,8 +574,7 @@ static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_son
 		}
 		ch = (c - 1) & 63;
 		if (c & 0x80) {
-			m = tabby_rd_byte(rd);
-			m &= 0xFF;   /* the end marker is stored as 255 */
+			m = packed_byte(rd, imp->ruleset);
 			mask[ch] = (uint8_t)m;
 		} else {
 			m = mask[ch];
@@ -582,24 +590,24 @@ static uint32_t unpack(struct tabby_import *imp, uint32_t rows, struct tabby_son
 		if (m & (2 | 8))
 			*written |= (uint64_t)1 << ch;
 		if (m & 1) {
-			cell->note = convert_note(tabby_rd_byte(rd) & 0xFF, imp->ruleset);
+			cell->note = convert_note(packed_byte(rd, imp->ruleset), imp->ruleset);
 			prev[ch].note = cell->note;
 			have[ch] |= 1;
 		}
 		if (m & 2) {
-			cell->instrument = (uint16_t)(tabby_rd_byte(rd) & 0xFF);
+			cell->instrument = (uint16_t)packed_byte(rd, imp->ruleset);
 			prev[ch].instrument = cell->instrument;
 			have[ch] |= 2;
 		}
 		if (m & 4) {
-			convert_volume(tabby_rd_byte(rd) & 0xFF, cell);
+			convert_volume(packed_byte(rd, imp->ruleset), cell);
 			prev[ch].type[0] = cell->type[0];
 			prev[ch].param[0] = cell->param[0];
 			have[ch] |= 4;
 		}
 		if (m & 8) {
-			int e = tabby_rd_byte(rd) & 0xFF;
-			int p = tabby_rd_byte(rd) & 0xFF;
+			int e = packed_byte(rd, imp->ruleset);
+			int p = packed_byte(rd, imp->ruleset);
 
 			convert_effect(e, p, cwtv, imp->ruleset, cell);
 			prev[ch].type[1] = cell->type[1];
