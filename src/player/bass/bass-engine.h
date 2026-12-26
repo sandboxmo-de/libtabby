@@ -70,6 +70,7 @@ struct env_state {
 	/* IT */
 	int on;                 /* whether the instrument it last started with has it on */
 	int loop, sus;          /* whether these are in use, which the envelope looks up at its points */
+	int filter;             /* and whether it works on the filter, not the pitch */
 	int loop_end, sus_end;  /* where they end, in the instrument it started with */
 };
 
@@ -120,7 +121,7 @@ struct bass_chan {
 	int sgv_smp;            /* and its sample, which after a Gxx needn't be the one that plays */
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B: ENV_STOPPED or ENV_NEVER_RAN, 0 for one that runs */
-	int env_carried[3];     /* IT: the last note took it over from the one before */
+	int env_starts[3];      /* IT: it starts in this cell */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
 	int vib_store;          /* the offset of the last vibrato tick that computed one, but not in a 2.x IT */
 	int vc_vib;             /* XM: the offset of a volume column's Bx is there, until something ends it */
@@ -138,12 +139,15 @@ struct bass_chan {
 	int trem_pos, trem_speed, trem_depth, trem_wave;
 	int panbr_pos, panbr_speed, panbr_depth, panbr_wave;
 	int panbr_on;           /* the held panbrello offset applies until the next note */
-	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan */
+	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan, */
+	int ppan_note;          /* and the note it's from */
 	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_w, mem_t, mem_p,
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_h, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
 	/* IT: */
+	int off_smp;            /* 1.x, IT instrument mode: the sample that counts as the playing one after
+	                         * that, 0 for none */
 	int off_plain;          /* the last key off had no number, or a Qxy took the place of a note cut:
 	                         * 1.x starts the sample of a Gxx's note again */
 	int slid_smp;           /* the sample that 1.x compares the sample of a Gxx's note with: the one
@@ -156,7 +160,11 @@ struct bass_chan {
 	                         * also one that's empty or that a 9xx was past the end of */
 	int failed;             /* the last note start found nothing to play */
 	int trem_set;           /* a tremolo's volume holds until something sets the volume; in an S3M too */
-	int trem_here, trem_before;     /* S3M: this row and the one before have a tremolo or tremor */
+	int trem_here, trem_before;     /* S3M, IT: this row and the one before have a tremolo or tremor */
+	int gxx_waits;          /* IT: tick 0 of a repeat, with the cell held back by an SDx */
+	unsigned wait_tick;     /* the tick that an SDx last held the cell back on, as bass_engine counts them */
+	int past_top;           /* IT: the voice started with the pitch past the top */
+	unsigned trem_tick;     /* the tick that a tremolo or tremor last acted on */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
 	int slide_dir;          /* where the period of the last target set was: 1 above the channel's, -1
@@ -178,6 +186,7 @@ struct bass_chan {
 	int vol_env_started;    /* the same for just the volume envelope, which an Lxx starts too */
 	int vol_set;            /* something set the volume on this tick */
 	int row_vol, row_pan;   /* volume and pan before this row's instrument number */
+	int row_trem;           /* and what the last tick's tremolo or tremor added to the volume */
 	int row_panbr;          /* IT: whether the held panbrello offset applied then */
 	int retrig;
 	int tremor;
@@ -244,10 +253,10 @@ struct bass_engine {
 	int speed, tempo, gvol;
 	int gvol_acts;          /* XM: a Gxx or Hxy acts on this tick */
 	int mem_w;              /* IT: the last Wxy's parameter */
+	unsigned ticks;         /* counts the ticks played */
 	int volumes_until;      /* IT: the last channel whose Vxx or Wxy had the volumes worked out on
 	                         * this tick, -1 for none */
 	int reps;               /* repetitions of the row (SEx) */
-	int added;              /* the row is on the ticks that an S6x adds */
 	int shift, multiplier;  /* the gain */
 	uint8_t pantab[256];
 	const uint32_t *lin_table, *pow_bits;   /* the pitch tables of this generation */

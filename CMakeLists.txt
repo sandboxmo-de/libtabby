@@ -363,7 +363,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_XM_MOD_FILES)
 		add_test(NAME player-xm-mod-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/xm-mod-renders.txt ${TABBY_XM_MOD_FILES})
-		foreach(kind add again numg r rows s9f s9i tempo ticks time)
+		foreach(kind add again numg r rows s60 s9f s9i tempo ticks time)
 			file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${kind}-*.s3m)
 			list(APPEND TABBY_S3M_FILES ${files})
 		endforeach()
@@ -380,6 +380,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_IT_RULE_FILES)
 		add_test(NAME player-it-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/it-rules-renders.txt ${TABBY_IT_RULE_FILES})
+		file(GLOB TABBY_MO3_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/*.mo3)
+		list(SORT TABBY_MO3_RULE_FILES)
+		add_test(NAME player-mo3-rules COMMAND tabby-player-test rules
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules-renders.txt ${TABBY_MO3_RULE_FILES})
 		file(GLOB TABBY_NOTE_VALUE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-nv*-*.mo3)
 		list(SORT TABBY_NOTE_VALUE_FILES)
 		add_test(NAME player-note-value-rules COMMAND tabby-player-test rules

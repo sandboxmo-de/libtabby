@@ -28,7 +28,7 @@ int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
 	double a, b, y;
 
 	if (c5speed == 0)
-		c5speed = 8363;
+		return 0;
 	if (ruleset == TABBY_SONG_RULES_BASS18) {
 		/* BASS 1.8's own constants, just below 1536 / ln 2 and 1 / 8363 */
 		a = 2215.979582805273;
@@ -970,9 +970,9 @@ static void s3m_mo3_pan(struct tabby_bass_cell *out, int rule1x)
 	}
 }
 
-/* Its empty cells past the ends of the channels' tracks, which 1.x plays without the
- * Amiga limits */
-static void s3m_mo3_track_ends(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p, uint32_t r,
+/* The empty cells past the ends of an MO3's tracks. 1.x plays them without the Amiga limits in
+ * an S3M, and leaves a tremolo's or tremor's volume alone on them in an IT. */
+static void mo3_track_ends(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p, uint32_t r,
 	struct tabby_bass_cell *out)
 {
 	uint32_t c;
@@ -982,19 +982,38 @@ static void s3m_mo3_track_ends(const struct tabby_bass_song *bs, const tabby_son
 			out[c].past_track = (uint8_t)tabby_mo3_track_ended(q, p, r, c);
 }
 
-/* A sample's record in an MO3 song with the format word flags (10.5) */
-static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, struct tabby_bass_sample *o)
+/* What the player's pitch reads for a sample's tuning word in an MO3 song with the format word
+ * flags (10.5). Version 5 has the C5 speed itself in an IT with linear slides, where the older
+ * ones have a finetune, which is never the same number. */
+static int32_t mo3_tune(const struct tabby_song_sample *s, uint32_t flags, int ruleset)
+{
+	if (!(flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM)))
+		return (int32_t)(s->mo3_word & 0xF8u);
+	if ((flags & TABBY_BF_IT) && (flags & TABBY_BF_LINEAR) && s->made_from == TABBY_SONG_FORMAT_IT
+		&& s->mo3_word == s->c5speed)
+		return tabby_bass_it_tune(s->mo3_word, ruleset);
+	return (int32_t)s->mo3_word;
+}
+
+/* The encoder leaves out the samples that no note plays, and their records are all 0. Only an
+ * IT takes the pan from one. */
+static void mo3_no_data(const struct tabby_song_sample *s, uint32_t flags, struct tabby_bass_sample *o)
+{
+	if (!(flags & TABBY_BF_IT) && (s->length == 0 || s->data == NULL))
+		o->pan = -1;
+}
+
+/* A sample's record in such a song */
+static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, int ruleset, struct tabby_bass_sample *o)
 {
 	const uint8_t *r = s->mo3_record;
 	const uint32_t pan = mo3_le16(r + 6);
-	uint32_t word = mo3_le32(r);
 
-	if (!(flags & (0x80 | 0x8)))
-		word &= 0xF8u;
-	o->tune = (int32_t)word;
+	o->tune = mo3_tune(s, flags, ruleset);
 	o->relnote = (int8_t)r[4];
 	o->vol = clamp_max(r[5], 64);
 	o->pan = pan <= 256 ? clamp_max((int)pan, 255) : -1;
+	mo3_no_data(s, flags, o);
 	o->gvol = clamp_max(r[26], 64);
 	o->vibtype = r[22];
 	o->sweep = r[23];
@@ -1004,7 +1023,7 @@ static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, struct
 }
 
 /* An instrument's, from its stored record, in a file of nsmp samples (10.4) */
-static void mo3_instrument(const uint8_t *r, uint32_t nsmp, struct tabby_bass_instrument *o)
+static void mo3_instrument(const uint8_t *r, uint32_t nsmp, int xm, struct tabby_bass_instrument *o)
 {
 	const uint8_t *v = r + 4 + 480 + 318;
 	uint32_t pan;
@@ -1037,6 +1056,7 @@ static void mo3_instrument(const uint8_t *r, uint32_t nsmp, struct tabby_bass_in
 	o->sweep = v[1];
 	o->depth = v[2];
 	o->rate = v[3];
+	o->mute = xm && (mo3_le32(r) & 2);
 }
 
 /* Instrument n of a set in an MO3 song: from the file's record, or from its fields once
@@ -1050,7 +1070,7 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 
 	if (!in || !(in->edited & TABBY_EDITED_FIELDS)) {
 		if (r)
-			mo3_instrument(r, nsmp, o);
+			mo3_instrument(r, nsmp, xm, o);
 		return r != NULL;
 	}
 	it_instrument(in, nsmp, o);
@@ -1070,6 +1090,8 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 	o->sweep = in->vib_sweep;
 	o->depth = in->vib_depth;
 	o->rate = in->vib_rate;
+	/* -1 when nobody has set it */
+	o->mute = in->mute < 0 ? r && (mo3_le32(r) & 2) : in->mute == 1;
 	return 1;
 }
 
@@ -1121,6 +1143,9 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 	for (c = 0; c < 64; c++) {
 		bs->chn_vol[c] = (flags & 0x100) ? clamp_max(h[22 + c], 64) : 64;
 		bs->chn_pan[c] = ((flags & 0x100) && h[86 + c] == 127) ? -1 : h[86 + c];
+		/* an XM has none */
+		if (!(flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM)))
+			bs->chn_pan[c] = 128;
 	}
 	for (c = 0; c < 16; c++)
 		bs->sfx_kind[c] = h[150 + c] ? h[150 + c] - 1 : -1;
@@ -1167,7 +1192,7 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 		if (bank->samples[i].edited || q->mo3_slides_turned)
 			record_of(bs, q, TABBY_SONG_RULES_BASS20, &bank->samples[i], &bs->samples[i]);
 		else
-			mo3_sample(&bank->samples[i], flags, &bs->samples[i]);
+			mo3_sample(&bank->samples[i], flags, TABBY_SONG_RULES_BASS20, &bs->samples[i]);
 
 	/* instruments (10.4) */
 	if (nins) {
@@ -1945,7 +1970,7 @@ static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const st
 	if (bass_loads(s->origin))
 		o->vol = mod ? s->raw_volume : imin(s->raw_volume, 64);
 	if (s->tuning == TABBY_TUNING_MO3 && k->source == TABBY_SONG_FORMAT_MO3 && !(k->turned && word_is_pitch(k))) {
-		o->tune = (int32_t)(k->flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM) ? s->mo3_word : s->mo3_word & 0xF8u);
+		o->tune = mo3_tune(s, k->flags, ruleset);
 		o->relnote = s->mo3_transpose;
 	} else if (xm && s->tuning == TABBY_TUNING_XM) {
 		o->tune = (int32_t)(uint8_t)(((uint8_t)s->finetune & 0xF8) ^ 0x80);
@@ -1955,6 +1980,8 @@ static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const st
 	} else if (xm || mod) {
 		nearest_tuning(s, xm ? TABBY_SONG_FORMAT_XM : mtm ? TABBY_SONG_FORMAT_MTM : TABBY_SONG_FORMAT_MOD, o);
 	}
+	if (k->source == TABBY_SONG_FORMAT_MO3)
+		mo3_no_data(s, k->flags, o);
 	/* BASS drops one of 2 points from an MTM */
 	o->silent |= s->origin == TABBY_SONG_FORMAT_MTM && s->length == 2;
 	/* a global volume only plays under IT's formula */
@@ -1975,7 +2002,7 @@ void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, cons
 		return;
 	}
 	if (s->origin == TABBY_SONG_FORMAT_MO3 && k->source == TABBY_SONG_FORMAT_MO3 && from == to) {
-		mo3_sample(s, k->flags, o);
+		mo3_sample(s, k->flags, ruleset, o);
 		if (k->turned && word_is_pitch(k))
 			o->tune = word_from_c5(k, ruleset, s);
 		return;
@@ -2027,6 +2054,7 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 	uint32_t r, struct tabby_bass_cell out[64])
 {
 	const int s3m_mo3 = bs->source == TABBY_SONG_FORMAT_MO3 && (bs->flags & TABBY_BF_S3M);
+	const int ends = bs->source == TABBY_SONG_FORMAT_MO3 && (bs->flags & (TABBY_BF_S3M | TABBY_BF_IT));
 	struct tabby_song_cell cell;
 	uint32_t c;
 
@@ -2035,8 +2063,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 		return;
 	if (bs->source != TABBY_SONG_FORMAT_IT && p < q->pattern_slots && q->patterns[p].form == TABBY_FORM_IT) {
 		it_form_row(bs, q, p, r, out);
-		if (s3m_mo3)
-			s3m_mo3_track_ends(bs, q, p, r, out);
+		if (ends)
+			mo3_track_ends(bs, q, p, r, out);
 		return;
 	}
 	switch (bs->source) {
@@ -2087,8 +2115,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 			if (bs->dropped[c])
 				out[c].note = out[c].instrument = 0;
 		}
-		if (s3m_mo3)
-			s3m_mo3_track_ends(bs, q, p, r, out);
+		if (ends)
+			mo3_track_ends(bs, q, p, r, out);
 		break;
 	case TABBY_SONG_FORMAT_MOD:
 	case TABBY_SONG_FORMAT_MTM:

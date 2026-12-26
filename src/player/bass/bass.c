@@ -72,6 +72,7 @@ struct bass_player {
 	int in_pattern;         /* a row of pattern has started since the last reset */
 	int tick, rep;          /* tick in the row, which an S6x can take below 0; repetition of the row (SEx) */
 	int extra_ticks;
+	int s60;                /* extra_ticks is an S60's, whose tick has the number after the row's last */
 	int ended;
 	int loops;              /* -1 for ever */
 	int break_flag;
@@ -410,15 +411,16 @@ static void row_globals(struct bass_player *bp, int tick_)
 					bp->en.speed = p;
 				break;
 			case BC_XMSPEED:
-				if (tick)
+				/* in an IT or S3M it acts once in the row, as Txx does */
+				if (tick || (bp->rep && (s3m || it)))
 					break;
 				if (p < 0x20 || (bp->bs->flags & BASS_FMT_VBLANK)) {
 					if (p || !is_mod(&bp->en))
 						bp->en.speed = p;
 				} else {
 					bp->en.tempo = p;
-					/* in an MO3 made from an S3M, for T00 */
-					if (s3m)
+					/* in an MO3 made from an S3M or IT, for T00 */
+					if (s3m || it)
 						ch->mem_t = p;
 				}
 				break;
@@ -485,6 +487,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 					const int extra = (p >> 4) == 6;
 
 					bp->extra_ticks = extra ? MAX(p & 15, 1) : 0;
+					bp->s60 = extra && !(p & 15);
 					bp->en.reps = extra || alone ? 0 : p & 15;
 				} else if ((p >> 4) == 0xB && !alone) {
 					struct bass_loop *l = loop_of(bp, ch);
@@ -992,21 +995,27 @@ static void volume_acts(struct bass_player *bp, int before)
 			bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
 }
 
-/* IT: a Vxx or Wxy did the same for the channels up to its own, and for the others from
- * the next tick on */
+/* IT: a Vxx or Wxy did the same in its channel's turn. A tremolo or tremor that acts on this
+ * tick keeps its volume, and to the right of that channel so does one of the tick before.
+ * 1.x keeps it past the end of an MO3's track too (see end_tick_offsets). */
 static void volumes_worked_out(struct bass_player *bp)
 {
+	const int x1 = (bp->en.b & BASS_B_EFFECTS_1X) != 0;
 	int c;
 
-	for (c = 0; c <= bp->en.volumes_until; c++)
-		bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
-	for (; c < 64; c++)
-		bp->ch[c].trem_set = 0;
+	for (c = 0; c < 64; c++) {
+		struct bass_chan *ch = &bp->ch[c];
+
+		if (x1 && ch->cell.past_track)
+			continue;
+		if (ch->trem_tick != bp->en.ticks && (c <= bp->en.volumes_until || ch->trem_tick + 1 != bp->en.ticks))
+			ch->trem_ofs = ch->trem_set = 0;
+	}
 }
 
 static void run_tick(struct bass_player *bp)
 {
-	int c, p, r, vol;
+	int c, p, r, vol, on = 0;
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
@@ -1029,19 +1038,20 @@ static void run_tick(struct bass_player *bp)
 	}
 	if (bp->extra_ticks && bp->tick >= bp->en.speed) {
 		/* S6x: the count goes back by x, below 0 when that's more than the
-		 * speed, and runs up again as in a repeat of the row. */
-		bp->tick -= bp->extra_ticks;
+		 * speed, and runs up again as in a repeat of the row. It runs on for S60. */
+		on = bp->s60;
+		if (!on)
+			bp->tick -= bp->extra_ticks;
 		bp->extra_ticks = 0;
 		bp->rep = 1;
-		bp->en.added = 1;
 	}
-	if (bp->tick >= bp->en.speed) {
+	if (bp->tick >= bp->en.speed && !on) {
 		bp->tick = 0;
 		if (bp->rep < bp->en.reps) {
 			bp->rep++;
 		} else {
 			bp->rep = 0;
-			bp->en.reps = bp->en.added = 0;
+			bp->en.reps = 0;
 			bp->extra_ticks = 0;
 			if (bp->held)
 				take_row_settings(bp);
@@ -1087,6 +1097,7 @@ static void run_tick(struct bass_player *bp)
 	if (vol)
 		volume_acts(bp, 1);
 	bp->en.volumes_until = -1;
+	bp->en.ticks++;
 	for (c = 0; c < nchan; c++) {
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
@@ -1379,7 +1390,7 @@ static void full_reset(struct bass_player *bp)
 	bp->en.gvol = bs->global_volume;
 	bp->en.mem_w = 0;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->ended = 0;
 	bp->jump_pending = 0;
 	bp->in_pattern = 0;
@@ -1519,7 +1530,7 @@ static void leave_tick(struct bass_player *bp, int cut)
 	bp->break_row = 0;
 	bp->end_after_row = 0;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->seek_base = bp->delivered;
 	bp->peak = 0;
 	bp->en.lowpass = 0;
@@ -1585,7 +1596,7 @@ int bass_player_play_row(struct bass_player *bp, int pattern, int row)
 	bp->row = row;
 	bp->order = -1;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->jump_pending = 0;
 	bp->end_after_row = 0;
 	bp->tick_left = 0;
@@ -1709,7 +1720,7 @@ int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint
 		bp->fresh = 0;
 		bp->tick_left = 0;
 		bp->tick = bp->en.speed;
-		bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+		bp->rep = bp->en.reps = bp->extra_ticks = 0;
 		bp->jump_pending = 0;
 		bp->end_after_row = 0;
 		set_mode(bp, TABBY_MODE_IDLE);
@@ -1983,7 +1994,8 @@ int bass_player_snapshot(const struct bass_player *bp, struct tabby_player_snaps
 	}
 	s->mode = bp->ended ? TABBY_PLAYER_ENDED : modes[bp->mode];
 	s->pattern = i >= 0 ? bp->hist[i].pattern : first < bp->bs->npatterns ? first : 0;
-	s->tick = bp->mode == TABBY_MODE_IDLE || bp->tick < bp->en.speed + bp->extra_ticks ? MAX(bp->tick, 0) : 0;
+	s->tick = bp->mode == TABBY_MODE_IDLE || bp->tick < bp->en.speed + bp->extra_ticks
+		|| (bp->rep && bp->tick == bp->en.speed) ? MAX(bp->tick, 0) : 0;
 	s->speed = bp->en.speed;
 	s->tempo = bp->en.tempo;
 	s->global_volume = CLAMP(is_it(&bp->en) ? bp->en.gvol : 2 * bp->en.gvol, 0, 128);
@@ -2043,17 +2055,26 @@ void bass_pitch_tables(struct bass_engine *en)
  * the IT tunings with linear slides, the piece size and the gain */
 static void apply_flags(struct bass_player *bp)
 {
-	const int x1 = (bp->en.b & BASS_B_PITCH_1X) != 0;
+	const int ruleset = bp->en.b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20;
 	int i;
 
 	take_song(bp);
 	bass_pitch_tables(&bp->en);
 	if (bp->seq->profile.format == TABBY_SONG_FORMAT_IT && (bp->bs->flags & BASS_FMT_LINEAR)) {
 		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
-			const uint32_t c5s = tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed;
-			const uint32_t c5 = c5s ? c5s : 8363;
-			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(c5,
-				x1 ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20);
+			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed,
+				ruleset);
+		}
+	} else if (bp->seq->profile.format == TABBY_SONG_FORMAT_MO3 && (bp->bs->flags & BASS_FMT_IT)
+		&& (bp->bs->flags & BASS_FMT_LINEAR)) {
+		struct tabby_bass_kind kind;
+		struct tabby_bass_sample info;
+
+		/* a version 5 file has C5 speeds here too */
+		bass_player_kind(bp, &kind);
+		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
+			tabby_bass_sample_record(&kind, ruleset, tabby_song_bank_sample(bp->bank, (uint32_t)i), &info);
+			bp->bs->samples[i].tune = (uint32_t)info.tune;
 		}
 	}
 	if (bp->en.rate)
@@ -2489,6 +2510,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 		}
 		if (er->samples) {
 			ch->slid_smp = (int)tabby_new_number(change, (uint32_t)ch->slid_smp);
+			ch->off_smp = (int)tabby_new_number(change, (uint32_t)ch->off_smp);
 			from = ch->sgv_smp;
 			ch->sgv_smp = (int)tabby_new_number(change, (uint32_t)from);
 			if (ch->sgv_smp && from <= old.nsamples && ch->sgv_smp <= r->nsamples) {
