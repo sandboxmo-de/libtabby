@@ -3138,11 +3138,10 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	 * sounds. Beside a Gxx it leaves a sounding voice alone, but 1.8 has another
 	 * sample slide to the note. */
 	if (playing && (!other || (e.porta && !(en->b & BASS_B_EFFECTS_1X)))) {
-		if (it) {
+		if (it)
 			key_on(ch);
-			if (!e.porta)
-				ch->slide_dir = 0;
-		}
+		if (!e.porta)
+			ch->slide_dir = 0;
 		return;
 	}
 	sample_note(en, ch, n, &e, slides ? START_BY_GXX : START_BY_NUMBER);
