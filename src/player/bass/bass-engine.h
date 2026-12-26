@@ -161,6 +161,7 @@ struct bass_chan {
 	int failed;             /* the last note start found nothing to play */
 	int trem_set;           /* a tremolo's volume holds until something sets the volume; in an S3M too */
 	int trem_here, trem_before;     /* S3M, IT: this row and the one before have a tremolo or tremor */
+	int gxx_waits;          /* IT: tick 0 of a repeat, with the cell held back by an SDx */
 	unsigned wait_tick;     /* the tick that an SDx last held the cell back on, as bass_engine counts them */
 	int past_top;           /* IT: the voice started with the pitch past the top */
 	unsigned trem_tick;     /* bass_engine's ticks when one was last on */

@@ -2036,7 +2036,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				ch->mem_g = p;
 		}
 		end_vc_vibrato(ch);
-		if (moving) {
+		/* an IT's repeated row has it wait on tick 0 while an SDx holds the note back */
+		if (moving && !(it && ch->gxx_waits)) {
 			porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
 		}
 		break;
@@ -3629,6 +3630,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	int et = tick, late = 0;
 
 	ch->again = !first;
+	ch->gxx_waits = 0;
 	if (ch->delayed) {
 		/* A delayed cell does its tick-0 work on tick x of every
 		 * play of the row, repeats under a pattern delay
@@ -3642,6 +3644,11 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 			if (is_it(en) && !first && ch->av_on)
 				it_autovibrato(en, ch);
 			before_delayed_cell(en, ch, tick, first);
+			/* the volume column of an IT's repeated row acts all the same */
+			if (is_it(en) && !first && !en->added) {
+				ch->gxx_waits = !tick;
+				channel_effects(en, ch, &ch->cell, tick + 1, 1);
+			}
 			return;
 		}
 		if (tick == ch->delay) {
@@ -3654,6 +3661,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 			et = tick;
 		} else {
 			et = tick + en->speed - ch->delay;
+			ch->gxx_waits = !tick;
 		}
 		first = 1;
 	} else if (!tick && first) {
