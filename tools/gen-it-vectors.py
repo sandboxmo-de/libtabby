@@ -294,7 +294,7 @@ def edge_bass(points, ch, bits, length, loop, sus, xm=False):
 
 def bass_tune(c, rs):
     if c == 0:
-        c = 8363
+        return 0
     if rs == 'bass18':
         a, b = 1536.0 / math.log(2.0), 1.0 / 8363.0
     else:

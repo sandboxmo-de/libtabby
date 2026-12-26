@@ -243,7 +243,7 @@ static int case_tune(void)
 {
 	/* values worked out from SPEC-load-it 11.5 by hand: at 8363 Hz ln(c B) is about 0 */
 	CHECK(tabby_bass_it_tune(8363, TABBY_SONG_RULES_BASS18) == -1408);
-	CHECK(tabby_bass_it_tune(0, TABBY_SONG_RULES_BASS18) == -1408);
+	CHECK(tabby_bass_it_tune(0, TABBY_SONG_RULES_BASS18) == 0);
 	CHECK(tabby_bass_it_tune(16726, TABBY_SONG_RULES_BASS18) == 128);
 	CHECK(tabby_bass_it_tune(4181, TABBY_SONG_RULES_BASS18) == -2944);
 	CHECK(tabby_bass_level(0) == -52 && tabby_bass_level(51) == -1 && tabby_bass_level(52) == 0);

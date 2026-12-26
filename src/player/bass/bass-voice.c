@@ -438,7 +438,7 @@ static void voice_set_loop(struct bass_chan *ch)
 	v->lmode = 0;
 	if (!s)
 		return;
-	if (s->sus && ch->keyon) {
+	if (s->sus && !v->sus_off) {
 		v->lmode = s->sus;
 		v->lstart = s->sus_start;
 		v->lend = s->sus_end;
@@ -447,6 +447,27 @@ static void voice_set_loop(struct bass_chan *ch)
 		v->lstart = s->loop_start;
 		v->lend = s->loop_end;
 	}
+}
+
+/* A key off in an IT's instrument mode: the sample goes on in its normal loop, or to its end. It
+ * stays out of the sustain loop until it starts again, even when the key comes on. */
+static void sustain_loop_off(struct bass_chan *ch)
+{
+	struct bass_voice *v = &ch->v;
+
+	if (!v->on || !v->smp || v->sus_off)
+		return;
+	/* also for a loop that an edit adds later */
+	v->sus_off = 1;
+	if (!v->smp->sus)
+		return;
+	voice_set_loop(ch);
+	if (v->lmode && v->pos >= v->lend)
+		v->pos = v->lstart;
+	/* on its way back it plays forward from here, but for another ping-pong loop, which
+	 * turns it at its start, or at once when it's below that */
+	if (v->step < 0 && v->lmode != 2)
+		v->step = -v->step;
 }
 
 /* The fade-out of a voice that's about to be replaced or stopped: 220
@@ -777,7 +798,7 @@ static int vol_env_runs(const struct bass_chan *ch)
 static void bg_note_off(struct bass_chan *b)
 {
 	b->keyon = 0;
-	voice_set_loop(b);
+	sustain_loop_off(b);
 	if (!vol_env_runs(b) || b->env[0].loop || b->env[0].ended)
 		b->fading = 1;
 }
@@ -885,6 +906,7 @@ static void start_voice(struct bass_engine *en, struct bass_chan *ch, int smpnum
 	v->cur[0] = v->cur[1] = 0;
 	v->inc[0] = v->inc[1] = 0;
 	v->ramp_left = 0;
+	v->sus_off = 0;
 	/* 1.x keeps the history over new notes in sample mode */
 	if (!(en->b & BASS_B_FILTER_1X) || (en->flags & BASS_FMT_INSTRUMENTS)) {
 		v->fy1[0] = v->fy1[1] = v->fy2[0] = v->fy2[1] = 0;
@@ -1200,21 +1222,7 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 		return;
 	}
 	ch->keyon = 0;
-	if (ch->v.on && ch->v.smp && ch->v.smp->sus && ch->v.lmode) {
-		const struct bass_smp *s = ch->v.smp;
-		/* the sustain loop lets go: on into the normal loop */
-		if (s->loop) {
-			ch->v.lmode = s->loop;
-			ch->v.lstart = s->loop_start;
-			ch->v.lend = s->loop_end;
-			if (ch->v.pos >= s->loop_end)
-				ch->v.pos = s->loop_start;
-		} else {
-			ch->v.lmode = 0;
-		}
-		if (ch->v.step < 0)
-			ch->v.step = -ch->v.step;
-	}
+	sustain_loop_off(ch);
 	if (!vol_env_runs(ch) || ch->env[0].loop || ch->env[0].ended)
 		ch->fading = 1;
 }
@@ -3359,7 +3367,7 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	const struct cell_effects *e)
 {
 	const int slides = e->porta && ch->v.on;
-	int mapped;
+	int smpnum, mapped;
 
 	if (c->note == BASS_NOTE_CUT) {
 		note_cut(en, ch, c, e);
@@ -3394,11 +3402,16 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	if (c->instr != ch->ins && !(en->b & BASS_B_EFFECTS_1X))
 		ch->panbr_on = 0;
 	name_instrument(en, ch, c->instr);
+	smpnum = map_note(en, ch->ins, ch->start_note, &mapped);
+	if (sample_info(en, smpnum))
+		sustain_loop_off(ch);
+	else
+		bass_voice_stop(en, ch, 1);
 	instrument_defaults(en, ch, ch->start_note, 1);
 	hold_again(ch);
 	restart_it_envelopes(ch, envelopes_carry(ch));
 	take_over_note(ch);
-	ch->slid_smp = map_note(en, ch->ins, ch->start_note, &mapped);
+	ch->slid_smp = smpnum;
 	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->note);
 }
 

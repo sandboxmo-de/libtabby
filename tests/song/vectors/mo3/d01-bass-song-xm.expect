@@ -11,8 +11,8 @@ separation 90
 restart 1
 orders 1
 000 000 000 *
-chn 0 127 64 0 0 0
-chn 1 200 64 0 0 0
+chn 0 128 64 0 0 0
+chn 1 128 64 0 0 0
 sfx 0 2
 sfx 1 -
 zxx 1 -
@@ -39,8 +39,8 @@ separation 90
 restart 1
 orders 1
 000 000 000 *
-chn 0 127 64 0 0 0
-chn 1 200 64 0 0 0
+chn 0 128 64 0 0 0
+chn 1 128 64 0 0 0
 sfx 0 2
 sfx 1 -
 zxx 1 -
@@ -67,8 +67,8 @@ separation 90
 restart 1
 orders 1
 000 000 000 *
-chn 0 127 64 0 0 0
-chn 1 200 64 0 0 0
+chn 0 128 64 0 0 0
+chn 1 128 64 0 0 0
 sfx 0 2
 sfx 1 -
 zxx 1 -

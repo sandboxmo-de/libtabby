@@ -45,6 +45,7 @@ struct bass_voice {
 	int32_t step;           /* negative while a ping-pong loop runs backwards */
 	int lmode;              /* the loop in use: 0 none, 1 forward, 2 ping-pong */
 	uint32_t lstart, lend;
+	int sus_off;            /* a key off has let the sample's sustain loop go */
 	int32_t cur[2], inc[2]; /* side volumes, 2^15 times what the mixer multiplies by */
 	int ramp_left;
 	int surround;
