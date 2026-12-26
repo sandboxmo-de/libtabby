@@ -2904,10 +2904,10 @@ static int high_note_first(const struct bass_engine *en, const struct bass_chan 
 
 /* The held panbrello offset stops applying at a note-start pass that
  * has a note in it, or an instrument number other than the one the
- * playing channel has. A Gxx row with a note keeps it unless it names
- * another instrument. 1.x never switches it off. */
+ * playing channel has. A Gxx row with a note keeps it unless it starts or
+ * names another instrument (other). 1.x never switches it off. */
 static void drop_panbrello(const struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int porta,
-	int same_ins)
+	int other)
 {
 	const int playing = ch->v.on;
 
@@ -2915,9 +2915,9 @@ static void drop_panbrello(const struct bass_engine *en, struct bass_chan *ch, c
 	if (en->b & BASS_B_EFFECTS_1X)
 		return;
 	if (c->note && c->note < BASS_NOTE_CUT) {
-		if (!(porta && playing) || (c->instr && !same_ins))
+		if (!(porta && playing) || other)
 			ch->panbr_on = 0;
-	} else if (c->instr && !c->note && !ch->no_note && !(same_ins && playing)) {
+	} else if (c->instr && !c->note && !ch->no_note && (other || !playing)) {
 		ch->panbr_on = 0;
 	}
 }
@@ -3203,8 +3203,6 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	 * Gxx slides to never does. */
 	if (c->instr || (note && (it ? !slides && !ch->trem_before : ch->delay || !ch->trem_before)))
 		volume_set(ch);
-	if (it)
-		drop_panbrello(en, ch, c, e.porta, c->instr && c->instr == ch->ins);
 	number_and_tremor(en, ch, c, &e);
 	if (c->note == BASS_NOTE_OFF || c->note == BASS_NOTE_CUT) {
 		sample_off_or_cut(en, ch, c, &e);
@@ -3225,6 +3223,8 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	/* a slide that can't start another sample leaves the number waiting */
 	num = c->instr ? c->instr : it && (shared || !slides) ? ch->ignored : 0;
 	same = !num || num == ch->ins;
+	if (it)
+		drop_panbrello(en, ch, c, e.porta, !same);
 	if (num) {
 		ch->ins = num;
 		ch->ignored = 0;
@@ -3405,7 +3405,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 
 	num = c->instr ? c->instr : (shared || !slides) ? ch->ignored : 0;
 	same = !num || num == ch->ins || (ch->ip && instrument_of(en, num) == ch->ip);
-	drop_panbrello(en, ch, c, e.porta, c->instr && same);
+	drop_panbrello(en, ch, c, e.porta, !same);
 	if (num)
 		name_instrument(en, ch, num);
 	if (note && n >= notes_end(en)) {
