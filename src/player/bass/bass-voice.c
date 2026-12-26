@@ -906,13 +906,34 @@ static void mark_played(struct bass_engine *en, const struct bass_chan *ch)
  * another sample */
 enum { START_BY_NOTE, START_BY_NUMBER, START_BY_GXX };
 
+/* Whether the envelopes with carry go on: in a voice of the same instrument that plays */
+static int envelopes_carry(const struct bass_chan *ch)
+{
+	return ch->v.on && ch->ip && ch->voice_ip == ch->ip;
+}
+
+/* In an IT or S3M, starts the envelopes. Those with carry can go on, and end once more. */
+static void restart_it_envelopes(struct bass_chan *ch, int carries)
+{
+	int i;
+
+	for (i = 0; ch->ip && i < 3; i++) {
+		ch->env_starts[i] = !carries || !(ch->ip->env[i].flags & BASS_ENV_CARRY);
+		if (ch->env_starts[i]) {
+			env_reset(&ch->env[i], &ch->ip->env[i]);
+			ch->env_off[i] = 0;
+		} else {
+			ch->env[i].ended = 0;
+		}
+	}
+}
+
 /* a new note on the channel; returns 0 if it plays nothing */
 static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uint32_t offset, int have_offset,
 	int how)
 {
 	const int gxx_restart = how == START_BY_GXX;
-	/* an envelope with carry goes on in a voice of the same instrument */
-	const int carries = ch->v.on && ch->ip && ch->voice_ip == ch->ip;
+	const int carries = envelopes_carry(ch);
 	int note, smpnum, past, i;
 	const struct bass_sample_info *si;
 	const struct bass_smp *s;
@@ -1010,17 +1031,8 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	}
 
 	/* envelopes restart unless they carry */
-	if (ch->ip && !is_xm(en)) {
-		for (i = 0; i < 3; i++)
-			if (!(ch->ip->env[i].flags & BASS_ENV_CARRY) || !carries) {
-				env_reset(&ch->env[i], &ch->ip->env[i]);
-				ch->env_off[i] = 0;
-				ch->env_carried[i] = 0;
-			} else {
-				ch->env[i].ended = 0;
-				ch->env_carried[i] = 1;
-			}
-	}
+	if (!is_xm(en))
+		restart_it_envelopes(ch, carries);
 	/* a Gxx that brings in another sample leaves the filter as the last tick had it */
 	if (is_it(en) && ch->ip && !gxx_restart) {
 		if (ch->ip->cutoff & 0x80)
@@ -1533,7 +1545,10 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 
 	/* frequency */
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;
-	if (ip && ins_mode(en) && bass_env_on(en, ch, 2) && ch->env_off[2] != ENV_NEVER_RAN) {
+	if (ip && ins_mode(en) && bass_env_on(en, ch, 2) && ch->env_off[2] == ENV_NEVER_RAN) {
+		if (ip->env[2].flags & BASS_ENV_FILTER)
+			filter_update(en, ch, 2048);
+	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 2)) {
 		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : xm ? xm_env_tick(&ch->env[2], &ip->env[2], ch->keyon)
 			: env_tick_it(&ch->env[2], &ip->env[2], ch->keyon, 0);
 		if (ip->env[2].flags & BASS_ENV_FILTER) {
@@ -2448,8 +2463,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			}
 			case 3: case 4: case 5: case 6: ch->nna = x - 3; break;
 			case 7: case 9: case 11:
-				ch->env_off[(x - 7) / 2] = ch->new_note && !ch->env_carried[(x - 7) / 2] ? ENV_NEVER_RAN
-					: ENV_STOPPED;
+				if (ch->env_off[(x - 7) / 2] != ENV_NEVER_RAN)
+					ch->env_off[(x - 7) / 2] = ch->env_starts[(x - 7) / 2] ? ENV_NEVER_RAN : ENV_STOPPED;
 				break;
 			case 8: case 10: case 12:
 				ch->env_off[(x - 8) / 2] = 0;
@@ -3175,17 +3190,12 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	sample_note(en, ch, n, &e, slides ? START_BY_GXX : START_BY_NUMBER);
 }
 
-/* In IT instrument mode, starts the envelopes again. One that carries goes on when the note
- * has the same instrument, and with again set it can end once more. */
-static void restart_it_envelopes(struct bass_chan *ch, int same, int again)
+/* In IT instrument mode, a number that leaves the note sounding makes it a note of that
+ * instrument */
+static void take_over_note(struct bass_chan *ch)
 {
-	int i;
-
-	for (i = 0; ch->ip && i < 3; i++)
-		if (!same || !(ch->ip->env[i].flags & BASS_ENV_CARRY))
-			env_reset(&ch->env[i], &ch->ip->env[i]);
-		else if (again)
-			ch->env[i].ended = 0;
+	ch->voice_ip = ch->ip;
+	ch->voice_ins = ch->ins;
 }
 
 /* In IT instrument mode, a number that leaves the note sounding holds its key again */
@@ -3255,7 +3265,8 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	name_instrument(en, ch, c->instr);
 	instrument_defaults(en, ch, ch->start_note, 1);
 	hold_again(ch);
-	restart_it_envelopes(ch, 1, 1);
+	restart_it_envelopes(ch, envelopes_carry(ch));
+	take_over_note(ch);
 	ch->slid_smp = map_note(en, ch->ins, ch->start_note, &mapped);
 	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1);
 }
@@ -3275,6 +3286,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	ch->row_pan = ch->pan;
 	look_at_effects(en, ch, c, &e);
 	slides = e.porta && playing;
+	memset(ch->env_starts, 0, sizeof(ch->env_starts));
 	if (c->instr)
 		volume_set(ch);
 	if (c->note == BASS_NOTE_OFF || c->note == BASS_NOTE_CUT) {
@@ -3316,7 +3328,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	if (note && slides && !shared && !same && c->instr && ch->off_plain) {
 		/* Gxx with its own memory leaves no released note to another instrument */
 		bass_voice_stop(en, ch, 1);
-		restart_it_envelopes(ch, 1, 1);
+		restart_it_envelopes(ch, 1);
 		ch->no_note = 1;
 		note_pass(en, ch, si, 0, 1);
 		return;
@@ -3351,10 +3363,10 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		instrument_defaults(en, ch, n, 0);
 		if (!restart) {
 			/* the sounding note goes on with this one's envelopes */
-			ch->voice_ip = ch->ip;
 			hold_again(ch);
 			if (!shared)
-				restart_it_envelopes(ch, same, 0);
+				restart_it_envelopes(ch, envelopes_carry(ch));
+			take_over_note(ch);
 		}
 		/* another instrument gets the full pass, the same one only the volume, and
 		 * the pan when Gxx has its own memory */
@@ -3365,10 +3377,10 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		/* a number alone leaves the voice running, beside a Gxx or when it's the
 		 * channel's own */
 		instrument_defaults(en, ch, n, 0);
-		ch->voice_ip = ch->ip;
 		hold_again(ch);
 		if (slides ? shared : old)
-			restart_it_envelopes(ch, same, !slides || !(en->b & BASS_B_EFFECTS_1X));
+			restart_it_envelopes(ch, envelopes_carry(ch));
+		take_over_note(ch);
 		note_pass(en, ch, si, 1, slides ? shared : old);
 		/* another instrument's envelopes go on from where the last one's are, but an
 		 * empty volume envelope ends the note */

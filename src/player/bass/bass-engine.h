@@ -120,7 +120,7 @@ struct bass_chan {
 	int sgv_smp;            /* and its sample, which after a Gxx needn't be the one that plays */
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B: ENV_STOPPED or ENV_NEVER_RAN, 0 for one that runs */
-	int env_carried[3];     /* IT: the last note took it over from the one before */
+	int env_starts[3];      /* IT: it starts in this cell */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
 	int vib_store;          /* the offset of the last vibrato tick that computed one, but not in a 2.x IT */
 	int vc_vib;             /* XM: the offset of a volume column's Bx is there, until something ends it */
