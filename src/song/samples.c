@@ -331,6 +331,66 @@ static void it_compressed_channel(struct tabby_rd *rd, void *data, int step, uin
 	}
 }
 
+/* The next bits of Digitrakker's packed points, the lowest first. Past the
+ * end of the file they're 1. */
+struct mdl_bits {
+	const struct tabby_rd *rd;
+	uint64_t at;
+	int bit;
+};
+static unsigned mdl_bits(struct mdl_bits *b, int n)
+{
+	unsigned v = 0;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (b->at >= b->rd->len)
+			return v | ((1u << n) - (1u << i));
+		v |= (b->rd->d[b->at] >> b->bit & 1u) << i;
+		if (++b->bit == 8) {
+			b->bit = 0;
+			b->at++;
+		}
+	}
+	return v;
+}
+
+/* Digitrakker's packed points into data, or past them without any. The
+ * high byte is a delta with a sign and a length in front of it, and a
+ * 16-bit point has its low byte as it is (SPEC-load-mdl 6). */
+static void mdl_packed(struct tabby_rd *rd, void *data, uint32_t len, int sixteen)
+{
+	struct mdl_bits b;
+	uint8_t point = 0;
+	uint32_t i, bytes;
+
+	if (!tabby_rd_avail(rd, 8))
+		return;
+	bytes = tabby_rd_u32le(rd);
+	b.rd = rd;
+	b.at = rd->pos;
+	b.bit = 0;
+	for (i = 0; data && i < len; i++) {
+		const unsigned low = sixteen ? mdl_bits(&b, 8) : 0, sign = mdl_bits(&b, 1);
+		unsigned h = 8;
+
+		if (mdl_bits(&b, 1)) {
+			h = mdl_bits(&b, 3);
+		} else {
+			while (!mdl_bits(&b, 1))
+				h += 16;
+			h += mdl_bits(&b, 4);
+		}
+		point = (uint8_t)(point + (sign ? h ^ 255 : h));
+		if (sixteen)
+			((int16_t *)data)[i] = (int16_t)(uint16_t)(point << 8 | low);
+		else
+			((int8_t *)data)[i] = (int8_t)point;
+	}
+	if (tabby_rd_seek_rel(rd, bytes) != 0)
+		tabby_rd_seek_end(rd, 0);
+}
+
 /* ------------------------------------------------------------------------ */
 
 void tabby_import_sample_cut_off(struct tabby_import *imp, struct tabby_song_sample *s, uint64_t bytes)
@@ -523,6 +583,8 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 		} else {
 			it_compressed_channel(&imp->rd, data, 1, len, sixteen, it215);
 		}
+	} else if (f->encoding == TABBY_SR_MDL) {
+		mdl_packed(&imp->rd, data, len, f->bits == 16);
 	} else if (f->encoding == TABBY_SR_ADPCM) {
 		read_adpcm(imp, (int8_t *)data, len);
 	} else {

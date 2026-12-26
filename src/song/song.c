@@ -140,6 +140,7 @@ const char *tabby_song_command_name(unsigned type)
 		"of0\0" "of1\0" "of2\0" "of3\0" "of4\0" "of5\0" "of6\0" "of7\0" "of8\0" "of9\0" "ofa\0" "ofb\0" "ofc\0" "ofd\0" "ofe\0" "off";
 	static const char ultfx[] = "u0\0u1\0u2\0u3\0u4\0u5\0u6\0u7\0u8\0u9\0ua\0ub\0uc\0ud\0ue\0uf";
 	static const char farfx[] = "f0\0f1\0f2\0f3\0f4\0f5\0f6\0f7\0f8\0f9\0fa\0fb\0fc\0fd\0fe\0ff";
+	static const char mdlfx[] = "k00\0k01\0k02\0k03\0k04\0k05\0k06\0k07\0k08\0k09\0k0a\0k0b\0k0c\0k0d\0k0e\0k0f\0k10\0k11\0k12\0k13\0k14\0k15";
 	static const char *const s3m[4] = { "sv", "sC", "sV", "sX" };
 	static const char *const letters[26] = {
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
@@ -170,6 +171,10 @@ const char *tabby_song_command_name(unsigned type)
 		return farfx + 3 * (type - TABBY_CMD_FAR_FX);
 	if (type == TABBY_CMD_FAR_VOLUME)
 		return "fv";
+	if (type >= TABBY_CMD_MDL_FX && type <= TABBY_CMD_MDL_FX + 21)
+		return mdlfx + 4 * (type - TABBY_CMD_MDL_FX);
+	if (type == TABBY_CMD_MDL_VOLUME)
+		return "kv";
 	if (type >= TABBY_CMD_OKT_FX && type <= TABBY_CMD_OKT_FX + 255)
 		return oktfx + 4 * (type - TABBY_CMD_OKT_FX);
 	if (type >= TABBY_CMD_S3M_VOLUME && type <= TABBY_CMD_S3M_X)
@@ -1153,6 +1158,7 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, 0, tabby_probe_it, tabby_import_it },
 	{ TABBY_FMT_MTM, TABBY_SONG_FORMAT_MTM, 0, 0, tabby_probe_mtm, tabby_import_mtm },
 	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, 0, tabby_probe_mo3, tabby_import_mo3 },
+	{ TABBY_FMT_MDL, TABBY_SONG_FORMAT_MDL, 0, 1, tabby_probe_mdl, tabby_import_mdl },
 	{ TABBY_FMT_OKT, TABBY_SONG_FORMAT_OKT, 0, 1, tabby_probe_okt, tabby_import_okt },
 	{ TABBY_FMT_ULT, TABBY_SONG_FORMAT_ULT, 0, 1, tabby_probe_ult, tabby_import_ult },
 	{ TABBY_FMT_STM, TABBY_SONG_FORMAT_STM, 0, 1, tabby_probe_stm, tabby_import_stm },

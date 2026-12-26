@@ -576,6 +576,8 @@ int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
 int tabby_import_far(struct tabby_import *imp);
 int tabby_probe_far(const void *data, size_t size);
+int tabby_import_mdl(struct tabby_import *imp);
+int tabby_probe_mdl(const void *data, size_t size);
 int tabby_import_okt(struct tabby_import *imp);
 int tabby_probe_okt(const void *data, size_t size);
 int tabby_import_ult(struct tabby_import *imp);
@@ -621,6 +623,8 @@ int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned by
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
+/* Digitrakker's packed points, one method for each width */
+#define TABBY_SR_MDL 7
 /* OKT's 7-bit points, a byte each, are doubled and clamped */
 #define TABBY_SR_7BIT 6
 

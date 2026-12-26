@@ -127,6 +127,7 @@ static const char *format_name(int f)
 	case TABBY_SONG_FORMAT_OKT: return "okt";
 	case TABBY_SONG_FORMAT_ULT: return "ult";
 	case TABBY_SONG_FORMAT_FAR: return "far";
+	case TABBY_SONG_FORMAT_MDL: return "mdl";
 	}
 	return "-";
 }
@@ -965,7 +966,8 @@ static void dump_info(struct out *o, const tabby_song_sequence *q, const struct 
 	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_STM
 	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_OKT
 	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_ULT
-	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_FAR)
+	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_FAR
+	    || tabby_song_sequence_profile(q)->format == TABBY_SONG_FORMAT_MDL)
 		pf(o, "bassread none\n");
 	else
 		pf(o, "bassread %s\n", format_name(tabby_song_sequence_profile(q)->format));

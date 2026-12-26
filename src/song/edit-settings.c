@@ -153,7 +153,8 @@ static void raw_settings(tabby_song_sequence *now, const struct tabby_song_setti
 	if (s->tempo != was->tempo)
 		s->raw_tempo = s->tempo;
 	if (s->global_volume != was->global_volume)
-		s->raw_global_volume = s3m || now->profile.format == TABBY_SONG_FORMAT_STM ? s->global_volume / 2
+		s->raw_global_volume = now->profile.format == TABBY_SONG_FORMAT_MDL && s->global_volume
+			? 2 * s->global_volume - 1 : s3m || now->profile.format == TABBY_SONG_FORMAT_STM ? s->global_volume / 2
 			: s->global_volume;
 	if (s->mixing_volume != was->mixing_volume)
 		s->raw_mixing_volume = s3m ? (uint8_t)((s->raw_mixing_volume & 0x80)
@@ -176,6 +177,12 @@ static int raw_channel(const tabby_song_sequence *q, int n, const struct tabby_s
 	case TABBY_SONG_FORMAT_MTM:
 		if (panned && n < 32)
 			c->raw_pan = (uint8_t)(c->pan > 255 ? 15 : (c->pan + 8) / 17);
+		break;
+	case TABBY_SONG_FORMAT_MDL:
+		if (panned && n < 32)
+			c->raw_pan = (uint8_t)((c->raw_pan & 0x80) | (c->pan > 254 ? 127 : c->pan / 2));
+		if (turned)
+			c->raw_pan = (uint8_t)((c->raw_pan & 0x7F) | muted << 7);
 		break;
 	case TABBY_SONG_FORMAT_FAR:
 		if (panned && n < 16)

@@ -911,6 +911,9 @@ static int oom_one(const char *name, const unsigned char *data, size_t size, int
 	 * list, the sample and instrument tables, the pattern slots, and the edge
 	 * records the import makes (a table and one block per sample with data) */
 	essential_bound = 8 + 1 + with_data;
+	/* MDL adds its import record and the table of its tracks */
+	if (size >= 4 && memcmp(data, "DMDL", 4) == 0)
+		essential_bound += 2;
 	/* MO3 adds the unpacked music data and the instrument record table (SPEC-load-mo3 11) */
 	if (size >= 3 && memcmp(data, "MO3", 3) == 0)
 		essential_bound += 2;

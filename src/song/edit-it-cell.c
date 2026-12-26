@@ -577,28 +577,43 @@ static void s3m_effect(struct list *l, struct cmd f)
 	}
 }
 
-/* The commands from base on that the IT rules read as f, for a format whose
- * conversion looks at nothing but the cell. It has count commands with
- * params parameters each. */
-static void find_effect(const struct job *j, struct list *l, struct cmd f, unsigned base, int count, int params)
+/* What a source command reads as when it's alone in a cell */
+static struct cmd reads_alone(const struct job *j, unsigned type, int p)
+{
+	struct tabby_song_cell in, out;
+	struct tabby_itr_cell cell;
+	struct cmd r;
+
+	memset(&in, 0, sizeof(in));
+	in.type[1] = (uint16_t)type;
+	in.param[1] = (uint8_t)p;
+	tabby_itr_source_cell(j->q, &in, j->channel, &cell);
+	tabby_itr_to_cell(&cell, &out);
+	r.type = out.type[1];
+	r.p = out.type[0] ? -1 : out.param[1];
+	return r;
+}
+
+/* The first command from base on that the IT rules read as f, for a format whose
+ * conversion looks at nothing but the cell. It has count commands with params
+ * parameters each. A command reads as the same letter whatever its parameter is,
+ * but for the one numbered mixed; -1 for none. */
+static void find_effect(const struct job *j, struct list *l, struct cmd f, unsigned base, int count, int params, int mixed)
 {
 	int c, p;
 
-	for (c = 0; c < count; c++)
+	for (c = 0; c < count; c++) {
+		if (c != mixed && reads_alone(j, base + (unsigned)c, 1).type != f.type)
+			continue;
 		for (p = 0; p < params; p++) {
-			struct tabby_song_cell in, out;
-			struct tabby_itr_cell cell;
+			const struct cmd r = reads_alone(j, base + (unsigned)c, p);
 
-			memset(&in, 0, sizeof(in));
-			in.type[1] = (uint16_t)(base + (unsigned)c);
-			in.param[1] = (uint8_t)p;
-			tabby_itr_source_cell(j->q, &in, j->channel, &cell);
-			tabby_itr_to_cell(&cell, &out);
-			if (out.type[1] == f.type && out.param[1] == f.p && !out.type[0]) {
-				add(l, in.type[1], p);
+			if (r.type == f.type && r.p == f.p) {
+				add(l, base + (unsigned)c, p);
 				return;
 			}
 		}
+	}
 }
 
 /* The effect column's commands for an IT effect in a format that has one */
@@ -616,7 +631,7 @@ static void column_effect(const struct job *j, struct list *l, struct cmd f)
 		if ((f.type == TABBY_CMD_NONE || f.type == LETTER('C')) && !f.p)
 			add(l, f.type, 0);
 		else
-			find_effect(j, l, f, TABBY_CMD_FAR_FX, 16, 16);
+			find_effect(j, l, f, TABBY_CMD_FAR_FX, 16, 16, -1);
 		return;
 	}
 	if (f.type == TABBY_CMD_NONE) {
@@ -640,6 +655,148 @@ static void column_volume(const struct job *j, struct list *l, struct cmd v)
 	else if (v.p <= 64 && (v.type == TABBY_CMD_IT_VOLUME
 	                       || (v.type == TABBY_CMD_IT_PAN && j->format == TABBY_SONG_FORMAT_S3M)))
 		add(l, v.type, v.p);
+}
+
+/* The MDL command whose parameter's high digit says what it does */
+#define MDL_SPECIAL 14
+
+/* The effects that can end up as volume command v. Beside none or a volume, the two
+ * that make a volume slide another effect. */
+static const char *letters_for(struct cmd v)
+{
+	switch (v.type) {
+	case TABBY_CMD_NONE:
+	case TABBY_CMD_IT_VOLUME: return "GH";
+	case TABBY_CMD_IT_PAN: return "XS";
+	case TABBY_CMD_IT_FINE_VOLUME_UP:
+	case TABBY_CMD_IT_FINE_VOLUME_DOWN:
+	case TABBY_CMD_IT_VOLUME_SLIDE_UP:
+	case TABBY_CMD_IT_VOLUME_SLIDE_DOWN: return "D";
+	case TABBY_CMD_IT_PITCH_DOWN: return "E";
+	case TABBY_CMD_IT_PITCH_UP: return "F";
+	case TABBY_CMD_IT_TONE_PORTAMENTO: return "G";
+	case TABBY_CMD_IT_VIBRATO_DEPTH:
+	case TABBY_CMD_XM_VIBRATO_SPEED: return "H";
+	case TABBY_CMD_XM_PAN_SLIDE_LEFT:
+	case TABBY_CMD_XM_PAN_SLIDE_RIGHT: return "P";
+	}
+	return "";
+}
+
+/* 1 when an MDL cell with these slots reads as the commands asked for */
+static int mdl_reads(const struct job *j, const struct slots *s)
+{
+	struct tabby_song_cell in, out;
+	struct tabby_itr_cell cell;
+	int i;
+
+	memset(&in, 0, sizeof(in));
+	for (i = 0; i < 3; i++) {
+		in.type[i] = (uint16_t)s->c[i].type;
+		in.param[i] = (uint8_t)s->c[i].p;
+	}
+	in.note = j->want.note;
+	tabby_itr_source_cell(j->q, &in, j->channel, &cell);
+	tabby_itr_to_cell(&cell, &out);
+	return out.type[0] == j->want.type[0] && out.type[1] == j->want.type[1] && out.param[1] == j->want.param[1]
+		&& (!out.type[0] || out.param[0] == j->want.param[0]);
+}
+
+/* Adds an MDL cell. Digitrakker has commands 1 to 6 in the first place and 16
+ * to 21 in the second, so the two change places if that reads the same. */
+static void mdl_add(const struct job *j, struct list *l, struct slots s)
+{
+	const unsigned a = s.c[0].type, b = s.c[1].type, u = TABBY_CMD_MDL_FX;
+	struct slots t = s;
+
+	t.c[0] = s.c[1];
+	t.c[1] = s.c[0];
+	s.count = t.count = 3;
+	l->v[l->count++] = ((a >= u + 16 && a <= u + 21) || (b >= u + 1 && b <= u + 6)) && mdl_reads(j, &t) ? t : s;
+}
+
+/* The MDL cells for v and f. The effect column's command goes in the second
+ * place, and the first gets whichever command makes the cell read as asked. */
+static void mdl_cells(const struct job *j, struct cmd v, struct cmd f, struct list *l)
+{
+	const unsigned u = TABBY_CMD_MDL_FX;
+	struct slots s, t;
+	struct list second;
+	int i, k, n;
+
+	memset(&s, 0, sizeof(s));
+	if (v.type == TABBY_CMD_IT_VOLUME) {
+		if (v.p > 64)
+			return;
+		s.c[2].type = TABBY_CMD_MDL_VOLUME;
+		s.c[2].p = v.p == 64 ? 255 : v.p ? 4 * v.p : 1;
+	}
+	/* the commands that were there, with another volume */
+	for (i = 0; i < 2; i++) {
+		s.c[i].type = j->was.type[i];
+		s.c[i].p = j->was.param[i];
+	}
+	if (mdl_reads(j, &s)) {
+		s.count = 3;
+		l->v[l->count++] = s;
+	}
+
+	if (f.type == LETTER('O')) {
+		/* the offset is what the parameter in the second place reads as, whatever
+		 * the command there */
+		s.c[0].type = u + MDL_SPECIAL;
+		s.c[0].p = 0xF0;
+		for (i = 0; i < 22; i++)
+			for (k = 0; k < 256; k++) {
+				s.c[1].type = u + (unsigned)i;
+				s.c[1].p = k;
+				if (reads_alone(j, s.c[1].type, k).p == f.p && mdl_reads(j, &s)) {
+					mdl_add(j, l, s);
+					return;
+				}
+			}
+	}
+	second.count = 0;
+	if (f.type == LETTER('O')) {
+		/* in the second place it's 0, or 255 with a low digit */
+		if (f.p == 0 || f.p == 255)
+			add(&second, u + MDL_SPECIAL, f.p ? 0xF1 : 0xF0);
+	} else if (f.type == TABBY_CMD_NONE && !f.p) {
+		add(&second, TABBY_CMD_NONE, 0);
+	} else {
+		if (f.type == LETTER('K') || f.type == LETTER('L'))
+			f.type = LETTER('D');
+		find_effect(j, &second, f, u, 22, 256, MDL_SPECIAL);
+	}
+	for (n = 0; n < second.count; n++) {
+		s.c[1] = second.v[n].c[0];
+		s.c[0].type = TABBY_CMD_NONE;
+		s.c[0].p = 0;
+		if (mdl_reads(j, &s)) {
+			mdl_add(j, l, s);
+			return;
+		}
+		for (i = 1; i < 22; i++)
+			for (k = 0; k < 256; k++) {
+				const struct cmd e = reads_alone(j, u + (unsigned)i, k);
+
+				if (e.type < LETTER('A') || e.type > LETTER('Z') || !strchr(letters_for(v), (int)(e.type - LETTER('A')) + 'A')) {
+					if (i != MDL_SPECIAL)
+						break;
+					continue;
+				}
+				s.c[0].type = u + (unsigned)i;
+				s.c[0].p = k;
+				/* a slide after a G or H without a parameter would become part of it */
+				t = s;
+				t.c[0] = s.c[1];
+				t.c[1] = s.c[0];
+				if (mdl_reads(j, &s) || mdl_reads(j, &t)) {
+					mdl_add(j, l, mdl_reads(j, &s) ? s : t);
+					return;
+				}
+			}
+	}
 }
 
 /* Every pair of the two lists, as the volume and the effect column */
@@ -669,6 +826,10 @@ static void propose(const struct job *j, struct cmd v, struct cmd f, struct list
 	for (i = 0; i < 4; i++) {
 		s->c[i].type = j->was.type[i];
 		s->c[i].p = j->was.param[i];
+	}
+	if (j->format == TABBY_SONG_FORMAT_MDL) {
+		mdl_cells(j, v, f, l);
+		return;
 	}
 	if (j->format == TABBY_SONG_FORMAT_MO3 || j->format == TABBY_SONG_FORMAT_ULT) {
 		struct list all;

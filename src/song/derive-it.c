@@ -736,6 +736,106 @@ static void far_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 }
 
 /* ------------------------------------------------------------------------ */
+/* MDL cells (SPEC-load-mdl 7) */
+
+/* Digitrakker command c with parameter p on the effect-column scale. One
+ * that does nothing keeps its parameter, which can be part of an offset. */
+static struct cmd mdl_effect(int c, int p)
+{
+	/* '*' is one the switch works out. '-' does nothing. */
+	static const char letters[23] = "-FEGHJ-TX*-BVC*ADDQRI-";
+	const int x = p >> 4, y = p & 15;
+	struct cmd r;
+
+	r.c = letters[c] == '-' || letters[c] == '*' ? TABBY_ITR_FX_NONE : FX(letters[c]);
+	r.p = p;
+	switch (c) {
+	case 7: r.p = p < 0x20 ? 0x20 : p; break;
+	case 8: r.p = imin(2 * p, 255); break;
+	case 9: r.c = TABBY_ITR_FX_ENV_POS; break;
+	case 12: r.p = (p + 1) / 2; break;
+	case 13: r.p = (10 * x + y) & 255; break;
+	case 14:
+		switch (x) {
+		case 1:
+		case 2:
+			if (y) {
+				r.c = FX('P');
+				r.p = x == 1 ? 16 * imin(y, 14) + 15 : 0xF0 + imin(y, 14);
+			}
+			break;
+		case 4: r.c = FX('S'); r.p = 0x30 + y; break;
+		case 6: r.c = FX('S'); r.p = 0xB0 + y; break;
+		case 7: r.c = FX('S'); r.p = 0x40 + y; break;
+		case 9: r.c = FX('Q'); r.p = y; break;
+		case 10: r.c = FX('W'); r.p = (y + 1) * 8 & 0xF0; break;
+		case 11: r.c = FX('W'); r.p = (y + 1) / 2; break;
+		case 12:
+		case 13:
+		case 14: r.c = FX('S'); break;
+		case 15: r.c = FX('O'); break;
+		}
+		break;
+	case 16: r.p = p < 0xE0 ? 16 * imin(p >> 2, 15) : p < 0xF0 ? (4 * y & 0xF0) | 15 : 16 * y + 15; break;
+	case 17: r.p = p < 0xE0 ? imin(p >> 2, 15) : p < 0xF0 ? 0xF0 + (y >> 2) : p; break;
+	}
+	return r;
+}
+
+static void mdl_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *out, int *dropped)
+{
+	struct cmd k[2], *a = &k[0], *b = &k[1];
+	const int volume = in->type[2] == TABBY_CMD_MDL_VOLUME && in->param[2];
+	int i;
+
+	memset(out, 0, sizeof(*out));
+	out->note = in->note;
+	out->instrument = in->instrument;
+	for (i = 0; i < 2; i++) {
+		k[i].c = TABBY_ITR_FX_NONE;
+		k[i].p = 0;
+		if (in->type[i] >= TABBY_CMD_MDL_FX && in->type[i] <= TABBY_CMD_MDL_FX + 21)
+			k[i] = mdl_effect(in->type[i] - TABBY_CMD_MDL_FX, in->param[i]);
+	}
+	/* 1: an offset is yxx00 in the first place, xx being the other parameter */
+	if (a->c == FX('O')) {
+		a->p = a->p & 15 ? 255 : b->p;
+		if (b->c == FX('O'))
+			b->c = TABBY_ITR_FX_NONE;
+	} else if (b->c == FX('O')) {
+		b->p = b->p & 15 ? 255 : 0;
+	}
+	/* 2 */
+	if (volume) {
+		out->vt = TABBY_ITR_VOL_VOLUME;
+		out->vp = (uint8_t)((in->param[2] + 2) >> 2);
+	}
+	/* 3 */
+	if (b->c == FX('D') && a->p == 0 && (a->c == FX('G') || a->c == FX('H'))) {
+		b->c = a->c == FX('G') ? FX('L') : FX('K');
+		a->c = TABBY_ITR_FX_NONE;
+	}
+	/* 4, 5 */
+	if (a->c == TABBY_ITR_FX_NONE || (a->c == b->c && a->c != FX('S'))) {
+		out->ft = (uint8_t)b->c;
+		out->fp = (uint8_t)b->p;
+	} else if (b->c == TABBY_ITR_FX_NONE) {
+		out->ft = (uint8_t)a->c;
+		out->fp = (uint8_t)a->p;
+	} else if (!volume) {
+		/* 6, 7 */
+		place(*a, *b, out, dropped);
+	} else {
+		/* 7 */
+		if (rank(a->c) > rank(b->c))
+			b = a;
+		out->ft = (uint8_t)b->c;
+		out->fp = (uint8_t)b->p;
+		(*dropped)++;
+	}
+}
+
+/* ------------------------------------------------------------------------ */
 /* S3M cells (SPEC-load-s3m 6.1) */
 
 void tabby_itr_s3m_cell(const struct tabby_song_cell *in, int setting, unsigned gus,
@@ -1661,6 +1761,7 @@ static uint32_t rewrite_order(const tabby_song_sequence *q)
 	case TABBY_SONG_FORMAT_XM:
 	case TABBY_SONG_FORMAT_669:
 	case TABBY_SONG_FORMAT_FAR:
+	case TABBY_SONG_FORMAT_MDL:
 		return R;
 	case TABBY_SONG_FORMAT_MOD: {
 		/* SPEC-load-mod 6.4: only for 0 < R < H, H the highest pattern of
@@ -1725,6 +1826,9 @@ static void source_cell(const tabby_song_sequence *q, unsigned gus, const struct
 		break;
 	case TABBY_SONG_FORMAT_FAR:
 		far_cell(in, out);
+		break;
+	case TABBY_SONG_FORMAT_MDL:
+		mdl_cell(in, out, &s->dropped);
 		break;
 	case TABBY_SONG_FORMAT_ULT:
 		ult_cell(in, out, &s->dropped);

@@ -23,7 +23,7 @@
  *                                 and that asking changes nothing
  *   live-test formats FILE...     an edit, a preview, a snapshot, a rebind, a sample past the
  *                                 count, a tracker key and mutes in a song in each of the
- *                                 formats 669, MTM, STM, OKT, ULT and FAR
+ *                                 formats 669, MTM, STM, OKT, ULT, FAR and MDL
  *   live-test played FILE...      the record of the samples and instruments played
  *   live-test oom FILE...         every allocation of a pool failed in turn
  *   live-test pool-fuzz FILE...   random previews, banks dropped at once, players that go
@@ -2074,7 +2074,7 @@ static void format_past_count(const char *file, int k, const struct tabby_song_c
 	if (import(file, r, &song) != TABBY_SONG_OK)
 		return;
 	past.instrument = (uint16_t)(tabby_song_bank_count(song.bank) + 1);
-	if (past.instrument <= 235 && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
+	if (past.instrument <= 235 && !(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS) && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
 	    && (p = player_on(&song, &po)) != NULL) {
 		do {
 			tabby_player_render(p, x, 512, TABBY_PLAYER_FLOAT);
@@ -2171,9 +2171,9 @@ static void format_mute(const char *file, int k, const struct tabby_song_cell *c
  * Both are heard, and both snapshots name the sample. */
 static void formats(int n, char **files)
 {
-	enum { FORMATS = 6 };
+	enum { FORMATS = 7 };
 	static const int want[] = { TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_STM,
-		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_FAR };
+		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL };
 	static struct tabby_player_voice v[VOICES];
 	int songs[FORMATS][RULES] = { { 0 } }, i, k, f;
 
@@ -2199,6 +2199,13 @@ static void formats(int n, char **files)
 			memset(&cell, 0, sizeof(cell));
 			cell.note = 61;
 			cell.instrument = (uint16_t)audible(song.bank);
+			if (tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS) {
+				/* an instrument that plays the sample with its own number */
+				const struct tabby_song_instrument *in = tabby_song_instruments_get(song.instruments, cell.instrument);
+
+				if (!in || in->sample_map[60] != cell.instrument)
+					cell.instrument = 0;
+			}
 			options(&po, r);
 			po.loops = -1;
 			pool_options(&vo, r);

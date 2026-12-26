@@ -12,6 +12,7 @@ import os
 
 NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-']
 SPECIAL = {255: '===', 254: '^^^'}
+GLYPHS = dict(zip(list(range(1, 32)) + [127], '☺☻♥♦♣♠•◘○◙♂♀♪♫☼►◄↕‼¶§▬↨↑↓→∟↔▲▼⌂'))
 
 
 def sha(b):
@@ -101,12 +102,12 @@ def text_line(b):
 
 
 def message(b):
-    text = b.replace(b'\r', b'\n').decode('cp437').encode()
+    text = b.replace(b'\r', b'\n').decode('cp437').translate({k: v for k, v in GLYPHS.items() if k != 10}).encode()
     return 'message %d %s' % (len(text), sha(text))
 
 
 def cp437(b):
-    return b.split(b'\0')[0].decode('cp437')
+    return b.split(b'\0')[0].decode('cp437').translate(GLYPHS)
 
 
 def sample_lines(n, origin, length=0, loop=(0, 0), looped=False, pingpong=False, wide=False, c5=8363, vol=256, rawvol=64,

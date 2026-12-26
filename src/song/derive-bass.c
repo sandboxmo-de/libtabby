@@ -1913,7 +1913,7 @@ static int unpacked(int format, int made_from)
 static int bass_loads(int format)
 {
 	return format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT
-		&& format != TABBY_SONG_FORMAT_ULT && format != TABBY_SONG_FORMAT_FAR;
+		&& format != TABBY_SONG_FORMAT_ULT && format != TABBY_SONG_FORMAT_FAR && format != TABBY_SONG_FORMAT_MDL;
 }
 
 /* Whether an MO3's tuning words go by its slides: a finetune's steps with linear ones, and Hz
