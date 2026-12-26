@@ -187,7 +187,12 @@ static int read_sample_headers(struct mod *m)
 		tabby_song_to_utf8(name, n, TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
 		s->name_blank = tabby_song_name_blank(name, 22);
 		s->length = m->bass_samples && len == 1 ? 0 : len * 2;
-		m->samples_differ |= s->length != len * 2;
+		if (s->length != len * 2) {
+			m->samples_differ = 1;
+			/* its bytes aren't skipped, so the next one starts there */
+			if (!imp->moved_from)
+				imp->moved_from = i + 2;
+		}
 		s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 		s->raw_volume = vol;
 		s->loop_start = rs * 2;

@@ -107,7 +107,7 @@ struct tabby_song_bank {
 	uint32_t count;
 	uint32_t cap;                         /* records allocated; at least count */
 	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */
-	size_t *data_size;                    /* bytes of each sample's data */
+	size_t *data_size;                    /* bytes of each sample's data, 0 for borrowed points */
 	unsigned edges;                       /* TABBY_EDGES_* */
 	struct tabby_edge_it *edge_it;        /* count records, or NULL */
 	struct tabby_edge_bass *edge_bass;
@@ -351,6 +351,12 @@ static inline int tabby_changed(const uint8_t *set, uint32_t p)
 /* 1 for a TABBY_SONG_RULES_* value this build has */
 int tabby_song_ruleset_built(int ruleset);
 
+/* Bytes in a frame of a sample's points */
+static inline size_t tabby_song_frame_bytes(const struct tabby_song_sample *s)
+{
+	return (size_t)1 << (((s->flags & TABBY_SAMPLE_16BIT) != 0) + ((s->flags & TABBY_SAMPLE_STEREO) != 0));
+}
+
 /* Defaults of SPEC-song 8.1 and 10.1 */
 void tabby_song_sample_defaults(struct tabby_song_sample *s);
 void tabby_song_instrument_defaults(struct tabby_song_instrument *ins);
@@ -412,6 +418,9 @@ struct tabby_import {
 	int adpcm_clamped;    /* and there was a sample that left it */
 	int nomem;            /* sticky: an allocation failed that ends the import */
 	int partial;          /* TABBY_SONG_OOM_PARTIAL */
+	int (*borrow)(void *user, struct tabby_song_points *p);   /* the host's, or NULL */
+	void *borrow_user;
+	uint32_t moved_from;  /* MOD: the first sample whose data BASS looks for somewhere else, or 0 */
 	tabby_song_sequence *q;
 	tabby_song_instruments *ins;
 	tabby_song_bank *bank;
@@ -483,6 +492,10 @@ struct tabby_sr_format {
  * zeros and the reader stays, or with imp->cut_samples the bytes that are
  * there are read and zeros follow them. */
 int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f);
+/* Asks the host for sample n's points, with the length and format the record has.
+ * 1 when the record has them now. With estimate or differs the record's length and
+ * format become what the host said. */
+int tabby_import_borrow(struct tabby_import *imp, uint32_t n, int estimate, int differs);
 /* For BASS's rule about data the end of the file cuts short (SPEC-load-mod
  * 7.1), called at the start of a sample's bytes of data. With
  * imp->cut_samples it notes a sample that isn't all there in

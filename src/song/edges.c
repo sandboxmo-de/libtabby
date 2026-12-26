@@ -22,14 +22,9 @@ static int channels_of(const struct tabby_song_sample *s)
 	return (s->flags & TABBY_SAMPLE_STEREO) ? 2 : 1;
 }
 
-static size_t frame_bytes(const struct tabby_song_sample *s)
-{
-	return (size_t)channels_of(s) * ((s->flags & TABBY_SAMPLE_16BIT) ? 2 : 1);
-}
-
 static void copy_frame(const struct tabby_song_sample *s, uint32_t frame, uint8_t *out)
 {
-	const size_t fb = frame_bytes(s);
+	const size_t fb = tabby_song_frame_bytes(s);
 
 	memcpy(out, (const uint8_t *)s->data + (size_t)frame * fb, fb);
 }
@@ -59,7 +54,7 @@ static uint32_t block_frame(uint32_t n, int pingpong, int k)
 static void make_block(const struct tabby_song_sample *s, uint32_t start, uint32_t end, int pingpong,
 	uint8_t *out)
 {
-	const size_t fb = frame_bytes(s);
+	const size_t fb = tabby_song_frame_bytes(s);
 	const uint32_t n = end - start;
 	int k;
 
@@ -85,12 +80,12 @@ static int has_sustain(const struct tabby_song_sample *s)
 
 size_t tabby_song_edge_it_size(const struct tabby_song_sample *s)
 {
-	return tabby_song_sample_has_edges(s) ? frame_bytes(s) * (2 + (has_loop(s) ? 64 : 0) + (has_sustain(s) ? 64 : 0)) : 0;
+	return tabby_song_sample_has_edges(s) ? tabby_song_frame_bytes(s) * (2 + (has_loop(s) ? 64 : 0) + (has_sustain(s) ? 64 : 0)) : 0;
 }
 
 void tabby_song_edge_it_fill(const struct tabby_song_sample *s, struct tabby_edge_it *e, void *block)
 {
-	const size_t fb = frame_bytes(s);
+	const size_t fb = tabby_song_frame_bytes(s);
 	uint8_t *p = (uint8_t *)block;
 
 	memset(e, 0, sizeof(*e));

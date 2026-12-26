@@ -41,6 +41,8 @@
 #include "player/player-internal.h"
 #include "player/it/it.h"
 #include "sha256.h"
+#define LEND_IMPORT
+#include "../lend.h"
 
 static int bad;
 
@@ -115,7 +117,7 @@ static int import(const char *path, struct tabby_song *song, int structure_only)
 	tabby_song_options_default(&so);
 	so.ruleset = TABBY_SONG_RULES_IT;
 	so.structure_only = structure_only;
-	e = tabby_song_import(d, size, &so, song);
+	e = lend_import(d, size, &so, song);
 	free(d);
 	return e;
 }

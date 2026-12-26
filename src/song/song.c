@@ -255,7 +255,8 @@ static void bank_destroy(tabby_song_bank *b)
 	bank_free_edges(b, TABBY_EDGES_IT | TABBY_EDGES_BASS);
 	if (b->samples) {
 		for (i = 0; i < b->count; i++)
-			tabby_song_mem_free(&m, (void *)b->samples[i].data, b->data_size[i]);
+			if (b->samples[i].ownership == TABBY_POINTS_OWN)
+				tabby_song_mem_free(&m, (void *)b->samples[i].data, b->data_size[i]);
 		tabby_song_mem_free(&m, b->samples, sizeof(*b->samples) * b->cap);
 		tabby_song_mem_free(&m, b->data_size, sizeof(*b->data_size) * b->cap);
 	}
@@ -617,6 +618,13 @@ const struct tabby_song_sample *tabby_song_bank_sample(const tabby_song_bank *b,
 	if (!b || n < 1 || n > b->count)
 		return NULL;
 	return &b->samples[n - 1];
+}
+
+int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n)
+{
+	const struct tabby_song_sample *s = b ? tabby_song_bank_sample(b, n) : NULL;
+
+	return s ? s->ownership : TABBY_POINTS_OWN;
 }
 
 uint32_t tabby_song_instruments_count(const tabby_song_instruments *s)
@@ -1237,6 +1245,8 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		imp.ruleset = ruleset;
 		imp.structure_only = o.structure_only != 0;
 		imp.partial = o.out_of_memory == TABBY_SONG_OOM_PARTIAL;
+		imp.borrow = o.borrow;
+		imp.borrow_user = o.borrow_user;
 		imp.scratch.a = *a;
 		if (assets_create(&imp, a) != 0) {
 			assets_destroy(&imp);

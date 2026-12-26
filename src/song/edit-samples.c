@@ -360,7 +360,7 @@ static int make_edges(tabby_song_bank *b, struct tabby_bank_build *bb, uint32_t 
 
 static void free_parts(tabby_song_bank *b, struct tabby_song_bank *t, uint32_t i, int parts)
 {
-	if ((parts & KEEP_DATA) && t->samples[i].data)
+	if ((parts & KEEP_DATA) && t->samples[i].data && t->samples[i].ownership == TABBY_POINTS_OWN)
 		tabby_song_mem_free(&b->mem, (void *)t->samples[i].data, t->data_size[i]);
 	if ((parts & KEEP_IT) && t->edge_it && t->edge_it[i].before)
 		tabby_song_mem_free(&b->mem, t->edge_it[i].before, t->edge_it[i].bytes);
@@ -409,6 +409,9 @@ static int carry(tabby_edit *e, struct tabby_bank_build *bb, uint32_t i, uint32_
 	if (!s->data)
 		return TABBY_SONG_OK;
 	now->samples[i].data = NULL;
+	now->samples[i].ownership = TABBY_POINTS_OWN;
+	if (s->ownership == TABBY_POINTS_BORROWED)
+		now->data_size[i] = (size_t)s->length * tabby_song_frame_bytes(s);
 	data = tabby_song_mem_alloc(&b->mem, now->data_size[i]);
 	if (!data)
 		return TABBY_SONG_ERR_NOMEM;
@@ -433,6 +436,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		return error;
 	/* a copied slot has data of its own already */
 	s.data = now->samples[i].data;
+	s.ownership = now->samples[i].ownership;
 	s.length = st->was.length;
 	adlib = (s.flags & TABBY_SAMPLE_ADLIB) != 0;
 	if (st->data_staged || adlib != ((st->was.flags & TABBY_SAMPLE_ADLIB) != 0)) {
@@ -444,6 +448,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		s.flags &= ~FORMAT_FLAGS;
 		s.length = 0;
 		s.data = NULL;
+		s.ownership = TABBY_POINTS_OWN;
 		if (adlib) {
 			s.length = 1;
 			s.data = tabby_song_mem_zalloc(&b->mem, 1);

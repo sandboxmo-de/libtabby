@@ -62,6 +62,8 @@
 #include "tabby/preview.h"
 #include "tabby/song.h"
 #include "sha256.h"
+#define LEND_IMPORT
+#include "../lend.h"
 
 struct counting {
 	unsigned long calls, fail_at;
@@ -121,7 +123,7 @@ static int import(const char *path, int ruleset, struct tabby_song *song)
 		return -1;
 	tabby_song_options_default(&so);
 	so.ruleset = ruleset;
-	err = tabby_song_import(d, size, &so, song);
+	err = lend_import(d, size, &so, song);
 	free(d);
 	return err;
 }

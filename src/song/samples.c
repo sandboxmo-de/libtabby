@@ -353,11 +353,59 @@ void tabby_import_adpcm_pass(struct tabby_import *imp, uint32_t frames)
 	read_adpcm(imp, NULL, frames);
 }
 
+int tabby_import_borrow(struct tabby_import *imp, uint32_t n, int estimate, int differs)
+{
+	const uint32_t format = TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO;
+	struct tabby_song_sample *s = &imp->bank->samples[n - 1];
+	struct tabby_song_points p;
+
+	if (!imp->borrow || s->length == 0)
+		return 0;
+	memset(&p, 0, sizeof(p));
+	p.number = n;
+	p.frames = s->length;
+	p.flags = s->flags & format;
+	p.estimate = estimate != 0;
+	p.bass_differs = differs != 0;
+	if (!imp->borrow(imp->borrow_user, &p) || !p.points || p.frames == 0 || p.frames > MAX_FRAMES || (p.flags & ~format)
+	    || ((p.flags & TABBY_SAMPLE_16BIT) && (uintptr_t)p.points % sizeof(int16_t))
+	    || (!estimate && !differs && (p.frames != s->length || p.flags != (s->flags & format))))
+		return 0;
+	s->length = p.frames;
+	s->flags = (s->flags & ~format) | p.flags;
+	s->data = p.points;
+	s->ownership = TABBY_POINTS_BORROWED;
+	return 1;
+}
+
+/* Whether BASS reads other points than the IT rules do from what the reader is at */
+static int bass_differs(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f, uint32_t len)
+{
+	const uint64_t bytes = f->encoding == TABBY_SR_ADPCM ? 16 + ((uint64_t)len + 1) / 2
+		: (uint64_t)len * (f->layout == TABBY_SR_MONO ? 1 : 2) * (uint32_t)(f->bits / 8);
+	const int clamped = imp->adpcm_clamped;
+	int differs;
+
+	if (imp->moved_from && n >= imp->moved_from)
+		return 1;
+	if (imp->cut_samples && !tabby_rd_avail(&imp->rd, bytes))
+		return 1;
+	if (f->encoding != TABBY_SR_ADPCM || !imp->clamp_adpcm)
+		return 0;
+	imp->adpcm_clamped = 0;
+	read_adpcm(imp, NULL, len);
+	tabby_rd_seek_rel(&imp->rd, -(int64_t)bytes);
+	differs = imp->adpcm_clamped;
+	imp->adpcm_clamped = clamped;
+	return differs;
+}
+
 int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f)
 {
 	tabby_song_bank *b = imp->bank;
 	struct tabby_song_sample *s = &b->samples[n - 1];
 	const int stereo = f->layout != TABBY_SR_MONO;
+	uint32_t len;
 	size_t bytes;
 	void *data;
 
@@ -371,9 +419,17 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 	if (stereo)
 		s->flags |= TABBY_SAMPLE_STEREO;
 
-	bytes = (size_t)s->length * (stereo ? 2 : 1) * (f->bits == 16 ? 2 : 1);
-	data = tabby_import_try_alloc(&b->mem, bytes);
-	if (!data) {
+	len = s->length;
+	bytes = (size_t)len * tabby_song_frame_bytes(s);
+	if (imp->borrow && tabby_import_borrow(imp, n, 0, bass_differs(imp, n, f, len))) {
+		/* the reader still has to pass the stored data, but for these two only IT has,
+		 * whose importer looks up where each sample starts */
+		if (f->encoding == TABBY_SR_IT214 || f->encoding == TABBY_SR_IT215) {
+			tabby_song_loop_fixup(s);
+			return 0;
+		}
+		data = NULL;
+	} else if (!(data = tabby_import_try_alloc(&b->mem, bytes))) {
 		/* fail mode ends the import; partial mode keeps the header, length
 		 * and loop points included, without data (SPEC-song 8.5 step 4), and
 		 * still reads the stored data below with nowhere to put it, so the
@@ -392,19 +448,19 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 		const int sixteen = f->bits == 16;
 
 		if (stereo) {
-			it_compressed_channel(&imp->rd, data, 2, s->length, sixteen, it215);
+			it_compressed_channel(&imp->rd, data, 2, len, sixteen, it215);
 			it_compressed_channel(&imp->rd, !data ? NULL : sixteen ? (void *)((int16_t *)data + 1)
-				: (void *)((int8_t *)data + 1), 2, s->length, sixteen, it215);
+				: (void *)((int8_t *)data + 1), 2, len, sixteen, it215);
 		} else {
-			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
+			it_compressed_channel(&imp->rd, data, 1, len, sixteen, it215);
 		}
 	} else if (f->encoding == TABBY_SR_ADPCM) {
-		read_adpcm(imp, (int8_t *)data, s->length);
+		read_adpcm(imp, (int8_t *)data, len);
 	} else {
-		read_pcm(&imp->rd, data, s->length, f, imp->cut_samples);
+		read_pcm(&imp->rd, data, len, f, imp->cut_samples);
 	}
-	/* SPEC-song 8.8: only a sample whose data was allocated */
-	if (data)
+	/* SPEC-song 8.8: only a sample that has its data */
+	if (s->data)
 		tabby_song_loop_fixup(s);
 	return 0;
 }

@@ -51,6 +51,8 @@
 #include "tabby/preview.h"
 #include "tabby/song.h"
 #include "player/bass/bass-engine.h"
+#define LEND_IMPORT
+#include "../lend.h"
 
 static int bad;
 
@@ -117,7 +119,7 @@ static int import(const char *path, int ruleset, const struct tabby_song_allocat
 		tabby_song_options_default(&so);
 		so.ruleset = ruleset;
 		so.allocator = a;
-		e = tabby_song_import(d, (size_t)n, &so, song);
+		e = lend_import(d, (size_t)n, &so, song);
 	}
 	free(d);
 	fclose(f);

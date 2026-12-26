@@ -93,6 +93,18 @@ struct tabby_song_allocator {
 	void *user;
 };
 
+/* What an import asks its host about one sample (see borrow in the options below). */
+struct tabby_song_points {
+	uint32_t number;       /* the sample, from 1 */
+	uint32_t frames;       /* its length, 1 or more */
+	uint32_t flags;        /* TABBY_SAMPLE_16BIT and TABBY_SAMPLE_STEREO */
+	int estimate;          /* 1: only decoding tells the real length and format (an MO3's MP3) */
+	int bass_differs;      /* 1: BASS can read other points here than the IT rules do, and this is
+	                          an import for BASS. It's always 1 for an MO3's Vorbis and MP3. */
+	const void *points;    /* the answer: frames * channels signed points in native byte order,
+	                          interleaved. 16-bit ones are aligned for int16_t. */
+};
+
 /* Fill one in with tabby_song_options_default() and change what you need.
  * Fields past a caller's size keep their defaults. */
 struct tabby_song_options {
@@ -113,6 +125,24 @@ struct tabby_song_options {
 	 * TABBY_SONG_OOM_PARTIAL leaves out what didn't fit and reports each
 	 * omission in the result (SPEC-song 3.2). (FAIL) */
 	int out_of_memory;
+	/* For a host that has the samples decoded already: asked once for each sample with a
+	 * waveform, during the import. It sets p->points and returns 1 to lend them, or returns
+	 * 0 to have the import decode the sample. NULL: everything is decoded. (NULL)
+	 *
+	 * Lent points have to be finished by then. libtabby never writes to them and reads
+	 * nothing outside the frames. They stay the host's, at the same place and unchanged,
+	 * for as long as the bank has them: until it's freed, or an edit that gives the sample
+	 * another waveform, or takes it out, has been committed. Two banks can have the same
+	 * points.
+	 *
+	 * With estimate or bass_differs set, the host puts the frames and flags its points
+	 * have into p, and the song plays them as they are. Otherwise the two have to be what
+	 * p says. An answer that doesn't fit counts as 0; tabby_song_bank_ownership() tells
+	 * afterwards. With bass_differs set, 0 is the answer that plays as BASS does.
+	 *
+	 * A failed import can have asked too, and keeps nothing. */
+	int (*borrow)(void *user, struct tabby_song_points *p);
+	void *borrow_user;
 };
 
 enum {
@@ -211,7 +241,7 @@ tabby_song_instruments *tabby_song_sequence_instruments(const tabby_song_sequenc
 tabby_song_bank *tabby_song_sequence_bank(const tabby_song_sequence *q);
 
 /* Bytes the asset holds through its allocator: its records, data, edge
- * records and the asset struct itself. */
+ * records and the asset struct itself. Borrowed points don't count. */
 size_t tabby_song_bank_bytes(const tabby_song_bank *b);
 size_t tabby_song_instruments_bytes(const tabby_song_instruments *s);
 size_t tabby_song_sequence_bytes(const tabby_song_sequence *q);
@@ -563,6 +593,12 @@ enum {
 	TABBY_FINETUNE_MTM = 2,   /* MTM: the whole signed byte, in eighths of a semitone */
 };
 
+/* Whose memory a sample's points are in */
+enum {
+	TABBY_POINTS_OWN = 0,       /* the bank's, or the sample has none */
+	TABBY_POINTS_BORROWED = 1,  /* the host's */
+};
+
 enum { TABBY_VIB_SINE = 0, TABBY_VIB_RAMP_DOWN, TABBY_VIB_SQUARE, TABBY_VIB_RANDOM };
 
 struct tabby_song_sample {
@@ -600,6 +636,7 @@ struct tabby_song_sample {
 	uint8_t name_blank;
 	uint8_t edited;           /* 1 once an edit has changed it: the BASS rule sets then read the
 	                             fields above, where they'd read the record as stored */
+	uint8_t ownership;        /* TABBY_POINTS_*: whose memory data is */
 	/* length * channels points, 8-bit or 16-bit signed, interleaved; NULL
 	 * when there's no data */
 	const void *data;
@@ -608,6 +645,8 @@ struct tabby_song_sample {
 /* Samples are numbered 1..count. */
 uint32_t tabby_song_bank_count(const tabby_song_bank *b);
 const struct tabby_song_sample *tabby_song_bank_sample(const tabby_song_bank *b, uint32_t n);
+/* TABBY_POINTS_* for sample n, and TABBY_POINTS_OWN past the count */
+int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n);
 
 /* ------------------------------------------------------------------------ */
 /* Instruments */
