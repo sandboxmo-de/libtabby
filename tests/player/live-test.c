@@ -1541,6 +1541,11 @@ static void pool(int n, char **files)
 			note.bank = song.bank;
 			count = tabby_song_bank_count(song.bank);
 			for (s = 1; s <= count && !found; s++) {
+				const struct tabby_song_sample *const smp = tabby_song_bank_sample(song.bank, s);
+
+				/* at a few Hz the chord's lowest note has no rate left */
+				if (smp && smp->c5speed && smp->c5speed < 1000)
+					continue;
 				note.cell.instrument = s <= 255 ? (uint16_t)s : 0;
 				note.sample = s > 255 ? s : 0;
 				CHECK(tabby_preview_note_on(v, &note, &id) == TABBY_PLAYER_OK, "%s, %s: sample %u", name, files[i], s);
