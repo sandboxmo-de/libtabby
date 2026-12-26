@@ -2513,7 +2513,9 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 			ch->off_smp = (int)tabby_new_number(change, (uint32_t)ch->off_smp);
 			from = ch->sgv_smp;
 			ch->sgv_smp = (int)tabby_new_number(change, (uint32_t)from);
-			if (ch->sgv_smp && from <= old.nsamples && ch->sgv_smp <= r->nsamples) {
+			/* an MO3 has records for samples past its bank's end, and those don't change */
+			if (ch->sgv_smp && from <= old.nsamples && ch->sgv_smp <= r->nsamples
+			    && (uint32_t)ch->sgv_smp <= change->now.count) {
 				what |= change->what[ch->sgv_smp - 1] & TABBY_EDIT_GLOBAL_VOLUME;
 				was = old.samples[from].global_volume;
 				now = r->samples[ch->sgv_smp].global_volume;

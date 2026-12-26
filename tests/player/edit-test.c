@@ -34,6 +34,7 @@
  *   edit-test previews FILE...       a pool's notes while their bank is edited
  *   edit-test oom FILE...            every allocation of an edit failed in turn, two players on
  *                                    the song; a commit that allocates nothing
+ *   edit-test past-bank FILE...      an MO3's samples past the end of its bank
  *   edit-test fuzz FILE...           random edits while playing
  *   edit-test threads FILE...        edits on one thread, renders on two others (RT_THREADS) */
 
@@ -4981,6 +4982,60 @@ static void settings(int n, char **files)
 		printf("     %lu songs took other settings\n", songs);
 }
 
+/* An MO3 keeps the number of samples its file had, also when an edit leaves fewer in the bank.
+ * The channel's last number can be one past the bank when the next edit of a sample comes. Only
+ * the sanitizer build sees a player that reads past the change's records then. */
+static void past_bank(int n, char **files)
+{
+	static float buf[2 * 4096];
+	const uint32_t first = 1;
+	int i, k, last, m, tried = 0;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES; k++)
+			for (last = 3; last <= 40; last++) {
+				const char *r = files[i];
+				struct tabby_song song;
+				struct tabby_song_cell *cells;
+				tabby_player *p = open_song(files[i], rules[k].ruleset, -1, &song);
+				tabby_edit *e;
+				uint32_t have = p ? tabby_song_bank_count(song.bank) : 0;
+				const uint8_t order = 0;
+
+				if (!p)
+					break;
+				if ((uint32_t)last > have) {
+					tabby_player_destroy(p);
+					tabby_song_release(&song);
+					break;
+				}
+				/* the first note is the first instrument's, and what names the last sample is a
+				 * note, a number alone and a key off's number */
+				tabby_edit_begin(&e, song.sequence);
+				tabby_edit_map_samples(e, &first, 1, 0);
+				cells = tabby_edit_pattern(e, 0, 64, TABBY_FORM_IT);
+				memset(cells, 0, 64 * 64 * sizeof(*cells));
+				cells[0].note = cells[1].note = cells[2].note = 61;
+				cells[0].instrument = cells[1].instrument = cells[2].instrument = 1;
+				cells[64].note = 61;
+				cells[66].note = TABBY_NOTE_OFF;
+				cells[64].instrument = cells[65].instrument = cells[66].instrument = (uint16_t)last;
+				tabby_edit_orders(e, &order, 1, TABBY_FORM_IT, 0);
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: leaving one sample", r);
+				tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+				for (m = 0; m < 8; m++) {
+					tabby_player_render(p, buf, 2000, TABBY_PLAYER_FLOAT);
+					tabby_edit_begin(&e, song.sequence);
+					tabby_edit_sample(e, 1)->global_volume = (uint8_t)(m & 1 ? 64 : 32);
+					CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a global volume", r);
+				}
+				tried++;
+				tabby_player_destroy(p);
+				tabby_song_release(&song);
+			}
+	CHECK(tried, "no MO3 with three samples");
+}
+
 static int random_edit(tabby_edit **out, tabby_song_sequence *q)
 {
 	const int format = tabby_song_sequence_profile(q)->format;
@@ -7528,7 +7583,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "past-bank", past_bank }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
 #endif

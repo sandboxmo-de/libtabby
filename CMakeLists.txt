@@ -434,6 +434,9 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		file(GLOB TABBY_HIGH_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-notes-*.mo3
 			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*-notes-60.mo3)
 		add_test(NAME edit-high-notes COMMAND tabby-edit-test high-notes ${TABBY_HIGH_NOTE_FILES})
+		add_test(NAME edit-past-bank COMMAND tabby-edit-test past-bank
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s-it.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-v3-it-gap-tremor18-g1-15-io-it.mo3)
 		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
 		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES}
 			${TABBY_NOTE_VALUE_FILES})
