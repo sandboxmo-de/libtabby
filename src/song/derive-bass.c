@@ -995,6 +995,14 @@ static int32_t mo3_tune(const struct tabby_song_sample *s, uint32_t flags, int r
 	return (int32_t)s->mo3_word;
 }
 
+/* The encoder leaves out the samples that no note plays, and their records are all 0. Only an
+ * IT takes the pan from one. */
+static void mo3_no_data(const struct tabby_song_sample *s, uint32_t flags, struct tabby_bass_sample *o)
+{
+	if (!(flags & TABBY_BF_IT) && (s->length == 0 || s->data == NULL))
+		o->pan = -1;
+}
+
 /* A sample's record in such a song */
 static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, int ruleset, struct tabby_bass_sample *o)
 {
@@ -1005,6 +1013,7 @@ static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, int ru
 	o->relnote = (int8_t)r[4];
 	o->vol = clamp_max(r[5], 64);
 	o->pan = pan <= 256 ? clamp_max((int)pan, 255) : -1;
+	mo3_no_data(s, flags, o);
 	o->gvol = clamp_max(r[26], 64);
 	o->vibtype = r[22];
 	o->sweep = r[23];
@@ -1971,6 +1980,8 @@ static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const st
 	} else if (xm || mod) {
 		nearest_tuning(s, xm ? TABBY_SONG_FORMAT_XM : mtm ? TABBY_SONG_FORMAT_MTM : TABBY_SONG_FORMAT_MOD, o);
 	}
+	if (k->source == TABBY_SONG_FORMAT_MO3)
+		mo3_no_data(s, k->flags, o);
 	/* BASS drops one of 2 points from an MTM */
 	o->silent |= s->origin == TABBY_SONG_FORMAT_MTM && s->length == 2;
 	/* a global volume only plays under IT's formula */
