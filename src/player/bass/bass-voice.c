@@ -3072,6 +3072,7 @@ static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct 
 
 	if (e->retrigs) {
 		plain_off(en, ch, 36);
+		ch->no_dup = 1;
 	} else {
 		/* the Qxy counts this tick too */
 		if (e->qxy && ch->v.on)
