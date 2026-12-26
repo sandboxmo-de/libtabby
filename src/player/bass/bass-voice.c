@@ -3427,7 +3427,7 @@ static int has_porta(const struct bass_cell *c)
 }
 
 /* In IT instrument mode, whether the cell plays an instrument whose map names no sample for the
- * note. Then the number is what later notes without one take, and all else of the channel's
+ * note, or one past the last. Then the number is what later notes without one take, and all else of the channel's
  * tick 0 is left out. */
 static int names_no_sample(const struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
 {
@@ -3441,7 +3441,7 @@ static int names_no_sample(const struct bass_engine *en, struct bass_chan *ch, c
 		num = ch->ignored;
 	if (!num)
 		num = ch->ins;
-	if (num < 1 || num > en->ninstruments || map_note(en, num, n, &mapped))
+	if (num < 1 || (num <= en->ninstruments && map_note(en, num, n, &mapped)))
 		return 0;
 	ch->ins = num;
 	ch->ignored = 0;
@@ -3754,7 +3754,7 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		channel_row(en, ch, &ch->cell, first);
 	}
 	if (is_it(en)) {
-		/* a cell whose instrument has no sample for the note does nothing on its tick 0 */
+		/* a cell without a sample to play does nothing on its tick 0 */
 		const int lost = ch->no_sample && !et && first;
 
 		if (lost)
