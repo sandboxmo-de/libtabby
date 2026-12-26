@@ -1131,6 +1131,9 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 	for (c = 0; c < 64; c++) {
 		bs->chn_vol[c] = (flags & 0x100) ? clamp_max(h[22 + c], 64) : 64;
 		bs->chn_pan[c] = ((flags & 0x100) && h[86 + c] == 127) ? -1 : h[86 + c];
+		/* an XM has none */
+		if (!(flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM)))
+			bs->chn_pan[c] = 128;
 	}
 	for (c = 0; c < 16; c++)
 		bs->sfx_kind[c] = h[150 + c] ? h[150 + c] - 1 : -1;
