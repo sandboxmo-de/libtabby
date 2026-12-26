@@ -160,6 +160,9 @@ struct bass_chan {
 	int failed;             /* the last note start found nothing to play */
 	int trem_set;           /* a tremolo's volume holds until something sets the volume; in an S3M too */
 	int trem_here, trem_before;     /* S3M, IT: this row and the one before have a tremolo or tremor */
+	unsigned retrig_tick;   /* IT: and when a Qxy last started the sample again, */
+	unsigned wait_tick;     /* and when an SDx last held the cell back */
+	int past_top;           /* IT: a Qxy started the sample again with the pitch past the top */
 	unsigned trem_tick;     /* bass_engine's ticks when one was last on */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */

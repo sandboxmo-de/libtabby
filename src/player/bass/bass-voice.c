@@ -1453,12 +1453,25 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 		restart_late(en, ch);
 }
 
+/* Whether an IT's note goes on with its pitch past the top. A Qxy that starts the sample again
+ * saves it, and 2.x then leaves it alone until a cell with something in it. */
+static int goes_on_past_top(const struct bass_engine *en, struct bass_chan *ch)
+{
+	const struct bass_cell *c = &ch->cell;
+
+	if (ch->retrig_tick == en->ticks)
+		ch->past_top = 1;
+	else if ((en->b & BASS_B_EFFECTS_1X) || ((c->note || c->instr || c->ncmd) && ch->wait_tick != en->ticks))
+		ch->past_top = 0;
+	return ch->past_top;
+}
+
 void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = ch->ip;
 	const int xm = is_xm(en), it = is_it(en), waits = xm && !ch->ins_started;
 	uint32_t gvol = (uint32_t)en->gvol;
-	int vol, vv, pan, period, e, sep_surround = 0;
+	int vol, vv, pan, period, e, sep_surround = 0, filter_env = -1;
 
 	if (!ch->v.on)
 		return;
@@ -1549,12 +1562,12 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;
 	if (ip && ins_mode(en) && bass_env_on(en, ch, 2) && ch->env_off[2] == ENV_NEVER_RAN) {
 		if (ch->env[2].filter)
-			filter_update(en, ch, 2048);
+			filter_env = 2048;
 	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 2)) {
 		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : xm ? xm_env_tick(&ch->env[2], &ip->env[2], ch->keyon)
 			: env_tick_it(&ch->env[2], &ip->env[2], ch->keyon, 0);
 		if (ch->env[2].filter) {
-			filter_update(en, ch, pe);
+			filter_env = pe;
 		} else if (en->flags & BASS_FMT_LINEAR) {
 			period -= pe - 1024;
 		} else {
@@ -1587,6 +1600,8 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		else
 			period = MAX(period, 1);
 	}
+	if (it && period < 1 && !(en->flags & BASS_FMT_LINEAR) && goes_on_past_top(en, ch))
+		period = 1;
 	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1
 	    && !(en->flags & BASS_FMT_MODPLUG) && !(ch->from_zero && ch->new_note)) {
@@ -1595,6 +1610,9 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	}
 	if (period >= 1)
 		ch->from_zero = 0;
+	/* a note that has just ended fades out with the filter it had */
+	if (filter_env >= 0)
+		filter_update(en, ch, filter_env);
 
 	/* side volume targets and the step, with the ramp */
 	{
@@ -2225,6 +2243,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				retrig_volume(ch, ch->mem_q >> 4);
 				volume_set(ch);
 				retrigger(en, ch);
+				ch->retrig_tick = en->ticks;
 			}
 		} else if (y && moving && !(tick % y) && ch->v.on) {
 			retrig_volume(ch, ch->mem_q >> 4);
@@ -3579,6 +3598,7 @@ static void slide_vc(struct bass_engine *en, struct bass_chan *ch, int tick, int
 static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
 	ch->arp_ofs = 0;
+	ch->wait_tick = en->ticks;
 	if (!ch->vc_vib)
 		ch->vib_ofs = 0;
 	if (is_xm(en))
