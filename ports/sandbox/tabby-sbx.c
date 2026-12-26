@@ -11,7 +11,7 @@
  * The state is in two halves. The app's half knows the banks and gives out
  * the handles. The audio half owns the effects pool and is touched only by
  * render. Two rings join them, each with one writer and one reader:
- * commands to the audio half, and events back, one for each voice that ended.
+ * commands to the audio half, and one event back for each voice that ended.
  *
  * A voice's slot isn't used again until its event has come back, so the
  * event ring, with room for every slot, never fills. That event also means
@@ -22,11 +22,7 @@
  *
  * A song's player is made on the app's thread, by play, goes to the audio
  * half with the command that starts it, and comes back with the voice's end,
- * for frame to free. If the output rate changes to one that render can't
- * give it without allocating, the audio half leaves the player alone (the
- * voice is `away`), asks the app's half with an event, and gets it back with
- * a command. A voice that's away doesn't end, so there's still at most one
- * event for each slot.
+ * for frame to free.
  *
  * A voice's level is the product of its volume, pan, bus and bank's fade.
  * Each of them changes along a straight line, and while any does the voice
@@ -59,11 +55,7 @@
 #define PARAMS_MIN_SIZE (offsetof(SbxVoiceParams, loop) + 1)
 #define PARAMS_START_SIZE (offsetof(SbxVoiceParams, start) + sizeof(uint32_t))
 
-/* in the event ring, beside TABBY_EVENT_VOICE_ENDED: a song needs the app's
- * thread to change its rate */
-#define EVENT_SONG_RATE UINT32_C(0x53524154)
-
-enum { CMD_START, CMD_SET, CMD_FADE, CMD_STOP, CMD_RELEASE, CMD_BUS, CMD_SONG_BACK };
+enum { CMD_START, CMD_SET, CMD_FADE, CMD_STOP, CMD_RELEASE, CMD_BUS };
 
 struct command {
 	const int16_t *pcm;
@@ -74,7 +66,7 @@ struct command {
 	uint32_t start;      /* START: a song's order */
 	uint32_t victim;     /* START: a voice to end first, or NO_SLOT */
 	uint32_t bank;       /* slot */
-	uint32_t frames, rate, loop_start, loop_end; /* rate: also a player's, 0 in SONG_BACK if it couldn't be changed */
+	uint32_t frames, rate, loop_start, loop_end; /* rate: also a player's */
 	uint32_t hz;
 	uint32_t volume, left, right; /* 0 to ONE */
 	uint32_t fade_frames; /* RELEASE */
@@ -98,7 +90,6 @@ struct app_voice {
 	uint64_t age;        /* counts up with every play */
 	void *song;          /* a player, or NULL for a sound */
 	const struct tabby_sbx_song_ops *ops;
-	uint32_t song_rate;  /* what it goes back with */
 	uint32_t bank;       /* slot */
 	uint32_t rate;       /* the sound's own */
 	uint32_t hz, volume, left, right;
@@ -110,7 +101,6 @@ struct app_voice {
 	uint8_t sound_loops; /* the sound's own setting */
 	uint8_t loop;
 	uint8_t set_pending, fade_pending, stop_pending;
-	uint8_t back_pending; /* the player has to go back to the audio half, whatever the state */
 	uint8_t fade_stop;
 	uint32_t fade_volume, fade_ms; /* for a fade that's pending */
 };
@@ -159,15 +149,12 @@ struct audio_voice {
 	uint8_t repeats;            /* a song's loop setting */
 	uint8_t fresh;              /* the player hasn't rendered yet */
 	uint8_t over;               /* the song came to its end */
-	uint8_t away;               /* the app's half has the player */
-	uint8_t end_back;           /* it ends when the player is back */
 };
 
 struct backend {
 	SbxAudio base;
 	struct tabby_sfx_allocator a;
 	uint32_t max_voices, max_songs, max_banks, num_slots;
-	uint32_t max_song_rate;
 	uint32_t pool_voices;       /* max_voices, and room for some that are fading out after a stop */
 
 	struct command_ring commands;
@@ -300,8 +287,7 @@ static uint32_t *live_count(struct backend *b, const struct app_voice *v)
 	return &b->live[v->song != NULL];
 }
 
-/* Takes in the voices the audio half has ended, which frame() reports, and
- * the songs it can't change the rate of. */
+/* Takes in the voices the audio half has ended. frame() reports them. */
 static void collect(struct backend *b)
 {
 	struct tabby_event ev;
@@ -309,12 +295,6 @@ static void collect(struct backend *b)
 	while (tabby_event_ring_pop(b->events, &ev)) {
 		struct app_voice *v = &b->voices[ev.id];
 
-		if (ev.type == EVENT_SONG_RATE) {
-			v->song_rate = v->ops->set(v->song, ev.detail, v->loop, b->max_song_rate, 0) ? ev.detail : 0;
-			v->back_pending = 1;
-			b->pending = 1;
-			continue;
-		}
 		if (v->state == VOICE_LIVE)
 			--*live_count(b, v);
 		v->state = VOICE_ENDED;
@@ -371,17 +351,6 @@ static int send_stop(struct backend *b, uint32_t slot)
 	return 1;
 }
 
-static int send_back(struct backend *b, uint32_t slot)
-{
-	struct command c;
-
-	memset(&c, 0, sizeof(c));
-	c.type = CMD_SONG_BACK;
-	c.slot = slot;
-	c.rate = b->voices[slot].song_rate;
-	return push(b, &c);
-}
-
 static int send_release(struct backend *b, uint32_t bank)
 {
 	const struct app_bank *k = &b->banks[bank];
@@ -427,11 +396,6 @@ static int flush(struct backend *b)
 	for (i = 0; i < b->num_slots; i++) {
 		struct app_voice *v = &b->voices[i];
 
-		if (v->back_pending) {
-			if (!send_back(b, i))
-				return 0;
-			v->back_pending = 0;
-		}
 		if (v->state != VOICE_LIVE) {
 			v->set_pending = v->fade_pending = v->stop_pending = 0;
 		} else if (v->stop_pending) {
@@ -718,7 +682,7 @@ static SbxResult sbx_play(SbxAudio *a, SbxBank bank, SbxId sound, const SbxVoice
 		v->sound_loops = 1;
 		take_params(v, params);
 		c.rate = tabby_load_relaxed(&b->song_rate);
-		r = v->ops->open((struct tabby_sbx_song *)entry, start, v->loop, c.rate, b->max_song_rate, &b->a, &c.song);
+		r = v->ops->open((struct tabby_sbx_song *)entry, start, v->loop, c.rate, &b->a, &c.song);
 		if (r != SBX_OK)
 			return r;
 		c.ops = v->ops;
@@ -757,7 +721,7 @@ static SbxResult sbx_play(SbxAudio *a, SbxBank bank, SbxId sound, const SbxVoice
 	b->num_free--;
 	v->state = VOICE_LIVE;
 	v->age = b->next_age++;
-	v->set_pending = v->fade_pending = v->stop_pending = v->back_pending = 0;
+	v->set_pending = v->fade_pending = v->stop_pending = 0;
 	k->voices++;
 	if (victim == NO_SLOT)
 		b->live[is_song]++;
@@ -978,28 +942,18 @@ static void voice_ramp_gains(struct backend *b, struct audio_voice *v, uint32_t 
 		voice_set_gains(b, v, left, right);
 }
 
-/* A song's player has been given a new rate */
-static void song_has_rate(struct audio_voice *v, uint32_t rate)
-{
-	v->song_rate = rate;
-	if (v->fresh)
-		v->ops->restart(v->song, v->start);
-}
-
 /* Gives a song the mixing rate, if it has another */
-static void song_follow(struct backend *b, uint32_t slot)
+static void song_follow(struct backend *b, struct audio_voice *v)
 {
-	struct audio_voice *v = &b->playing[slot];
 	const uint32_t rate = tabby_sfx_rate(b->pool);
 
-	if (!v->song || v->away || v->song_rate == rate)
+	if (!v->song || v->song_rate == rate)
 		return;
-	if (v->ops->set(v->song, rate, v->repeats, b->max_song_rate, 1)) {
-		song_has_rate(v, rate);
-		return;
-	}
-	v->away = 1;
-	(void)tabby_event_post(b->events, EVENT_SONG_RATE, slot, 0, rate, 0);
+	v->ops->set(v->song, rate, v->repeats);
+	v->song_rate = rate;
+	/* its first tick is laid out at the old rate */
+	if (v->fresh)
+		v->ops->restart(v->song, v->start);
 }
 
 /* Ends a voice if it's still there, and says so */
@@ -1012,12 +966,6 @@ static void voice_end(struct backend *b, uint32_t slot, uint32_t reason)
 		return;
 	if (v->tail)
 		reason = v->reason;
-	if (v->away) {
-		if (!v->end_back)
-			v->reason = (uint8_t)reason;
-		v->end_back = v->tail = 1;
-		return;
-	}
 	/* it may have come to its own end since it was last looked at */
 	if (voice_over(b, v))
 		reason = SBX_VOICE_FINISHED;
@@ -1043,7 +991,7 @@ static void voice_tail(struct backend *b, uint32_t slot, uint32_t reason)
 
 	if (!v->active || v->tail)
 		return;
-	if (!v->heard || v->away) {
+	if (!v->heard) {
 		voice_end(b, slot, reason);
 		return;
 	}
@@ -1115,7 +1063,7 @@ static void voice_start(struct backend *b, const struct command *c)
 	line_to(&v->bank_level, ONE, 0);
 	v->segment = 0;
 	v->moving = v->heard = v->then_end = v->released = v->tail = 0;
-	v->over = v->away = v->end_back = 0;
+	v->over = 0;
 	v->active = 1;
 	v->list_index = b->num_active;
 	b->list[b->num_active++] = c->slot;
@@ -1123,7 +1071,7 @@ static void voice_start(struct backend *b, const struct command *c)
 	voice_set_gains(b, v, left, right);
 	if (v->song) {
 		b->num_songs++;
-		song_follow(b, c->slot);
+		song_follow(b, v);
 	} else {
 		(void)tabby_sfx_voice_play(b->pool, v->id, c->loop);
 	}
@@ -1186,10 +1134,8 @@ static void run_commands(struct backend *b)
 			if (!v->active || v->tail)
 				break;
 			if (v->song) {
-				/* at the rate it has, so this can't fail; one that's away
-				 * gets it when it's back */
-				if (!v->away && v->repeats != c->loop)
-					(void)v->ops->set(v->song, v->song_rate, c->loop, b->max_song_rate, 0);
+				if (v->repeats != c->loop)
+					v->ops->set(v->song, v->song_rate, c->loop);
 				v->repeats = c->loop;
 			} else {
 				(void)tabby_sfx_voice_set_frequency(b->pool, v->id, c->hz);
@@ -1213,17 +1159,6 @@ static void run_commands(struct backend *b)
 			break;
 		case CMD_RELEASE:
 			bank_release(b, c);
-			break;
-		case CMD_SONG_BACK:
-			v->away = 0;
-			if (v->end_back || !c->rate) {
-				voice_end(b, c->slot, v->end_back ? v->reason : SBX_VOICE_STOPPED);
-				break;
-			}
-			song_has_rate(v, c->rate);
-			(void)v->ops->set(v->song, v->song_rate, v->repeats, b->max_song_rate, 0);
-			/* the output may have changed again */
-			song_follow(b, c->slot);
 			break;
 		case CMD_BUS:
 			b->audio_bus[c->bus] = c->level;
@@ -1263,7 +1198,7 @@ static void take_rate(struct backend *b, uint32_t rate)
 		struct line *l[5];
 		int k;
 
-		song_follow(b, b->list[i]);
+		song_follow(b, v);
 		if (!v->moving)
 			continue;
 		l[0] = &v->volume;
@@ -1357,7 +1292,7 @@ static void song_mix(struct backend *b, struct audio_voice *v, int32_t *acc, uin
 	int32_t *part = b->song_acc;
 	uint32_t got = 0, i;
 
-	if (!v->away && !v->over) {
+	if (!v->over) {
 		v->fresh = 0;
 		if (!v->ramp.left && v->gain_l == TABBY_SFX_GAIN_ONE && v->gain_r == TABBY_SFX_GAIN_ONE) {
 			v->over = v->ops->render(v->song, acc, n) < n;
@@ -1504,7 +1439,6 @@ void tabby_sbx_options_default(struct tabby_sbx_options *opt)
 	opt->max_banks = 32;
 	opt->max_commands = 1024;
 	opt->max_songs = 4;
-	opt->max_song_rate = 48000;
 }
 
 SbxResult tabby_sbx_create(SbxAudio **out, const struct tabby_sbx_options *opt)
@@ -1526,7 +1460,6 @@ SbxResult tabby_sbx_create(SbxAudio **out, const struct tabby_sbx_options *opt)
 	}
 	if (o.max_voices < 1 || o.max_voices > 1024 || o.max_banks < 1 || o.max_banks > 1024
 		|| o.max_commands < 16 || o.max_commands > 65536 || o.max_songs < 1 || o.max_songs > 64
-		|| o.max_song_rate < TABBY_SFX_RATE_MIN || o.max_song_rate > TABBY_SFX_RATE_MAX
 		|| (o.allocator && (!o.allocator->alloc || !o.allocator->free)))
 		return SBX_ERR_INVALID_ARG;
 	a = o.allocator ? *o.allocator : *tabby_sfx_libc_allocator_();
@@ -1543,7 +1476,6 @@ SbxResult tabby_sbx_create(SbxAudio **out, const struct tabby_sbx_options *opt)
 	b->max_voices = o.max_voices;
 	b->max_banks = o.max_banks;
 	b->max_songs = o.max_songs;
-	b->max_song_rate = o.max_song_rate;
 	b->num_slots = (o.max_voices + o.max_songs) * SLOTS_PER_VOICE;
 	b->commands.mask = n - 1;
 	b->commands.slots = zalloc(&a, n, sizeof(*b->commands.slots));

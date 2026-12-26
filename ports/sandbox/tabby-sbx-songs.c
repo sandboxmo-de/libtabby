@@ -22,6 +22,11 @@ struct playing {
 	struct playing *next;               /* while it's one of a song's made ahead */
 	tabby_player *player;
 	const struct tabby_sfx_allocator *a;
+	uint32_t max_rate;
+	/* For an output rate above max_rate the player runs at a `divide`th of
+	 * it, and the frames between two of its are in a straight line */
+	uint32_t divide, part;
+	int32_t last[2];                    /* the player's frame before the one at `at` */
 	uint32_t at, have;                  /* in block, in frames */
 	int32_t block[TABBY_SBX_SONG_BLOCK * 2];
 };
@@ -29,6 +34,7 @@ struct playing {
 struct tabby_sbx_song {
 	struct tabby_sbx_song_head head;
 	struct tabby_song song;
+	uint32_t max_rate;                  /* the highest its players are for */
 	struct playing *ready;              /* players made ahead, which play() takes first */
 };
 
@@ -36,6 +42,7 @@ struct tabby_sbx_songs {
 	struct tabby_sfx_allocator a;
 	struct tabby_sbx_song *songs;
 	uint32_t count, room;
+	uint32_t max_rate;
 	int done;
 	struct tabby_sbx_song_bank bank;
 };
@@ -49,13 +56,14 @@ const struct tabby_sfx_allocator *tabby_sfx_libc_allocator_(void);
 /* The options a player is made with, and changed with later: set_options()
  * wants the same allocator pointer each time. The two allocator structs have
  * the same members. */
-static void song_options(struct tabby_player_options *o, uint32_t rate, int repeats,
+static void song_options(struct tabby_player_options *o, uint32_t rate, int repeats, uint32_t max_rate,
 	const struct tabby_sfx_allocator *a)
 {
 	tabby_player_options_default(o);
 	o->rate = rate;
 	o->loops = repeats ? -1 : 0;
 	o->playthrough = 0;
+	o->max_rate = max_rate;
 	o->allocator = (const struct tabby_song_allocator *)(const void *)a;
 }
 
@@ -81,7 +89,7 @@ static void song_close(void *song)
 
 /* Makes a player at the song's beginning */
 static SbxResult make_playing(const struct tabby_sbx_song *song, int style, uint32_t rate, int repeats,
-	const struct tabby_sfx_allocator *a, struct playing **out)
+	uint32_t max_rate, const struct tabby_sfx_allocator *a, struct playing **out)
 {
 	struct tabby_player_options o;
 	struct playing *p;
@@ -93,8 +101,12 @@ static SbxResult make_playing(const struct tabby_sbx_song *song, int style, uint
 		return SBX_ERR_NO_MEMORY;
 	p->next = NULL;
 	p->a = a;
+	p->max_rate = max_rate;
 	p->at = p->have = 0;
-	song_options(&o, rate, repeats, a);
+	p->part = 0;
+	p->last[0] = p->last[1] = 0;
+	p->divide = (rate - 1) / max_rate + 1;
+	song_options(&o, rate / p->divide, repeats, max_rate, a);
 	o.ruleset = style;
 	r = tabby_player_create(&p->player, song->song.sequence, &o);
 	if (r == TABBY_PLAYER_OK)
@@ -104,18 +116,19 @@ static SbxResult make_playing(const struct tabby_sbx_song *song, int style, uint
 	return player_result(r);
 }
 
-/* The one place that depends on what a player's rate change costs. The IT
- * rules only take note of the new rate. The BASS rules have buffers that go
- * with it, so a rate past max_rate is left to the app's thread. */
-static int song_set(void *song, uint32_t rate, int repeats, uint32_t max_rate, int in_render)
+/* The player was made for rates up to max_rate, so this only fails for a rate
+ * that isn't one, which doesn't get here */
+static void song_set(void *song, uint32_t rate, int repeats)
 {
 	struct playing *p = song;
 	struct tabby_player_options o;
+	const uint32_t divide = (rate - 1) / p->max_rate + 1;
 
-	if (in_render && rate > max_rate && tabby_player_ruleset(p->player) != TABBY_SONG_RULES_IT)
-		return 0;
-	song_options(&o, rate, repeats, p->a);
-	return tabby_player_set_options(p->player, &o) == TABBY_PLAYER_OK;
+	if (divide != p->divide)
+		p->part = 0;
+	p->divide = divide;
+	song_options(&o, rate / divide, repeats, p->max_rate, p->a);
+	(void)tabby_player_set_options(p->player, &o);
 }
 
 static void song_restart(void *song, uint32_t start)
@@ -124,22 +137,22 @@ static void song_restart(void *song, uint32_t start)
 
 	(void)tabby_player_seek(p->player, (int)start, 0, TABBY_SEEK_RESET);
 	p->at = p->have = 0;
+	p->part = 0;
+	p->last[0] = p->last[1] = 0;
 }
 
 static SbxResult song_open(struct tabby_sbx_song *song, uint32_t start, int repeats, uint32_t rate,
-	uint32_t max_rate, const struct tabby_sfx_allocator *a, void **out)
+	const struct tabby_sfx_allocator *a, void **out)
 {
 	struct playing *p = song->ready;
 	SbxResult r = SBX_OK;
 
 	*out = NULL;
 	if (p) {
-		/* without the memory for the rate it stays as it is, for the next one */
-		if (!song_set(p, rate, repeats, max_rate, 0))
-			return SBX_ERR_NO_MEMORY;
 		song->ready = p->next;
+		song_set(p, rate, repeats);
 	} else {
-		r = make_playing(song, TABBY_SONG_RULES_DEFAULT, rate, repeats, a, &p);
+		r = make_playing(song, TABBY_SONG_RULES_DEFAULT, rate, repeats, song->max_rate, a, &p);
 	}
 	if (r == SBX_OK && tabby_player_seek(p->player, (int)start, 0, TABBY_SEEK_RESET) != TABBY_PLAYER_OK)
 		r = SBX_ERR_INVALID_ARG;
@@ -150,23 +163,37 @@ static SbxResult song_open(struct tabby_sbx_song *song, uint32_t start, int repe
 	return r;
 }
 
+/* The player's next frame is at p->at afterwards. 0 at the song's end. */
+static int have_frame(struct playing *p)
+{
+	if (p->at < p->have)
+		return 1;
+	memset(p->block, 0, sizeof(p->block));
+	p->at = 0;
+	p->have = (uint32_t)tabby_player_render(p->player, p->block, TABBY_SBX_SONG_BLOCK, TABBY_PLAYER_S32_ADD);
+	return p->have != 0;
+}
+
 static uint32_t song_render(void *song, int32_t *acc, uint32_t n)
 {
 	struct playing *p = song;
-	uint32_t done = 0;
+	const int32_t divide = (int32_t)p->divide;
+	uint32_t done;
 
-	while (done < n) {
-		if (p->at == p->have) {
-			memset(p->block, 0, sizeof(p->block));
-			p->at = 0;
-			p->have = (uint32_t)tabby_player_render(p->player, p->block, TABBY_SBX_SONG_BLOCK, TABBY_PLAYER_S32_ADD);
-			if (!p->have)
-				break;
+	for (done = 0; done < n && have_frame(p); done++, acc += 2) {
+		const int32_t *now = p->block + 2 * p->at;
+
+		if (++p->part < p->divide) {
+			acc[0] += p->last[0] + (int32_t)(((int64_t)now[0] - p->last[0]) * (int32_t)p->part / divide);
+			acc[1] += p->last[1] + (int32_t)(((int64_t)now[1] - p->last[1]) * (int32_t)p->part / divide);
+			continue;
 		}
-		for (; done < n && p->at < p->have; done++, p->at++) {
-			*acc++ += p->block[2 * p->at];
-			*acc++ += p->block[2 * p->at + 1];
-		}
+		acc[0] += now[0];
+		acc[1] += now[1];
+		p->last[0] = now[0];
+		p->last[1] = now[1];
+		p->part = 0;
+		p->at++;
 	}
 	return done;
 }
@@ -187,7 +214,7 @@ static SbxResult import_result(int r)
 	}
 }
 
-SbxResult tabby_sbx_songs_create(tabby_sbx_songs **out, const struct tabby_sfx_allocator *allocator)
+SbxResult tabby_sbx_songs_create(tabby_sbx_songs **out, uint32_t max_rate, const struct tabby_sfx_allocator *allocator)
 {
 	const struct tabby_sfx_allocator *a = allocator ? allocator : tabby_sfx_libc_allocator_();
 	tabby_sbx_songs *s;
@@ -195,13 +222,17 @@ SbxResult tabby_sbx_songs_create(tabby_sbx_songs **out, const struct tabby_sfx_a
 	if (!out)
 		return SBX_ERR_INVALID_ARG;
 	*out = NULL;
-	if (!a->alloc || !a->free)
+	if (!max_rate)
+		max_rate = 48000;
+	/* half of a rate just above it is still one a player takes */
+	if (!a->alloc || !a->free || max_rate < 2 * TABBY_SFX_RATE_MIN || max_rate > TABBY_SFX_RATE_MAX)
 		return SBX_ERR_INVALID_ARG;
 	s = a->alloc(a->user, sizeof(*s));
 	if (!s)
 		return SBX_ERR_NO_MEMORY;
 	memset(s, 0, sizeof(*s));
 	s->a = *a;
+	s->max_rate = max_rate;
 	*out = s;
 	return SBX_OK;
 }
@@ -288,7 +319,9 @@ SbxResult tabby_sbx_songs_add(tabby_sbx_songs *s, SbxId id, const void *data, si
 	/* The first player shows whether the rules can play the song, and leaves
 	 * what it derives from the samples in the bank, so play() doesn't have
 	 * to. It's kept if any are wanted. */
-	r = make_playing(&song, style, 48000, 1, &s->a, &p);
+	song.max_rate = tabby_song_sequence_profile(song.song.sequence)->ruleset == TABBY_SONG_RULES_IT
+		? TABBY_SFX_RATE_MAX : s->max_rate; /* it costs the IT rules nothing */
+	r = make_playing(&song, style, TABBY_MIN(48000, song.max_rate), 1, song.max_rate, &s->a, &p);
 	if (r == SBX_OK) {
 		(void)tabby_player_orders(p->player, &orders);
 		song.ready = p;
@@ -300,7 +333,7 @@ SbxResult tabby_sbx_songs_add(tabby_sbx_songs *s, SbxId id, const void *data, si
 		song_close(p);
 	}
 	for (i = 1; r == SBX_OK && i < ready; i++) {
-		r = make_playing(&song, style, 48000, 1, &s->a, &p);
+		r = make_playing(&song, style, TABBY_MIN(48000, song.max_rate), 1, song.max_rate, &s->a, &p);
 		if (r == SBX_OK) {
 			p->next = song.ready;
 			song.ready = p;

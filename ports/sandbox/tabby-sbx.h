@@ -38,14 +38,9 @@ struct tabby_sbx_options {
 	SbxHostEventFn host_event;
 	void *host_user;
 	/* NULL for malloc and free. It's called from the app's thread, in create,
-	 * destroy, bank_load, frame, and play for a song. A song under a BASS
-	 * style also calls it from render when the output rate changes, so for
-	 * those it has to be safe on two threads. */
+	 * destroy, bank_load, frame, and play for a song. */
 	const struct tabby_sfx_allocator *allocator;
 	uint32_t max_songs;    /* songs heard at once, apart from max_voices, 1-64 (4) */
-	/* The highest output rate a playing song can change to within render, 4000-192000
-	 * (48000). For a higher one it's silent until frame has made the change. */
-	uint32_t max_song_rate;
 };
 
 void tabby_sbx_options_default(struct tabby_sbx_options *opt);
@@ -122,10 +117,14 @@ enum {
 	TABBY_SBX_STYLE_BASS18,      /* BASS 1.8's */
 };
 
-/* allocator NULL means malloc and free. Its functions are called on the
- * thread that prepares, and for players made ahead also where the back end's
- * own allocator is. */
-SbxResult tabby_sbx_songs_create(tabby_sbx_songs **out, const struct tabby_sfx_allocator *allocator);
+/* max_rate is the highest output rate the songs' players are made for, 8000 to
+ * 192000, or 0 for 48000. A song under a BASS style takes memory for it. When
+ * the output is faster, such a song is rendered at a half, a third or so of its
+ * rate and filled in between. allocator NULL means malloc and free. Its functions
+ * are called on the thread that prepares, and to free players made ahead also on
+ * the app's thread, in play and frame. */
+SbxResult tabby_sbx_songs_create(tabby_sbx_songs **out, uint32_t max_rate,
+	const struct tabby_sfx_allocator *allocator);
 
 /* Reads one module, size bytes at data, and adds it under id, the number
  * play() takes. The bytes aren't needed afterwards.

@@ -91,7 +91,7 @@ bank of files, under ids of the same sort:
 ```c
 tabby_sbx_songs *songs;
 
-tabby_sbx_songs_create(&songs, NULL);
+tabby_sbx_songs_create(&songs, 0, NULL);
 tabby_sbx_songs_add(songs, sbx_id("level1"), bytes, size, TABBY_SBX_STYLE_DEFAULT, 0);
 tabby_sbx_songs_part(songs, &part);
 audio->vt->bank_load(audio, sbx_id("mod"), &part, 1, &bank);
@@ -114,11 +114,10 @@ an MO3 and Schism Tracker's for anything else. Keep `songs` until the bank's idl
 - `SBX_BANK_LET_FINISH` fades a song out over 2 seconds, since a song has no end to play to. That goes for
   one with `loop` 1 too.
 - At full volume, a song's samples are exactly what `tabby_player_render()` gives in calls of 256 frames,
-  whatever sizes `render` is called with, up to the clipping of the sum.
+  whatever sizes `render` is called with, up to the clipping of the sum and to the highest rate below.
 
 `play` makes the song's player, so it allocates and takes longer than for a sound: see the table. `frame`
-frees it after the song has ended. `render` never does either, with one exception for now: when the output's
-rate changes, a song under a BASS style gets new buffers there.
+frees it after the song has ended. `render` never does either.
 
 | Rules | `play`, average | `play`, slowest | Memory for each song playing, at most |
 |---|---|---|---|
@@ -135,13 +134,13 @@ on that Mac. When they're used up `play` makes its own. A player isn't used twic
 song has ended. Each takes the memory a playing song does, from the prepare call on: on average 0.7 MB under the
 IT rules and 0.2 MB under BASS's, and up to the 5.4 and 0.5 MB in the table.
 
-**When the output's rate changes**, a song goes on at the new one. Under a BASS style the change cuts the
-current tick short, as in BASS, and the player's buffers go with the rate. `max_song_rate` (48000 by default)
-is the highest rate that's done for in `render`. For a higher one the song is silent until the next `frame`,
-which makes the change, and then goes on from where it was. Those buffers take about half a byte
-for each Hz and song: 24 KB at 48000 Hz, 48 KB at 96000 and 96 KB at 192000. A small device whose output
-never changes can set `max_song_rate` to the rate it has. The IT rules have no such buffers, and their songs
-follow any rate at once.
+**When the output's rate changes**, a song goes on at the new one, at the same pitch and speed. The second
+argument of `tabby_sbx_songs_create()` is the highest rate its songs are made for, 48000 Hz by default. It matters
+only under a BASS style, where a player has buffers that go with the rate, about half a byte for each Hz: 24 KB
+for each player at 48000 Hz, 48 KB at 96000 and 96 KB at 192000. When the output is faster than that, such a song is
+rendered at a half of its rate (or a third, and so on) and filled in between in straight lines. That's
+cheaper too, but a little duller at the top. A small device whose output never changes can pass the rate it has,
+from 8000 up. The IT rules have no such buffers, and their songs follow any rate up to 192000 Hz.
 
 ## What the settings do
 
