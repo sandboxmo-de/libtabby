@@ -23,7 +23,8 @@
  *
  * Threads: render may run on an audio thread. Every other call belongs to
  * one control thread. The host's lock is held around render, and around
- * tabby_edit_commit(); staging, prepare and end don't need it. Players on
+ * tabby_edit_commit() and tabby_song_bank_let_go(); staging, prepare and end
+ * don't need it, but a host can hold it around those too. Players on
  * different threads may render at the same time even on the same song, and
  * a commit has to exclude them all.
  *

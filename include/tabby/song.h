@@ -133,7 +133,7 @@ struct tabby_song_options {
 	 * nothing outside the frames. They stay the host's, at the same place and unchanged,
 	 * for as long as the bank has them: until it's freed, or an edit that gives the sample
 	 * another waveform, or takes it out, has been committed, or tabby_song_bank_let_go().
-	 * Two banks can have the same points.
+	 * Two banks can have the same points, and each of them lets go for itself.
 	 *
 	 * With estimate or bass_differs set, the host puts the frames and flags its points
 	 * have into p, and the song plays them as they are. Otherwise the two have to be what
@@ -677,7 +677,8 @@ int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n);
  * the points, commit. The edit keeps the waveforms it was given itself, even at the same
  * address. Other edits can come in between; the sample stays silent until one gives it a
  * waveform. A note that starts on it before then has no sound to the end, even if the
- * points come while it lasts. A sample with points of the bank's own keeps them, and only STOP does anything.
+ * points come while it lasts. A sample with points of the bank's own keeps them, and only
+ * STOP does anything.
  *
  * It never fails or allocates. It belongs to the control thread, and the lock that render
  * holds has to be held around it. */
