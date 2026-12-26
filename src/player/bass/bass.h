@@ -55,7 +55,7 @@ struct bass_cell {
 	uint16_t instr;
 	uint8_t ncmd;
 	uint8_t cmd[BASS_CELL_CMDS][2];
-	uint8_t past_track;     /* an MO3 made from an S3M: the channel's track has ended */
+	uint8_t past_track;     /* an MO3 made from an S3M or IT: the channel's track has ended */
 };
 
 /* BASS's commands. The comments give the source format's effect. */

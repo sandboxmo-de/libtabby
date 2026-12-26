@@ -2548,11 +2548,13 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 }
 
 /* Arpeggio acts on one tick at a time. So do tremolo and tremor in IT instrument mode, and
- * in sample mode while the key is off. */
+ * in sample mode while the key is off, but 1.x leaves their volume where it is once an MO3's
+ * track has ended. */
 static void end_tick_offsets(const struct bass_engine *en, struct bass_chan *ch)
 {
 	ch->arp_ofs = 0;
-	if (!ch->trem_set || it_ins_mode(en) || (is_it(en) && !ch->keyon))
+	if (!ch->trem_set || ((it_ins_mode(en) || (is_it(en) && !ch->keyon))
+	    && !(ch->cell.past_track && (en->b & BASS_B_EFFECTS_1X))))
 		ch->trem_ofs = ch->trem_set = 0;
 }
 

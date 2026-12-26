@@ -970,9 +970,9 @@ static void s3m_mo3_pan(struct tabby_bass_cell *out, int rule1x)
 	}
 }
 
-/* Its empty cells past the ends of the channels' tracks, which 1.x plays without the
- * Amiga limits */
-static void s3m_mo3_track_ends(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p, uint32_t r,
+/* The empty cells past the ends of an MO3's tracks. 1.x plays them without the Amiga limits in
+ * an S3M, and leaves a tremolo's or tremor's volume alone on them in an IT. */
+static void mo3_track_ends(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p, uint32_t r,
 	struct tabby_bass_cell *out)
 {
 	uint32_t c;
@@ -2054,6 +2054,7 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 	uint32_t r, struct tabby_bass_cell out[64])
 {
 	const int s3m_mo3 = bs->source == TABBY_SONG_FORMAT_MO3 && (bs->flags & TABBY_BF_S3M);
+	const int ends = bs->source == TABBY_SONG_FORMAT_MO3 && (bs->flags & (TABBY_BF_S3M | TABBY_BF_IT));
 	struct tabby_song_cell cell;
 	uint32_t c;
 
@@ -2062,8 +2063,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 		return;
 	if (bs->source != TABBY_SONG_FORMAT_IT && p < q->pattern_slots && q->patterns[p].form == TABBY_FORM_IT) {
 		it_form_row(bs, q, p, r, out);
-		if (s3m_mo3)
-			s3m_mo3_track_ends(bs, q, p, r, out);
+		if (ends)
+			mo3_track_ends(bs, q, p, r, out);
 		return;
 	}
 	switch (bs->source) {
@@ -2114,8 +2115,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 			if (bs->dropped[c])
 				out[c].note = out[c].instrument = 0;
 		}
-		if (s3m_mo3)
-			s3m_mo3_track_ends(bs, q, p, r, out);
+		if (ends)
+			mo3_track_ends(bs, q, p, r, out);
 		break;
 	case TABBY_SONG_FORMAT_MOD:
 	case TABBY_SONG_FORMAT_MTM:
