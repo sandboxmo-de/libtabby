@@ -164,7 +164,7 @@ struct bass_chan {
 	int gxx_waits;          /* IT: tick 0 of a repeat, with the cell held back by an SDx */
 	unsigned wait_tick;     /* the tick that an SDx last held the cell back on, as bass_engine counts them */
 	int past_top;           /* IT: the voice started with the pitch past the top */
-	unsigned trem_tick;     /* bass_engine's ticks when one was last on */
+	unsigned trem_tick;     /* the tick that a tremolo or tremor last acted on */
 	int e5_on;              /* an E5x tuned the note */
 	uint32_t e5_tune;       /* and its tune word */
 	int slide_dir;          /* where the period of the last target set was: 1 above the channel's, -1
