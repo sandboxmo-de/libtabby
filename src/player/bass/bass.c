@@ -72,6 +72,7 @@ struct bass_player {
 	int in_pattern;         /* a row of pattern has started since the last reset */
 	int tick, rep;          /* tick in the row, which an S6x can take below 0; repetition of the row (SEx) */
 	int extra_ticks;
+	int s60;                /* extra_ticks is an S60's, whose tick has the number after the row's last */
 	int ended;
 	int loops;              /* -1 for ever */
 	int break_flag;
@@ -485,6 +486,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 					const int extra = (p >> 4) == 6;
 
 					bp->extra_ticks = extra ? MAX(p & 15, 1) : 0;
+					bp->s60 = extra && !(p & 15);
 					bp->en.reps = extra || alone ? 0 : p & 15;
 				} else if ((p >> 4) == 0xB && !alone) {
 					struct bass_loop *l = loop_of(bp, ch);
@@ -1008,7 +1010,7 @@ static void volumes_worked_out(struct bass_player *bp)
 
 static void run_tick(struct bass_player *bp)
 {
-	int c, p, r, vol;
+	int c, p, r, vol, on = 0;
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
@@ -1031,19 +1033,20 @@ static void run_tick(struct bass_player *bp)
 	}
 	if (bp->extra_ticks && bp->tick >= bp->en.speed) {
 		/* S6x: the count goes back by x, below 0 when that's more than the
-		 * speed, and runs up again as in a repeat of the row. */
-		bp->tick -= bp->extra_ticks;
+		 * speed, and runs up again as in a repeat of the row. It runs on for S60. */
+		on = bp->s60;
+		if (!on)
+			bp->tick -= bp->extra_ticks;
 		bp->extra_ticks = 0;
 		bp->rep = 1;
-		bp->en.added = 1;
 	}
-	if (bp->tick >= bp->en.speed) {
+	if (bp->tick >= bp->en.speed && !on) {
 		bp->tick = 0;
 		if (bp->rep < bp->en.reps) {
 			bp->rep++;
 		} else {
 			bp->rep = 0;
-			bp->en.reps = bp->en.added = 0;
+			bp->en.reps = 0;
 			bp->extra_ticks = 0;
 			if (bp->held)
 				take_row_settings(bp);
@@ -1382,7 +1385,7 @@ static void full_reset(struct bass_player *bp)
 	bp->en.gvol = bs->global_volume;
 	bp->en.mem_w = 0;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->ended = 0;
 	bp->jump_pending = 0;
 	bp->in_pattern = 0;
@@ -1522,7 +1525,7 @@ static void leave_tick(struct bass_player *bp, int cut)
 	bp->break_row = 0;
 	bp->end_after_row = 0;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->seek_base = bp->delivered;
 	bp->peak = 0;
 	bp->en.lowpass = 0;
@@ -1588,7 +1591,7 @@ int bass_player_play_row(struct bass_player *bp, int pattern, int row)
 	bp->row = row;
 	bp->order = -1;
 	bp->tick = bp->en.speed;
-	bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+	bp->rep = bp->en.reps = bp->extra_ticks = 0;
 	bp->jump_pending = 0;
 	bp->end_after_row = 0;
 	bp->tick_left = 0;
@@ -1712,7 +1715,7 @@ int bass_player_note_on(struct bass_player *bp, const struct tabby_note *n, uint
 		bp->fresh = 0;
 		bp->tick_left = 0;
 		bp->tick = bp->en.speed;
-		bp->rep = bp->en.reps = bp->en.added = bp->extra_ticks = 0;
+		bp->rep = bp->en.reps = bp->extra_ticks = 0;
 		bp->jump_pending = 0;
 		bp->end_after_row = 0;
 		set_mode(bp, TABBY_MODE_IDLE);
@@ -1986,7 +1989,8 @@ int bass_player_snapshot(const struct bass_player *bp, struct tabby_player_snaps
 	}
 	s->mode = bp->ended ? TABBY_PLAYER_ENDED : modes[bp->mode];
 	s->pattern = i >= 0 ? bp->hist[i].pattern : first < bp->bs->npatterns ? first : 0;
-	s->tick = bp->mode == TABBY_MODE_IDLE || bp->tick < bp->en.speed + bp->extra_ticks ? MAX(bp->tick, 0) : 0;
+	s->tick = bp->mode == TABBY_MODE_IDLE || bp->tick < bp->en.speed + bp->extra_ticks
+		|| (bp->rep && bp->tick == bp->en.speed) ? MAX(bp->tick, 0) : 0;
 	s->speed = bp->en.speed;
 	s->tempo = bp->en.tempo;
 	s->global_volume = CLAMP(is_it(&bp->en) ? bp->en.gvol : 2 * bp->en.gvol, 0, 128);

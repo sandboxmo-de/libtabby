@@ -3663,19 +3663,16 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * play of the row, repeats under a pattern delay
 		 * included (the decomp's SPEC-formats 4.2), and again when an
 		 * S6x takes the count back past x. A delay of the speed or
-		 * more never acts. On the first play the cell's effects
+		 * more never acts, but for one of the speed on S60's tick. On the first play the cell's effects
 		 * don't run before tick x (but see before_delayed_cell); on
 		 * the repeats the effects run on those ticks as
 		 * on any tick but 0. */
-		if (ch->delay >= en->speed || (first && tick < ch->delay)) {
+		if ((ch->delay >= en->speed && tick != ch->delay) || (first && tick < ch->delay)) {
 			before_delayed_cell(en, ch, tick, first);
-			if (!is_it(en) || first || en->added) {
-				if (is_it(en) && !first && ch->av_on)
-					it_autovibrato(en, ch);
+			if (!is_it(en) || first)
 				return;
-			}
 			/* the volume column of an IT's repeated row acts all the same */
-			et = tick + 1;
+			et = tick < 0 ? tick : tick + 1;
 			ch->gxx_waits = !tick;
 		} else if (tick == ch->delay) {
 			channel_row(en, ch, &ch->cell, first);

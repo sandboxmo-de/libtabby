@@ -257,7 +257,6 @@ struct bass_engine {
 	int volumes_until;      /* IT: the last channel whose Vxx or Wxy had the volumes worked out on
 	                         * this tick, -1 for none */
 	int reps;               /* repetitions of the row (SEx) */
-	int added;              /* the row is on the ticks that an S6x adds */
 	int shift, multiplier;  /* the gain */
 	uint8_t pantab[256];
 	const uint32_t *lin_table, *pow_bits;   /* the pitch tables of this generation */
