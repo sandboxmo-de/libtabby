@@ -155,6 +155,7 @@ struct bass_chan {
 	                         * that plays, or with old effects that of a key off's number */
 	int ignored;            /* a number that a key off or note cut kept from
 	                         * doing anything. The next note without one takes it. */
+	int no_sample;          /* IT: the row's cell named an instrument without a sample for its note */
 	int no_dup;             /* IT: a key off without a number: the note is no duplicate of others */
 	/* the formats but IT; has_sample is for XM, MOD and MTM: */
 	int has_sample;         /* a note start has given it one, still sounding or not; in a MOD or MTM
