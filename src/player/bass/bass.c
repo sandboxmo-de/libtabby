@@ -411,15 +411,16 @@ static void row_globals(struct bass_player *bp, int tick_)
 					bp->en.speed = p;
 				break;
 			case BC_XMSPEED:
-				if (tick)
+				/* in an IT or S3M it acts once in the row, as Txx does */
+				if (tick || (bp->rep && (s3m || it)))
 					break;
 				if (p < 0x20 || (bp->bs->flags & BASS_FMT_VBLANK)) {
 					if (p || !is_mod(&bp->en))
 						bp->en.speed = p;
 				} else {
 					bp->en.tempo = p;
-					/* in an MO3 made from an S3M, for T00 */
-					if (s3m)
+					/* in an MO3 made from an S3M or IT, for T00 */
+					if (s3m || it)
 						ch->mem_t = p;
 				}
 				break;
