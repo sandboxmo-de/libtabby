@@ -5134,26 +5134,30 @@ static void *render_thread(void *arg)
 
 static void threads(int n, char **files)
 {
-	unsigned long edits = 0;
+	static const int sets[] = { TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18, TABBY_SONG_RULES_IT };
+	unsigned long edits = 0, pairs[3][3] = { { 0 } };
 	int i, m, k;
 
 	for (i = 0; i < n && !bad; i++) {
+		/* every pair of rule sets, in either order, comes once in nine files */
+		const int a = i % 3, b = i / 3 % 3;
 		struct tabby_song song;
 		tabby_player *p[2], *extra;
 		pthread_t t[2];
 
-		if (import(files[i], TABBY_SONG_RULES_BASS20, NULL, &song) != TABBY_SONG_OK)
+		if (import(files[i], sets[a], NULL, &song) != TABBY_SONG_OK)
 			continue;
-		/* the bank has BASS's edge records; the IT ones are made while the BASS
-		 * player may be rendering, by the players below */
-		p[0] = player_on(&song, TABBY_SONG_RULES_BASS20, -1, NULL);
-		p[1] = player_on(&song, i & 1 ? TABBY_SONG_RULES_BASS20 : TABBY_SONG_RULES_IT, -1, NULL);
+		/* the bank has the edge records of these two; any others are made while they
+		 * may be rendering, by the players below */
+		p[0] = player_on(&song, sets[a], -1, NULL);
+		p[1] = player_on(&song, sets[b], -1, NULL);
 		if (!p[0] || !p[1]) {
 			tabby_player_destroy(p[0]);
 			tabby_player_destroy(p[1]);
 			tabby_song_release(&song);
 			continue;
 		}
+		pairs[a][b]++;
 		quit = 0;
 		for (k = 0; k < 2; k++)
 			pthread_create(&t[k], NULL, render_thread, p[k]);
@@ -5161,7 +5165,7 @@ static void threads(int n, char **files)
 			tabby_edit *e = NULL;
 
 			if (m % 10 == 3) {
-				extra = player_on(&song, TABBY_SONG_RULES_IT, 0, NULL);
+				extra = player_on(&song, sets[(a + 1 + m / 10) % 3], 0, NULL);
 				tabby_player_destroy(extra);
 			}
 			if (random_edit(&e, song.sequence) == 0) {
@@ -5184,7 +5188,12 @@ static void threads(int n, char **files)
 		tabby_player_destroy(p[1]);
 		tabby_song_release(&song);
 	}
-	printf("     %lu edits beside two renders\n", edits);
+	for (m = 0; m < 9 && n >= 9 && !bad; m++)
+		CHECK(pairs[m / 3][m % 3] > 0, "rule sets %d and %d didn't play together", sets[m / 3], sets[m % 3]);
+	printf("     %lu edits beside two renders; files per pair of rule sets:", edits);
+	for (m = 0; m < 9; m++)
+		printf(" %lu", pairs[m / 3][m % 3]);
+	printf("\n");
 }
 #endif
 
