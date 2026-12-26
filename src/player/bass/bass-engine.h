@@ -18,7 +18,9 @@
 #define RAMP_FRAMES(rate) ((rate) / 200)
 
 struct bass_smp {
-	const void *data;       /* the bank's points, interleaved when stereo */
+	/* the bank's points, interleaved when stereo. NULL with a length: the host has let go
+	 * of them, and a voice that comes to mix them stops. */
+	const void *data;
 	int bits8;              /* 8-bit points, read times 256 */
 	/* The bank's BASS edge record, as the mixer reads it: frames win_from to
 	 * length come from win (16-bit, interleaved), and frame lp_frame, when

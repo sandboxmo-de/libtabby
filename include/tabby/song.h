@@ -597,6 +597,8 @@ enum {
 enum {
 	TABBY_POINTS_OWN = 0,       /* the bank's, or the sample has none */
 	TABBY_POINTS_BORROWED = 1,  /* the host's */
+	TABBY_POINTS_LET_GO = 2,    /* the host's, but it has taken them back: data is NULL until an
+	                               edit gives the sample a waveform */
 };
 
 enum { TABBY_VIB_SINE = 0, TABBY_VIB_RAMP_DOWN, TABBY_VIB_SQUARE, TABBY_VIB_RANDOM };

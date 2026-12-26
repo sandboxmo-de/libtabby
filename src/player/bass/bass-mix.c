@@ -33,7 +33,7 @@ int bass_smp_setup(struct bass_smp *s, const struct tabby_song_sample *ss, uint3
 	uint32_t o, from, near;
 
 	memset(s, 0, sizeof(*s));
-	if (!ss->data || !ss->length || (ss->flags & TABBY_SAMPLE_ADLIB))
+	if ((!ss->data && ss->ownership != TABBY_POINTS_LET_GO) || !ss->length || (ss->flags & TABBY_SAMPLE_ADLIB))
 		return 0;
 	/* 1.x gives an IT sample of exactly 2 frames length 0 */
 	if ((b & BASS_B_EFFECTS_1X) && (flags & BASS_FMT_IT) && ss->length == 2)
@@ -104,7 +104,7 @@ int32_t bass_smp_get(const struct bass_smp *s, int c, uint32_t i)
 		return s->win[(size_t)(i - s->win_from) * (s->stereo + 1) + c];
 	if (i == s->lp_frame)
 		return s->lp_val[c];
-	return bass_smp_raw(s, c, i);
+	return s->data ? bass_smp_raw(s, c, i) : 0;
 }
 
 static inline int32_t clamp16(int32_t v)
@@ -500,7 +500,7 @@ void bass_mix_voice(struct bass_engine *en, struct bass_voice *v, int32_t *acc, 
 		int cnt = n;
 		int64_t total;
 
-		if (!voice_bound(en, v)) {
+		if (!s->data || !voice_bound(en, v)) {
 			v->on = 0;
 			break;
 		}

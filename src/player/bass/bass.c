@@ -2326,12 +2326,13 @@ static int samples_prepare(struct bass_player *bp, struct bass_edit_records *er,
 		}
 		er->made[n] = 1;
 		edge = tabby_song_edge_bass(&c->now, (uint32_t)n);
-		if (!edge || !bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->bs->flags, edge->ov, edge->count))
+		if (!bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->bs->flags, edge ? edge->ov : NULL,
+		    edge ? edge->count : 0))
 			continue;
 		s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
 		if (!s->win)
 			return -1;
-		bass_smp_window(s, bp->en.b, edge->ov, edge->count);
+		bass_smp_window(s, bp->en.b, edge ? edge->ov : NULL, edge ? edge->count : 0);
 	}
 	for (n = 1; n <= r->nsamples; n++) {
 		const int from = n > r->nsmp ? c->moved ? 0 : n : (int)tabby_old_number(c, (uint32_t)n);
@@ -2437,13 +2438,41 @@ void bass_player_leave(struct bass_player *bp, const struct tabby_song_change *e
 				continue;
 			n = (int)(ch->v.smp - old.smp);
 			to = (int)tabby_new_number(change, (uint32_t)n);
-			if (to && to <= er->r.nsmp && er->r.smp[to].data
+			if (to && to <= er->r.nsmp && er->r.smp[to].length
 			    && (!ch->v.on || tabby_voice_goes_on(change, (uint32_t)n, (int32_t)ch->v.pos, !ch->keyon)))
 				continue;
 			if (ch->v.on)
 				bass_voice_stop(&bp->en, ch, 1);
 			ch->v.smp = NULL;
 		}
+	}
+}
+
+void bass_player_let_go(struct bass_player *bp, const struct tabby_let_go *g)
+{
+	int i, c, n;
+
+	for (i = 0; i < 2; i++) {
+		struct bass_records r;
+
+		get_records(bp, i, &r);
+		if (r.bank != g->bank || !r.smp)
+			continue;
+		for (c = 0; g->stop && c < 64 + MAX_BG_VOICES; c++) {
+			struct bass_chan *ch = any_voice(bp, c);
+
+			if (ch->v.on && in_block(ch->v.smp, r.smp, r.smp_bytes) && (!g->n || ch->v.smp == &r.smp[g->n]))
+				bass_voice_stop(&bp->en, ch, 1);
+		}
+		for (n = 1; n <= r.nsmp; n++)
+			if (tabby_lets_go(g, (uint32_t)n))
+				r.smp[n].data = NULL;
+		if (!bp->edit || !g->edit || !bp->edit->records[i].samples)
+			continue;
+		r = bp->edit->records[i].r;
+		for (n = 1; n <= r.nsmp; n++)
+			if (tabby_edit_lets_go(g, (uint32_t)n))
+				r.smp[n].data = NULL;
 	}
 }
 

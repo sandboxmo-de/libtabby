@@ -254,6 +254,25 @@ static inline uint32_t tabby_old_number(const struct tabby_bank_change *c, uint3
 	return n <= c->was.count ? n : 0;
 }
 
+/* What tabby_song_bank_let_go() tells the bank's users, while the points are still there */
+struct tabby_let_go {
+	const tabby_song_bank *bank;
+	uint32_t n;               /* the sample, or 0 for all of them */
+	int stop;                 /* the voices on it stop now */
+	/* an edit of the bank that's prepared and not committed, or NULL */
+	const struct tabby_bank_change *edit;
+};
+/* Whether old sample n's borrowed points go */
+static inline int tabby_lets_go(const struct tabby_let_go *g, uint32_t n)
+{
+	return n >= 1 && (!g->n || g->n == n) && tabby_song_bank_ownership(g->bank, n) == TABBY_POINTS_BORROWED;
+}
+/* The same for sample n of the edit's new table. One the edit gives a waveform has nothing to lose. */
+static inline int tabby_edit_lets_go(const struct tabby_let_go *g, uint32_t n)
+{
+	return !(g->edit->what[n - 1] & TABBY_EDIT_DATA) && tabby_lets_go(g, tabby_old_number(g->edit, n));
+}
+
 /* The same for an instrument set */
 struct tabby_set_change {
 	tabby_song_instruments *insset;
@@ -316,6 +335,9 @@ struct tabby_song_user {
 	void (*leave)(struct tabby_song_user *u, const struct tabby_song_change *change);
 	/* Swaps it in, under the lock; can't fail and doesn't allocate */
 	void (*commit)(struct tabby_song_user *u, const struct tabby_song_change *change);
+	/* Under the lock: forgets the points that go, in what prepare made too, and stops voices
+	 * if asked. Can come more than once for one call. */
+	void (*let_go)(struct tabby_song_user *u, const struct tabby_let_go *g);
 	/* Frees what prepare made, or after a commit what it replaced */
 	void (*finish)(struct tabby_song_user *u);
 	/* while an edit goes over the users of its three assets, which can be there more
