@@ -249,6 +249,7 @@ static void env_switches(struct env_state *e, const struct bass_env *env)
 {
 	e->sus = (env->flags & BASS_ENV_SUSTAIN) && env->sus_end < env->nodes && env->sus_start <= env->sus_end;
 	e->loop = (env->flags & BASS_ENV_LOOP) && env->loop_end < env->nodes && env->loop_start <= env->loop_end;
+	e->filter = (env->flags & BASS_ENV_FILTER) != 0;
 }
 
 /* The instrument that an IT's envelope starts with, or that an edit gives it */
@@ -362,8 +363,9 @@ static int env_tick_it(struct env_state *e, const struct bass_env *env, int keyo
 	if (e->ended)
 		return value;
 	if (last < 0) {
-		/* without points it reads as 0 from the next tick on */
+		/* without points it works on the pitch, and reads as 0 from the next tick on */
 		e->value = 0;
+		e->filter = 0;
 		e->ended = !volume;
 		return value;
 	}
@@ -1546,12 +1548,12 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	/* frequency */
 	period = ch->period + ch->vib_ofs + ch->arp_ofs;
 	if (ip && ins_mode(en) && bass_env_on(en, ch, 2) && ch->env_off[2] == ENV_NEVER_RAN) {
-		if (ip->env[2].flags & BASS_ENV_FILTER)
+		if (ch->env[2].filter)
 			filter_update(en, ch, 2048);
 	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 2)) {
 		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : xm ? xm_env_tick(&ch->env[2], &ip->env[2], ch->keyon)
 			: env_tick_it(&ch->env[2], &ip->env[2], ch->keyon, 0);
-		if (ip->env[2].flags & BASS_ENV_FILTER) {
+		if (ch->env[2].filter) {
 			filter_update(en, ch, pe);
 		} else if (en->flags & BASS_FMT_LINEAR) {
 			period -= pe - 1024;
@@ -3377,8 +3379,9 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		ch->no_note = 0;
 	si = sample_info(en, smpnum);
 
-	/* a released note's pitch-pan comes from the note it slides to */
-	if (note && slides && !ch->keyon)
+	/* The pitch-pan comes from the note a Gxx slides to when numbers do nothing after a key
+	 * off or cut, and with the playing instrument's number */
+	if (note && slides && (ch->no_note || (c->instr && same)))
 		ch->note = mapped;
 	if (note && slides && !shared && !same && c->instr && ch->off_plain) {
 		/* Gxx with its own memory leaves no released note to another instrument */
@@ -3427,9 +3430,9 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 				restart_it_envelopes(ch, envelopes_carry(ch));
 			take_over_note(ch);
 		}
-		/* another instrument gets the full pass, the same one only the volume, and
-		 * the pan when Gxx has its own memory */
-		note_pass(en, ch, si, 1, !same || !shared);
+		/* a sample that starts gets the full pass, one that plays on only the volume,
+		 * and the pan when Gxx has its own memory */
+		note_pass(en, ch, si, 1, restart || !shared);
 		return;
 	}
 	if (!note && playing && (slides || same)) {

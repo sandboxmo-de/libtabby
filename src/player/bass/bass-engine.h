@@ -70,6 +70,7 @@ struct env_state {
 	/* IT */
 	int on;                 /* whether the instrument it last started with has it on */
 	int loop, sus;          /* whether these are in use, which the envelope looks up at its points */
+	int filter;             /* and whether it works on the filter, not the pitch */
 	int loop_end, sus_end;  /* where they end, in the instrument it started with */
 };
 
