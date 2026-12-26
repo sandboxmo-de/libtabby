@@ -3393,7 +3393,6 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		bass_voice_stop(en, ch, 1);
 		restart_it_envelopes(ch, 1);
 		ch->no_note = 1;
-		note_pass(en, ch, si, 0, 1);
 		return;
 	}
 	if (note && slides && sample_plays(en, smpnum)) {
@@ -3489,8 +3488,8 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
 	 * cell held the channel's current note, the last one that started, so
-	 * the slide turns back toward it */
-	if ((en->b & BASS_B_GXX_INS_NOTE) && (is_it(en) || is_s3m(en)) && c->instr
+	 * the slide turns back toward it. In an IT that takes a note that sounds. */
+	if ((en->b & BASS_B_GXX_INS_NOTE) && ((is_it(en) && ch->v.on) || is_s3m(en)) && c->instr
 	    && !c->note && !ch->no_note) {
 		for (i = 0; i < c->ncmd; i++) {
 			if (c->cmd[i][0] == BC_TONEPORTA) {
