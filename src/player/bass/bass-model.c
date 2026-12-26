@@ -95,6 +95,9 @@ static void copy_song(struct bass_song *bs, const struct tabby_bass_song *m)
 	uint32_t i;
 
 	bs->flags = m->flags & ~(uint32_t)BASS_FMT_S3M_IN_MO3;
+	/* the mark means nothing in these */
+	if (m->flags & (BASS_FMT_IT | BASS_FMT_S3M))
+		bs->flags &= ~(uint32_t)BASS_FMT_MODPLUG;
 	if (m->source == TABBY_SONG_FORMAT_MO3 && (m->flags & BASS_FMT_S3M))
 		bs->flags |= BASS_FMT_S3M_IN_MO3;
 	bs->level = m->level;
