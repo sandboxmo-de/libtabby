@@ -996,14 +996,18 @@ static void volume_acts(struct bass_player *bp, int before)
 }
 
 /* IT: a Vxx or Wxy did the same in its channel's turn. A tremolo or tremor that acts on this
- * tick keeps its volume, and to the right of that channel so does one of the tick before. */
+ * tick keeps its volume, and to the right of that channel so does one of the tick before.
+ * 1.x keeps it past the end of an MO3's track too (see end_tick_offsets). */
 static void volumes_worked_out(struct bass_player *bp)
 {
+	const int x1 = (bp->en.b & BASS_B_EFFECTS_1X) != 0;
 	int c;
 
 	for (c = 0; c < 64; c++) {
 		struct bass_chan *ch = &bp->ch[c];
 
+		if (x1 && ch->cell.past_track)
+			continue;
 		if (ch->trem_tick != bp->en.ticks && (c <= bp->en.volumes_until || ch->trem_tick + 1 != bp->en.ticks))
 			ch->trem_ofs = ch->trem_set = 0;
 	}
