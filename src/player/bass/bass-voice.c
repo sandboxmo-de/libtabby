@@ -3427,8 +3427,8 @@ static int has_porta(const struct bass_cell *c)
 }
 
 /* In IT instrument mode, whether the cell plays an instrument whose map names no sample for the
- * note, or one past the last. Then the number is what later notes without one take, and all else of the channel's
- * tick 0 is left out. */
+ * note, or one past the last. Then the number is what later notes without one take, and all else
+ * of the channel's tick 0 is left out. */
 static int names_no_sample(const struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
 {
 	const int note = c->note && c->note < BASS_NOTE_CUT, n = note ? c->note - 1 : ch->start_note;
