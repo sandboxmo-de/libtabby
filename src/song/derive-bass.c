@@ -982,16 +982,26 @@ static void s3m_mo3_track_ends(const struct tabby_bass_song *bs, const tabby_son
 			out[c].past_track = (uint8_t)tabby_mo3_track_ended(q, p, r, c);
 }
 
-/* A sample's record in an MO3 song with the format word flags (10.5) */
-static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, struct tabby_bass_sample *o)
+/* What the player's pitch reads for a sample's tuning word in an MO3 song with the format word
+ * flags (10.5). Version 5 has the C5 speed itself in an IT with linear slides, where the older
+ * ones have a finetune, which is never the same number. */
+static int32_t mo3_tune(const struct tabby_song_sample *s, uint32_t flags, int ruleset)
+{
+	if (!(flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM)))
+		return (int32_t)(s->mo3_word & 0xF8u);
+	if ((flags & TABBY_BF_IT) && (flags & TABBY_BF_LINEAR) && s->made_from == TABBY_SONG_FORMAT_IT
+		&& s->mo3_word == s->c5speed)
+		return tabby_bass_it_tune(s->mo3_word, ruleset);
+	return (int32_t)s->mo3_word;
+}
+
+/* A sample's record in such a song */
+static void mo3_sample(const struct tabby_song_sample *s, uint32_t flags, int ruleset, struct tabby_bass_sample *o)
 {
 	const uint8_t *r = s->mo3_record;
 	const uint32_t pan = mo3_le16(r + 6);
-	uint32_t word = mo3_le32(r);
 
-	if (!(flags & (0x80 | 0x8)))
-		word &= 0xF8u;
-	o->tune = (int32_t)word;
+	o->tune = mo3_tune(s, flags, ruleset);
 	o->relnote = (int8_t)r[4];
 	o->vol = clamp_max(r[5], 64);
 	o->pan = pan <= 256 ? clamp_max((int)pan, 255) : -1;
@@ -1167,7 +1177,7 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 		if (bank->samples[i].edited || q->mo3_slides_turned)
 			record_of(bs, q, TABBY_SONG_RULES_BASS20, &bank->samples[i], &bs->samples[i]);
 		else
-			mo3_sample(&bank->samples[i], flags, &bs->samples[i]);
+			mo3_sample(&bank->samples[i], flags, TABBY_SONG_RULES_BASS20, &bs->samples[i]);
 
 	/* instruments (10.4) */
 	if (nins) {
@@ -1945,7 +1955,7 @@ static void edited_sample(const struct tabby_bass_kind *k, int ruleset, const st
 	if (bass_loads(s->origin))
 		o->vol = mod ? s->raw_volume : imin(s->raw_volume, 64);
 	if (s->tuning == TABBY_TUNING_MO3 && k->source == TABBY_SONG_FORMAT_MO3 && !(k->turned && word_is_pitch(k))) {
-		o->tune = (int32_t)(k->flags & (TABBY_BF_MOD | TABBY_BF_NOT_XM) ? s->mo3_word : s->mo3_word & 0xF8u);
+		o->tune = mo3_tune(s, k->flags, ruleset);
 		o->relnote = s->mo3_transpose;
 	} else if (xm && s->tuning == TABBY_TUNING_XM) {
 		o->tune = (int32_t)(uint8_t)(((uint8_t)s->finetune & 0xF8) ^ 0x80);
@@ -1975,7 +1985,7 @@ void tabby_bass_sample_record(const struct tabby_bass_kind *k, int ruleset, cons
 		return;
 	}
 	if (s->origin == TABBY_SONG_FORMAT_MO3 && k->source == TABBY_SONG_FORMAT_MO3 && from == to) {
-		mo3_sample(s, k->flags, o);
+		mo3_sample(s, k->flags, ruleset, o);
 		if (k->turned && word_is_pitch(k))
 			o->tune = word_from_c5(k, ruleset, s);
 		return;

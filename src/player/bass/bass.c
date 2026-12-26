@@ -2051,7 +2051,7 @@ void bass_pitch_tables(struct bass_engine *en)
  * the IT tunings with linear slides, the piece size and the gain */
 static void apply_flags(struct bass_player *bp)
 {
-	const int x1 = (bp->en.b & BASS_B_PITCH_1X) != 0;
+	const int ruleset = bp->en.b & BASS_B_PITCH_1X ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20;
 	int i;
 
 	take_song(bp);
@@ -2059,7 +2059,18 @@ static void apply_flags(struct bass_player *bp)
 	if (bp->seq->profile.format == TABBY_SONG_FORMAT_IT && (bp->bs->flags & BASS_FMT_LINEAR)) {
 		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
 			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed,
-				x1 ? TABBY_SONG_RULES_BASS18 : TABBY_SONG_RULES_BASS20);
+				ruleset);
+		}
+	} else if (bp->seq->profile.format == TABBY_SONG_FORMAT_MO3 && (bp->bs->flags & BASS_FMT_IT)
+		&& (bp->bs->flags & BASS_FMT_LINEAR)) {
+		struct tabby_bass_kind kind;
+		struct tabby_bass_sample info;
+
+		/* a version 5 file has C5 speeds here too */
+		bass_player_kind(bp, &kind);
+		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
+			tabby_bass_sample_record(&kind, ruleset, tabby_song_bank_sample(bp->bank, (uint32_t)i), &info);
+			bp->bs->samples[i].tune = (uint32_t)info.tune;
 		}
 	}
 	if (bp->en.rate)
