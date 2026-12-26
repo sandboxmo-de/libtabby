@@ -3561,15 +3561,21 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 		slide_vc(en, ch, tick, tick || !first);
 }
 
-/* Whether an IT's Qxy plays the sample again on this tick */
-static int retriggers(const struct bass_chan *ch)
+/* An IT's voice that has faded out is gone, unless a Qxy plays the sample again on this very
+ * tick. The Qxy counts either way. */
+static void faded_out(struct bass_chan *ch)
 {
-	int i;
+	int i, stays = 0;
 
 	for (i = 0; i < ch->cell.ncmd; i++)
-		if (ch->cell.cmd[i][0] == BC_RETRIG)
-			return ch->v.on && !ch->new_note && ch->retrig <= 1;
-	return 0;
+		if (ch->cell.cmd[i][0] == BC_RETRIG && ch->v.on && !ch->new_note) {
+			stays = ch->retrig <= 1;
+			if (!stays)
+				ch->retrig--;
+			break;
+		}
+	ch->stop_next = 0;
+	ch->v.on = stays;
 }
 
 static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
@@ -3609,10 +3615,8 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 	}
 	if (is_it(en)) {
 		/* a voice that has faded out was still there for the row to find */
-		if (ch->stop_next) {
-			ch->stop_next = 0;
-			ch->v.on = retriggers(ch);
-		}
+		if (ch->stop_next)
+			faded_out(ch);
 		if (ch->av_on)
 			it_autovibrato(en, ch);
 		/* In instrument mode nothing acts beside a note that comes before any number,
