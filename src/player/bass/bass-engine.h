@@ -120,6 +120,7 @@ struct bass_chan {
 	int sgv_smp;            /* and its sample, which after a Gxx needn't be the one that plays */
 	struct env_state env[3];
 	int env_off[3];         /* S77/S79/S7B: ENV_STOPPED or ENV_NEVER_RAN, 0 for one that runs */
+	int env_carried[3];     /* IT: the last note took it over from the one before */
 	int vib_ofs, arp_ofs, trem_ofs, panbr_ofs;
 	int vib_store;          /* the offset of the last vibrato tick that computed one, but not in a 2.x IT */
 	int vc_vib;             /* XM: the offset of a volume column's Bx is there, until something ends it */
@@ -147,9 +148,7 @@ struct bass_chan {
 	                         * 1.x starts the sample of a Gxx's note again */
 	int slid_smp;           /* the sample that 1.x compares the sample of a Gxx's note with: the one
 	                         * that plays, or with old effects that of a key off's number */
-	int named;              /* sample mode: the number that a cell named last, unless a key off or note
-	                         * cut kept it from doing anything */
-	int ignored;            /* IT instrument mode: a number that a key off or note cut kept from
+	int ignored;            /* a number that a key off or note cut kept from
 	                         * doing anything. The next note without one takes it. */
 	int no_dup;             /* IT: a key off without a number: the note is no duplicate of others */
 	/* the formats but IT; has_sample is for XM, MOD and MTM: */

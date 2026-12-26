@@ -2344,7 +2344,7 @@ static int blank_patterns(const char *dir)
 /* The p-mtm-*.mtm modules, and MO3s made from some of them, which play the
  * same, or the p-mod-*.mod and the p-xm*-*.xm. One line for each and rule set: the frames of its first 8 seconds at
  * 44100 Hz without looping, and the hash of the 16-bit output in calls of 4096
- * frames. write prints the lines, otherwise they're compared with the list.
+ * frames, the last one of what's left. A rounding can depend on where a call ends. write prints the lines, otherwise they're compared with the list.
  * The lines are retail BASS's. p-xm-gvol.xm isn't in the list, because libtabby is off
  * by 1 from it in a few frames. */
 static int rules(const char *list, int n, char **files, int write)
@@ -2356,7 +2356,6 @@ static int rules(const char *list, int n, char **files, int write)
 		return 1;
 	for (i = 0; i < n; i++)
 		for (k = 0; k < 2; k++) {
-			static int16_t buf[2 * 4096];
 			const char *slash = strrchr(files[i], '/'), *name = slash ? slash + 1 : files[i];
 			char hex[65] = "refused", line[256], want[256];
 			unsigned long done = 0;
@@ -2373,16 +2372,9 @@ static int rules(const char *list, int n, char **files, int write)
 			po.rate = 44100;
 			if (tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK) {
 				struct sha256 h;
-				size_t got = 4096;
 
 				sha256_init(&h);
-				while (done < 8 * 44100 && got == 4096) {
-					got = tabby_player_render(p, buf, 4096, TABBY_PLAYER_S16);
-					if (done + got > 8 * 44100)
-						got = 8 * 44100 - done;
-					sha256_update(&h, buf, got * 4);
-					done += (unsigned long)got;
-				}
+				done = (unsigned long)render_hash(p, 8 * 44100, 4096, TABBY_PLAYER_S16, &h);
 				sha256_hex(&h, hex);
 				tabby_player_destroy(p);
 			}
