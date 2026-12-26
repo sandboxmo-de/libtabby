@@ -222,6 +222,8 @@ enum {
 	TABBY_EDIT_LOOPS = 0x04,
 	TABBY_EDIT_GLOBAL_VOLUME = 0x08,
 	TABBY_EDIT_STOP = 0x10,           /* voices on it stop */
+	TABBY_EDIT_LENT = 0x20,           /* the host lent the waveform. It can still change it after
+	                                     prepare, so only the commit reads it. */
 };
 
 /* What an edit does to a bank. was and now have the bank's records before and after,

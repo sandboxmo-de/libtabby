@@ -2325,6 +2325,16 @@ static int samples_prepare(struct bass_player *bp, struct bass_edit_records *er,
 			continue;
 		}
 		er->made[n] = 1;
+		if (c->what[n - 1] & TABBY_EDIT_LENT) {
+			/* the commit fills it in (lent_samples) */
+			if (!bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->bs->flags, NULL, 0))
+				continue;
+			s->win_bytes = BASS_WINDOW_BYTES;
+			s->win = tabby_song_mem_alloc(bp->mem, s->win_bytes);
+			if (!s->win)
+				return -1;
+			continue;
+		}
 		edge = tabby_song_edge_bass(&c->now, (uint32_t)n);
 		if (!bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->bs->flags, edge ? edge->ov : NULL,
 		    edge ? edge->count : 0))
@@ -2482,6 +2492,27 @@ static uint32_t new_instrument(const struct tabby_set_change *c, const tabby_son
 	return c && c->insset == set ? tabby_new_instrument(c, (uint32_t)n) : (uint32_t)n;
 }
 
+/* Finishes the new records of samples whose points the host lent */
+static void lent_samples(struct bass_player *bp, struct bass_records *r, const struct tabby_bank_change *c)
+{
+	int n;
+
+	for (n = 1; n <= r->nsmp; n++) {
+		struct bass_smp *s = &r->smp[n];
+		int16_t *const win = s->win;
+		const struct tabby_edge_bass *edge;
+
+		if (!(c->what[n - 1] & TABBY_EDIT_LENT) || !win)
+			continue;
+		edge = tabby_song_edge_bass(&c->now, (uint32_t)n);
+		bass_smp_setup(s, &c->now.samples[n - 1], bp->en.b, bp->bs->flags, edge->ov, edge->count);
+		/* it has room for the longest window */
+		s->win = win;
+		s->win_bytes = BASS_WINDOW_BYTES;
+		bass_smp_window(s, bp->en.b, edge->ov, edge->count);
+	}
+}
+
 /* Puts the new records in, and moves every voice and channel over to them */
 static void records_commit(struct bass_player *bp, int i, const struct tabby_song_change *edit)
 {
@@ -2491,7 +2522,9 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 	int c;
 
 	get_records(bp, i, &old);
-	if (!er->samples) {
+	if (er->samples) {
+		lent_samples(bp, r, change);
+	} else {
 		r->samples = old.samples;
 		r->nsamples = old.nsamples;
 		r->samples_bytes = old.samples_bytes;
