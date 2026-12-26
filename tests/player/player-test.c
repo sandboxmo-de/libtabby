@@ -2344,7 +2344,7 @@ static int blank_patterns(const char *dir)
  * 44100 Hz without looping, and the hash of the 16-bit output in calls of 4096
  * frames, the last one of what's left. A rounding can depend on where a call ends. write prints the lines, otherwise they're compared with the list.
  * The lines are retail BASS's. p-xm-gvol.xm isn't in the list, because libtabby is off
- * by 1 from it in a few frames. */
+ * by 1 from it in a few frames. A line with "-" for its frames has no result to compare. */
 static int rules(const char *list, int n, char **files, int write)
 {
 	FILE *f = fopen(list, write ? "w" : "r");
@@ -2355,7 +2355,7 @@ static int rules(const char *list, int n, char **files, int write)
 	for (i = 0; i < n; i++)
 		for (k = 0; k < 2; k++) {
 			const char *slash = strrchr(files[i], '/'), *name = slash ? slash + 1 : files[i];
-			char hex[65] = "refused", line[256], want[256];
+			char hex[65] = "refused", line[256], want[256], none[256];
 			unsigned long done = 0;
 			struct tabby_song song;
 			struct tabby_player_options po;
@@ -2378,9 +2378,10 @@ static int rules(const char *list, int n, char **files, int write)
 			}
 			tabby_song_release(&song);
 			snprintf(line, sizeof(line), "%s %s %lu %s\n", name, configs[k].name, done, hex);
+			snprintf(none, sizeof(none), "%s %s -\n", name, configs[k].name);
 			if (write) {
 				fputs(line, f);
-			} else if (!fgets(want, sizeof(want), f) || strcmp(line, want) != 0) {
+			} else if (!fgets(want, sizeof(want), f) || (strcmp(line, want) != 0 && strcmp(none, want) != 0)) {
 				fprintf(stderr, "FAIL rules: %s", line);
 				bad++;
 			}
