@@ -66,11 +66,12 @@ static double m_cut_120(int x) { return sb_f64_exp2(-(double)x / 120.0); }
 
 /* The two that a note asks for every tick, kept for the next one: a pitch
  * envelope is often on a level stretch, and an arpeggio has 16 offsets */
-static double penv_factor(struct bass_chan *ch, int pe)
+static double penv_factor(const struct bass_engine *en, struct bass_chan *ch, int pe)
 {
 	if (pe != ch->penv || ch->penv_factor == 0) {
 		ch->penv = pe;
-		ch->penv_factor = m_penv(pe);
+		/* 2.x has an octave up in an IT as it has an arpeggio's */
+		ch->penv_factor = pe == 1792 && is_it(en) && !(en->b & BASS_B_EFFECTS_1X) ? 0.4999999 : m_penv(pe);
 	}
 	return ch->penv_factor;
 }
@@ -1572,7 +1573,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		} else if (en->flags & BASS_FMT_LINEAR) {
 			period -= pe - 1024;
 		} else {
-			period = to_i32((double)period * penv_factor(ch, pe));
+			period = to_i32((double)period * penv_factor(en, ch, pe));
 		}
 	}
 
