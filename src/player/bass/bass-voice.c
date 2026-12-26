@@ -2980,11 +2980,12 @@ static void look_at_effects(struct bass_engine *en, struct bass_chan *ch, const 
 	}
 	if (e->has_offset)
 		e->offset = (uint32_t)ch->mem_o * 256 + (it ? (uint32_t)ch->mem_ohigh * 65536 : 0);
-	/* In sample mode a Zxx takes effect before the cell's note does, so the fade-out
-	 * the note mixes ahead for the voice it replaces already runs through the new
-	 * coefficients. In instrument mode it does so only before a note cut. Running it
-	 * again with the effects changes nothing. */
-	if (it && ch->v.on && (!it_ins_mode(en) || c->note == BASS_NOTE_CUT))
+	/* A Zxx takes effect before a key off or note cut, before a note in sample mode, and
+	 * before the note of a Gxx with its own memory. The fade-out that's mixed ahead for the
+	 * voice that ends then already runs through the new coefficients. Running it again with
+	 * the effects changes nothing. */
+	if (it && ch->v.on && (c->note >= BASS_NOTE_CUT
+	    || (e->porta ? !(en->flags & BASS_FMT_GXXSHARES) : !it_ins_mode(en))))
 		for (i = 0; i < c->ncmd; i++)
 			if (c->cmd[i][0] == BC_MIDI)
 				apply_zxx(en, ch, c->cmd[i][1]);
