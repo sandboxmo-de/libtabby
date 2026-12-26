@@ -489,7 +489,14 @@ $(TESTDIR)/live-test-tsan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTD
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
 		tests/player/live-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
+# Both make the same calls in the same songs, with every player. In the first the threads take
+# turns at the lock, which takes about half an hour. In the second the rendering thread keeps the
+# lock for as long as the system lets it, so the songs play about ten times as far. That takes
+# most of a day.
 check-live-tsan: $(TESTDIR)/live-test-tsan
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan turns $(LIVE_THREAD_FILES)
+
+check-live-tsan-long: $(TESTDIR)/live-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan threads $(LIVE_THREAD_FILES)
 
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
@@ -611,5 +618,5 @@ clean:
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
-	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan bench-live \
+	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan check-live-tsan-long bench-live \
 	check-reach sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan

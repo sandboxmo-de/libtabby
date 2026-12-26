@@ -59,7 +59,8 @@ make check-player-asan # the player tests under AddressSanitizer and UndefinedBe
 make check-it-player-asan # the same for the IT-rules player's tests
 make check-edit-asan   # the same for the edit tests
 make check-live-asan   # the same for transport, recorded notes and previews
-make check-live-tsan   # notes and transport beside a rendering thread, under ThreadSanitizer
+make check-live-tsan   # notes, transport and edits beside a rendering thread, under ThreadSanitizer, half an hour
+make check-live-tsan-long # the same with ten times the rendering, most of a day
 make bench-live        # a preview pool's memory and what its render calls cost
 make check-edit-tsan   # edits beside rendering threads, under ThreadSanitizer
 make sbx SANDBOX_DIR=...   # the Sandbox back end, libtabby-sbx.a (check-sbx, check-sbx-asan and check-sbx-tsan test it)
