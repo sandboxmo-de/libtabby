@@ -600,7 +600,7 @@ static int random_pan(struct bass_engine *en, int base, int rp)
  * sample global volume with the instrument's and its random volume (vol),
  * then the random pan (pan); the pan-only pass skips the volume. si is the
  * sample the instrument has for the note, which beside a Gxx needn't be the one
- * that plays, and note the one the pitch-pan is from. */
+ * that plays, and note the one the pitch-pan is from, as a cell has it. */
 static void note_pass(struct bass_engine *en, struct bass_chan *ch, const struct bass_sample_info *si, int vol, int pan,
 	int note)
 {
@@ -3412,7 +3412,7 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	restart_it_envelopes(ch, envelopes_carry(ch));
 	take_over_note(ch);
 	ch->slid_smp = smpnum;
-	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->note);
+	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->start_note);
 }
 
 /* whether the cell has a Gxx or Lxx */
@@ -3544,7 +3544,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 			/* a sample that starts brings its volume and pan */
 			if (restart) {
 				instrument_defaults(en, ch, n, 0);
-				note_pass(en, ch, si, 1, 1, ch->note);
+				note_pass(en, ch, si, 1, 1, ch->start_note);
 			}
 			return;
 		}
@@ -3562,7 +3562,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		}
 		/* a sample that starts gets the full pass, one that plays on only the volume,
 		 * and the pan when Gxx has its own memory */
-		note_pass(en, ch, si, 1, restart || !shared, restart || !from_cell ? ch->note : mapped);
+		note_pass(en, ch, si, 1, restart || !shared, restart || !from_cell ? ch->start_note : n);
 		return;
 	}
 	if (!note && playing && (slides || same)) {
@@ -3573,7 +3573,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		if (slides ? shared : old)
 			restart_it_envelopes(ch, envelopes_carry(ch));
 		take_over_note(ch);
-		note_pass(en, ch, si, 1, slides ? shared : old, ch->note);
+		note_pass(en, ch, si, 1, slides ? shared : old, ch->start_note);
 		/* another instrument's envelopes go on from where the last one's are, but an
 		 * empty volume envelope ends the note */
 		if (!same && ch->env[0].on && !ch->ip->env[0].nodes)
@@ -3590,9 +3590,9 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	ch->gliss_pos = ch->period;
 	/* a pan-only pass, then with an instrument a full one */
 	if (note)
-		note_pass(en, ch, si, 0, 1, ch->note);
+		note_pass(en, ch, si, 0, 1, ch->start_note);
 	if (c->instr)
-		note_pass(en, ch, si, 1, 1, ch->note);
+		note_pass(en, ch, si, 1, 1, ch->start_note);
 }
 
 static void ins_or_sample_cell(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c)
