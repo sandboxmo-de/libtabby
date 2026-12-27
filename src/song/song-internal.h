@@ -469,6 +469,7 @@ struct tabby_import {
 	int partial;          /* TABBY_SONG_OOM_PARTIAL */
 	int (*borrow)(void *user, struct tabby_song_points *p);   /* the host's, or NULL */
 	void *borrow_user;
+	int other_points;     /* IT: BASS reads the current sample's record as other points than the IT rules do */
 	uint32_t moved_from;  /* MOD: the first sample whose data BASS looks for somewhere else, or 0 */
 	tabby_song_sequence *q;
 	tabby_song_instruments *ins;

@@ -515,7 +515,7 @@ static int bass_differs(struct tabby_import *imp, uint32_t n, const struct tabby
 	const int clamped = imp->adpcm_clamped;
 	int differs;
 
-	if (imp->moved_from && n >= imp->moved_from)
+	if (imp->other_points || (imp->moved_from && n >= imp->moved_from))
 		return 1;
 	if (imp->cut_samples && !tabby_rd_avail(&imp->rd, bytes))
 		return 1;

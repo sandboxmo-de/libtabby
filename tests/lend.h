@@ -28,6 +28,7 @@
 struct lent_sample {
 	const void *points;      /* NULL: nothing to lend */
 	uint32_t frames, flags;
+	int differs;             /* the last import that asked said bass_differs */
 	void *block;
 	size_t block_bytes;
 };
@@ -168,8 +169,10 @@ static int lender_make(struct lender *l, const tabby_song_bank *b)
 static int lender_borrow(void *user, struct tabby_song_points *p)
 {
 	struct lender *l = (struct lender *)user;
-	const struct lent_sample *s = p->number >= 1 && p->number <= l->count ? &l->s[p->number - 1] : NULL;
+	struct lent_sample *s = p->number >= 1 && p->number <= l->count ? &l->s[p->number - 1] : NULL;
 
+	if (s)
+		s->differs = p->bass_differs;
 	l->asked++;
 	l->differs += p->bass_differs != 0;
 	l->estimates += p->estimate != 0;

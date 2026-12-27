@@ -1243,6 +1243,24 @@ static int borrow_one(const char *name, const unsigned char *data, size_t size, 
 	return bad;
 }
 
+/* Where BASS's points aren't the IT rules' ones, the import has to say so */
+static int borrow_says(const char *name, int ruleset, const struct lender *l, const struct lender *it)
+{
+	uint32_t i;
+	int bad = 0;
+
+	for (i = 0; i < l->count; i++) {
+		const struct lent_sample *b = &l->s[i], *s = i < it->count ? &it->s[i] : NULL;
+
+		if (!b->points || b->differs)
+			continue;
+		BORROW_CHECK(s && s->points && s->frames == b->frames && s->flags == b->flags
+			&& !memcmp(s->points, b->points, lend_bytes(b->frames, b->flags)), "sample %u has other points for BASS",
+			(unsigned)i + 1);
+	}
+	return bad;
+}
+
 static int borrow_file(const char *name, const unsigned char *data, size_t size, struct borrow_counts *n)
 {
 	struct lender it;
@@ -1271,6 +1289,7 @@ static int borrow_file(const char *name, const unsigned char *data, size_t size,
 			bad += borrow_one(name, data, size, ruleset, &l, want, bytes, n);
 			BORROW_CHECK(k != -1 || !l.lent, "lent some after all");
 		}
+		bad += borrow_says(name, ruleset, &l, &it);
 		l.only = 0;
 		for (k = 1; k < LEND_SPOILS; k++) {
 			l.spoil = k;
@@ -1305,6 +1324,15 @@ static int case_borrow(const char *dir)
 		if (!d)
 			continue;
 		bad += borrow_file(v[i].name, d, size, &c);
+		/* an IT's samples without their marks, which only BASS reads */
+		if (size > 4 && !memcmp(d, "IMPM", 4)) {
+			size_t at;
+
+			for (at = 4; at + 4 <= size; at++)
+				if (!memcmp(d + at, "IMPS", 4))
+					d[at] = 'X';
+			bad += borrow_file(v[i].name, d, size, &c);
+		}
 		free(d);
 	}
 	printf("%s borrow: %lu imports, %lu samples lent, %lu asked for with other points for BASS, %lu with an "
