@@ -709,6 +709,9 @@ enum {
 	TABBY_BASS_IT_VOLCOL_SLIDE = 0x30,   /* parameter 0..39 */
 	TABBY_BASS_IT_VOLCOL_PITCH_DOWN = 0x31,
 	TABBY_BASS_IT_VOLCOL_PITCH_UP = 0x32,
+	/* libtabby's own: the pan of an S3M's Xxx that's surround on 2.0 (SPEC-load-s3m 8.8). Unlike
+	 * S91, a later S00 doesn't repeat it. */
+	TABBY_BASS_SURROUND = 0xFF,
 };
 
 #define TABBY_BASS_NOTE_OFF 0xFF

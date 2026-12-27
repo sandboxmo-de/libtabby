@@ -354,7 +354,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_XM_MOD_FILES)
 		add_test(NAME player-xm-mod-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/xm-mod-renders.txt ${TABBY_XM_MOD_FILES})
-		foreach(kind add again cutnum cutnum2 numg numlast pansur r rows s60 s9f s9i sur26 tempo ticks time vibmiss vibnum volpan)
+		foreach(kind add again cutnum cutnum2 numg numlast pansur r rows s60 s9f s9i sur169 sur26 tempo ticks time vibmiss vibnum volpan)
 			file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${kind}-*.s3m)
 			list(APPEND TABBY_S3M_FILES ${files})
 		endforeach()
@@ -441,7 +441,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
 		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES}
 			${TABBY_NOTE_VALUE_FILES})
-		file(GLOB TABBY_S3M_PAN_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-volpan-???.s3m)
+		file(GLOB TABBY_S3M_PAN_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-volpan-???.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-sur169-v169-*.s3m)
+		# the IT form of an S3M's cell has no place for SA1
+		list(FILTER TABBY_S3M_PAN_FILES EXCLUDE REGEX "-v169-sa1-")
 		add_test(NAME edit-s3m-pans COMMAND tabby-edit-test s3m-pans ${TABBY_S3M_PAN_FILES})
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)

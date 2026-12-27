@@ -2013,6 +2013,10 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			ch->surround = 0;
 		}
 		break;
+	case BC_SURROUND:
+		if (!tick && first)
+			ch->surround = 1;
+		break;
 	case BC_VCSLIDE: {
 		const int kind = p / 10;
 		int amt = p % 10;
