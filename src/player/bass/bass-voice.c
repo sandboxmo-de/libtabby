@@ -3080,7 +3080,8 @@ static void plain_off(const struct bass_engine *en, struct bass_chan *ch, int n)
 }
 
 /* A note cut in an S3M's or IT's cell. In an IT, one that a Qxy takes the place of counts as a
- * key off for 1.x, and a number beside either waits for a note without one. */
+ * key off for 1.x, and a number beside either waits for a note without one. In an S3M the
+ * number becomes the channel's right away. */
 static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
 	const struct cell_effects *e)
 {
@@ -3097,6 +3098,8 @@ static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct 
 	}
 	if (c->instr && is_it(en))
 		ch->ignored = c->instr;
+	else if (c->instr)
+		ch->ins = c->instr;
 	if (!slides)
 		ch->no_note = 1;
 	else if (!is_it(en))
