@@ -246,10 +246,13 @@ BORROW_CASES = borrow borrow-edit borrow-fuzz
 SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt ult far mdl psm
 # Fuzzed in full by check-song-fuzz-long, and with fewer cuts and damaged copies by check
 SONG_FUZZ_LONG = 669 mtm stm okt ult far mdl psm
+# tests/song/given has files that no generator here makes, with lines that came with them
+SONG_GIVEN = mdl psm
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
 	for v in $(filter-out it,$(SONG_VECTORS)); do $(TESTDIR)/song-test vectors tests/song/vectors/$$v || exit 1; done
+	for v in $(SONG_GIVEN); do $(TESTDIR)/song-test vectors tests/song/given/$$v || exit 1; done
 
 check-song-oom: $(TESTDIR)/song-test
 	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test oom tests/song/vectors/$$v || exit 1; done
@@ -282,6 +285,7 @@ check-player-borrow: $(TESTDIR)/player-test $(TESTDIR)/it-player-test $(TESTDIR)
 # so it isn't part of check.
 check-song-fuzz-long: $(TESTDIR)/song-test
 	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
+	for v in $(SONG_GIVEN); do $(TESTDIR)/song-test fuzz tests/song/given/$$v || exit 1; done
 
 # Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
 # fuzz case alone takes a minute or two this way.
@@ -295,6 +299,8 @@ check-song-asan: $(TESTDIR)/song-test-asan
 	for c in $(SONG_CASES) oom fuzz $(BORROW_CASES); do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
 	for v in $(filter-out it,$(SONG_VECTORS)); do for c in vectors oom fuzz $(BORROW_CASES); do \
 		$(TESTDIR)/song-test-asan $$c tests/song/vectors/$$v || exit 1; done; done
+	for v in $(SONG_GIVEN); do for c in vectors fuzz; do \
+		$(TESTDIR)/song-test-asan $$c tests/song/given/$$v || exit 1; done; done
 
 # Regenerates the song model's code page tables and vectors and compares them with the
 # committed ones. Needs Python 3, so it isn't part of check.
