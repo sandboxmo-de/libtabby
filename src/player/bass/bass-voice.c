@@ -1044,7 +1044,8 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
 	ch->vib_ofs = ch->arp_ofs = 0;
 	ch->vc_vib = 0;
-	if (!is_ft(en) && !(en->b & BASS_B_VIBRATO_1X) && !(is_it(en) && how != START_BY_NOTE))
+	/* on 2.x only a note starts the vibrato again, and not one that a Gxx slides to */
+	if (!is_ft(en) && !(en->b & BASS_B_VIBRATO_1X) && how == START_BY_NOTE)
 		ch->vib_pos = 0;
 	/* autovibrato: the position starts one step into the cycle */
 	ch->av_acc = 0;
@@ -3025,6 +3026,8 @@ static void sample_note(struct bass_engine *en, struct bass_chan *ch, int n, con
 
 	if (!sample_plays(en, smpnum)) {
 		no_sample(en, ch, 0, smpnum);
+		if (!is_it(en) && how == START_BY_NOTE && !(en->b & BASS_B_VIBRATO_1X))
+			ch->vib_pos = 0;
 		/* a number alone can play it later */
 		if (is_it(en) || how != START_BY_GXX)
 			ch->start_note = n;
