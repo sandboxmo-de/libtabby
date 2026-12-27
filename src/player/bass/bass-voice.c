@@ -3289,8 +3289,9 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	}
 	smpnum = map_note(en, ch->ins, n, &mapped);
 	if (!it) {
-		/* in an S3M's MO3 the number of a key off counts as the sample that plays */
-		other = c->instr && smpnum != ch->slid_smp;
+		/* 2.x goes by the number named last, 1.x by the sample that plays, or that of a
+		 * key off's number in an MO3 */
+		other = c->instr && (en->b & BASS_B_EFFECTS_1X ? smpnum != ch->slid_smp : !same);
 	} else if (note && slides) {
 		if (!shared && c->instr && !same && ch->off_plain) {
 			if (retrig_saves_slide(en, ch, num, &e))
