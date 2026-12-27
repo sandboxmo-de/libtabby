@@ -3458,7 +3458,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	const struct bass_sample_info *si;
 	int num, same, slides, smpnum, mapped, restart, from_cell;
 
-	if (names_no_sample(en, ch, c)) {
+	if ((c->note || c->instr) && names_no_sample(en, ch, c)) {
 		ch->no_sample = 1;
 		return;
 	}
@@ -3754,11 +3754,6 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		channel_row(en, ch, &ch->cell, first);
 	}
 	if (is_it(en)) {
-		/* a cell without a sample to play does nothing on its tick 0 */
-		const int lost = ch->no_sample && !et && first;
-
-		if (lost)
-			before_delayed_cell(en, ch, tick, 1);
 		/* a voice that has faded out was still there for the row to find */
 		if (ch->stop_next)
 			faded_out(ch);
@@ -3766,8 +3761,13 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 			it_autovibrato(en, ch);
 		/* In instrument mode nothing acts beside a note that comes before any number,
 		 * but the ticks after it still learn the parameters. */
-		if (lost || (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en)))
+		if (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en))
 			return;
+		/* a cell without a sample to play does nothing on its tick 0 */
+		if (ch->no_sample && !et && first) {
+			before_delayed_cell(en, ch, tick, 1);
+			return;
+		}
 	}
 	channel_effects(en, ch, &ch->cell, et, first);
 	/* when the row repeats, the volume column slides on the tick the cell plays too */
