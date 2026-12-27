@@ -2335,6 +2335,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		int hi, lo;
 		if (reads && p)
 			ch->mem_p = p;
+		/* after surround it slides from the far left */
+		if (ch->surround)
+			ch->pan = 0;
 		hi = ch->mem_p >> 4;
 		lo = ch->mem_p & 15;
 		if (lo == 15 && hi) {
