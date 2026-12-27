@@ -721,18 +721,24 @@ static void s3m_pan(struct tabby_bass_cell *out, int p, int rule1x)
 		add_cmd(out, TABBY_BASS_SET_PAN, imin(2 * p, 255));
 }
 
-/* The player's cell for one of those */
+/* The player's cell for one of those. A pan v in the volume column is an X with 4 * v, before
+ * the effect. */
 static void s3m_bass_cell(struct tabby_song_cell *cell, int dropped, int rule1x, struct tabby_bass_cell *out)
 {
-	int pan = -1;
+	const unsigned fx = cell->type[1];
+	const int vol_pan = cell->type[0] == TABBY_CMD_IT_PAN;
 
-	if (cell->type[1] == TABBY_CMD_S3M_X) {
-		pan = cell->param[1];
+	if (vol_pan)
+		cell->type[0] = TABBY_CMD_NONE;
+	if (vol_pan || fx == TABBY_CMD_S3M_X)
 		cell->type[1] = TABBY_CMD_NONE;
-	}
 	derive_cell(cell, dropped, out);
-	if (pan >= 0)
-		s3m_pan(out, pan, rule1x);
+	if (vol_pan && !dropped)
+		s3m_pan(out, 4 * cell->param[0], rule1x);
+	if (fx == TABBY_CMD_S3M_X)
+		s3m_pan(out, cell->param[1], rule1x);
+	else if (vol_pan && !add_xm_type(out, fx, cell->param[1]))
+		add_it_effect(out, fx, cell->param[1]);
 }
 
 /* The stored cells count, so an SAx or an SC0 alone makes a channel used */
