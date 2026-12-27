@@ -716,7 +716,7 @@ static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint3
 static void s3m_pan(struct tabby_bass_cell *out, int p, int rule1x)
 {
 	if (p == 0xA4 && !rule1x)
-		add_it_effect(out, TABBY_CMD_IT_LETTER('S'), 0x91);
+		add_cmd(out, TABBY_BASS_SURROUND, 0);
 	else
 		add_cmd(out, TABBY_BASS_SET_PAN, imin(2 * p, 255));
 }
@@ -941,7 +941,8 @@ static void mo3_bass_cell(const uint8_t *c, unsigned count, struct tabby_bass_ce
 		} else if (k == 0x02) {
 			out->instrument = (uint8_t)((v + 1) & 255);
 		} else if (k != 0) {
-			add_cmd(out, (uint16_t)k, (int)v);
+			/* BASS has nothing for 254 or 255 in a track, and 255 is TABBY_BASS_SURROUND here */
+			add_cmd(out, (uint16_t)(k == 255 ? 254 : k), (int)v);
 		}
 	}
 }
@@ -973,8 +974,8 @@ static void s3m_mo3_pan(struct tabby_bass_cell *out, int rule1x)
 		if (out->cmd[i] != TABBY_BASS_SET_PAN)
 			continue;
 		if (out->param[i] == 0xA4 && !rule1x) {
-			out->cmd[i] = TABBY_BASS_IT_SPECIAL;
-			out->param[i] = 0x91;
+			out->cmd[i] = TABBY_BASS_SURROUND;
+			out->param[i] = 0;
 		} else {
 			out->param[i] = (uint8_t)imin(2 * out->param[i], 255);
 		}

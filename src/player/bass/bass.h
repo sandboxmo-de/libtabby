@@ -108,6 +108,7 @@ enum {
 	BC_VCSLIDE = 0x30,      /* IT volume column a-d: 0-9 a, 10-19 b, 20-29 c, 30-39 d */
 	BC_VCPORTADOWN = 0x31,  /* IT volume column e */
 	BC_VCPORTAUP = 0x32,    /* IT volume column f */
+	BC_SURROUND = 0xFF,     /* not BASS's number: S3M XA4 on 2.0, which S00 doesn't repeat */
 };
 
 struct bass_env {

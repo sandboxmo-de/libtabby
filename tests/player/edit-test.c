@@ -7635,7 +7635,7 @@ static void read_pans(const char *name, const struct tabby_bass_kind *kind, int 
 		pan = (s3m ? 8 : 4) * n > 255 ? 255 : (s3m ? 8 : 4) * n;
 		tabby_bass_note_cell(kind, &in, &typed);
 		if (s3m && n == 41 && !rule1x)
-			CHECK(typed.count == 2 && typed.cmd[0] == TABBY_BASS_IT_SPECIAL && typed.param[0] == 0x91, "%s: p41 isn't surround", name);
+			CHECK(typed.count == 2 && typed.cmd[0] == TABBY_BASS_SURROUND, "%s: p41 isn't surround", name);
 		else
 			CHECK(typed.count == 2 && typed.cmd[0] == TABBY_BASS_SET_PAN && typed.param[0] == pan, "%s: p%02d is pan %d", name, n, typed.param[0]);
 		if (!s3m)

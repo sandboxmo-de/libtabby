@@ -302,7 +302,11 @@ def bass(c, dropped, dropfx, rule1x):
         bn = note + 1
     cmds = []
     if vol:
-        cmds.append((0x0B, min(vol[1] * 4, 255)) if vol[0] == 'p' else (0x0F, min(vol[1], 64)))
+        # a pan is an X with 4 times as much; 0xFF is libtabby's own, for the surround of XA4
+        if vol[0] != 'p':
+            cmds.append((0x0F, min(vol[1], 64)))
+        else:
+            cmds.append((0xFF, 0) if vol[1] == 41 and not rule1x else (0x0B, min(vol[1] * 8, 255)))
     if fx and fx[0] != '-':
         t, p = fx
         if t == 'K':
@@ -314,7 +318,7 @@ def bass(c, dropped, dropfx, rule1x):
         elif t == 'sC' or t == 'sV':
             cmds.append((LETTER[t[1]], p))
         elif t == 'sX':
-            cmds.append((0x2B, 0x91) if p == 0xA4 and not rule1x else (0x0B, min(2 * p, 255)))
+            cmds.append((0xFF, 0) if p == 0xA4 and not rule1x else (0x0B, min(2 * p, 255)))
         else:
             cmds.append((LETTER[t], p))
     return bn, ins, cmds
