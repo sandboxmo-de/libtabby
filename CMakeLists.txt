@@ -354,7 +354,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_XM_MOD_FILES)
 		add_test(NAME player-xm-mod-rules COMMAND tabby-player-test rules
 			${PROJECT_SOURCE_DIR}/tests/player/xm-mod-renders.txt ${TABBY_XM_MOD_FILES})
-		foreach(kind add again cutnum cutnum2 numg numlast pansur r rows s60 s9f s9i tempo ticks time vibmiss vibnum volpan)
+		foreach(kind add again cutnum cutnum2 numg numlast pansur r rows s60 s9f s9i sur26 tempo ticks time vibmiss vibnum volpan)
 			file(GLOB files ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${kind}-*.s3m)
 			list(APPEND TABBY_S3M_FILES ${files})
 		endforeach()
