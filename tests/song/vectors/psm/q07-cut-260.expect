@@ -116,8 +116,7 @@ pattern 1 rows 8 width 8 hash 5995fa2c88f7c74b9019d6c9850e74840ef3fcc3c339c2f3e9
 6 7 G-4 001 .. .. .. ..
 7 7 G-4 001 .. .. .. ..
 [samples]
-count 1
-smp 1 len 40 loop 0 0 sus 0 0 tune hz:0 vol 0 rawvol 0 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin psm16 data 2c34ce1df23b838c5abf2a7f6437cca3d3067ed509ff25f11df6b11b582b51eb
+count 0
 [derive it]
 orders 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -153,7 +152,6 @@ pattern 1 rows 8 width 8 hash e6846bd033c2253cd2e51762920b022902ed3ded33d334f039
 [text]
 title "a title"
 message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-smp 1 "one" "ONE.SMP"
 [derive bass]
 unavailable
 [info]

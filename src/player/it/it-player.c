@@ -184,7 +184,20 @@ static int search_row(struct it_player *ip, struct it_step *st)
 	return IT_ROW_GO;
 }
 
-/* Runs sections from order 0 until the target comes up. 1 with the
+/* How many more ticks of this row go like the one just played, playing only for the flow. A tick
+ * after the first can only change the tempo, by a slide that stops at a limit, so once a tick
+ * leaves the tempo alone the others do as well. A note delay is over by tick 16. At speed 0 a
+ * row has 2^32 ticks (control 5.4). */
+static uint32_t alike(const struct it_player *ip, uint32_t tempo)
+{
+	return ip->start_count > 16 && ip->en.tempo == tempo ? ip->en.t.remain - 1 : 0;
+}
+
+/* More of these than a song's rows have at any speed but 0 */
+#define ENDLESS_TICKS 0x10000u
+
+/* Runs sections from order 0 until the target comes up. A seek would have to play all the
+ * ticks before it, so a target past an endless row counts as one without a path. 1 with the
  * section's order, its tick count and frames when it's found; 0 for no path.
  * ticks, when not NULL, gets the ticks per tempo of the first section, which
  * is the song from its start to its end or first loop. */
@@ -205,6 +218,7 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 		struct it_step st;
 		uint32_t n = 0;
 		uint64_t t = 0;
+		int endless = 0;
 
 		memset(&s, 0, sizeof(s));
 		s.order = order;
@@ -214,19 +228,25 @@ static int search(struct it_player *ip, int order, int row, int skip, uint32_t *
 		ip->rec.loop_rows = 0;
 		it_restart(ip, (uint32_t)start, 0);
 		for (;;) {
-			const uint32_t o = ip->cur_order, r = ip->cur_row;
+			const uint32_t o = ip->cur_order, r = ip->cur_row, tempo = ip->en.tempo;
+			uint32_t k;
 
 			if (it_tick(ip, &st))
 				break;
-			n++;
-			t += ip->en.t.tick_len;
+			k = alike(ip, tempo);
+			ip->en.t.remain -= k;
+			endless |= k > ENDLESS_TICKS;
+			n += 1 + k;
+			t += (uint64_t)ip->en.t.tick_len * ((uint64_t)k + 1);
 			if (ticks)
-				ticks[ip->en.tempo & 255]++;
+				ticks[ip->en.tempo & 255] += (uint64_t)k + 1;
 			if (ip->cur_order != o || ip->cur_row != r) {
 				if (--budget == 0)
 					break;
 			}
 		}
+		if (s.reached && endless)
+			break;
 		if (s.reached) {
 			*sec = (uint32_t)start;
 			*n_out = n;
@@ -261,8 +281,14 @@ uint64_t it_duration(const struct it_player *ip)
 		return 0;
 
 	for (t = 0; t < 256; t++)
-		if (ticks[t])
-			sum += ticks[t] * it_tick_length(ip->en.rate, (uint32_t)t);
+		if (ticks[t]) {
+			const uint32_t len = it_tick_length(ip->en.rate, (uint32_t)t);
+
+			/* rows at speed 0 can add up to more than there's room for */
+			if (len && ticks[t] > (UINT64_MAX - sum) / len)
+				return UINT64_MAX;
+			sum += ticks[t] * len;
+		}
 	return sum;
 }
 

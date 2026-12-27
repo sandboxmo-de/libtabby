@@ -79,7 +79,7 @@ def read(f):
     m, h = struct.unpack('<H', f[96:98])[0], struct.unpack('<H', f[47:49])[0]
     d = f + bytes(m + 1024)     # what's cut off reads as zeros
     out = {}
-    out['song'] = ['flags -', 'speed %d' % max(f[75], 1), 'tempo 80', 'globalvol 128', 'mixvol 48', 'raw %d 80 128 48' % f[75], 'pansep 128',
+    out['song'] = ['flags -', 'speed %d' % f[75], 'tempo 80', 'globalvol 128', 'mixvol 48', 'raw %d 80 128 48' % f[75], 'pansep 128',
                    'restart %d' % d[356 + m], 'created -', 'facts -']
     out['channels'] = ['%d %d 64 %s %d 64 0' % (c, 4 * ((17 * (f[76 + c] & 15) + 2) // 4), '-' if f[50 + c] else 'mute', f[76 + c])
                        for c in range(16)] + ['%d 128 64 mute 0 64 0' % c for c in range(16, 64)]

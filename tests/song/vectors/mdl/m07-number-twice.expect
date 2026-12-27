@@ -112,8 +112,7 @@ volenv flags on,loop,sus nodes 2 loop 1 1 sus 0 0 0:5 0:0
 panenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 pitchenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 [samples]
-count 1
-smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
+count 0
 [derive it]
 orders 1
 000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -137,7 +136,6 @@ pattern 0 rows 64 width 1 hash e3224c08273ba26fe02210f97b40fe18590668c7d8ea00d31
 [text]
 title "test"
 message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-smp 1 "" ""
 ins 1 "i" ""
 [derive bass]
 unavailable

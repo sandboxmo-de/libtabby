@@ -495,6 +495,129 @@ static void durations(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Speed 0 (SPEC-player-it-control 5.4): a row lasts 2^32 ticks. Creating a player, its duration and
+ * a seek don't play them. */
+
+#define ENDLESS ((uint64_t)1 << 32)
+
+/* A song of two orders with four rows each, at the speed given. Each order's first row has the
+ * effects in one string, such as "A06 T11", from channel 1 on. */
+static tabby_player *song_at_speed(struct tabby_song *song, int speed, const char *fx0, const char *fx1)
+{
+	const char *const fx[2] = { fx0, fx1 };
+	static const uint8_t orders[2] = { 0, 1 };
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	tabby_player *p = NULL;
+	tabby_edit *e;
+	size_t k;
+	int i;
+
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	if (tabby_song_create_empty(&so, song) != TABBY_SONG_OK || tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return NULL;
+	tabby_edit_settings(e)->tempo = 125;
+	for (i = 0; i < 2; i++) {
+		struct tabby_song_cell *c = tabby_edit_pattern(e, (uint32_t)i, 4, TABBY_FORM_SOURCE);
+
+		for (k = 0; c && k < strlen(fx[i]); k += 4) {
+			c[k / 4].type[1] = TABBY_CMD_IT_LETTER(fx[i][k]);
+			c[k / 4].param[1] = (uint8_t)strtoul(fx[i] + k + 1, NULL, 16);
+		}
+	}
+	if (tabby_edit_orders(e, orders, 2, TABBY_FORM_SOURCE, 0) != TABBY_SONG_OK
+		|| tabby_edit_apply(e, NULL, NULL, NULL) != TABBY_SONG_OK)
+		return NULL;
+	/* no edit makes it 0, but a file can */
+	((tabby_song_sequence *)(uintptr_t)song->sequence)->settings.speed = (uint8_t)speed;
+	defaults(&po);
+	po.loops = 0;
+	CHECK(tabby_player_create(&p, song->sequence, &po) == TABBY_PLAYER_OK, "speed 0: create");
+	return p;
+}
+
+static void speed_0(int n, char **files)
+{
+	static float buf[2 * 4096];
+	struct tabby_song song;
+	struct tabby_player_position pos;
+	tabby_player *p;
+	uint64_t want;
+	uint32_t rate;
+	int i, t, k;
+
+	(void)n;
+	(void)files;
+	/* nothing sets a speed: eight endless rows */
+	p = song_at_speed(&song, 0, "", "");
+	CHECK(p != NULL, "speed 0: no song");
+	if (!p)
+		return;
+	rate = tabby_player_it_of(p)->en.rate;
+	CHECK(tabby_player_duration(p) == 8 * ENDLESS * it_tick_length(rate, 125), "speed 0: duration %llu",
+		(unsigned long long)tabby_player_duration(p));
+	for (i = 0; i < 200; i++)
+		CHECK(tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT) == 4096, "speed 0: the song ends");
+	tabby_player_position(p, &pos);
+	CHECK(pos.order == 0 && pos.row == 0, "speed 0: at %d/%d", pos.order, pos.row);
+	for (i = 0; i < 2; i++)
+		for (k = i ? 0 : 1; k < 4; k++) {
+			CHECK(tabby_player_seek(p, i, k, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_SEEK_UNREACHED, "speed 0: a seek past an endless row");
+			tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT);
+			tabby_player_position(p, &pos);
+			CHECK(pos.order == i && pos.row == k, "speed 0: a seek to %d/%d is at %d/%d", i, k, pos.order, pos.row);
+		}
+	CHECK(tabby_player_seek(p, 0, 0, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_OK, "speed 0: a seek to the start");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* the song sets one itself, so nothing is endless */
+	p = song_at_speed(&song, 0, "A06", "");
+	CHECK(p && tabby_player_duration(p) == 8 * 6 * it_tick_length(rate, 125), "speed 0 and A06: duration");
+	CHECK(p && tabby_player_seek(p, 1, 2, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_OK, "speed 0 and A06: a seek");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* only from the second order on: that seek still has the first one's rows before it */
+	p = song_at_speed(&song, 0, "", "A06");
+	CHECK(p && tabby_player_duration(p) == (4 * ENDLESS + 4 * 6) * it_tick_length(rate, 125), "speed 0, then A06: duration");
+	CHECK(p && tabby_player_seek(p, 1, 2, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_SEEK_UNREACHED, "speed 0, then A06: a seek");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* a tempo slide in an endless row: a step each tick up to 255, and then the same for good */
+	p = song_at_speed(&song, 0, "T11", "");
+	want = it_tick_length(rate, 125);
+	for (t = 126; t < 255; t++)
+		want += it_tick_length(rate, (uint32_t)t);
+	want += (8 * ENDLESS - 130) * it_tick_length(rate, 255);
+	CHECK(p && tabby_player_duration(p) == want, "speed 0 and T11: duration %llu, not %llu",
+		p ? (unsigned long long)tabby_player_duration(p) : 0, (unsigned long long)want);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* rows long enough to be skipped through, whose repeats slide the tempo again */
+	for (i = 0; i < 4; i++) {
+		static const char *const fx[4] = { "SE2 T01", "SE1 T11 S63", "T12 T01", "SD5 T01 T11" };
+		uint64_t got = 0;
+		size_t m;
+
+		p = song_at_speed(&song, 40, fx[i], "T1F T02");
+		if (!p)
+			break;
+		do {
+			m = tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT);
+			got += m;
+		} while (m == 4096);
+		CHECK(got == tabby_player_duration(p), "speed 40 and %s: %llu frames play, the duration is %llu", fx[i],
+			(unsigned long long)got, (unsigned long long)tabby_player_duration(p));
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+}
+
+/* ------------------------------------------------------------------------ */
 /* Events */
 
 static void events(int n, char **files)
@@ -3452,7 +3575,7 @@ int main(int argc, char **argv)
 		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
-		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
+		{ "gaussian", gaussian }, { "durations", durations }, { "speed-0", speed_0 }, { "tracker-mute", tracker_mute },
 		{ "mute-tail", mute_tail },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
 		{ "restored-pan", restored_pan }, { "tracker-compat", tracker_compat },

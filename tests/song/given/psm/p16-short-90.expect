@@ -1,0 +1,89 @@
+@ it
+[load]
+result ok
+format psm16
+[song]
+flags oldfx,compatgxx
+speed 6
+tempo 125
+globalvol 128
+mixvol 64
+pansep 128
+[channels]
+0 128 64 - *
+1 128 64 - *
+2 128 64 - *
+3 128 64 - *
+4 128 64 mute *
+5 128 64 mute *
+6 128 64 mute *
+7 128 64 mute *
+8 128 64 mute *
+9 128 64 mute *
+10 128 64 mute *
+11 128 64 mute *
+12 128 64 mute *
+13 128 64 mute *
+14 128 64 mute *
+15 128 64 mute *
+16 128 64 mute *
+17 128 64 mute *
+18 128 64 mute *
+19 128 64 mute *
+20 128 64 mute *
+21 128 64 mute *
+22 128 64 mute *
+23 128 64 mute *
+24 128 64 mute *
+25 128 64 mute *
+26 128 64 mute *
+27 128 64 mute *
+28 128 64 mute *
+29 128 64 mute *
+30 128 64 mute *
+31 128 64 mute *
+32 128 64 mute *
+33 128 64 mute *
+34 128 64 mute *
+35 128 64 mute *
+36 128 64 mute *
+37 128 64 mute *
+38 128 64 mute *
+39 128 64 mute *
+40 128 64 mute *
+41 128 64 mute *
+42 128 64 mute *
+43 128 64 mute *
+44 128 64 mute *
+45 128 64 mute *
+46 128 64 mute *
+47 128 64 mute *
+48 128 64 mute *
+49 128 64 mute *
+50 128 64 mute *
+51 128 64 mute *
+52 128 64 mute *
+53 128 64 mute *
+54 128 64 mute *
+55 128 64 mute *
+56 128 64 mute *
+57 128 64 mute *
+58 128 64 mute *
+59 128 64 mute *
+60 128 64 mute *
+61 128 64 mute *
+62 128 64 mute *
+63 128 64 mute *
+[samples]
+!smp 1 *
+!smp 2 *
+!smp 3 *
+[derive it]
+orders 0
+255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
+!pattern 0 *
+!pattern 1 *
+!pattern 2 *
+!pattern 3 *
+[text]
+title "title"

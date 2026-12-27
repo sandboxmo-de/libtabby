@@ -106,10 +106,9 @@ pattern 0 rows 4 width 4 hash b149cc7bdbe6f2265023af456d14dabfc4bfd7b7e68ee7a737
 0 3 C-5 002 .. .. .. ..
 2 1 ... 000 v:00 .. .. ..
 3 0 ... 000 .. p28:02 .. ..
-pattern 1 rows 8 width 8 hash 709ae2f28c210dedad5d64a41cfec0738ae0a3a2cf023dbe4bef2858cb3b8756
+pattern 1 rows 8 width 8 hash ad36b39bcfe7d563d09e84784cd1a7cbe37f2b530b048f36ed65455832e06b14
 0 7 G-4 001 .. .. .. ..
 1 7 G-4 001 .. .. .. ..
-2 7 G-4 000 .. .. .. ..
 [samples]
 count 0
 [derive it]
@@ -135,10 +134,9 @@ pattern 0 rows 4 width 4 hash 1f2077c362f21a864b3f59d4f7e82e0d3b4d744f05c03cc600
 0 3 C-5 002 .. ..
 2 1 ... 000 v:00 ..
 3 0 ... 000 .. O:02
-pattern 1 rows 8 width 8 hash 389a60e86b0bf500b1d1aac62a023dc166cdd3f0715dcade184f1ae3922cc13c
+pattern 1 rows 8 width 8 hash 454b2c5f5477444d72f70cb68b9bc7ac2f79ab768e54a96af6189179e8d16758
 0 7 G-4 001 .. ..
 1 7 G-4 001 .. ..
-2 7 G-4 000 .. ..
 [text]
 title "a title"
 message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

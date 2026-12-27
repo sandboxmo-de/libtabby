@@ -8,11 +8,11 @@ source psm
 codepage cp437
 [song]
 flags oldfx,compatgxx
-speed 1
+speed 6
 tempo 125
 globalvol 128
 mixvol 48
-raw 0 125 128 48
+raw 6 125 128 48
 pansep 128
 restart 0
 created -

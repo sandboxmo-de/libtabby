@@ -131,7 +131,7 @@ def convert(c, p):
     """one command by the tables of SPEC-load-mdl 7, None for one that does nothing"""
     x, y = p >> 4, p & 15
     if c == 14:
-        return {1: ('P', 16 * min(y, 14) + 15) if y else (None, p), 2: ('P', 0xF0 + min(y, 14)) if y else (None, p),
+        return {1: ('P', 16 * min(y, 14) + 15) if y else (None, 0), 2: ('P', 0xF0 + min(y, 14)) if y else (None, 0),
                 4: ('S', 0x30 + y), 6: ('S', 0xB0 + y), 7: ('S', 0x40 + y), 9: ('Q', y), 10: ('W', (y + 1) * 8 & 0xF0),
                 11: ('W', (y + 1) // 2), 12: ('S', p), 13: ('S', p), 14: ('S', p), 15: ('O', p)}.get(x, (None, p))
     if c == 16:
@@ -251,14 +251,13 @@ def read(f):
         tag, n = f[at:at + 2], struct.unpack('<I', f[at + 2:at + 6])[0]
         at += 6
         if tag not in have:
-            have[tag] = f[at:at + n]
+            # a block is read as far as the file goes, apart from the message
+            have[tag] = f[at:at + n] if tag == b'ME' else f[at:]
             if tag == b'SA':
                 sa = at
         if at + n > len(f):
             break
         at += n
-    if not new:
-        have.pop(b'II', None)
     get = lambda tag: have.get(tag, b'')
     out = {}
 
@@ -274,7 +273,7 @@ def read(f):
                'raw %d %d %d 48' % (speed, tempo, g)]
         chans = ['%d %d 64 %s %d 64 0' % (c, 2 * (h[59 + c] & 127), 'mute' if h[59 + c] & 128 else '-', h[59 + c]) for c in range(32)] + \
             ['%d 128 64 mute 0 64 0' % c for c in range(32, 64)]
-        orders = [254 if o >= 240 else o for o in zeros(h, 91, min(count, 255))]
+        orders = [254 if o >= 240 else o for o in h[91:91 + min(count, 255)].ljust(min(count, 255), b'\xfe')]
     out['song'] = ['flags instruments,linear,oldfx,compatgxx'] + top + ['pansep 128', 'restart %d' % restart, 'created -', 'facts %s' % (
         '%02x' % version if len(f) > 4 else '00')]
     out['channels'] = chans
@@ -298,19 +297,18 @@ def read(f):
                 break
             r = zeros(b, at, 14)
             at += 14
-            if k:
+            if k and r[0]:
                 for note in range(first, min(r[1], 119) + 1):
                     keys[k][note] = r[0]
-                first = max(first, min(r[1], 119) + 1)
-                if r[0]:
-                    last_record[r[0]] = r
+                first = min(r[1], 119) + 1
+                last_record[r[0]] = r
 
     # 6
     size = 59 if new else 57
     heads = {}
     for r in records(get(b'IS'), size):
         heads[r[0]] = r
-    count = max([0] + list(heads) + list(last_record))
+    count = max([0] + list(heads))
     heads.pop(0, None)
     lines, lengths, names_of = [], {}, {}
     at = sa
@@ -340,9 +338,11 @@ def read(f):
                      name=r[1:26], dos=r[33:41])
             if not new:
                 k.update(vol=vol, rawvol=vol)
-        q = last_record.get(n)
+        q = last_record.get(n) if r else None
         if q:
-            k.update(vol=q[2], rawvol=q[2], vib='%s %d %d %d' % (('sine', 'ramp', 'square', 'sine')[q[11] & 3], q[10], q[9], q[8]))
+            k.update(vib='%s %d %d %d' % (('sine', 'ramp', 'square', 'sine')[q[11] & 3], q[10], q[9], q[8]))
+            if new:
+                k.update(vol=q[2], rawvol=q[2])
         lengths[n], names_of[n] = k['length'], k.get('name', b'')
         pan = 4 * ((min(q[4], 127) + 1) // 2) if q else 0
         line, text = sample_lines(n, 'mdl', pan=pan if q and q[5] & 64 else None, **k)
@@ -426,7 +426,7 @@ def read(f):
             break
         m = struct.unpack('<H', b[at:at + 2])[0]
         t = unpack_track(b[at + 2:at + 2 + m])
-        if b'II' in have:
+        if new and b'II' in have:
             note = 1
             for r in range(256):
                 if 1 <= t[r][0] <= 120:
@@ -437,11 +437,9 @@ def read(f):
     b = get(b'PA')
     out['patterns'], pats, at = [], {}, 1
     for p in range(min(b[0], 240) if b else 0):
-        if at >= len(b):
-            break
         channels, rows = 32, 64
         if new:
-            channels, rows = b[at], zeros(b, at + 1, 1)[0] + 1
+            channels, rows = zeros(b, at, 1)[0], zeros(b, at + 1, 1)[0] + 1
             at += 18
         words = struct.unpack('<%dH' % channels, zeros(b, at, 2 * channels))
         at += 2 * channels
@@ -496,7 +494,13 @@ for k in ('song', 'pats', 'trks', 'ins', 've', 'smps', 'data'):
     # without instruments the cells' numbers are samples, of which there are two
     two = {'trks': tracks({r: v for r, v in CELLS.items() if r < 63}, {0: (1, 2)})} if k == 'ins' else {}
     case('m02-without-' + k, song(**dict(full, **{**two, k: None})))
-    case('m02-empty-' + k, song(**dict(full, **{k: b''})))
+    # a block is read past its length, so an empty one is the last here
+    others = [block(tag, full[j]) for j, tag in TAGS if j in full and j != k]
+    case('m02-empty-' + k, mdl(*others, block(dict(TAGS)[k], b'')))
+    case('m02-length-short-' + k, mdl(*others, block(dict(TAGS)[k], full[k], 1)))
+    if k != 'smps':
+        case('m02-into-the-next-' + k, mdl(block(dict(TAGS)[k], full[k][:1]), *others))
+case('m02-message-short', mdl(*[block(tag, full[j]) for j, tag in TAGS if j in full and j != 'text'], block(b'ME', b'shown and hidden', 5)))
 for i, t in enumerate((b' \t two blanks  ', b'31 bytes, and the last one goes', b'      a title after some blanks', b'short\0hidden', b'   ', b'\x80\x01')):
     case('m03-title-%d' % i, song(song=info(t)))
 for g, s, t in ((0, 0, 0), (1, 1, 30), (127, 31, 31), (128, 255, 32), (254, 6, 255)):
@@ -505,6 +509,8 @@ case('m03-channels', song(song=info(chans=[0, 1, 63, 64, 127, 128, 192, 255] * 4
 for n in (0, 1, 254, 255, 256, 600):
     case('m03-orders-%d' % n, song(song=info(orders=[(0, 239, 240, 254, 255)[i % 5] for i in range(n)])))
 case('m03-orders-missing', song(song=info(orders=(1, 1), count=5)))
+case('m03-header-90-and-more', mdl(block(b'IN', info(orders=())[:90]), block(b'PN', bytes(9))))
+case('m03-orders-at-the-end', mdl(block(b'PN', bytes(9)), block(b'IN', info(orders=(1, 0), count=300))))
 case('m03-header-90', song(song=info(orders=())[:90]))
 two = dict(pats=patterns((64, [1]), (8, [2])), trks=tracks({0: (49, 1), 63: (0, 0, 0, 0x0D, 0)}, {3: (60, 1, 9)}))
 for r in (0, 1, 9, 300):
@@ -536,7 +542,7 @@ case('m04-track-ends', song(trks=tracks(full_cell[:1], full_cell[:4], b'', full_
 case('m04-notes', song(trks=tracks({r: (n, 1) for r, n in enumerate((1, 2, 119, 120, 121, 122, 254, 255))})))
 case('m04-volumes', song(trks=tracks({r: (0, 0, v) for r, v in enumerate((0, 1, 2, 5, 6, 254, 255))})))
 
-keys = instruments((1, b'split', [record(2, 20), record(1, 60), record(0, 80), record(3, 200)]), (2, b'down', [record(1, 60), record(2, 30), record(3, 90)]),
+keys = instruments((1, b'split', [record(2, 20), record(1, 60), record(0, 80), record(3, 200)]), (2, b'down', [record(1, 60), record(2, 30), record(0, 5), record(3, 90)]),
                    (0, b'none', [record(4)]), (5, b'high', [record(5, 10)]), (200, b'', []))
 three = headers(*[header(n, b's', length=8) for n in (1, 2, 3)])
 walk = {r: (n, 1 + r % 2) for r, n in enumerate((1, 21, 22, 61, 62, 81, 82, 91, 92, 120))}
@@ -611,7 +617,8 @@ for vol in (0, 77):
         case('m10-place-%d-volume-%d' % (second + 1, vol), song(trks=tracks(*ts), pats=patterns((16, range(1, 17)))))
         ts = [{r: (0, 0, vol, 14 << (4 * second)) + ((0, x << 4 | r) if second else (x << 4 | r, 0)) for r in range(16)} for x in range(16)]
         case('m10-special-%d-volume-%d' % (second + 1, vol), song(trks=tracks(*ts), pats=patterns((16, range(1, 17)))))
-    for n, (p, q) in enumerate(((3, 5), (0, 0x24), (0xF0, 0xF3), (0xC4, 0xD1), (0x20, 0x08), (0xF2, 0))):
+    for n, (p, q) in enumerate(((3, 5), (0, 0x24), (0xF0, 0xF3), (0xC4, 0xD1), (0x20, 0x08), (0xF2, 0), (0xF0, 0x10), (0xF0, 0x20),
+                                 (0xF0, 0x35), (0x10, 0xF0), (0x20, 0x20))):
         ts = [{r: (0, 0, vol, r << 4 | c, p, q) for r in range(16)} for c in range(16)]
         case('m11-pairs-%d-volume-%d' % (n, vol), song(trks=tracks(*ts), pats=patterns((16, range(1, 17)))))
 

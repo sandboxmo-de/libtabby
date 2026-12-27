@@ -630,7 +630,7 @@ static void column_effect(const struct job *j, struct list *l, struct cmd f)
 	case TABBY_SONG_FORMAT_PSM16:
 		if (f.type == TABBY_CMD_NONE && !f.p)
 			add(l, TABBY_CMD_NONE, 0);
-		else if (f.type != TABBY_CMD_NONE)
+		else
 			find_effect(j, l, f, TABBY_CMD_PSM_FX, 0x4A, 256, -1);
 		return;
 	case TABBY_SONG_FORMAT_FAR:

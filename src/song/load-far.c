@@ -142,8 +142,7 @@ int tabby_import_far(struct tabby_import *imp)
 
 	/* song values and channels (2, 5) */
 	tabby_song_to_utf8(h + 4, 25, TABBY_SONG_CP437, 0, st->title, sizeof(st->title));
-	/* at speed 0 the song would never leave its first row */
-	st->speed = h[75] ? h[75] : 1;
+	st->speed = h[75];
 	st->tempo = 80;
 	tabby_import_repeat_raw(q);
 	st->raw_speed = h[75];

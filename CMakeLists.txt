@@ -429,7 +429,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_EDIT_VECTORS)
 		add_test(NAME it-player-reference COMMAND tabby-it-player-test reference
 			${PROJECT_SOURCE_DIR}/tests/player/edit-renders.txt ${TABBY_EDIT_VECTORS})
-		foreach(c forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
+		foreach(c forms seeks durations speed-0 events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
 				tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi)
 			add_test(NAME it-player-${c} COMMAND tabby-it-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
@@ -550,6 +550,9 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			foreach(c vectors oom)
 				add_test(NAME song-${v}-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
 			endforeach()
+		endforeach()
+		foreach(v mdl psm)
+			add_test(NAME song-${v}-given COMMAND tabby-song-test vectors ${PROJECT_SOURCE_DIR}/tests/song/given/${v})
 		endforeach()
 		foreach(v xm s3m mod mo3)
 			add_test(NAME song-${v}-fuzz COMMAND tabby-song-test fuzz ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})

@@ -159,8 +159,10 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * (or play-through on a player created without it); either way nothing
  * changes. A play-through seek to a row that playing from the start never
  * reaches (the song ends, comes back to a row it has played, or a limit of
- * 2^18 ticks for BASS and 2^22 rows for the IT rules runs out) starts there as the reset mode does and returns
- * TABBY_PLAYER_SEEK_UNREACHED. Every mode keeps the loop count.
+ * 2^18 ticks for BASS and 2^22 rows for the IT rules runs out) starts there
+ * as the reset mode does and returns TABBY_PLAYER_SEEK_UNREACHED. So does one
+ * past a row at speed 0, which under the IT rules lasts 2^32 ticks. Every mode
+ * keeps the loop count.
  *
  * Under the BASS rules the random numbers go on from where they were after a reset
  * seek, as in BASS, so a song with random effects can sound different the second time.
@@ -374,7 +376,8 @@ int tabby_player_ended(const tabby_player *p);
 
 /* The frames the song plays from its start until it first loops or ends,
  * at the player's current rate; 0 when the rule set has no definition, or
- * once an edit has changed the way the song goes */
+ * once an edit has changed the way the song goes. UINT64_MAX stands for more
+ * than fits, which only rows at speed 0 can come to. */
 uint64_t tabby_player_duration(const tabby_player *p);
 
 /* Saves the play state into buf when it has room and returns the state's

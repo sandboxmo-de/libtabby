@@ -104,8 +104,10 @@ length 0
 pattern 0 rows 1 width 1 hash a96b0b3cd993fb6e065dd42053af3414fb694e51e3efb8e881278e3c3e58b1e1
 0 0 C-3 001 .. .. .. ..
 [samples]
-count 1
+count 3
 smp 1 len 5 loop 0 0 sus 0 0 tune hz:8363 vol 202 rawvol 100 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin psm data 561c7c7e76a1f1b91ad1c154cdec2722c414e1010c175e335ee0c5c5e7c2a98c
+smp 2 len 0 loop 0 0 sus 0 0 tune hz:1140859051 vol 202 rawvol 100 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin psm data -
+smp 3 len 5 loop 0 0 sus 0 0 tune hz:8363 vol 202 rawvol 100 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin psm data 561c7c7e76a1f1b91ad1c154cdec2722c414e1010c175e335ee0c5c5e7c2a98c
 [derive it]
 orders 0
 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -130,6 +132,8 @@ pattern 0 rows 1 width 1 hash 6ebf80cfacf6d3f500ad94b9f428c6b3a4b70a8420a09a805d
 title ""
 message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 smp 1 "" ""
+smp 2 "" ""
+smp 3 "" ""
 [derive bass]
 unavailable
 [info]
