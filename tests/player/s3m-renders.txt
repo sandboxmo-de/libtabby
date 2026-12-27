@@ -3424,11 +3424,11 @@ p-mo3s3m-numlast-g2-l1-2g.mo3 bass20 97020 d927d0c55ef1067e286667925c728582f0325
 p-mo3s3m-numlast-g2-l1-2g.mo3 bass18 97020 e58a8bf04610179ca6600682b010061ae55bb392014319a72491f26206ffbf2a
 p-mo3s3m-numlast-g2-l1-9.mo3 bass20 97020 16880c838197a167bf810ab8838157b582774a0c55ca516ddfcc2f8688ed2e61
 p-mo3s3m-numlast-g2-l1-9.mo3 bass18 97020 e6ba3788ea4e7dc417fee895cf649bdd6b07f6ab232e94bb1266ccc223cea851
-p-mo3s3m-numlast-g9-1g.mo3 bass20 -
+p-mo3s3m-numlast-g9-1g.mo3 bass20 92610 47b400b5b99d39a81aa6cc842712f94bec7b847639b18ca7687f931b3850e6a8
 p-mo3s3m-numlast-g9-1g.mo3 bass18 92610 cf32e55259f371fb6f9aad11177bf46db7ee54c930fe1db89c00902ed59393c2
-p-mo3s3m-numlast-g9-2g.mo3 bass20 -
+p-mo3s3m-numlast-g9-2g.mo3 bass20 92610 1bf4980929841a0d2f88fc4cae270f1aaecfffbe62ed78d1f2e6782159c156b8
 p-mo3s3m-numlast-g9-2g.mo3 bass18 92610 a7514068d6b2a3219195bd41ee78ff487ef134b55801613423d0c3ba3c548a0e
-p-mo3s3m-numlast-g9-9.mo3 bass20 -
+p-mo3s3m-numlast-g9-9.mo3 bass20 92610 6868fa4b7464561ad0e1d746329dbc981c831f0cd981bb00f82a0b1b63901770
 p-mo3s3m-numlast-g9-9.mo3 bass18 92610 92541187ab1f07d633adf3a780ea56fbb5c92720768d364321b3c610ad2d44e9
 p-mo3s3m-numlast-l-1g.mo3 bass20 92610 353adc4cfac77bd1eab3be959c3b33e77b86fb2fb99a50b223ed4c0d9a85c304
 p-mo3s3m-numlast-l-1g.mo3 bass18 92610 46e397a70b238f4f90f3f5e7fe31fc43bd2e7714203fb0b2d69a9f071da63314
@@ -3442,11 +3442,11 @@ p-mo3s3m-numlast-l0-2g.mo3 bass20 92610 a9f313d7c3cec5f28b9df5d4cbd25125e3babb46
 p-mo3s3m-numlast-l0-2g.mo3 bass18 92610 fca127b30438e96968b853c07024fc8f5a777639a99f80c85831c795b7539471
 p-mo3s3m-numlast-l0-9.mo3 bass20 92610 5fe2b927b8f1b38406662fb282655856d6ef41a674c67aea7a51d681001aa14f
 p-mo3s3m-numlast-l0-9.mo3 bass18 92610 9f74b5d00605e14b82254188276cdb23b67f2aab04eafca4ff692dfa7c040a06
-p-mo3s3m-numlast-l9-1g.mo3 bass20 -
+p-mo3s3m-numlast-l9-1g.mo3 bass20 92610 47b400b5b99d39a81aa6cc842712f94bec7b847639b18ca7687f931b3850e6a8
 p-mo3s3m-numlast-l9-1g.mo3 bass18 92610 cf32e55259f371fb6f9aad11177bf46db7ee54c930fe1db89c00902ed59393c2
-p-mo3s3m-numlast-l9-2g.mo3 bass20 -
+p-mo3s3m-numlast-l9-2g.mo3 bass20 92610 1bf4980929841a0d2f88fc4cae270f1aaecfffbe62ed78d1f2e6782159c156b8
 p-mo3s3m-numlast-l9-2g.mo3 bass18 92610 a7514068d6b2a3219195bd41ee78ff487ef134b55801613423d0c3ba3c548a0e
-p-mo3s3m-numlast-l9-9.mo3 bass20 -
+p-mo3s3m-numlast-l9-9.mo3 bass20 92610 6868fa4b7464561ad0e1d746329dbc981c831f0cd981bb00f82a0b1b63901770
 p-mo3s3m-numlast-l9-9.mo3 bass18 92610 92541187ab1f07d633adf3a780ea56fbb5c92720768d364321b3c610ad2d44e9
 p-mo3s3m-numlast-note-g-1g.mo3 bass20 92610 355a6b6dd700849a3df7ef07d50291676d82da46fb3f4712ff769f32f67976b4
 p-mo3s3m-numlast-note-g-1g.mo3 bass18 92610 24bf86f50da1869b79f5164f105deb45dad4af9af4312f9a78444bd0098381fb
@@ -3582,7 +3582,7 @@ p-mo3s3m-vibnum-h-9-note-ng.mo3 bass20 83790 0b8c812615d97bbe6d8380f76df40c04ce8
 p-mo3s3m-vibnum-h-9-note-ng.mo3 bass18 83790 77ab59a9a97cec8132ad7e6713c94014c52e291fffd26241839e6de8834555bc
 p-mo3s3m-vibnum-h-9-note-same-row.mo3 bass20 83790 0b8c812615d97bbe6d8380f76df40c04ce8fd8eb64fcb3521aa661c4f48d9bbe
 p-mo3s3m-vibnum-h-9-note-same-row.mo3 bass18 83790 280110a53928cbd532de94a7ed453758ee3ddcdbdc9a11e0885494790e33d12d
-p-mo3s3m-vibnum-h-9-offn-g-l.mo3 bass20 -
+p-mo3s3m-vibnum-h-9-offn-g-l.mo3 bass20 83790 38efbc2f302272a36a60dacd3ddf30eed5ea204cc6d8cc47f4c789d631986008
 p-mo3s3m-vibnum-h-9-offn-g-l.mo3 bass18 83790 991b95a13e5f67cbb6238ae8d7efdbe38354c3836da2d363bbabbe15eb59ca48
 p-mo3s3m-vibnum-h-9-offn-g-numnote.mo3 bass20 83790 38efbc2f302272a36a60dacd3ddf30eed5ea204cc6d8cc47f4c789d631986008
 p-mo3s3m-vibnum-h-9-offn-g-numnote.mo3 bass18 83790 991b95a13e5f67cbb6238ae8d7efdbe38354c3836da2d363bbabbe15eb59ca48
@@ -3612,7 +3612,7 @@ p-mo3s3m-vibnum-k-9-cutn-l.mo3 bass20 83790 f2e26b7bc3da5394f4fdce273bd96ca3daed
 p-mo3s3m-vibnum-k-9-cutn-l.mo3 bass18 83790 c116a6ad5ad205b7051967f3de21decf9acc611212d7fe827b794e01b249318f
 p-mo3s3m-vibnum-k-9-end-g-ng.mo3 bass20 83790 d1f087612048e37a0a855a56db7d97e4634cd6ce4639bc999e9f78af0c6c09f8
 p-mo3s3m-vibnum-k-9-end-g-ng.mo3 bass18 83790 0a65112f2f3a8218ccca2773ed1aa630b5f3938ea14891ebb017547a5b5b1df5
-p-mo3s3m-vibnum-k-9-l.mo3 bass20 -
+p-mo3s3m-vibnum-k-9-l.mo3 bass20 79380 5fd1550cc9d6d6b2df510b330bf15c09c2adca48173e737a31b449f84c4cdf5a
 p-mo3s3m-vibnum-k-9-l.mo3 bass18 79380 dc35ef94e789d69e446b9066e0f91db33f6c20d0d01f9acca40b25dfa7f89925
 p-mo3s3m-vibnum-k-9-numnote.mo3 bass20 79380 5fd1550cc9d6d6b2df510b330bf15c09c2adca48173e737a31b449f84c4cdf5a
 p-mo3s3m-vibnum-k-9-numnote.mo3 bass18 79380 dc35ef94e789d69e446b9066e0f91db33f6c20d0d01f9acca40b25dfa7f89925
@@ -5052,29 +5052,29 @@ p-s3m-numlast-g2-l1-note.s3m bass20 97020 b7aba4d441b38ab421082517d95c8b2c1a4a56
 p-s3m-numlast-g2-l1-note.s3m bass18 97020 a1c94930764ed97b0496118b1d33fe5b13544c28023bae0fc6210826e2d2cbaa
 p-s3m-numlast-g2-l1-noteg.s3m bass20 97020 ad315379dd8bc7b0a50292a3c9e9191e1c09519fe82fbb6126a6d4c4c82a15ef
 p-s3m-numlast-g2-l1-noteg.s3m bass18 97020 dbe788a7c78ad000332b246e114e6419513038156d828dca65cbba62f4c94e0e
-p-s3m-numlast-g9-1.s3m bass20 -
+p-s3m-numlast-g9-1.s3m bass20 92610 47b400b5b99d39a81aa6cc842712f94bec7b847639b18ca7687f931b3850e6a8
 p-s3m-numlast-g9-1.s3m bass18 92610 cf32e55259f371fb6f9aad11177bf46db7ee54c930fe1db89c00902ed59393c2
-p-s3m-numlast-g9-1g.s3m bass20 -
+p-s3m-numlast-g9-1g.s3m bass20 92610 47b400b5b99d39a81aa6cc842712f94bec7b847639b18ca7687f931b3850e6a8
 p-s3m-numlast-g9-1g.s3m bass18 92610 cf32e55259f371fb6f9aad11177bf46db7ee54c930fe1db89c00902ed59393c2
-p-s3m-numlast-g9-1h.s3m bass20 -
+p-s3m-numlast-g9-1h.s3m bass20 92610 96577adbabf663a90afd211104c5849820426d750c72cdb477118cd6e337d8e4
 p-s3m-numlast-g9-1h.s3m bass18 92610 c517812ddcf7c1f08e0f85d68fcfb78596d00c631f9ea4ba2c302d53a052844f
-p-s3m-numlast-g9-2.s3m bass20 -
+p-s3m-numlast-g9-2.s3m bass20 92610 1bf4980929841a0d2f88fc4cae270f1aaecfffbe62ed78d1f2e6782159c156b8
 p-s3m-numlast-g9-2.s3m bass18 92610 a7514068d6b2a3219195bd41ee78ff487ef134b55801613423d0c3ba3c548a0e
-p-s3m-numlast-g9-2d.s3m bass20 -
+p-s3m-numlast-g9-2d.s3m bass20 92610 e3da424f9bf0a19e8d75923e4064bdde2aa4f14852d414c94d32da45c958b9fa
 p-s3m-numlast-g9-2d.s3m bass18 92610 dd7ec65b56046892a507a29f94b0b3c25aa2c66eeff8b572a6251dbfd850a4d9
-p-s3m-numlast-g9-2g.s3m bass20 -
+p-s3m-numlast-g9-2g.s3m bass20 92610 1bf4980929841a0d2f88fc4cae270f1aaecfffbe62ed78d1f2e6782159c156b8
 p-s3m-numlast-g9-2g.s3m bass18 92610 a7514068d6b2a3219195bd41ee78ff487ef134b55801613423d0c3ba3c548a0e
-p-s3m-numlast-g9-2noteg.s3m bass20 -
+p-s3m-numlast-g9-2noteg.s3m bass20 92610 4f79401de33a557240151f9a6f9f4369b5c09cd30efa7b2a8de9c45e5d396dcd
 p-s3m-numlast-g9-2noteg.s3m bass18 92610 2321fa94007cf5c57bfee726057c211a7ce05ef731165f207c55c1f3dc7c94ed
-p-s3m-numlast-g9-2sd1.s3m bass20 -
+p-s3m-numlast-g9-2sd1.s3m bass20 92610 54a8e06af5149f48eac8278e1f1cb6fb39f59a77c6f03cf99a8aea1f0cfa954c
 p-s3m-numlast-g9-2sd1.s3m bass18 92610 b2d9fc5aeafce1f410ce7ee369994236cf378807a9a42f7e64651407deb1d43f
-p-s3m-numlast-g9-3.s3m bass20 -
+p-s3m-numlast-g9-3.s3m bass20 92610 dc58a16e6da5b2452be222e1f9451441face068f046bedd417ef14258d21a75b
 p-s3m-numlast-g9-3.s3m bass18 92610 9915447849855612e3b34b3389d927ded92eb2ff6bdc466347a0c6539592d7cd
-p-s3m-numlast-g9-9.s3m bass20 -
+p-s3m-numlast-g9-9.s3m bass20 92610 6868fa4b7464561ad0e1d746329dbc981c831f0cd981bb00f82a0b1b63901770
 p-s3m-numlast-g9-9.s3m bass18 92610 92541187ab1f07d633adf3a780ea56fbb5c92720768d364321b3c610ad2d44e9
-p-s3m-numlast-g9-note.s3m bass20 -
+p-s3m-numlast-g9-note.s3m bass20 92610 0a42413cbdcbc3f37fd1768c89b6fd7a0cd7563d8ef9ed19f87689df1c672fd6
 p-s3m-numlast-g9-note.s3m bass18 92610 f9ff8e9bfde570c665ad34f26f3f9ab7f068765bf4f2e1511fbf7f21e772d714
-p-s3m-numlast-g9-noteg.s3m bass20 -
+p-s3m-numlast-g9-noteg.s3m bass20 92610 0a42413cbdcbc3f37fd1768c89b6fd7a0cd7563d8ef9ed19f87689df1c672fd6
 p-s3m-numlast-g9-noteg.s3m bass18 92610 f9ff8e9bfde570c665ad34f26f3f9ab7f068765bf4f2e1511fbf7f21e772d714
 p-s3m-numlast-l-1.s3m bass20 92610 3eb3aba2ff24044dd4cdf8cf93b36a664da3135d55e5dba607c7507e3bd36d8e
 p-s3m-numlast-l-1.s3m bass18 92610 46e397a70b238f4f90f3f5e7fe31fc43bd2e7714203fb0b2d69a9f071da63314
@@ -5124,29 +5124,29 @@ p-s3m-numlast-l0-note.s3m bass20 92610 495fb730e8c12fb77be8b1f0319143a418d683fda
 p-s3m-numlast-l0-note.s3m bass18 92610 2accb0f7610aad1a1da043f3cf1e243f3ed2d92b472a2801c57733bd6a97a32b
 p-s3m-numlast-l0-noteg.s3m bass20 92610 e7b07f86a8d7b3a40a83d15a2f6552922a82fa898d5c1d3590536ead64efc0dd
 p-s3m-numlast-l0-noteg.s3m bass18 92610 4bc40e5dae5440c8562a608a0968734e8c42b2c28dd6034d19504c38b1484da5
-p-s3m-numlast-l9-1.s3m bass20 -
+p-s3m-numlast-l9-1.s3m bass20 92610 47b400b5b99d39a81aa6cc842712f94bec7b847639b18ca7687f931b3850e6a8
 p-s3m-numlast-l9-1.s3m bass18 92610 cf32e55259f371fb6f9aad11177bf46db7ee54c930fe1db89c00902ed59393c2
-p-s3m-numlast-l9-1g.s3m bass20 -
+p-s3m-numlast-l9-1g.s3m bass20 92610 47b400b5b99d39a81aa6cc842712f94bec7b847639b18ca7687f931b3850e6a8
 p-s3m-numlast-l9-1g.s3m bass18 92610 cf32e55259f371fb6f9aad11177bf46db7ee54c930fe1db89c00902ed59393c2
-p-s3m-numlast-l9-1h.s3m bass20 -
+p-s3m-numlast-l9-1h.s3m bass20 92610 96577adbabf663a90afd211104c5849820426d750c72cdb477118cd6e337d8e4
 p-s3m-numlast-l9-1h.s3m bass18 92610 c517812ddcf7c1f08e0f85d68fcfb78596d00c631f9ea4ba2c302d53a052844f
-p-s3m-numlast-l9-2.s3m bass20 -
+p-s3m-numlast-l9-2.s3m bass20 92610 1bf4980929841a0d2f88fc4cae270f1aaecfffbe62ed78d1f2e6782159c156b8
 p-s3m-numlast-l9-2.s3m bass18 92610 a7514068d6b2a3219195bd41ee78ff487ef134b55801613423d0c3ba3c548a0e
-p-s3m-numlast-l9-2d.s3m bass20 -
+p-s3m-numlast-l9-2d.s3m bass20 92610 e3da424f9bf0a19e8d75923e4064bdde2aa4f14852d414c94d32da45c958b9fa
 p-s3m-numlast-l9-2d.s3m bass18 92610 dd7ec65b56046892a507a29f94b0b3c25aa2c66eeff8b572a6251dbfd850a4d9
-p-s3m-numlast-l9-2g.s3m bass20 -
+p-s3m-numlast-l9-2g.s3m bass20 92610 1bf4980929841a0d2f88fc4cae270f1aaecfffbe62ed78d1f2e6782159c156b8
 p-s3m-numlast-l9-2g.s3m bass18 92610 a7514068d6b2a3219195bd41ee78ff487ef134b55801613423d0c3ba3c548a0e
-p-s3m-numlast-l9-2noteg.s3m bass20 -
+p-s3m-numlast-l9-2noteg.s3m bass20 92610 4f79401de33a557240151f9a6f9f4369b5c09cd30efa7b2a8de9c45e5d396dcd
 p-s3m-numlast-l9-2noteg.s3m bass18 92610 2321fa94007cf5c57bfee726057c211a7ce05ef731165f207c55c1f3dc7c94ed
-p-s3m-numlast-l9-2sd1.s3m bass20 -
+p-s3m-numlast-l9-2sd1.s3m bass20 92610 54a8e06af5149f48eac8278e1f1cb6fb39f59a77c6f03cf99a8aea1f0cfa954c
 p-s3m-numlast-l9-2sd1.s3m bass18 92610 b2d9fc5aeafce1f410ce7ee369994236cf378807a9a42f7e64651407deb1d43f
-p-s3m-numlast-l9-3.s3m bass20 -
+p-s3m-numlast-l9-3.s3m bass20 92610 dc58a16e6da5b2452be222e1f9451441face068f046bedd417ef14258d21a75b
 p-s3m-numlast-l9-3.s3m bass18 92610 9915447849855612e3b34b3389d927ded92eb2ff6bdc466347a0c6539592d7cd
-p-s3m-numlast-l9-9.s3m bass20 -
+p-s3m-numlast-l9-9.s3m bass20 92610 6868fa4b7464561ad0e1d746329dbc981c831f0cd981bb00f82a0b1b63901770
 p-s3m-numlast-l9-9.s3m bass18 92610 92541187ab1f07d633adf3a780ea56fbb5c92720768d364321b3c610ad2d44e9
-p-s3m-numlast-l9-note.s3m bass20 -
+p-s3m-numlast-l9-note.s3m bass20 92610 0a42413cbdcbc3f37fd1768c89b6fd7a0cd7563d8ef9ed19f87689df1c672fd6
 p-s3m-numlast-l9-note.s3m bass18 92610 f9ff8e9bfde570c665ad34f26f3f9ab7f068765bf4f2e1511fbf7f21e772d714
-p-s3m-numlast-l9-noteg.s3m bass20 -
+p-s3m-numlast-l9-noteg.s3m bass20 92610 0a42413cbdcbc3f37fd1768c89b6fd7a0cd7563d8ef9ed19f87689df1c672fd6
 p-s3m-numlast-l9-noteg.s3m bass18 92610 f9ff8e9bfde570c665ad34f26f3f9ab7f068765bf4f2e1511fbf7f21e772d714
 p-s3m-numlast-note-g-1.s3m bass20 92610 3e054e2b8c6dd55c358737828b42de54c7adb9cf0992fbf8310fa9a042073654
 p-s3m-numlast-note-g-1.s3m bass18 92610 50b29ed424715cf6f7300111753d07fd76c5365a75892a09da772d1c649a77a6
@@ -6968,9 +6968,9 @@ p-s3m-vibmiss-h-empty-note-vib.s3m bass20 70560 adc35b2659054f5e98d2d2459537aa31
 p-s3m-vibmiss-h-empty-note-vib.s3m bass18 70560 160c71e4d4908ecdd4cd95f55ce3cd0fdc1bbb2a551ff359b1794de20a954ae9
 p-s3m-vibmiss-h-empty-note.s3m bass20 66150 601fefaa931a8c9bbc0a32d40b50544db7b0b1bbbdeecdb24f0e0b60377a8d09
 p-s3m-vibmiss-h-empty-note.s3m bass18 66150 b55467eb98a7155333403cf92f4b64acbb8a25032796e8b115458e391a628eef
-p-s3m-vibmiss-h-missing-alone-g-vib.s3m bass20 -
+p-s3m-vibmiss-h-missing-alone-g-vib.s3m bass20 70560 cb9e61fa51b4004dbdc81a6fdeb86382e525cd6ee83f64aaab5be9843e61ccc9
 p-s3m-vibmiss-h-missing-alone-g-vib.s3m bass18 70560 9d26d4edfa5767b2df497ebd0cf6fa8968230701d7ee6a6b8c1d877bbffa7143
-p-s3m-vibmiss-h-missing-alone-g.s3m bass20 -
+p-s3m-vibmiss-h-missing-alone-g.s3m bass20 66150 1c1845ac1fdbe440510eb8f87070c3e53b63f9b1fc678ab46c5760f5bfff77c1
 p-s3m-vibmiss-h-missing-alone-g.s3m bass18 66150 ca8d54f7a60bb471aa9258e2c004e451e6b4480e6613ce2c659cfe19aa665992
 p-s3m-vibmiss-h-missing-alone-same-vib.s3m bass20 70560 93d9e493a5819ef7c3236a59157cf56b87310b04eb6f22208591522f9bac8d22
 p-s3m-vibmiss-h-missing-alone-same-vib.s3m bass18 70560 1803e733c7b7995269456cb14a673ee9ebc097d048090f01f70536126d6621d3
@@ -7016,9 +7016,9 @@ p-s3m-vibmiss-k-empty-note-vib.s3m bass20 70560 1089ca579c6487e5b76a433040db081a
 p-s3m-vibmiss-k-empty-note-vib.s3m bass18 70560 5ee142a6787e454d78e692944615222b4f587b97cf17417436bb6994388c9081
 p-s3m-vibmiss-k-empty-note.s3m bass20 66150 7908520c5cc3410b76615e75544897e1599b12d914400109949d43e26564f24a
 p-s3m-vibmiss-k-empty-note.s3m bass18 66150 77ad6ae1638ec35cf19de2b21de1d9cafcb3eaf8ca8f66e7541e773d5a712aaf
-p-s3m-vibmiss-k-missing-alone-g-vib.s3m bass20 -
+p-s3m-vibmiss-k-missing-alone-g-vib.s3m bass20 70560 fe66a7c420641106411b46cc538aaa90da67cb2d119ee462142aa51ca5fdc17c
 p-s3m-vibmiss-k-missing-alone-g-vib.s3m bass18 70560 7ecefd39cd1100691c254da42181603b07c25af2829fdd83911375c26593ad71
-p-s3m-vibmiss-k-missing-alone-g.s3m bass20 -
+p-s3m-vibmiss-k-missing-alone-g.s3m bass20 66150 5e3bf187ee694d459bd440b1fcaa2e4bbe01b52bf182e076b3630095bc015620
 p-s3m-vibmiss-k-missing-alone-g.s3m bass18 66150 19c1e567db211d77d593786821a4a3f7425d6fca304b13dd4fa72b6f93ee7f21
 p-s3m-vibmiss-k-missing-alone-same-vib.s3m bass20 70560 09eedbe860a1a938463605c109aee49e854e0ab56c0f96fbb1a14601a90a9d07
 p-s3m-vibmiss-k-missing-alone-same-vib.s3m bass18 70560 decfacfbd75993536d26b483e58b9c783b13d20afdc08209128d21b260079630
@@ -7064,9 +7064,9 @@ p-s3m-vibmiss-r-empty-note-vib.s3m bass20 70560 40b0e72680b475b69aa5cd0ada005ad4
 p-s3m-vibmiss-r-empty-note-vib.s3m bass18 70560 951dbacfa138845728fc551e8880b1889d2a14b47841a9d91ac1addd617e4377
 p-s3m-vibmiss-r-empty-note.s3m bass20 66150 1553e833f6122702239e19df9bdd5481967a799ba3e729773faeb1ee845a8b3a
 p-s3m-vibmiss-r-empty-note.s3m bass18 66150 399a36b10930086a05953b11e521bfeb79ad9602e31de1ca281ced9a199f8ddf
-p-s3m-vibmiss-r-missing-alone-g-vib.s3m bass20 -
+p-s3m-vibmiss-r-missing-alone-g-vib.s3m bass20 70560 69f87d9d71864ad5ae93841133ce52e49058ee291a6e9417f4c851740442ef48
 p-s3m-vibmiss-r-missing-alone-g-vib.s3m bass18 70560 b7a90ae7995800a2ed92d95ba21e519bd1796e52ac58622ba5fbd092f9c559e5
-p-s3m-vibmiss-r-missing-alone-g.s3m bass20 -
+p-s3m-vibmiss-r-missing-alone-g.s3m bass20 66150 0163fd77e724e02cac5c8da8b4bd670759bac23dfbe653d27e3c8d8de1b702cf
 p-s3m-vibmiss-r-missing-alone-g.s3m bass18 66150 4879be65f5d63903c68950ed46ae964d4e7dcb8840084bc3f31cd6e9c87e3e01
 p-s3m-vibmiss-r-missing-alone-same-vib.s3m bass20 70560 2aa3dbf00c54381bc18fcafb2d8450c79a11ca96e434a86dc5a2b3099b4a52cb
 p-s3m-vibmiss-r-missing-alone-same-vib.s3m bass18 70560 01381603ffcfe72a4370dbcdef2534c37dec3878de677faa42a8364619b10c4c
@@ -7112,9 +7112,9 @@ p-s3m-vibmiss-u-empty-note-vib.s3m bass20 70560 8e698da7e86cba0058bb8000a9edc2bc
 p-s3m-vibmiss-u-empty-note-vib.s3m bass18 70560 05397a3600e516dedf82d08d5884a71424c6c7e3cca11753c9e5f50b589e3628
 p-s3m-vibmiss-u-empty-note.s3m bass20 66150 490ecfbcba219aebc6e647bb88f18076b549d21f66cbf0054da1c9e0fdfb6c79
 p-s3m-vibmiss-u-empty-note.s3m bass18 66150 9560f663fca76c82b91fef8bf57d23bcbc77a88ae481d5a984c9c88a63e0f9f3
-p-s3m-vibmiss-u-missing-alone-g-vib.s3m bass20 -
+p-s3m-vibmiss-u-missing-alone-g-vib.s3m bass20 70560 530bfcf419a2a7a18cc03591b4794e6c06ae3f51577f2d6c793aeb2b6f964a41
 p-s3m-vibmiss-u-missing-alone-g-vib.s3m bass18 70560 932eb1ab39cc74dddcdd80ca6181508b789833e7823305b30a58f779c536376f
-p-s3m-vibmiss-u-missing-alone-g.s3m bass20 -
+p-s3m-vibmiss-u-missing-alone-g.s3m bass20 66150 fe758c9ca688e59686e9f925989852442b3315b64b7eea2fbd3fdd657589cdc2
 p-s3m-vibmiss-u-missing-alone-g.s3m bass18 66150 2dc4d3fe09a79959b0827b1e37264efb40661af6d154d6c9bbf8b664ab1399aa
 p-s3m-vibmiss-u-missing-alone-same-vib.s3m bass20 70560 162afab53bbb18fabd2893f262241424aeff01f42c2b2f191960f26fc2c05e86
 p-s3m-vibmiss-u-missing-alone-same-vib.s3m bass18 70560 db8b21126d33c0af8e0e8761229789b56f48ec5923dc723b16fcc2c961b41d9e
@@ -7394,7 +7394,7 @@ p-s3m-vibnum-h-9-cutn-sd2.s3m bass20 83790 81704f6fd634b874f0b017616a2c379cdad18
 p-s3m-vibnum-h-9-cutn-sd2.s3m bass18 83790 991b95a13e5f67cbb6238ae8d7efdbe38354c3836da2d363bbabbe15eb59ca48
 p-s3m-vibnum-h-9-cutn.s3m bass20 83790 81704f6fd634b874f0b017616a2c379cdad18f7e8a40b9aa06130d255803ffb7
 p-s3m-vibnum-h-9-cutn.s3m bass18 83790 991b95a13e5f67cbb6238ae8d7efdbe38354c3836da2d363bbabbe15eb59ca48
-p-s3m-vibnum-h-9-end-g-l.s3m bass20 -
+p-s3m-vibnum-h-9-end-g-l.s3m bass20 83790 3404c4160f68130ed6eb196c63d53a029efb4e76fc29737ed5d33cfb42490244
 p-s3m-vibnum-h-9-end-g-l.s3m bass18 83790 ed29c4ce0cc05d9d0a4a18c085c37798afb4ea2d6ee0930c419ca6d6476656c9
 p-s3m-vibnum-h-9-end-g-ng.s3m bass20 83790 3404c4160f68130ed6eb196c63d53a029efb4e76fc29737ed5d33cfb42490244
 p-s3m-vibnum-h-9-end-g-ng.s3m bass18 83790 ed29c4ce0cc05d9d0a4a18c085c37798afb4ea2d6ee0930c419ca6d6476656c9
@@ -7410,7 +7410,7 @@ p-s3m-vibnum-h-9-end-g-sd2.s3m bass20 83790 1b28d472f1645951142f2baa10ef50e16214
 p-s3m-vibnum-h-9-end-g-sd2.s3m bass18 83790 ebdbed41feb7f5a0bbc6964f782550fb814fc53dec2842d5dad319d2f1dc68ab
 p-s3m-vibnum-h-9-end-g.s3m bass20 83790 3404c4160f68130ed6eb196c63d53a029efb4e76fc29737ed5d33cfb42490244
 p-s3m-vibnum-h-9-end-g.s3m bass18 83790 ed29c4ce0cc05d9d0a4a18c085c37798afb4ea2d6ee0930c419ca6d6476656c9
-p-s3m-vibnum-h-9-gap-l.s3m bass20 -
+p-s3m-vibnum-h-9-gap-l.s3m bass20 83790 9b34d1cc8e735431bfe29954975712c36b8fb57f598e793830e8f562b2c9a151
 p-s3m-vibnum-h-9-gap-l.s3m bass18 83790 97c67bb3c00c608c2c3fb32c8923671da3681bf1e15c0ef7b77f9805bd37d7ac
 p-s3m-vibnum-h-9-gap-ng.s3m bass20 83790 9b34d1cc8e735431bfe29954975712c36b8fb57f598e793830e8f562b2c9a151
 p-s3m-vibnum-h-9-gap-ng.s3m bass18 83790 97c67bb3c00c608c2c3fb32c8923671da3681bf1e15c0ef7b77f9805bd37d7ac
@@ -7426,7 +7426,7 @@ p-s3m-vibnum-h-9-gap-sd2.s3m bass20 83790 20c970846febcaa4f19ff83dd8f094848c7f32
 p-s3m-vibnum-h-9-gap-sd2.s3m bass18 83790 9f8e5d3238ea00d2da25360eca9f6197d7b7772305a7111a20cccab228a438a4
 p-s3m-vibnum-h-9-gap.s3m bass20 83790 9b34d1cc8e735431bfe29954975712c36b8fb57f598e793830e8f562b2c9a151
 p-s3m-vibnum-h-9-gap.s3m bass18 83790 97c67bb3c00c608c2c3fb32c8923671da3681bf1e15c0ef7b77f9805bd37d7ac
-p-s3m-vibnum-h-9-l.s3m bass20 -
+p-s3m-vibnum-h-9-l.s3m bass20 79380 1f8feea671ba598378fcb021c53c77aeb9aff31b90b6aef18f1b63056ad4c8d6
 p-s3m-vibnum-h-9-l.s3m bass18 79380 9551b50de1a9ce18d2a26d889fde8cf261c51e63b4e7e0f448ca25e5c08d3be1
 p-s3m-vibnum-h-9-ng.s3m bass20 79380 1f8feea671ba598378fcb021c53c77aeb9aff31b90b6aef18f1b63056ad4c8d6
 p-s3m-vibnum-h-9-ng.s3m bass18 79380 9551b50de1a9ce18d2a26d889fde8cf261c51e63b4e7e0f448ca25e5c08d3be1
@@ -7434,7 +7434,7 @@ p-s3m-vibnum-h-9-ngd.s3m bass20 79380 1f8feea671ba598378fcb021c53c77aeb9aff31b90
 p-s3m-vibnum-h-9-ngd.s3m bass18 79380 9551b50de1a9ce18d2a26d889fde8cf261c51e63b4e7e0f448ca25e5c08d3be1
 p-s3m-vibnum-h-9-nl.s3m bass20 79380 1f8feea671ba598378fcb021c53c77aeb9aff31b90b6aef18f1b63056ad4c8d6
 p-s3m-vibnum-h-9-nl.s3m bass18 79380 9551b50de1a9ce18d2a26d889fde8cf261c51e63b4e7e0f448ca25e5c08d3be1
-p-s3m-vibnum-h-9-note-l.s3m bass20 -
+p-s3m-vibnum-h-9-note-l.s3m bass20 83790 0b8c812615d97bbe6d8380f76df40c04ce8fd8eb64fcb3521aa661c4f48d9bbe
 p-s3m-vibnum-h-9-note-l.s3m bass18 83790 77ab59a9a97cec8132ad7e6713c94014c52e291fffd26241839e6de8834555bc
 p-s3m-vibnum-h-9-note-ng.s3m bass20 83790 0b8c812615d97bbe6d8380f76df40c04ce8fd8eb64fcb3521aa661c4f48d9bbe
 p-s3m-vibnum-h-9-note-ng.s3m bass18 83790 77ab59a9a97cec8132ad7e6713c94014c52e291fffd26241839e6de8834555bc
@@ -7452,7 +7452,7 @@ p-s3m-vibnum-h-9-note.s3m bass20 83790 0b8c812615d97bbe6d8380f76df40c04ce8fd8eb6
 p-s3m-vibnum-h-9-note.s3m bass18 83790 77ab59a9a97cec8132ad7e6713c94014c52e291fffd26241839e6de8834555bc
 p-s3m-vibnum-h-9-numnote.s3m bass20 79380 1f8feea671ba598378fcb021c53c77aeb9aff31b90b6aef18f1b63056ad4c8d6
 p-s3m-vibnum-h-9-numnote.s3m bass18 79380 9551b50de1a9ce18d2a26d889fde8cf261c51e63b4e7e0f448ca25e5c08d3be1
-p-s3m-vibnum-h-9-offn-g-l.s3m bass20 -
+p-s3m-vibnum-h-9-offn-g-l.s3m bass20 83790 d33dbbda65d9f2851b1d11ff705884ac8194f1ccbd81ebd7e9bd2e71732ae126
 p-s3m-vibnum-h-9-offn-g-l.s3m bass18 83790 3d4e348475220f2927185c675060d3f168f9a148468f9a7de1bcc33b651f1eec
 p-s3m-vibnum-h-9-offn-g-ng.s3m bass20 83790 d33dbbda65d9f2851b1d11ff705884ac8194f1ccbd81ebd7e9bd2e71732ae126
 p-s3m-vibnum-h-9-offn-g-ng.s3m bass18 83790 3d4e348475220f2927185c675060d3f168f9a148468f9a7de1bcc33b651f1eec
@@ -7576,7 +7576,7 @@ p-s3m-vibnum-k-9-gap-ngd.s3m bass20 83790 663aa78c08a72f02c5b4b6f3049ccdb4e8b34e
 p-s3m-vibnum-k-9-gap-ngd.s3m bass18 83790 5f8c587849be8a9e3389bf54c07e0cc8c7265f2cb47c2582e6115056b3ad13e4
 p-s3m-vibnum-k-9-gap-same-row.s3m bass20 83790 663aa78c08a72f02c5b4b6f3049ccdb4e8b34ed9cc9ddf0b9eb8f8add589684e
 p-s3m-vibnum-k-9-gap-same-row.s3m bass18 83790 6f81efed24157b8e76306b7f34a6985c92ccfc77da96c137cccb1e5f12e3370c
-p-s3m-vibnum-k-9-l.s3m bass20 -
+p-s3m-vibnum-k-9-l.s3m bass20 79380 5fd1550cc9d6d6b2df510b330bf15c09c2adca48173e737a31b449f84c4cdf5a
 p-s3m-vibnum-k-9-l.s3m bass18 79380 dc35ef94e789d69e446b9066e0f91db33f6c20d0d01f9acca40b25dfa7f89925
 p-s3m-vibnum-k-9-nl.s3m bass20 79380 5fd1550cc9d6d6b2df510b330bf15c09c2adca48173e737a31b449f84c4cdf5a
 p-s3m-vibnum-k-9-nl.s3m bass18 79380 dc35ef94e789d69e446b9066e0f91db33f6c20d0d01f9acca40b25dfa7f89925
@@ -7694,7 +7694,7 @@ p-s3m-vibnum-r-9-gap-ngd.s3m bass20 83790 5a14f809337ac589ca13498bab1d77783a5d2f
 p-s3m-vibnum-r-9-gap-ngd.s3m bass18 83790 fb09ae71f32db75b834b99b5426ff99c3391f4f7645733ebfe05e1867342fb0b
 p-s3m-vibnum-r-9-gap-same-row.s3m bass20 83790 a9bca13f958c396acffa975429ebcd3bf4279154fc86417af8947c4c94f7a2de
 p-s3m-vibnum-r-9-gap-same-row.s3m bass18 83790 422e512df88154f0b5cf781cf569966c409ba762a04116f479649578c5a57c5f
-p-s3m-vibnum-r-9-l.s3m bass20 -
+p-s3m-vibnum-r-9-l.s3m bass20 79380 7d5cef4e76c89c11b68ab4a488818304f34897b744686a18f82e6efd02899034
 p-s3m-vibnum-r-9-l.s3m bass18 79380 515170345be73956ef1990ba80f1150e5bae91ef8af2c3d50995815ba752ee1b
 p-s3m-vibnum-r-9-nl.s3m bass20 79380 7d5cef4e76c89c11b68ab4a488818304f34897b744686a18f82e6efd02899034
 p-s3m-vibnum-r-9-nl.s3m bass18 79380 515170345be73956ef1990ba80f1150e5bae91ef8af2c3d50995815ba752ee1b
@@ -7812,7 +7812,7 @@ p-s3m-vibnum-u-9-gap-ngd.s3m bass20 83790 5fb952f71aea7df5a29f383f69f504b5f5994a
 p-s3m-vibnum-u-9-gap-ngd.s3m bass18 83790 da93b514a08b68e633227061d5c7ed86b194493e328894d6cb47db10cc26e979
 p-s3m-vibnum-u-9-gap-same-row.s3m bass20 83790 5fb952f71aea7df5a29f383f69f504b5f5994a3a3d3d9eb53a3f08e291b18265
 p-s3m-vibnum-u-9-gap-same-row.s3m bass18 83790 cc988a83c6c3f58ef60006d85032a64caeaa42a3d7b1359af26d16573565d3df
-p-s3m-vibnum-u-9-l.s3m bass20 -
+p-s3m-vibnum-u-9-l.s3m bass20 79380 139d274f92977827cf85e04dc803aef007a82ed0cfc3136b89f0fbce1560b699
 p-s3m-vibnum-u-9-l.s3m bass18 79380 0f885407e0b86e589e7ce9ae3dee9b0b5e3b38cc7dca2513c1e08d92a64adee3
 p-s3m-vibnum-u-9-nl.s3m bass20 79380 139d274f92977827cf85e04dc803aef007a82ed0cfc3136b89f0fbce1560b699
 p-s3m-vibnum-u-9-nl.s3m bass18 79380 0f885407e0b86e589e7ce9ae3dee9b0b5e3b38cc7dca2513c1e08d92a64adee3

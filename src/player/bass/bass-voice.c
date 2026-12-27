@@ -3333,6 +3333,10 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 			key_on(ch);
 			if (e.porta ? shared : !(en->flags & BASS_FMT_ITNEW))
 				sample_pan(en, ch, smpnum);
+		} else if (e.porta && num > en->nsamples) {
+			/* 2.x; an empty sample leaves the voice alone */
+			no_sample(en, ch, 0, smpnum);
+			return;
 		}
 		if (!e.porta)
 			ch->slide_dir = 0;
