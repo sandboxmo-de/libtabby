@@ -507,6 +507,9 @@ int tabby_import_reserve_omissions(struct tabby_import *imp, uint32_t n);
 int tabby_import_samples(struct tabby_import *imp, uint32_t count);
 int tabby_import_instrument_slots(struct tabby_import *imp, uint32_t count);
 struct tabby_song_instrument *tabby_import_instrument(struct tabby_import *imp, uint32_t n);
+/* The note for a byte that a format uses as Schism numbers notes: 1 to 120, 254 a cut,
+ * 255 a key off, and a fade for the others */
+uint16_t tabby_import_raw_note(int b);
 int tabby_import_pattern_slots(struct tabby_import *imp, uint32_t slots);
 /* Allocates pattern p with rows rows and width channels per row, all empty.
  * NULL with no cells when rows or width is 0, or when the cells didn't fit
@@ -517,7 +520,7 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
 /* A CP437 message at the reader's position, n bytes in lines of width bytes,
- * at most 40. It ends before a line that could make it 8000 bytes, by the
+ * at most 132. It ends before a line that could make it 8000 bytes, by the
  * line's width before anything is cut from it, and the reader moves past the
  * rest. Returns as tabby_import_message does. */
 int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t width);
@@ -580,6 +583,14 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_far(struct tabby_import *imp);
+int tabby_probe_far(const void *data, size_t size);
+int tabby_import_mdl(struct tabby_import *imp);
+int tabby_probe_mdl(const void *data, size_t size);
+int tabby_import_psm(struct tabby_import *imp);
+int tabby_probe_psm(const void *data, size_t size);
+int tabby_import_psm16(struct tabby_import *imp);
+int tabby_probe_psm16(const void *data, size_t size);
 int tabby_import_okt(struct tabby_import *imp);
 int tabby_probe_okt(const void *data, size_t size);
 int tabby_import_ult(struct tabby_import *imp);
@@ -625,6 +636,8 @@ int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned by
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
+/* Digitrakker's packed points, one method for each width */
+#define TABBY_SR_MDL 7
 /* OKT's 7-bit points, a byte each, are doubled and clamped */
 #define TABBY_SR_7BIT 6
 

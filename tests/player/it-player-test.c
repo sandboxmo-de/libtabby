@@ -2870,7 +2870,9 @@ static void idle(int n, char **files)
 		for (k = 0; k < 60 && ip->mode != TABBY_MODE_IDLE; k++)
 			tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
 		tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
-		CHECK(!idle_first && ip->mode == TABBY_MODE_IDLE, "%s: %d idle ticks start a row", files[i], idle_first);
+		/* a song at tempo 0 ends in its first tick instead */
+		CHECK(!idle_first && (ip->mode == TABBY_MODE_IDLE || (!ip->en.tempo && tabby_player_ended(p))),
+			"%s: %d idle ticks start a row", files[i], idle_first);
 		idle_first = 0;
 		tabby_player_destroy(p);
 	}

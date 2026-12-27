@@ -40,7 +40,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
+	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-far.c src/song/load-mdl.c src/song/load-psm.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
@@ -235,7 +235,7 @@ check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
 # The song model and its importers: unit cases, the synthetic files of TESTPLAN-song-loaders
-# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3), and SPEC-load-669, -mtm, -stm, -okt and -ult, with their expected dump lines, the
+# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3), and SPEC-load-669, -mtm, -stm, -okt, -ult, -far, -mdl and -psm, with their expected dump lines, the
 # allocation-failure sweep over them, and cut and damaged copies of them (fuzz-lite).
 $(TESTDIR)/song-test: tests/song/song-test.c tests/lend.h $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
@@ -243,9 +243,9 @@ $(TESTDIR)/song-test: tests/song/song-test.c tests/lend.h $(DUMP_SRCS) $(DUMP_HE
 
 SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
 BORROW_CASES = borrow borrow-edit borrow-fuzz
-SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt ult
+SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt ult far mdl psm
 # Fuzzed in full by check-song-fuzz-long, and with fewer cuts and damaged copies by check
-SONG_FUZZ_LONG = 669 mtm stm okt ult
+SONG_FUZZ_LONG = 669 mtm stm okt ult far mdl psm
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
@@ -331,6 +331,15 @@ check-song-generated: | $(TESTDIR)
 	rm -rf $(TESTDIR)/ult-vectors
 	$(PYTHON) tools/gen-ult-vectors.py $(TESTDIR)/ult-vectors > /dev/null
 	diff -r $(TESTDIR)/ult-vectors tests/song/vectors/ult
+	rm -rf $(TESTDIR)/far-vectors
+	$(PYTHON) tools/gen-far-vectors.py $(TESTDIR)/far-vectors > /dev/null
+	diff -r $(TESTDIR)/far-vectors tests/song/vectors/far
+	rm -rf $(TESTDIR)/mdl-vectors
+	$(PYTHON) tools/gen-mdl-vectors.py $(TESTDIR)/mdl-vectors > /dev/null
+	diff -r $(TESTDIR)/mdl-vectors tests/song/vectors/mdl
+	rm -rf $(TESTDIR)/psm-vectors
+	$(PYTHON) tools/gen-psm-vectors.py $(TESTDIR)/psm-vectors > /dev/null
+	diff -r $(TESTDIR)/psm-vectors tests/song/vectors/psm
 	@echo "ok   song tables and vectors match their generators"
 
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
@@ -373,7 +382,8 @@ PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MO
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3) \
 	$(wildcard tests/song/vectors/669/*.669) $(wildcard tests/song/vectors/mtm/*.mtm) \
-	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/ult/*.ult) $(wildcard tests/song/vectors/okt/*.okt)
+	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/ult/*.ult) $(wildcard tests/song/vectors/okt/*.okt) \
+	$(wildcard tests/song/vectors/far/*.far) $(wildcard tests/song/vectors/mdl/*.mdl) $(wildcard tests/song/vectors/psm/*.psm)
 PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(sort $(wildcard tests/player/vectors/p-xm-e-*.xm) $(wildcard tests/player/vectors/p-xm-c-never-*.xm) \
