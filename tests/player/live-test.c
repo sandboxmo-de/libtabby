@@ -150,8 +150,11 @@ static int same_call(tabby_player *a, tabby_player *b, size_t n)
 	return tabby_player_render(b, y, n, TABBY_PLAYER_FLOAT) == got && !memcmp(x, y, got * 8);
 }
 
+/* 0 at tempo 0, where a song ends */
 static uint32_t tick_frames(int ruleset, unsigned tempo)
 {
+	if (!tempo)
+		return 0;
 	return ruleset == TABBY_SONG_RULES_IT ? RATE * 5u * 128u / (tempo * 256u) : RATE * 125u / (tempo * 50u);
 }
 
