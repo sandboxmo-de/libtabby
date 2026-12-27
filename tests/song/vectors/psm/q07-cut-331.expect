@@ -116,10 +116,8 @@ pattern 1 rows 8 width 8 hash 5995fa2c88f7c74b9019d6c9850e74840ef3fcc3c339c2f3e9
 6 7 G-4 001 .. .. .. ..
 7 7 G-4 001 .. .. .. ..
 [samples]
-count 3
+count 1
 smp 1 len 40 loop 8 30 sus 0 0 tune hz:8124 vol 160 rawvol 40 gvol 64 pan 0 rawpan 0 flags loop vib sine 0 0 0 adlib - origin psm16 data d0525e95936542033c4c5dc5ba9c0838e241bc671b9869a0b078e202152ff88b
-smp 2 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin psm16 data -
-smp 3 len 30 loop 0 0 sus 0 0 tune hz:166 vol 160 rawvol 40 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin psm16 data 0679246d6c4216de0daa08e5523fb2674db2b6599c3b72ff946b488a15290b62
 [derive it]
 orders 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -156,8 +154,6 @@ pattern 1 rows 8 width 8 hash e6846bd033c2253cd2e51762920b022902ed3ded33d334f039
 title "a title"
 message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 smp 1 "one" "ONE.SMP"
-smp 2 "" ""
-smp 3 "three" "THREE"
 [derive bass]
 unavailable
 [info]

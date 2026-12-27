@@ -838,14 +838,15 @@ static void mdl_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 /* ------------------------------------------------------------------------ */
 /* PSM and PSM16 cells (SPEC-load-psm 2.3 and 3.3) */
 
-/* Command c of a PSM with parameter p. Sinaria's variant has other scales. */
+/* Command c of a PSM with parameter p. Sinaria's variant has other scales. One that
+ * does nothing keeps its parameter. */
 static struct cmd psm_effect(int c, int p, int sinaria)
 {
 	const int x = p >> 4, y = p & 15, porta = sinaria ? p : p < 4 ? 0xF0 + p : p >> 2;
 	struct cmd r;
 
 	r.c = TABBY_ITR_FX_NONE;
-	r.p = 0;
+	r.p = p;
 	switch (c) {
 	case 0x01: r.c = FX('D'); r.p = (sinaria ? 16 * y : (p & 0x1E) << 3) + 15; break;
 	case 0x02: r.c = FX('D'); r.p = sinaria ? 16 * y : p << 3 & 0xF0; break;
@@ -871,7 +872,7 @@ static struct cmd psm_effect(int c, int p, int sinaria)
 	case 0x2B: r.c = FX('S'); r.p = 0xC0 + y; break;
 	case 0x2C: r.c = FX('S'); r.p = 0xD0 + y; break;
 	case 0x33: r.c = FX('B'); r.p = p >> 1; break;
-	case 0x34: r.c = FX('C'); break;
+	case 0x34: r.c = FX('C'); r.p = 0; break;
 	case 0x35: r.c = FX('S'); r.p = 0xB0 + y; break;
 	case 0x36: r.c = FX('S'); r.p = 0xE0 + y; break;
 	case 0x3D: r.c = FX('A'); r.p = p; break;
@@ -897,7 +898,7 @@ static struct cmd psm16_effect(int c, int p)
 	size_t i;
 
 	r.c = TABBY_ITR_FX_NONE;
-	r.p = 0;
+	r.p = p;
 	switch (c) {
 	case 0x01: r.c = FX('D'); r.p = 16 * y + 15; break;
 	case 0x02: r.c = FX('D'); r.p = 16 * y; break;

@@ -95,7 +95,7 @@ def convert(c, p, sinaria):
             0x15: ('H', p), 0x16: ('S', 0x30 + y), 0x17: ('K', p & 0xF0), 0x18: ('K', p), 0x1F: ('R', p), 0x20: ('S', 0x40 + y),
             0x29: ('O', p), 0x2A: ('Q', p), 0x2B: ('S', 0xC0 + y), 0x2C: ('S', 0xD0 + y), 0x33: ('B', p >> 1), 0x34: ('C', 0),
             0x35: ('S', 0xB0 + y), 0x36: ('S', 0xE0 + y), 0x3D: ('A', p), 0x3E: ('T', p), 0x47: ('J', p), 0x48: ('S', 0x20 + y),
-            0x49: ('S', 0x80 + y)}.get(c, ('-', 0))
+            0x49: ('S', 0x80 + y)}.get(c, ('-', p))
 
 
 def raw_note(b):
@@ -118,19 +118,24 @@ def number(s):
     return -n if sign else n
 
 
-def chunks(b, at):
-    while at + 8 <= len(b):
+def chunks(b, at, end=None):
+    """the tag, place and length of each chunk"""
+    end = len(b) if end is None else end
+    while at + 8 <= end:
         n = struct.unpack('<I', b[at + 4:at + 8])[0]
-        if at + 8 + n > len(b):
+        if at + 8 + n > end:
             break
-        yield b[at:at + 4], at + 8, b[at + 8:at + 8 + n]
+        yield b[at:at + 4], at + 8, n
         at += 8 + n
 
 
 def named(b, at):
-    """a pattern's name: its number, where it ends, and whether it has the variant's form"""
-    s = zeros(b, at, 4)
-    return (number(zeros(b, at + 4, 4)), at + 8, 1) if s == b'PATT' else (number(s[1:]), at + 4, 0)
+    """a pattern's name: its number, where it ends, and whether it has the variant's form. None when
+    the file cuts it off."""
+    s = b[at:at + 4]
+    if s == b'PATT':
+        return (number(b[at + 4:at + 8]), at + 8, 1) if at + 8 <= len(b) else None
+    return (number(s[1:]), at + 4, 0) if len(s) == 4 else None
 
 
 def common(fmt, title, settings, chans, order, length, restart, facts):
@@ -143,32 +148,31 @@ def read_cells(b, at, rows, sinaria):
     for r in range(rows):
         if at + 2 > len(b):
             break
-        end = min(at + max(struct.unpack('<H', b[at:at + 2])[0], 2), len(b))
+        end = at + max(struct.unpack('<H', b[at:at + 2])[0], 2)
         at += 2
-        while at + 2 <= end:
+        while at + 2 <= end and at + 2 <= len(b):
             flags, c = b[at:at + 2]
+            cell = cells.setdefault((r, c), {}) if c < 64 else {}
+            # what follows: a field and how many bytes it takes. The first one not in the file ends it all.
+            fields = [('note', 1)] * (flags >> 7) + [('ins', 1)] * (flags >> 6 & 1) + [('vol', 1)] * (flags >> 5 & 1)
             at += 2
-            new = {}
-            if flags & 0x80:
-                n = zeros(b, at, 1)[0]
-                at += 1
-                new['note'] = raw_note(n + 36 if n < 85 else n) if sinaria else \
-                    254 if n == 255 else (n & 15) + 12 * (n >> 4) + 13 if n < 129 else 0
-            if flags & 0x40:
-                new['ins'] = (zeros(b, at, 1)[0] + 1) % 256
-                at += 1
-            if flags & 0x20:
-                new['vol'] = ('pv', zeros(b, at, 1)[0])
-                at += 1
             if flags & 0x10:
-                cmd, p = zeros(b, at, 2)
-                at += 2
-                if cmd == 0x29:
-                    p = zeros(b, at, 1)[0]
-                at += {0x29: 2, 0x33: 1}.get(cmd, 0)
-                new['fx'] = ('p%02x' % cmd, p)
-            if c < 64:
-                cells.setdefault((r, c), {}).update(new)
+                fields.append(('fx', 4 if b[at + len(fields):][:1] == b'\x29' else 2))
+            for what, n in fields:
+                x = b[at:at + n]
+                if len(x) < n:
+                    return cells
+                at += n
+                if what == 'note':
+                    cell[what] = raw_note(x[0] + 36 if x[0] < 85 else x[0]) if sinaria else \
+                        254 if x[0] == 255 else (x[0] & 15) + 12 * (x[0] >> 4) + 13 if x[0] < 129 else 0
+                elif what == 'ins':
+                    cell[what] = (x[0] + 1) % 256
+                elif what == 'vol':
+                    cell[what] = 'pv', x[0]
+                else:
+                    cell[what] = 'p%02x' % x[0], x[2] if n == 4 else x[1]
+                    at += x[0] == 0x33
         at = end
     return cells
 
@@ -193,22 +197,23 @@ def read(f):
     if len(f) < 12 or f[:4] != b'PSM ' or f[8:12] != b'FILE':
         return 'unsupported'
     title, sinaria, found, seen = b'', 0, {}, 0
-    for tag, _, b in chunks(f, 12):
+    for tag, at, size in chunks(f, 12):
         if tag == b'TITL':
-            title = b[:32]
+            title = f[at:at + min(size, 32)]
         if tag == b'PBOD':
             seen += 1
-            if seen > 240 or len(b) < 8 or struct.unpack('<I', b[:4])[0] != len(b):
+            it = named(f, at + 4) if seen <= 240 and size >= 8 and struct.unpack('<I', f[at:at + 4])[0] == size else None
+            if not it:
                 continue
-            n, at, longer = named(b, 4)
-            sinaria |= longer
-            if 0 <= n < 240:
-                rows = struct.unpack('<H', zeros(b, at, 2))[0]
-                found[n] = rows, read_cells(b, at + 2, rows, sinaria)
+            sinaria |= it[2]
+            if 0 <= it[0] < 240:
+                rows = struct.unpack('<H', zeros(f, it[1], 2))[0]
+                found[it[0]] = rows, read_cells(f, it[1] + 2, rows, sinaria)
 
     more, last = 4 * sinaria, {}
-    for tag, at, b in chunks(f, 12):
+    for tag, at, _ in chunks(f, 12):
         if tag == b'DSMP':
+            b = f[at:at + 96]
             if len(b) < (80 if sinaria else 77):
                 break
             n = struct.unpack('<H', b[52 + more:54 + more])[0] + 1
@@ -236,9 +241,10 @@ def read(f):
         samples.append(line)
         names.append(text)
 
-    speed, tempo, raw_speed, restart = 6, 125, 6, 0
+    speed, tempo, restart = 6, 125, 0
     pan, volume, raw, surround = [128] * 64, [64] * 64, [[0, 64] for _ in range(64)], [0] * 64
     order, count = [], 0
+    sizes = {2: 4, 3: 3, 4: 2, 5: 2, 6: 1, 7: 1, 8: 1, 12: 6, 13: 3, 14: 2}
 
     def kind(c, t, p):
         if c < 64 and t in (0, 2, 4):
@@ -250,37 +256,44 @@ def read(f):
             if p is not None:
                 raw[c][0] = p
 
-    for tag, _, b in chunks(f, 12):
-        if tag != b'SONG' or count == 256:
+    for tag, start, size in chunks(f, 12):
+        if tag != b'SONG' or count == 256 or len(order) >= 256:
             continue
         first, count = count == 0, count + 1
-        parts = dict((t, x) for t, _, x in chunks(b, 11))
-        if not first:
+        parts = {t: (at, n) for t, at, n in chunks(f, start + 11, start + size)}
+        if order:
             order.append(255)
-        o = parts.get(b'OPLH', b'')
-        at, n, origin = 2, 0, None
-        while len(o) >= 9 and at < len(o) and o[at]:
-            op, at = o[at], at + 1
+        at, size = parts.get(b'OPLH', (0, 0))
+        end, at, n, origin = at + size, at + 2, 0, None
+        # an entry can start right at the end of the chunk
+        while size >= 9 and at <= end and at < len(f) and f[at]:
+            op, at = f[at], at + 1
             if op == 1:
-                origin = n if origin is None else origin
-                p, at, longer = named(o, at)
+                it = named(f, at)
+                if not it:
+                    break
+                p, at, longer = it
                 sinaria |= longer
-                order.append(p if 0 <= p < 240 or p == 255 else 254)
-            elif op in (2, 3, 4, 5, 6, 7, 8, 12, 13, 14):
-                size = {2: 4, 3: 3, 4: 2, 5: 2, 6: 1, 7: 1, 8: 1, 12: 6, 13: 3, 14: 2}[op]
-                a = zeros(o, at, size)
-                at += size
+                if p >= 0:
+                    origin = n if origin is None else origin
+                    order.append(p if p < 240 or p == 255 else 254)
+            elif op in (3, 4):
+                goal = struct.unpack('<H', zeros(f, at, 2))[0]
+                at += sizes[op]
+                if first and origin is not None and goal >= origin:
+                    restart = goal - origin
+            elif op in sizes:
+                a = f[at:at + sizes[op]]
+                if len(a) < sizes[op]:
+                    break
+                at += sizes[op]
                 if op == 12 and a != b'\0\xff\0\0\1\0':
-                    return 'format-error'
+                    return 'unsupported'
                 if first:
-                    if op in (3, 4):
-                        goal = struct.unpack('<H', a[:2])[0]
-                        if origin is not None and goal >= origin:
-                            restart = goal - origin
-                    elif op == 5:
+                    if op == 5:
                         kind(a[0], a[1], None)
                     elif op == 7:
-                        raw_speed, speed = a[0], max(a[0], 1)
+                        speed = a[0]
                     elif op == 8:
                         tempo = a[0]
                     elif op == 13:
@@ -288,14 +301,14 @@ def read(f):
                     elif op == 14 and a[0] < 64:
                         volume[a[0]], raw[a[0]][1] = a[1] // 4 + 1, a[1]
             else:
-                return 'format-error'
+                return 'unsupported'
             n += 1
-        p = parts.get(b'PPAN', b'')
-        for c in range(min(zeros(b, 10, 1)[0], len(p) // 2) if first else 0):
-            kind(c, p[2 * c], p[2 * c + 1])
+        at, size = parts.get(b'PPAN', (0, 0))
+        for c in range(min(zeros(f, start + 10, 1)[0], size // 2) if first else 0):
+            kind(c, f[at + 2 * c], f[at + 2 * c + 1])
     order = order[:256]
     full = order + [255] * (256 - len(order))
-    out = common('psm', title, ['speed %d' % speed, 'tempo %d' % tempo, 'globalvol 128', 'mixvol 48', 'raw %d %d 128 48' % (raw_speed, tempo)],
+    out = common('psm', title, ['speed %d' % speed, 'tempo %d' % tempo, 'globalvol 128', 'mixvol 48', 'raw %d %d 128 48' % (speed, tempo)],
                  ['%d %d %d %s %d %d 0' % (c, pan[c], volume[c], 'surround' if surround[c] else '-', raw[c][0], raw[c][1]) for c in range(64)],
                  full, len(order), restart, '%02x' % sinaria)
     out['patterns'], play = patterns_of(found, lambda c, p: convert(c, p, sinaria), lambda v: (min(v, 127) + 1) // 2)
@@ -357,44 +370,72 @@ def convert_16(c, p):
             0x0C: ('E', 0xF0 | p), 0x0D: ('E', p), 0x0E: ('G', p), 0x0F: ('S', 0x10 + y), 0x10: ('L', 16 * y), 0x11: ('L', y), 0x14: ('H', p),
             0x15: ('S', 0x30 + y), 0x16: ('K', 16 * y), 0x17: ('K', y), 0x1E: ('R', p), 0x1F: ('S', 0x40 + y), 0x28: ('O', p), 0x29: ('Q', y),
             0x2A: ('S', 0xC0 + y), 0x2B: ('S', 0xD0 + y), 0x32: ('B', p), 0x33: ('C', p), 0x34: ('S', 0xB0 + y), 0x35: ('S', 0xE0 + y),
-            0x3C: ('A', p), 0x3D: ('T', p), 0x46: ('J', p), 0x47: ('S', 0x20 + y), 0x48: ('S', 0x80 + y)}.get(c, ('-', 0))
+            0x3C: ('A', p), 0x3D: ('T', p), 0x46: ('J', p), 0x47: ('S', 0x20 + y), 0x48: ('S', 0x80 + y)}.get(c, ('-', p))
+
+
+def read_cells_16(f, k, end, rows):
+    r, cells = 0, {}
+    while r < rows and k < end and k < len(f):
+        e, k = f[k], k + 1
+        if e == 0:
+            r += 1
+            continue
+        cell = cells.setdefault((r, e & 31), {})
+        # both bytes of a field or neither, and the first one missing ends the pattern
+        for bit, n in ((0x80, 2), (0x40, 1), (0x20, 2)):
+            if not e & bit:
+                continue
+            x = f[k:k + n]
+            if len(x) < n:
+                return cells
+            k += n
+            if bit == 0x80:
+                cell.update(note=raw_note((x[0] + 36) & 255), ins=x[1])
+            elif bit == 0x40:
+                cell['vol'] = 'v', min(x[0], 64)
+            else:
+                cell['fx'] = 'p%02x' % x[0], zeros(f, k, 1)[0] if x[0] == 0x28 else x[1]
+                k += 2 * (x[0] == 0x28)
+    return cells
 
 
 def read_16(f):
-    if len(f) < 102 or f[63] != 0x1A or f[64] & 3 or f[65] not in (0x10, 1) or f[66] or f[68] < 32:
+    if len(f) < 82 or f[63] != 0x1A or f[64] & 3 or f[65] not in (0x10, 1) or f[66] or f[68] < 32:
         return 'unsupported'
     counts = struct.unpack('<6H', f[70:82])
     if any(not 1 <= n <= most for n, most in zip(counts, (255,) * 4 + (32,) * 2)):
         return 'unsupported'
     where = {}
-    for t, at in zip((b'PORD', b'PPAN', b'PPAT', b'PSAH'), struct.unpack('<4I', f[82:98])):
+    for t, at in zip((b'PORD', b'PPAN', b'PPAT', b'PSAH'), struct.unpack('<4I', zeros(f, 82, 16))):
         if 4 <= at <= len(f) and f[at - 4:at] == t:
             where[t] = at
     channels = max(counts[4:])
-    order = list(zeros(f, where[b'PORD'], counts[1])) if b'PORD' in where else []
+    order = list(f[where[b'PORD']:where[b'PORD'] + counts[1]]) if b'PORD' in where else []
     full = order + [255] * (256 - len(order))
     pans = [(((15 - (b & 15)) * 256 + 8) // 15, b) for b in zeros(f, where[b'PPAN'], channels)] if b'PPAN' in where else [(128, 0)] * channels
-    out = common('psm16', f[4:36], ['speed %d' % max(f[67], 1), 'tempo %d' % f[68], 'globalvol 128', 'mixvol %d' % (48 if f[69] == 255 else f[69]),
+    out = common('psm16', f[4:36], ['speed %d' % f[67], 'tempo %d' % f[68], 'globalvol 128', 'mixvol %d' % (48 if f[69] == 255 else f[69]),
                                     'raw %d %d 128 %d' % (f[67], f[68], f[69])],
                  ['%d %d 64 - %d 64 0' % ((c,) + pans[c]) if c < channels else '%d 128 64 mute 0 64 0' % c for c in range(64)], full, len(order), 0, '-')
 
     last = {}
     for i in range(counts[3] if b'PSAH' in where else 0):
         at = where[b'PSAH'] + 64 * i
-        n = struct.unpack('<H', zeros(f, at + 45, 2))[0]
-        if at < len(f) and 1 <= n <= 255:
+        if at + 64 > len(f):
+            break
+        n = struct.unpack('<H', f[at + 45:at + 47])[0]
+        if 1 <= n <= 255:
             last[n] = at
     top = max(last, default=0)
     out['samples'] = ['count %d' % top]
     for n in range(1, top + 1):
         kw = {}
         if n in last:
-            r = zeros(f, last[n], 64)
+            r = f[last[n]:last[n] + 64]
             offset, flags = struct.unpack('<I', r[37:41])[0], r[47]
             length, start, end, fine, vol, freq = struct.unpack('<IIIBBH', r[48:64])
             wide = bool(flags & 4)
             length >>= wide
-            data, at = None, offset if offset <= len(f) else min(last[n] + 64, len(f))
+            data, at = None, offset if offset <= len(f) else last[n] + 64
             if length:
                 data = f[at:at + (length << wide)]
                 data = data if len(data) == length << wide else None
@@ -414,33 +455,11 @@ def read_16(f):
 
     found, at = {}, where.get(b'PPAT', len(f))
     for p in range(counts[2]):
-        if at >= len(f):
+        if at + 4 > len(f):
             break
-        z, rows, _ = struct.unpack('<HBB', zeros(f, at, 4))
-        b, k, r, cells = f[at + 4:at + z] if z >= 4 else b'', 0, 0, {}
-        while r < rows and k < len(b):
-            e, k = b[k], k + 1
-            if e == 0:
-                r += 1
-                continue
-            new = {}
-            if e & 0x80:
-                n, i = zeros(b, k, 2)
-                k += 2
-                new.update(note=raw_note((n + 36) & 255), ins=i)
-            if e & 0x40:
-                new['vol'] = 'v', min(zeros(b, k, 1)[0], 64)
-                k += 1
-            if e & 0x20:
-                cmd, q = zeros(b, k, 2)
-                k += 2
-                if cmd == 0x28:
-                    q = zeros(b, k, 1)[0]
-                    k += 2
-                new['fx'] = 'p%02x' % cmd, q
-            cells.setdefault((r, e & 31), {}).update(new)
-        if p < 240:
-            found[p] = rows, cells
+        z, rows, _ = struct.unpack('<HBB', f[at:at + 4])
+        if z >= 4 and p < 240:
+            found[p] = rows, read_cells_16(f, at + 4, at + z, rows)
         at += (z + 15) & ~15 if z >= 4 else 4
     out['patterns'], play = patterns_of(found, convert_16, lambda v: v)
     out['derive it'] = played(full, play)
@@ -507,6 +526,14 @@ for s in (0, 1):
         case('p06-commands-%02x%s' % (64 * k, v), psm(pattern(0, [row(*[entry(c, None, None, None, (64 * k + c, p) + {0x29: (p, 7), 0x33: (9,)}.get(64 * k + c, ()))
                                                                      for c in range(64)]) for p in PARAMS], s)))
 
+# the file ends inside an entry: the last chunk's length leaves that entry out
+cells = row(entry(1, 0x20, 4, 9, (0x15, 7)), entry(2, 0x21, 5, 10, (0x29, 1, 2, 3)), entry(1, 0x22, 6, None, (0x33, 4, 5)))
+for s in (0, 1):
+    b = name(0, s) + struct.pack('<H', 3) + row(entry(0, 0x20)) + cells
+    for n in range(len(cells) + 1):
+        case('p04-file-ends-%d%s' % (n, '-sinaria' if s else ''), psm(chunk(b'PBOD', struct.pack('<I', 12) + b[:len(b) - len(cells) + n], 12)))
+case('p04-past-the-chunk', psm(chunk(b'PBOD', struct.pack('<I', 12) + name(0) + struct.pack('<H', 3) + row(entry(0, 0x20))[:2]), chunk(b'TITL', b'read as rows')))
+
 # ---------------------------------------------------------------------------------------------
 # Samples (2.4)
 
@@ -529,6 +556,9 @@ for s in (0, 1):
 # ---------------------------------------------------------------------------------------------
 # Songs (2.5)
 
+ends = sample(1, PTS[:9])
+for n in (0, 60, 84, 85, 86, 103, 104, 110):
+    case('p07-file-ends-%d' % n, psm(pattern(0, one), sample(0, PTS[:5]), ends[:4] + bytes(4) + ends[8:n]))
 two = [pattern(n, [row(entry(n, 0x20, 0)) for _ in range(4)]) for n in range(3)]
 for op in range(20):
     case('p08-opcode-%02x' % op, psm(*two, song(orders(b'\6\0', bytes([op]) + b'\0\2\0\0\1\0', to(1), b'\0'))))
@@ -544,6 +574,21 @@ case('p08-restart-twice', psm(*two, song(orders(b'\6\0', to(0, 1, 2), b'\4\2\0',
 case('p08-restart-300', psm(*two, song(orders(to(0, 1, 2), b'\4\x2c\1', b'\0'))))
 case('p08-orders-short', psm(*two, song(chunk(b'OPLH', bytes(2) + to(1)), chunk(b'PPAN', b'\2\0'))))
 case('p08-orders-twice', psm(*two, song(orders(to(0, 1)), chunk(b'PPAN', b'\2\0\4\0'), orders(to(2), b'\7\3\0'), chunk(b'PPAN', b'\0\x10'))))
+for op, more in ((1, b'P1 7'), (1, b'PATT1   '), (2, b'\1' * 4), (3, b'\2\0\1'), (4, b'\2\1'), (5, b'\0\2'), (6, b'\1'), (7, b'\3'), (8, b'\x60'),
+                 (12, b'\0\xff\0\0\1\0'), (12, b'\0\xff\0\0\1\1'), (13, b'\0\x10\2'), (14, b'\0\x10')):
+    o = bytes(2) + to(1, 2, 0) + bytes([op]) + more
+    k = 'p08-opcode-%02x-%s-' % (op, more.hex())
+    for n in range(len(more) + 1):
+        # the file ends in the entry, which starts inside the chunk
+        size = 18
+        case(k + 'cut-%d' % n, psm(*two, chunk(b'SONG', b'MAINSONG\0\0\4' + chunk(b'OPLH', o[:18 + n], size), 11 + 8 + size)))
+    # a chunk without an opcode 0, with another one behind it and at the end of the file
+    case(k + 'no-end', psm(*two, song(chunk(b'OPLH', o))))
+    case(k + 'no-end-date', psm(*two, song(chunk(b'OPLH', o), chunk(b'DATE', b'000000'))))
+case('p08-no-end-next-is-0', psm(*two, song(chunk(b'OPLH', bytes(2) + to(1, 2)), chunk(b'\0ATE', b'000000'))))
+case('p08-no-end-next-is-7', psm(*two, song(chunk(b'OPLH', bytes(2) + to(1, 2)), b'\7\5\0')))
+case('p08-negative-names', psm(*two, song(orders(to(b'-1'), to(0, b'-2', 2), b'\4\3\0', b'\0'))))
+case('p08-negative-names-restart', psm(*two, song(orders(to(b'-1'), to(0, b'-2', 2), b'\4\0\0', b'\0'))))
 for n in (1, 2, 3, 4):
     case('p08-entry-cut-%d' % n, psm(*two, song(orders(to(1, 2), (b'\1P1 ' if n < 4 else b'\7')[:n]))))
 for t in range(6):
@@ -562,6 +607,9 @@ case('p10-three-songs', psm(*two, song(orders(to(0), b'\7\4\x08\x64\0')), other,
 case('p10-second-with-types', psm(*two, song(orders(to(0)), chunk(b'DATE', b'000000')), song(orders(to(1), b'\5\0\2\6\0'), chunk(b'DATE', b'000000'))))
 case('p10-first-without-orders', psm(*two, song(), other))
 case('p10-second-not-supported', psm(*two, song(orders(to(0, 1))), song(orders(to(0, 1), b'\x20'))))
+case('p10-second-without-orders', psm(*two, song(orders(to(0))), song(), other))
+for n in (254, 255, 256, 257):
+    case('p10-orders-%d-then-not-supported' % n, psm(*two, song(orders(to(*[n % 3 for n in range(n)]))), song(orders(b'\x20' * 9))))
 case('p10-orders-300', psm(*two, song(orders(to(*[n % 3 for n in range(200)]))), song(orders(to(*[n % 3 for n in range(100)])))))
 case('p10-songs-300', psm(*two, *[song(orders(b'\6\0' * 4))] * 254, *[song(orders(to(0), b'\6\0'))] * 46))
 
@@ -608,6 +656,7 @@ case('q04-offset-past-the-end', psm16(smps=[sample_16(1, PTS[:20], at=0xFFFFFFFF
 for z in (0, 1, 3, 4, 5, 6, 12, 16, 17):
     rows = [[entry_16(0, (13, 1), 9)], [entry_16(1, (14, 1), 9)], [entry_16(2, (15, 1), 9)]]
     case('q05-size-%d' % z, psm16(pats=[pattern_16(rows, size=z), pattern_16(rows)], order=(0, 1)))
+case('q05-size-3-and-0-rows', psm16(pats=[pattern_16([[entry_16(0, (13, 1))]], size=3), pattern_16([[entry_16(0, (13, 1))]], count=0)], order=(0, 1, 2)))
 case('q05-rows', psm16(pats=[pattern_16([[entry_16(0, (13, 1))]] * 3, count=n) for n in (0, 2, 3, 4, 255)]))
 case('q05-patterns-255', psm16(pats=[pattern_16([[entry_16(n % 32, (n % 60, n))]]) for n in range(255)]))
 case('q05-notes', psm16(pats=[pattern_16([[entry_16(c, (32 * r + c, c)) for c in range(32)] for r in range(8)])]))
@@ -618,7 +667,7 @@ case('q05-channel-twice', psm16(pats=[pattern_16([[entry_16(2, (13, 4)), entry_1
 for k in range(8):
     case('q06-commands-%02x' % (32 * k), psm16(pats=[pattern_16([[entry_16(c, None, None, (32 * k + c, p) + ((p, 7) if 32 * k + c == 0x28 else ())) for c in range(32)]
                                                               for p in PARAMS])]))
-for n in sorted({101, 102, 103, len(base) - 1, len(base) - 31, len(base) - 71} | {base.index(t) + k for t in (b'PORD', b'PPAN', b'PPAT', b'PSAH')
+for n in sorted({81, 82, 83, 85, 86, 90, 97, 98, 101, 102, 103, len(base) - 1, len(base) - 31, len(base) - 71} | {base.index(t) + k for t in (b'PORD', b'PPAN', b'PPAT', b'PSAH')
                                                                               for k in (3, 4, 5, 6, 7, 8, 9, 12, 40, 50, 60, 68)}):
     case('q07-cut-%d' % n, base[:n])
 

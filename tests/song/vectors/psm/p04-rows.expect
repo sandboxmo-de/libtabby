@@ -102,8 +102,10 @@ length 0
 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
 [patterns]
 pattern 0 rows 0 width 0 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-pattern 1 rows 5 width 1 hash a96b0b3cd993fb6e065dd42053af3414fb694e51e3efb8e881278e3c3e58b1e1
+pattern 1 rows 5 width 33 hash 1ee991b873fc1b2825936a0b7dc1ff977a7eb68afdc9f2cad54fb06816b9d6c6
 0 0 C-3 001 .. .. .. ..
+1 0 C-3 001 .. .. .. ..
+1 32 ... 000 pv:20 p2c:01 .. ..
 pattern 2 rows 2 width 1 hash fea4c41f0fad830c5eb132c2665df827d6e4929cd4dbc141d5c467d598b068cd
 0 0 C-3 001 .. .. .. ..
 1 0 C-3 001 .. .. .. ..
@@ -130,8 +132,10 @@ orders 0
 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
 pattern 0 rows 0 width 0 hash e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-pattern 1 rows 5 width 1 hash 6ebf80cfacf6d3f500ad94b9f428c6b3a4b70a8420a09a805d672e6b27b63d52
+pattern 1 rows 5 width 33 hash 28f5eae378cf05b2f0eb92cd521e3f3350253fa970b0e9fdcfd550e07d292849
 0 0 C-3 001 .. ..
+1 0 C-3 001 .. ..
+1 32 ... 000 v:10 S:d1
 pattern 2 rows 2 width 1 hash fa77ce8c8e2541936aa5ad00fb10e4e378bf239e0feec8f1d73ef0724cc68955
 0 0 C-3 001 .. ..
 1 0 C-3 001 .. ..

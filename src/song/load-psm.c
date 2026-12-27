@@ -25,11 +25,11 @@ struct places {
 	uint32_t top;
 };
 
-/* A reader over part of the file, to end or the file's end. What's past it
- * reads as zeros. */
-static void open_part(const struct tabby_rd *file, struct tabby_rd *rd, uint64_t at, uint64_t end)
+/* A reader of the file from one place on. A chunk's length only says where the next one
+ * starts, so what's in it is read as far as the file goes (2.1). */
+static void open_at(const struct tabby_rd *file, struct tabby_rd *rd, uint64_t at)
 {
-	tabby_rd_init(rd, file->d, (size_t)(end < file->len ? end : file->len));
+	tabby_rd_init(rd, file->d, (size_t)file->len);
 	tabby_rd_seek(rd, (int64_t)at);
 }
 
@@ -92,17 +92,22 @@ static int32_t number_of(const uint8_t *s, int n)
 	return minus ? -v : v;
 }
 
-/* A pattern's name (2.1), as its number */
-static int32_t read_name(struct psm *m, struct tabby_rd *rd)
+/* A pattern's name (2.1), as its number. 0 when the file cuts it off. */
+static int read_name(struct psm *m, struct tabby_rd *rd, int32_t *number)
 {
 	uint8_t s[4];
 
-	tabby_rd_read(rd, s, 4);
-	if (memcmp(s, "PATT", 4) != 0)
-		return number_of(s + 1, 3);
+	if (tabby_rd_read(rd, s, 4) < 4)
+		return 0;
+	if (memcmp(s, "PATT", 4) != 0) {
+		*number = number_of(s + 1, 3);
+		return 1;
+	}
+	if (tabby_rd_read(rd, s, 4) < 4)
+		return 0;
 	m->sinaria = 1;
-	tabby_rd_read(rd, s, 4);
-	return number_of(s, 4);
+	*number = number_of(s, 4);
+	return 1;
 }
 
 static uint16_t psm_note(int b, int sinaria)
@@ -113,7 +118,8 @@ static uint16_t psm_note(int b, int sinaria)
 }
 
 /* One pattern's rows, into cells of width channels or, without them, to
- * count the channels. Returns how many there are. */
+ * count the channels. Returns how many there are. The pattern ends where the
+ * file does, with the fields that are there in full. */
 static uint32_t read_rows(struct tabby_rd rd, int sinaria, uint32_t rows, struct tabby_song_cell *cells, uint32_t width)
 {
 	uint32_t r, top = 0;
@@ -121,13 +127,14 @@ static uint32_t read_rows(struct tabby_rd rd, int sinaria, uint32_t rows, struct
 	for (r = 0; r < rows && tabby_rd_avail(&rd, 2); r++) {
 		const uint64_t start = rd.pos;
 		const uint32_t size = tabby_rd_u16le(&rd);
-		const uint64_t end = start + (size < 2 ? 2 : size) < rd.len ? start + (size < 2 ? 2 : size) : rd.len;
+		const uint64_t end = start + (size < 2 ? 2 : size);
 
 		while (rd.pos + 2 <= end) {
 			struct tabby_song_cell none, *c = &none;
 			uint8_t b[2], v;
 
-			tabby_rd_read(&rd, b, 2);
+			if (tabby_rd_read(&rd, b, 2) < 2)
+				return top;
 			if (b[1] < CHANNELS && (b[0] & 0xF0)) {
 				if (b[1] >= top)
 					top = b[1] + 1u;
@@ -135,34 +142,35 @@ static uint32_t read_rows(struct tabby_rd rd, int sinaria, uint32_t rows, struct
 					c = &cells[(size_t)r * width + b[1]];
 			}
 			if (b[0] & 0x80) {
-				tabby_rd_read(&rd, &v, 1);
+				if (tabby_rd_read(&rd, &v, 1) < 1)
+					return top;
 				c->note = psm_note(v, sinaria);
 			}
 			if (b[0] & 0x40) {
-				tabby_rd_read(&rd, &v, 1);
+				if (tabby_rd_read(&rd, &v, 1) < 1)
+					return top;
 				c->instrument = (uint16_t)((v + 1) & 255);
 			}
 			if (b[0] & 0x20) {
-				tabby_rd_read(&rd, &v, 1);
+				if (tabby_rd_read(&rd, &v, 1) < 1)
+					return top;
 				c->type[0] = TABBY_CMD_PSM_VOLUME;
 				c->param[0] = v;
 			}
 			if (b[0] & 0x10) {
-				uint8_t p[2];
+				uint8_t p[2], more[2] = { 0, 0 };
 
-				tabby_rd_read(&rd, p, 2);
+				if (tabby_rd_read(&rd, p, 2) < 2 || (p[0] == 0x29 && tabby_rd_read(&rd, more, 2) < 2))
+					return top;
 				c->type[1] = (uint16_t)(TABBY_CMD_PSM_FX + p[0]);
-				c->param[1] = p[1];
-				if (p[0] == 0x29) {
-					/* a 3-byte offset, whose middle byte is the one in IT's steps */
-					tabby_rd_read(&rd, &c->param[1], 1);
+				/* a 3-byte offset, whose middle byte is the one in IT's steps */
+				c->param[1] = p[0] == 0x29 ? more[0] : p[1];
+				if (p[0] == 0x33)
 					tabby_rd_skip(&rd, 1);
-				} else if (p[0] == 0x33) {
-					tabby_rd_skip(&rd, 1);
-				}
 			}
 		}
-		tabby_rd_seek(&rd, (int64_t)end);
+		if (tabby_rd_seek(&rd, (int64_t)end) != 0)
+			break;
 	}
 	return top;
 }
@@ -172,11 +180,8 @@ static void find_pattern(struct psm *m, const struct chunk *c)
 	struct tabby_rd rd;
 	int32_t p;
 
-	open_part(&m->imp->rd, &rd, c->at, c->at + c->bytes);
-	if (tabby_rd_u32le(&rd) != c->bytes || c->bytes < 8)
-		return;
-	p = read_name(m, &rd);
-	if (p >= 0 && p < PATTERNS) {
+	open_at(&m->imp->rd, &rd, c->at);
+	if (tabby_rd_u32le(&rd) == c->bytes && c->bytes >= 8 && read_name(m, &rd, &p) && p >= 0 && p < PATTERNS) {
 		m->pattern[p] = c->at;
 		m->pattern_sinaria[p] = (uint8_t)m->sinaria;
 	}
@@ -187,11 +192,11 @@ static void read_pattern(struct psm *m, uint32_t p)
 	struct tabby_rd rd;
 	struct tabby_song_cell *cells;
 	uint32_t rows, width;
+	int32_t n;
 
-	/* the length in front, which is the chunk's too, then a name that find_pattern() has read */
-	open_part(&m->imp->rd, &rd, m->pattern[p], m->pattern[p] + 4);
-	open_part(&m->imp->rd, &rd, m->pattern[p] + 4, m->pattern[p] + tabby_rd_u32le(&rd));
-	read_name(m, &rd);
+	/* a length, then the name that find_pattern() has read */
+	open_at(&m->imp->rd, &rd, m->pattern[p] + 4);
+	read_name(m, &rd, &n);
 	rows = tabby_rd_u16le(&rd);
 	width = read_rows(rd, m->pattern_sinaria[p], rows, NULL, 0);
 	cells = tabby_import_pattern(m->imp, p, rows, width);
@@ -209,7 +214,7 @@ static int sample_number(const struct psm *m, const struct chunk *c)
 {
 	struct tabby_rd rd;
 
-	open_part(&m->imp->rd, &rd, c->at + (m->sinaria ? 56 : 52), c->at + c->bytes);
+	open_at(&m->imp->rd, &rd, c->at + (m->sinaria ? 56 : 52));
 	return (int)tabby_rd_u16le(&rd) + 1;
 }
 
@@ -224,8 +229,8 @@ static int read_sample(struct psm *m, uint32_t n)
 	uint8_t h[80];
 	uint32_t end;
 
-	open_part(&imp->rd, &rd, at, at + header_bytes(m));
-	tabby_rd_read(&rd, h, sizeof(h));
+	open_at(&imp->rd, &rd, at);
+	tabby_rd_read(&rd, h, header_bytes(m));
 	tabby_song_sample_defaults(s);
 	tabby_song_to_utf8(h + 1, 8, TABBY_SONG_CP437, 0, s->filename, sizeof(s->filename));
 	tabby_song_to_utf8(h + 13 + more, 32, TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
@@ -244,16 +249,17 @@ static int read_sample(struct psm *m, uint32_t n)
 	s->c5speed = m->sinaria ? tabby_rd_u16le(&rd) : tabby_rd_u32le(&rd);
 	if (imp->structure_only)
 		return 0;
-	tabby_rd_seek(&imp->rd, (int64_t)at + 96);
+	tabby_rd_seek(&imp->rd, (int64_t)(at + 96 < imp->rd.len ? at + 96 : imp->rd.len));
 	return tabby_import_sample_data(imp, n, &f);
 }
 
 /* Songs (2.5) */
 
+/* A negative number gives no order */
 static void add_order(struct psm *m, int32_t n)
 {
-	if (m->order_count < 256)
-		m->imp->q->orders[m->order_count++] = (uint8_t)(n == 255 ? 255 : n < 0 || n > 239 ? 254 : n);
+	if (n >= 0 && m->order_count < 256)
+		m->imp->q->orders[m->order_count++] = (uint8_t)(n == 255 ? 255 : n > 239 ? 254 : n);
 }
 
 /* pan is -1 for an opcode without one */
@@ -275,25 +281,30 @@ static void set_channel(struct psm *m, int c, int type, int pan)
 }
 
 /* The order list of a song. 0 when it has something no player is known to
- * understand. Only the first song sets anything but orders. */
+ * understand. Only the first song sets anything but orders. An entry that the
+ * file cuts off does nothing, except for a jump, and is the last. */
 static int read_orders(struct psm *m, const struct chunk *c, int first_song)
 {
 	struct tabby_song_settings *st = &m->imp->q->settings;
 	struct tabby_rd rd;
 	int32_t entry, first_order = -1;
 
-	open_part(&m->imp->rd, &rd, c->at + 2, c->at + c->bytes);
-	for (entry = 0; tabby_rd_avail(&rd, 1); entry++) {
+	open_at(&m->imp->rd, &rd, c->at + 2);
+	/* one that starts right at the chunk's end is read as well (2.5) */
+	for (entry = 0; rd.pos <= c->at + c->bytes && tabby_rd_avail(&rd, 1); entry++) {
 		static const uint8_t fixed[6] = { 0, 255, 0, 0, 1, 0 };
 		uint8_t b[6];
+		int32_t n;
 
 		switch (tabby_rd_byte(&rd)) {
 		case 0:
 			return 1;
 		case 1:
-			if (first_order < 0)
+			if (!read_name(m, &rd, &n))
+				return 1;
+			if (first_order < 0 && n >= 0)
 				first_order = entry;
-			add_order(m, read_name(m, &rd));
+			add_order(m, n);
 			break;
 		case 2:
 			tabby_rd_skip(&rd, 4);
@@ -310,38 +321,30 @@ static int read_orders(struct psm *m, const struct chunk *c, int first_song)
 			break;
 		}
 		case 5:
-			tabby_rd_read(&rd, b, 2);
-			if (first_song && b[0] < CHANNELS)
+			if (tabby_rd_read(&rd, b, 2) == 2 && first_song && b[0] < CHANNELS)
 				set_channel(m, b[0], b[1], -1);
 			break;
 		case 6:
 			tabby_rd_skip(&rd, 1);
 			break;
 		case 7:
-			tabby_rd_read(&rd, b, 1);
-			if (first_song) {
-				st->raw_speed = b[0];
-				st->speed = b[0] ? b[0] : 1;
-			}
+			if (tabby_rd_read(&rd, b, 1) == 1 && first_song)
+				st->raw_speed = st->speed = b[0];
 			break;
 		case 8:
-			tabby_rd_read(&rd, b, 1);
-			if (first_song)
+			if (tabby_rd_read(&rd, b, 1) == 1 && first_song)
 				st->raw_tempo = st->tempo = b[0];
 			break;
 		case 12:
-			tabby_rd_read(&rd, b, 6);
-			if (memcmp(b, fixed, 6) != 0)
+			if (tabby_rd_read(&rd, b, 6) == 6 && memcmp(b, fixed, 6) != 0)
 				return 0;
 			break;
 		case 13:
-			tabby_rd_read(&rd, b, 3);
-			if (first_song && b[0] < CHANNELS)
+			if (tabby_rd_read(&rd, b, 3) == 3 && first_song && b[0] < CHANNELS)
 				set_channel(m, b[0], b[2], b[1]);
 			break;
 		case 14:
-			tabby_rd_read(&rd, b, 2);
-			if (first_song && b[0] < CHANNELS) {
+			if (tabby_rd_read(&rd, b, 2) == 2 && first_song && b[0] < CHANNELS) {
 				m->imp->q->channels[b[0]].raw_volume = b[1];
 				m->imp->q->channels[b[0]].volume = (uint8_t)(b[1] / 4 + 1);
 			}
@@ -360,19 +363,22 @@ static int read_song(struct psm *m, const struct chunk *song, int first)
 	uint8_t head[11];
 	int i;
 
-	open_part(&m->imp->rd, &rd, song->at, song->at + song->bytes);
+	open_at(&m->imp->rd, &rd, song->at);
 	tabby_rd_read(&rd, head, sizeof(head));
-	while (next_chunk(&rd, &c)) {
+	/* the chunks in it go up to the song's end */
+	rd.len = song->at + song->bytes;
+	while (rd.pos <= rd.len && next_chunk(&rd, &c)) {
 		if (is(&c, "OPLH"))
 			orders = c;
 		else if (is(&c, "PPAN"))
 			pans = c;
 	}
-	if (!first)
+	if (m->order_count)
 		add_order(m, 255);
 	if (orders.bytes >= 9 && !read_orders(m, &orders, first))
 		return 0;
-	open_part(&m->imp->rd, &rd, pans.at, pans.at + pans.bytes);
+	open_at(&m->imp->rd, &rd, pans.at);
+	rd.len = pans.at + pans.bytes;
 	for (i = 0; first && i < head[10] && i < CHANNELS && tabby_rd_avail(&rd, 2); i++) {
 		uint8_t b[2];
 
@@ -403,7 +409,7 @@ static int import_chunks(struct psm *m)
 	 * can leave out each of them, and each sample's data. */
 	if (tabby_import_reserve_omissions(imp, PATTERNS + SAMPLES) != 0 || tabby_import_pattern_slots(imp, PATTERNS) != 0)
 		return TABBY_IMPORT_NOMEM;
-	open_part(&imp->rd, &rd, 12, imp->rd.len);
+	open_at(&imp->rd, &rd, 12);
 	while (next_chunk(&rd, &c)) {
 		if (is(&c, "TITL")) {
 			tabby_song_to_utf8(imp->rd.d + c.at, (size_t)(c.bytes < 32 ? c.bytes : 32), TABBY_SONG_CP437, 0, st->title, sizeof(st->title));
@@ -417,11 +423,11 @@ static int import_chunks(struct psm *m)
 			read_pattern(m, i);
 	st->raw_pattern_count = (uint16_t)patterns;
 
-	open_part(&imp->rd, &rd, 12, imp->rd.len);
+	open_at(&imp->rd, &rd, 12);
 	while (more && next_chunk(&rd, &c)) {
 		if (!is(&c, "DSMP"))
 			continue;
-		more = c.bytes >= header_bytes(m);
+		more = c.at + header_bytes(m) <= imp->rd.len;
 		i = more ? (uint32_t)sample_number(m, &c) : 0;
 		if (i >= 1 && i <= SAMPLES) {
 			m->smp.at[i] = c.at;
@@ -435,10 +441,10 @@ static int import_chunks(struct psm *m)
 		if (m->smp.at[i] && read_sample(m, i) != 0)
 			return TABBY_IMPORT_NOMEM;
 
-	open_part(&imp->rd, &rd, 12, imp->rd.len);
-	while (songs < SONGS && next_chunk(&rd, &c))
+	open_at(&imp->rd, &rd, 12);
+	while (songs < SONGS && m->order_count < 256 && next_chunk(&rd, &c))
 		if (is(&c, "SONG") && !read_song(m, &c, songs++ == 0))
-			return TABBY_IMPORT_FORMAT;
+			return TABBY_IMPORT_NOT_MINE;
 	imp->q->order_length = m->order_count;
 	imp->q->facts[0] = (uint8_t)m->sinaria;
 	imp->q->facts_len = 1;
@@ -475,7 +481,7 @@ int tabby_probe_psm16(const void *data, size_t size)
 	const uint8_t *d = (const uint8_t *)data;
 	int i;
 
-	if (size < 102 || memcmp(d, "PSM\xFE", 4) != 0 || d[63] != 0x1A || (d[64] & 3) || (d[65] != 0x10 && d[65] != 0x01) || d[66]
+	if (size < 82 || memcmp(d, "PSM\xFE", 4) != 0 || d[63] != 0x1A || (d[64] & 3) || (d[65] != 0x10 && d[65] != 0x01) || d[66]
 	    || d[68] < 32)
 		return 0;
 	/* the song's length, orders, patterns and samples, then two channel counts */
@@ -485,20 +491,27 @@ int tabby_probe_psm16(const void *data, size_t size)
 	return 1;
 }
 
-/* Where part i of the file is, 0 when its tag isn't in front of it */
+/* Where part i of the file is, 0 when its tag isn't in front of it. An offset
+ * that the file is too short for is 0 as well. */
 static uint64_t part_at(const struct tabby_rd *file, int i, const char *tag)
 {
-	const uint64_t at = long_in(file->d + 82 + 4 * i);
+	uint8_t b[16] = { 0 };
+	struct tabby_rd rd;
+	uint64_t at;
 
+	open_at(file, &rd, 82);
+	tabby_rd_read(&rd, b, sizeof(b));
+	at = long_in(b + 4 * i);
 	return at >= 4 && at <= file->len && memcmp(file->d + at - 4, tag, 4) == 0 ? at : 0;
 }
 
-/* One pattern's entries, as read_rows() does it. rd ends with the pattern. */
-static uint32_t read_rows_16(struct tabby_rd rd, uint32_t rows, struct tabby_song_cell *cells, uint32_t width)
+/* One pattern's entries, as read_rows() does it. An entry that starts before
+ * end is read whole. */
+static uint32_t read_rows_16(struct tabby_rd rd, uint64_t end, uint32_t rows, struct tabby_song_cell *cells, uint32_t width)
 {
 	uint32_t r = 0, top = 0;
 
-	while (r < rows && tabby_rd_avail(&rd, 1)) {
+	while (r < rows && rd.pos < end && tabby_rd_avail(&rd, 1)) {
 		const int b = tabby_rd_byte(&rd), ch = b & 31;
 		struct tabby_song_cell none, *c = &none;
 
@@ -515,21 +528,24 @@ static uint32_t read_rows_16(struct tabby_rd rd, uint32_t rows, struct tabby_son
 		if (b & 0x80) {
 			uint8_t n[2];
 
-			tabby_rd_read(&rd, n, 2);
+			if (tabby_rd_read(&rd, n, 2) < 2)
+				break;
 			c->note = tabby_import_raw_note((n[0] + 36) & 255);
 			c->instrument = n[1];
 		}
 		if (b & 0x40) {
 			uint8_t v;
 
-			tabby_rd_read(&rd, &v, 1);
+			if (tabby_rd_read(&rd, &v, 1) < 1)
+				break;
 			c->type[0] = TABBY_CMD_IT_VOLUME;
 			c->param[0] = v < 64 ? v : 64;
 		}
 		if (b & 0x20) {
 			uint8_t p[2];
 
-			tabby_rd_read(&rd, p, 2);
+			if (tabby_rd_read(&rd, p, 2) < 2)
+				break;
 			c->type[1] = (uint16_t)(TABBY_CMD_PSM_FX + p[0]);
 			c->param[1] = p[1];
 			if (p[0] == 0x28) {
@@ -549,21 +565,22 @@ static void read_patterns_16(struct tabby_import *imp, uint64_t at, uint32_t cou
 		struct tabby_rd rd;
 		uint32_t size, width;
 		uint8_t h[4];
+		uint64_t end;
 		struct tabby_song_cell *cells;
 
-		open_part(&imp->rd, &rd, at, at + 4);
-		tabby_rd_read(&rd, h, 4);
-		size = h[0] | (uint32_t)h[1] << 8;
-		open_part(&imp->rd, &rd, at + 4 < imp->rd.len ? at + 4 : imp->rd.len, at + size);
+		open_at(&imp->rd, &rd, at);
+		if (tabby_rd_read(&rd, h, 4) < 4)
+			return;
+		size = word_in(h);
+		end = at + size;
 		at += size < 4 ? 4 : (size + 15) & ~15u;
-		if (p >= PATTERNS)
+		/* one with a size below 4 doesn't exist */
+		if (p >= PATTERNS || size < 4)
 			continue;
-		if (size < 4)
-			rd.len = rd.pos;
-		width = read_rows_16(rd, h[2], NULL, 0);
+		width = read_rows_16(rd, end, h[2], NULL, 0);
 		cells = tabby_import_pattern(imp, p, h[2], width);
 		if (cells)
-			read_rows_16(rd, h[2], cells, width);
+			read_rows_16(rd, end, h[2], cells, width);
 	}
 }
 
@@ -621,8 +638,7 @@ int tabby_import_psm16(struct tabby_import *imp)
 		return TABBY_IMPORT_NOT_MINE;
 	psm_defaults(imp, TABBY_SONG_FORMAT_PSM16);
 	tabby_song_to_utf8(h + 4, 32, TABBY_SONG_CP437, 0, q->settings.title, sizeof(q->settings.title));
-	q->settings.raw_speed = h[67];
-	q->settings.speed = h[67] ? h[67] : 1;
+	q->settings.raw_speed = q->settings.speed = h[67];
 	q->settings.raw_tempo = q->settings.tempo = h[68];
 	q->settings.raw_mixing_volume = h[69];
 	q->settings.mixing_volume = h[69] == 255 ? 48 : h[69];
@@ -633,12 +649,12 @@ int tabby_import_psm16(struct tabby_import *imp)
 		q->channels[i].flags = TABBY_CHANNEL_MUTED;
 
 	if ((at = part_at(file, 0, "PORD")) != 0) {
-		q->order_length = word_in(h + 72);
-		open_part(file, &rd, at, file->len);
-		tabby_rd_read(&rd, q->orders, q->order_length);
+		open_at(file, &rd, at);
+		q->order_length = (uint32_t)tabby_rd_read(&rd, q->orders, word_in(h + 72) < rd.len - rd.pos ? word_in(h + 72)
+			: (size_t)(rd.len - rd.pos));
 	}
 	if ((at = part_at(file, 1, "PPAN")) != 0) {
-		open_part(file, &rd, at, file->len);
+		open_at(file, &rd, at);
 		for (i = 0; i < channels; i++) {
 			uint8_t b;
 
@@ -654,11 +670,11 @@ int tabby_import_psm16(struct tabby_import *imp)
 	memset(&smp, 0, sizeof(smp));
 	at = part_at(file, 3, "PSAH");
 	count = at ? word_in(h + 76) : 0;
-	for (i = 0; i < count && at + 64 * i < file->len; i++) {
+	/* the first record that isn't there in full ends them */
+	for (i = 0; i < count && at + 64 * i + 64 <= file->len; i++) {
 		uint32_t n;
 
-		open_part(file, &rd, at + 64 * i, file->len);
-		tabby_rd_skip(&rd, 45);
+		open_at(file, &rd, at + 64 * i + 45);
 		n = tabby_rd_u16le(&rd);
 		if (n < 1 || n > SAMPLES)
 			continue;

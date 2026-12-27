@@ -167,7 +167,7 @@ pattern 1 rows 8 width 8 hash e6846bd033c2253cd2e51762920b022902ed3ded33d334f039
 5 7 G-4 001 .. ..
 6 7 G-4 001 .. ..
 7 7 G-4 001 .. ..
-pattern 2 rows 65 width 25 hash cf14a7fefccb9d8a7ec99c7b62787a0c88d0dcfbe1580c9c2e7d2666702fa233
+pattern 2 rows 65 width 25 hash 2a621665370a87880ad22d22271249cb384db6b4e8dde3389157c8620e36bb80
 0 5 ... 000 v:2e ..
 0 15 ... 000 v:40 ..
 0 16 ... 000 v:00 ..
@@ -178,9 +178,9 @@ pattern 2 rows 65 width 25 hash cf14a7fefccb9d8a7ec99c7b62787a0c88d0dcfbe1580c9c
 39 5 ... 000 v:00 ..
 39 18 ... 000 v:40 ..
 39 20 ... 000 v:40 ..
-39 24 ... 000 v:28 ..
+39 24 ... 000 v:28 -:20
 46 5 ... 000 v:00 ..
-46 20 ... 000 v:40 ..
+46 20 ... 000 v:40 -:65
 62 20 ... 000 v:01 ..
 [text]
 title "a title"
