@@ -125,9 +125,7 @@ volenv flags - nodes 2 loop 0 0 sus 0 0 0:64 100:64
 panenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 pitchenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 [samples]
-count 2
-smp 1 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 2 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
+count 0
 [derive it]
 orders 3
 000 001 000 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -158,8 +156,6 @@ pattern 1 rows 16 width 1 hash 4199f58e8b20d3db7100c7d97bb62e99bc4008315578dbcbf
 [text]
 title "song"
 message 18 644a4eede1f2ac54632412c77b18b48e7b793f5f43c12a1a700fd989f8a94b2b
-smp 1 "" ""
-smp 2 "" ""
 ins 1 "first" ""
 ins 2 "" ""
 [derive bass]

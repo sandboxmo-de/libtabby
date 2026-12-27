@@ -308,7 +308,7 @@ def read(f):
     heads = {}
     for r in records(get(b'IS'), size):
         heads[r[0]] = r
-    count = max([0] + list(heads) + list(last_record))
+    count = max([0] + list(heads))
     heads.pop(0, None)
     lines, lengths, names_of = [], {}, {}
     at = sa
@@ -338,7 +338,7 @@ def read(f):
                      name=r[1:26], dos=r[33:41])
             if not new:
                 k.update(vol=vol, rawvol=vol)
-        q = last_record.get(n)
+        q = last_record.get(n) if r else None
         if q:
             k.update(vib='%s %d %d %d' % (('sine', 'ramp', 'square', 'sine')[q[11] & 3], q[10], q[9], q[8]))
             if new:
@@ -437,11 +437,9 @@ def read(f):
     b = get(b'PA')
     out['patterns'], pats, at = [], {}, 1
     for p in range(min(b[0], 240) if b else 0):
-        if at >= len(b):
-            break
         channels, rows = 32, 64
         if new:
-            channels, rows = b[at], zeros(b, at + 1, 1)[0] + 1
+            channels, rows = zeros(b, at, 1)[0], zeros(b, at + 1, 1)[0] + 1
             at += 18
         words = struct.unpack('<%dH' % channels, zeros(b, at, 2 * channels))
         at += 2 * channels

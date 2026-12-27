@@ -338,12 +338,10 @@ volenv flags - nodes 2 loop 0 0 sus 0 0 0:64 100:64
 panenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 pitchenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 [samples]
-count 5
+count 3
 smp 1 len 8 loop 0 0 sus 0 0 tune hz:16726 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data c970856e9b361cf734a5ffa973203cb25cc82ca38c82a73622b3ce8444ad7666
 smp 2 len 8 loop 0 0 sus 0 0 tune hz:16726 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data f72930759fe7a887f7026ebac84e20973be931a52d1101cbf362ed2a5bca2995
 smp 3 len 8 loop 0 0 sus 0 0 tune hz:16726 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data c030aad4bebaa2ec62daee7ede05e1f2dfa2f5f8bbc90d5ffa7246cd48c2ea32
-smp 4 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 256 rawvol 64 gvol 64 pan 0 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 5 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
 [derive it]
 orders 1
 000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -377,8 +375,6 @@ message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 smp 1 "s" ""
 smp 2 "s" ""
 smp 3 "s" ""
-smp 4 "" ""
-smp 5 "" ""
 ins 1 "split" ""
 ins 2 "down" ""
 ins 3 "" ""

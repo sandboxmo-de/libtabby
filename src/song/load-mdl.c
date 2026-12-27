@@ -285,12 +285,12 @@ static void make_instrument(struct mdl *m, uint32_t n)
 /* ------------------------------------------------------------------------ */
 /* Samples (6) */
 
-/* The highest sample number that has a header or an instrument's record */
+/* The highest sample number that has a header */
 static uint32_t count_samples(const struct mdl *m)
 {
 	const uint32_t bytes = m->version ? 59 : 57;
 	struct tabby_rd rd;
-	uint32_t top = 0, i;
+	uint32_t top = 0;
 	int n;
 
 	open_block(m, BLOCK_IS, &rd);
@@ -301,14 +301,13 @@ static uint32_t count_samples(const struct mdl *m)
 			top = number;
 		tabby_rd_skip(&rd, bytes - 1);
 	}
-	for (i = top + 1; i < 256; i++)
-		if (m->record[i])
-			top = i;
 	return top;
 }
 
-/* The headers. packed gets 1 for each sample that is. */
-static void read_sample_headers(struct mdl *m, uint8_t packed[256])
+/* What a sample's header says about its data; 0 without a header */
+enum { FORM_PLAIN = 1, FORM_PACKED };
+
+static void read_sample_headers(struct mdl *m, uint8_t form[256])
 {
 	struct tabby_rd rd;
 	int n;
@@ -350,12 +349,12 @@ static void read_sample_headers(struct mdl *m, uint8_t packed[256])
 		}
 		if (!m->version)
 			s->volume = s->raw_volume = b[0];
-		packed[number] = (b[1] >> 2 & 3) == 1 || (b[1] >> 2 & 3) == 2;
+		form[number] = (b[1] >> 2 & 3) == 1 || (b[1] >> 2 & 3) == 2 ? FORM_PACKED : FORM_PLAIN;
 	}
 }
 
-/* What the instruments' records say about their samples */
-static void read_sample_records(struct mdl *m)
+/* What the instruments' records say about the samples with a header */
+static void read_sample_records(struct mdl *m, const uint8_t form[256])
 {
 	static const uint8_t forms[4] = { TABBY_VIB_SINE, TABBY_VIB_RAMP_DOWN, TABBY_VIB_SQUARE, TABBY_VIB_SINE };
 	uint32_t n;
@@ -365,7 +364,7 @@ static void read_sample_records(struct mdl *m)
 		struct tabby_rd rd;
 		uint8_t r[14];
 
-		if (!m->record[n])
+		if (!m->record[n] || !form[n])
 			continue;
 		open_block(m, BLOCK_II, &rd);
 		tabby_rd_seek(&rd, (int64_t)m->record[n]);
@@ -384,7 +383,7 @@ static void read_sample_records(struct mdl *m)
 }
 
 /* The data block has the samples in the order of their numbers */
-static int read_sample_data(struct mdl *m, const uint8_t packed[256])
+static int read_sample_data(struct mdl *m, const uint8_t form[256])
 {
 	struct tabby_import *imp = m->imp;
 	uint32_t i;
@@ -397,7 +396,7 @@ static int read_sample_data(struct mdl *m, const uint8_t packed[256])
 
 		if (imp->bank->samples[i - 1].flags & TABBY_SAMPLE_16BIT)
 			f.bits = 16;
-		if (packed[i])
+		if (form[i] == FORM_PACKED)
 			f.encoding = TABBY_SR_MDL;
 		if (tabby_import_sample_data(imp, i, &f) != 0)
 			return -1;
@@ -534,7 +533,8 @@ static void read_patterns(struct mdl *m)
 
 	open_block(m, BLOCK_PA, &rd);
 	tabby_rd_skip(&rd, 1);
-	for (p = 0; p < m->patterns && tabby_rd_avail(&rd, 1) && !m->imp->nomem; p++) {
+	/* one that the file ends before reads as zeros, so it has a row in version 1 */
+	for (p = 0; p < m->patterns && !m->imp->nomem; p++) {
 		uint32_t channels = CHANNELS, rows = 64, list[CHANNELS] = { 0 }, width = 0;
 		struct tabby_song_cell *cells;
 		struct track_cell t[ROWS];
@@ -573,7 +573,7 @@ static void read_patterns(struct mdl *m)
 static int import_blocks(struct mdl *m)
 {
 	struct tabby_import *imp = m->imp;
-	uint8_t packed[256] = { 0 };
+	uint8_t form[256] = { 0 };
 	uint32_t instruments = 0, i;
 
 	find_blocks(m);
@@ -594,8 +594,8 @@ static int import_blocks(struct mdl *m)
 		if (tabby_import_message(imp, imp->rd.d + b->at, (size_t)(b->bytes < MESSAGE ? b->bytes : MESSAGE), TABBY_SONG_CP437) != 0)
 			return -1;
 	}
-	read_sample_headers(m, packed);
-	read_sample_records(m);
+	read_sample_headers(m, form);
+	read_sample_records(m, form);
 
 	for (i = 1; i < 256; i++)
 		if (m->block[BLOCK_II].at ? m->name[i] || m->record[i] : i <= m->samples && imp->bank->samples[i - 1].length)
@@ -609,7 +609,7 @@ static int import_blocks(struct mdl *m)
 	if (imp->nomem)
 		return -1;
 	read_patterns(m);
-	return imp->nomem ? -1 : read_sample_data(m, packed);
+	return imp->nomem ? -1 : read_sample_data(m, form);
 }
 
 int tabby_import_mdl(struct tabby_import *imp)

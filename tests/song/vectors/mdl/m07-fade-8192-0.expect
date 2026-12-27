@@ -190,21 +190,10 @@ volenv flags on,sus nodes 2 loop 0 0 sus 0 0 0:64 1:0
 panenv flags loop,sus nodes 5 loop 15 15 sus 15 15 0:10 5:20 11:30 18:64 273:64
 pitchenv flags - nodes 2 loop 0 0 sus 0 0 0:32 100:32
 [samples]
-count 14
+count 3
 smp 1 len 8 loop 0 0 sus 0 0 tune hz:16726 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data c970856e9b361cf734a5ffa973203cb25cc82ca38c82a73622b3ce8444ad7666
 smp 2 len 8 loop 0 0 sus 0 0 tune hz:16726 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data f72930759fe7a887f7026ebac84e20973be931a52d1101cbf362ed2a5bca2995
 smp 3 len 8 loop 0 0 sus 0 0 tune hz:16726 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data c030aad4bebaa2ec62daee7ede05e1f2dfa2f5f8bbc90d5ffa7246cd48c2ea32
-smp 4 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 5 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 6 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 7 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 8 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 9 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 10 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 11 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 12 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 13 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
-smp 14 len 0 loop 0 0 sus 0 0 tune hz:8363 vol 200 rawvol 200 gvol 64 pan 128 rawpan 0 flags - vib sine 0 0 0 adlib - origin mdl data -
 [derive it]
 orders 1
 000 255 255 255 255 255 255 255 255 255 255 255 255 255 255 255
@@ -231,17 +220,6 @@ message 0 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
 smp 1 "s" ""
 smp 2 "s" ""
 smp 3 "s" ""
-smp 4 "" ""
-smp 5 "" ""
-smp 6 "" ""
-smp 7 "" ""
-smp 8 "" ""
-smp 9 "" ""
-smp 10 "" ""
-smp 11 "" ""
-smp 12 "" ""
-smp 13 "" ""
-smp 14 "" ""
 ins 1 "f" ""
 ins 2 "f" ""
 ins 3 "f" ""
