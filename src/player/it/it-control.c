@@ -800,9 +800,9 @@ static void activate_sustain_loop(struct it_voice *v, const struct tabby_song_sa
 /* Edited samples (SPEC-edit 7.2) */
 
 /* Whether a voice plays a sample of the bank. One that has ended keeps its number. */
-static int plays_on(const struct it_engine *en, const struct it_voice *v, const struct tabby_bank_change *c)
+static int plays_on(const struct it_engine *en, const struct it_voice *v, const tabby_song_bank *bank)
 {
-	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == c->bank;
+	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == bank;
 }
 
 void it_voice_silence(struct it_engine *en, struct it_voice *v, int muted)
@@ -825,10 +825,16 @@ void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby
 {
 	const struct tabby_bank_change *c = change->bank;
 
-	if (c && plays_on(en, v, c) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
+	if (c && plays_on(en, v, c->bank) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
 		it_voice_silence(en, v, muted);
 	else if (change->set && v->has_data && v->plen && en->recs[v->ins_rec].insset == change->set->insset
 	    && tabby_instrument_gone(change->set, v->ins))
+		it_voice_silence(en, v, muted);
+}
+
+void it_voice_let_go(struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g, int muted)
+{
+	if (plays_on(en, v, g->bank) && (!g->n || v->smp == g->n))
 		it_voice_silence(en, v, muted);
 }
 
@@ -872,7 +878,7 @@ void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struc
 {
 	const struct tabby_song_sample *S;
 	const struct tabby_song_instrument *I;
-	const int plays = plays_on(en, v, c);
+	const int plays = plays_on(en, v, c->bank);
 	const uint32_t was = v->smp;
 	int what;
 

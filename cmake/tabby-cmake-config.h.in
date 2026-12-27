@@ -14,5 +14,9 @@
 #define TABBY_DECODERS (@TABBY_DECODER_MASK@)
 #endif
 
+#ifndef TABBY_CHECK_BORROWED
+#cmakedefine01 TABBY_CHECK_BORROWED
+#endif
+
 /* The readers this build compiled, as TABBY_DEC_* bits. */
 #define TABBY_BUILD_DECODERS @TABBY_DECODER_BITS@ul

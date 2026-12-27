@@ -412,6 +412,8 @@ int it_free_voice(struct it_engine *en, const struct it_voice *ch);
  * that can't go on, with its last value left to decay unless the host mutes it; after,
  * takes over what changed */
 void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change, int muted);
+/* Stops a voice on one of the samples let go of */
+void it_voice_let_go(struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g, int muted);
 void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c);
 void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const struct tabby_set_change *c);
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
@@ -519,6 +521,8 @@ int it_player_edit_prepare(struct it_player *ip, const struct tabby_song_change 
 void it_player_edit_commit(struct it_player *ip);
 void it_player_edit_finish(struct it_player *ip);
 void it_player_leave(struct it_player *ip, const struct tabby_song_change *change);
+/* The mixer reads the points through the bank, so only the voices that stop count here */
+void it_player_let_go(struct it_player *ip, const struct tabby_let_go *g);
 /* own: the edit is of the player's sequence, whose cells may have new numbers too */
 void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own);
 void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_change *c, int own);

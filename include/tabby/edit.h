@@ -23,7 +23,8 @@
  *
  * Threads: render may run on an audio thread. Every other call belongs to
  * one control thread. The host's lock is held around render, and around
- * tabby_edit_commit(); staging, prepare and end don't need it. Players on
+ * tabby_edit_commit() and tabby_song_bank_let_go(); staging, prepare and end
+ * don't need it, but a host can hold it around those too. Players on
  * different threads may render at the same time even on the same song, and
  * a commit has to exclude them all.
  *
@@ -223,6 +224,18 @@ struct tabby_song_sample *tabby_edit_sample(tabby_edit *e, uint32_t n);
  * TABBY_SAMPLE_ADLIB plays its registers and has no waveform. */
 enum { TABBY_DATA_16BIT = 0x1, TABBY_DATA_STEREO = 0x2, TABBY_DATA_STOP_VOICES = 0x4 };
 void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags);
+
+/* The same with points the host keeps, in the form borrow in tabby/song.h asks for, 16-bit
+ * ones aligned and at least one frame. The last of the two calls for a sample counts.
+ *
+ * The commit reads them, and prepare doesn't, so they can still change until then. From the
+ * commit on they have to stay as they are, as long as an import's do. That can be the memory
+ * the sample has now, changed in place after tabby_song_bank_let_go(), and two samples can
+ * trade theirs in one edit. If prepare fails, or the edit ends without a commit, the song
+ * goes on with what it had: points that haven't been let go have to be unchanged then.
+ *
+ * Returns an error code, TABBY_SONG_ERR_BUSY after prepare. */
+int tabby_edit_sample_borrow(tabby_edit *e, uint32_t n, const void *points, uint32_t frames, uint32_t flags);
 
 /* Moves samples: from[i] is the number of the one that goes into slot i + 1, or 0 for an
  * empty slot, and count is the bank's new count. Inserting, deleting, swapping and

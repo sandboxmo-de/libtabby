@@ -847,11 +847,6 @@ static void *data_alloc(struct tabby_import *imp, uint32_t n, size_t bytes)
 	return p;
 }
 
-static size_t frame_bytes(const struct tabby_song_sample *s)
-{
-	return (size_t)((s->flags & TABBY_SAMPLE_16BIT) ? 2 : 1) * ((s->flags & TABBY_SAMPLE_STEREO) ? 2 : 1);
-}
-
 /* The lossless codecs (7.4). A stream's bits go from each byte's top bit
  * down. */
 struct lbits {
@@ -1057,7 +1052,7 @@ static int vorbis_put(void *user, float **pcm, int channels, int frames)
 
 	if (!v->called) {
 		v->called = 1;
-		v->out = data_alloc(v->imp, v->n, (size_t)v->s->length * frame_bytes(v->s));
+		v->out = data_alloc(v->imp, v->n, (size_t)v->s->length * tabby_song_frame_bytes(v->s));
 		if (!v->out) {
 			v->failed = 1;
 			return 1;
@@ -1124,7 +1119,7 @@ static int decode_vorbis(struct mo3 *m, uint32_t n, const uint8_t *head, size_t 
 			s->flags &= ~TABBY_SAMPLE_16BIT;
 		return 1;
 	}
-	if (!v.called && !data_alloc(imp, n, (size_t)s->length * frame_bytes(s)))
+	if (!v.called && !data_alloc(imp, n, (size_t)s->length * tabby_song_frame_bytes(s)))
 		return -1;
 	return 0;
 #else
@@ -1331,7 +1326,7 @@ static void silent(struct mo3 *m, uint32_t n)
 
 	if (s->length > MAX_FRAMES)
 		s->length = MAX_FRAMES;
-	data_alloc(imp, n, (size_t)s->length * frame_bytes(s));
+	data_alloc(imp, n, (size_t)s->length * tabby_song_frame_bytes(s));
 	imp->q->warnings[TABBY_WARN_MO3_SILENCED]++;
 }
 
@@ -1401,6 +1396,42 @@ static void short_pcm(struct tabby_song_sample *s, const uint8_t *d, size_t avai
 	}
 }
 
+/* Whether sample n's data, or that of the one it copies, is Vorbis or MP3, which BASS
+ * decodes in its own way */
+static int bass_decodes(const struct mo3 *m, uint32_t n)
+{
+	const struct tabby_song_sample *s = m->imp->bank->samples;
+	int32_t csize;
+	uint32_t cmp;
+
+	if (m->imp->ruleset == TABBY_SONG_RULES_IT)
+		return 0;
+	while ((csize = (int32_t)le32(s[n - 1].mo3_record + 35)) < 0 && (int64_t)n + csize >= 1)
+		n = (uint32_t)((int64_t)n + csize);
+	cmp = le16(s[n - 1].mo3_record + 20) & 0xF000;
+	return cmp == CMP_VORBIS || cmp == CMP_SHARED || cmp == CMP_MP3;
+}
+
+/* Asks the host for sample n's points. The length and format it's asked with are what
+ * decoding would give, as far as the record tells. When the answer is no, the record has
+ * its own again. */
+static int lent(struct mo3 *m, uint32_t n, uint32_t cmp)
+{
+	struct tabby_song_sample *s = &m->imp->bank->samples[n - 1];
+	const uint32_t flags = s->flags, length = s->length;
+	const int differs = bass_decodes(m, n);
+
+	if (cmp == CMP_MP3 || differs)
+		s->flags |= TABBY_SAMPLE_16BIT;
+	if (s->length > MAX_FRAMES)
+		s->length = MAX_FRAMES;
+	if (tabby_import_borrow(m->imp, n, cmp == CMP_MP3, differs))
+		return 1;
+	s->flags = flags;
+	s->length = length;
+	return 0;
+}
+
 static int sample_data(struct mo3 *m)
 {
 	struct tabby_import *imp = m->imp;
@@ -1431,7 +1462,7 @@ static int sample_data(struct mo3 *m)
 			tabby_rd_seek(rd, (int64_t)pos);
 			if (tabby_import_sample_data(imp, n, &f) != 0)
 				return -1;
-			if (s->data && next - pos < b->data_size[n - 1])
+			if (s->data && s->ownership == TABBY_POINTS_OWN && next - pos < b->data_size[n - 1])
 				short_pcm(s, rd->d + pos, (size_t)(next - pos));
 		}
 		pos = next;
@@ -1458,11 +1489,14 @@ static int sample_data(struct mo3 *m)
 			s->length = f->length;
 			s->flags = (s->flags & ~keep) | (f->flags & keep);
 			memcpy(s->adlib, f->adlib, sizeof(s->adlib));
+			if (!(s->flags & TABBY_SAMPLE_ADLIB) && tabby_import_borrow(imp, n, 0, bass_decodes(m, n)))
+				continue;
 			if (f->data) {
-				void *p = data_alloc(imp, n, b->data_size[from - 1]);
+				const size_t bytes = (size_t)f->length * tabby_song_frame_bytes(f);
+				void *p = data_alloc(imp, n, bytes);
 
 				if (p)
-					memcpy(p, f->data, b->data_size[from - 1]);
+					memcpy(p, f->data, bytes);
 				else if (imp->nomem)
 					return -1;
 			} else if (omitted(imp, from)) {
@@ -1482,13 +1516,17 @@ static int sample_data(struct mo3 *m)
 			s->flags |= TABBY_SAMPLE_STEREO;
 		if (cmp == CMP_DELTA || cmp == CMP_PREDICT) {
 			const uint64_t cap = (uint64_t)len * ((s->flags & TABBY_SAMPLE_STEREO) ? 2 : 4);
-			void *out;
 
 			if (s->length > cap)
 				s->length = (uint32_t)cap;
 			if (s->length > MAX_FRAMES)
 				s->length = MAX_FRAMES;
-			out = data_alloc(imp, n, (size_t)s->length * frame_bytes(s));
+		}
+		if (cmp != CMP_OPL && lent(m, n, cmp))
+			continue;
+		if (cmp == CMP_DELTA || cmp == CMP_PREDICT) {
+			void *out = data_alloc(imp, n, (size_t)s->length * tabby_song_frame_bytes(s));
+
 			if (!out) {
 				if (imp->nomem)
 					return -1;

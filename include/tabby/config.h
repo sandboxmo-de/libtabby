@@ -101,6 +101,13 @@
 #define TABBY_FEATURES TABBY_FEAT_DEFAULT
 #endif
 
+/* 1 makes a debug build that finds sample points the host lent and then changed or reused
+ * (borrow and borrow_changed in tabby/song.h). It costs some time in every render call and
+ * more in every commit. */
+#ifndef TABBY_CHECK_BORROWED
+#define TABBY_CHECK_BORROWED 0
+#endif
+
 #if (TABBY_FEATURES) & TABBY_FEAT_FM_OPL
 #error "TABBY_FEAT_FM_OPL: libtabby has no OPL core yet, so OPL can't be built in"
 #endif

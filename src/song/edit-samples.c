@@ -83,13 +83,11 @@ struct tabby_song_sample *tabby_edit_sample(tabby_edit *e, uint32_t n)
 	return s ? &s->rec : NULL;
 }
 
-void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags)
+/* Stages sample n for a waveform, in place of one staged before */
+static struct tabby_staged_sample *stage_waveform(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags)
 {
 	struct tabby_staged_sample *s;
-	size_t bytes;
 
-	if (!e || e->state != TABBY_EDIT_OPEN)
-		return NULL;
 	if (frames > MAX_FRAMES || (flags & ~(uint32_t)(TABBY_DATA_16BIT | TABBY_DATA_STEREO | TABBY_DATA_STOP_VOICES))) {
 		tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
 		return NULL;
@@ -99,16 +97,48 @@ void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_
 		return NULL;
 	if (s->data)
 		tabby_song_mem_free(&e->bank->mem, s->data, s->data_bytes);
+	s->data = NULL;
+	s->lent = NULL;
+	s->data_staged = 1;
+	s->frames = frames;
+	s->data_flags = flags;
+	return s;
+}
+
+void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags)
+{
+	struct tabby_staged_sample *s;
+	size_t bytes;
+
+	if (!e || e->state != TABBY_EDIT_OPEN)
+		return NULL;
+	s = stage_waveform(e, n, frames, flags);
+	if (!s)
+		return NULL;
 	/* no frames still give a pointer, to a byte nobody reads */
 	bytes = frames ? (size_t)frames << (((flags & TABBY_DATA_16BIT) != 0) + ((flags & TABBY_DATA_STEREO) != 0)) : 1;
 	s->data = tabby_song_mem_zalloc(&e->bank->mem, bytes);
 	s->data_bytes = bytes;
-	s->data_staged = 1;
-	s->frames = frames;
-	s->data_flags = flags;
 	if (!s->data)
 		tabby_edit_fail(e, TABBY_SONG_ERR_NOMEM);
 	return s->data;
+}
+
+int tabby_edit_sample_borrow(tabby_edit *e, uint32_t n, const void *points, uint32_t frames, uint32_t flags)
+{
+	struct tabby_staged_sample *s;
+
+	if (!e)
+		return TABBY_SONG_ERR_ARGUMENT;
+	if (e->state != TABBY_EDIT_OPEN)
+		return TABBY_SONG_ERR_BUSY;
+	if (!points || !frames || ((flags & TABBY_DATA_16BIT) && ((uintptr_t)points & 1)))
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
+	s = stage_waveform(e, n, frames, flags);
+	if (!s)
+		return e->error;
+	s->lent = points;
+	return TABBY_SONG_OK;
 }
 
 int tabby_edit_renumber_cells(tabby_edit *e, const uint32_t *moved, uint32_t count)
@@ -323,11 +353,13 @@ static void free_table(struct tabby_song_bank *b, void *t, uint32_t count, size_
 		tabby_song_mem_free(&b->mem, t, size * (count ? count : 1));
 }
 
-/* Edge records of new record i, for the rule sets the bank serves */
+/* Edge records of new record i, for the rule sets the bank serves. For lent points there's
+ * only the memory, and fill_lent() does the rest. */
 static int make_edges(tabby_song_bank *b, struct tabby_bank_build *bb, uint32_t i)
 {
 	struct tabby_song_bank *now = &bb->change.now;
 	const struct tabby_song_sample *s = &now->samples[i];
+	const int lent = (bb->what[i] & TABBY_EDIT_LENT) != 0;
 
 	if (now->edge_it) {
 		struct tabby_edge_it *e = &now->edge_it[i];
@@ -338,7 +370,12 @@ static int make_edges(tabby_song_bank *b, struct tabby_bank_build *bb, uint32_t 
 
 			if (!block)
 				return TABBY_SONG_ERR_NOMEM;
-			tabby_song_edge_it_fill(s, e, block);
+			if (lent) {
+				e->before = block;
+				e->bytes = tabby_song_edge_it_size(s);
+			} else {
+				tabby_song_edge_it_fill(s, e, block);
+			}
 			bb->mine[i] |= KEEP_IT;
 		}
 	}
@@ -347,11 +384,13 @@ static int make_edges(tabby_song_bank *b, struct tabby_bank_build *bb, uint32_t 
 
 		memset(e, 0, sizeof(*e));
 		if (tabby_song_sample_has_edges(s)) {
-			e->count = tabby_song_edge_bass_list(s, NULL);
-			e->ov = (struct tabby_edge_override *)tabby_song_mem_alloc(&b->mem, sizeof(*e->ov) * e->count);
+			/* how many there are depends on the points */
+			e->room = lent ? TABBY_EDGE_BASS_MAX : tabby_song_edge_bass_list(s, NULL);
+			e->ov = (struct tabby_edge_override *)tabby_song_mem_alloc(&b->mem, sizeof(*e->ov) * e->room);
 			if (!e->ov)
 				return TABBY_SONG_ERR_NOMEM;
-			tabby_song_edge_bass_list(s, e->ov);
+			if (!lent)
+				e->count = tabby_song_edge_bass_list(s, e->ov);
 			bb->mine[i] |= KEEP_BASS;
 		}
 	}
@@ -360,12 +399,12 @@ static int make_edges(tabby_song_bank *b, struct tabby_bank_build *bb, uint32_t 
 
 static void free_parts(tabby_song_bank *b, struct tabby_song_bank *t, uint32_t i, int parts)
 {
-	if ((parts & KEEP_DATA) && t->samples[i].data)
+	if ((parts & KEEP_DATA) && t->samples[i].data && t->samples[i].ownership == TABBY_POINTS_OWN)
 		tabby_song_mem_free(&b->mem, (void *)t->samples[i].data, t->data_size[i]);
 	if ((parts & KEEP_IT) && t->edge_it && t->edge_it[i].before)
 		tabby_song_mem_free(&b->mem, t->edge_it[i].before, t->edge_it[i].bytes);
 	if ((parts & KEEP_BASS) && t->edge_bass && t->edge_bass[i].ov)
-		tabby_song_mem_free(&b->mem, t->edge_bass[i].ov, sizeof(*t->edge_bass[i].ov) * t->edge_bass[i].count);
+		tabby_song_mem_free(&b->mem, t->edge_bass[i].ov, sizeof(*t->edge_bass[i].ov) * t->edge_bass[i].room);
 }
 
 static void free_tables(tabby_song_bank *b, struct tabby_song_bank *t)
@@ -409,6 +448,9 @@ static int carry(tabby_edit *e, struct tabby_bank_build *bb, uint32_t i, uint32_
 	if (!s->data)
 		return TABBY_SONG_OK;
 	now->samples[i].data = NULL;
+	now->samples[i].ownership = TABBY_POINTS_OWN;
+	if (s->ownership == TABBY_POINTS_BORROWED)
+		now->data_size[i] = (size_t)s->length * tabby_song_frame_bytes(s);
 	data = tabby_song_mem_alloc(&b->mem, now->data_size[i]);
 	if (!data)
 		return TABBY_SONG_ERR_NOMEM;
@@ -433,6 +475,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		return error;
 	/* a copied slot has data of its own already */
 	s.data = now->samples[i].data;
+	s.ownership = now->samples[i].ownership;
 	s.length = st->was.length;
 	adlib = (s.flags & TABBY_SAMPLE_ADLIB) != 0;
 	if (st->data_staged || adlib != ((st->was.flags & TABBY_SAMPLE_ADLIB) != 0)) {
@@ -444,6 +487,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		s.flags &= ~FORMAT_FLAGS;
 		s.length = 0;
 		s.data = NULL;
+		s.ownership = TABBY_POINTS_OWN;
 		if (adlib) {
 			s.length = 1;
 			s.data = tabby_song_mem_zalloc(&b->mem, 1);
@@ -452,17 +496,21 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 			bb->mine[i] |= KEEP_DATA;
 			now->data_size[i] = 1;
 		} else if (st->data_staged && st->frames) {
+			if (st->lent) {
+				what |= TABBY_EDIT_LENT;
+				s.ownership = TABBY_POINTS_BORROWED;
+			}
 			s.length = st->frames;
 			s.flags |= (st->data_flags & TABBY_DATA_16BIT ? TABBY_SAMPLE_16BIT : 0)
 				| (st->data_flags & TABBY_DATA_STEREO ? TABBY_SAMPLE_STEREO : 0);
 			/* it's the edit's until the commit */
-			s.data = st->data;
-			now->data_size[i] = st->data_bytes;
+			s.data = st->lent ? st->lent : st->data;
+			now->data_size[i] = st->lent ? 0 : st->data_bytes;
 		}
 		*kept &= (uint8_t)~KEEP_DATA;
 	}
 	/* a record without data keeps the loop its header had */
-	if (s.data)
+	if (s.data || s.ownership == TABBY_POINTS_LET_GO)
 		tabby_song_loop_fixup(&s);
 	else if (what)
 		s.loop_start = s.loop_end = s.sustain_start = s.sustain_end = 0, s.flags &= ~LOOP_FLAGS;
@@ -555,7 +603,7 @@ int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t f
 		return 0;
 	s = &c->now.samples[n - 1];
 	what = c->what[n - 1];
-	if (!s->data || (what & TABBY_EDIT_STOP))
+	if ((!s->data && s->ownership != TABBY_POINTS_LET_GO) || (what & TABBY_EDIT_STOP))
 		return 0;
 	if (!(what & (TABBY_EDIT_DATA | TABBY_EDIT_LOOPS)) || frame < (int64_t)s->length)
 		return 1;
@@ -563,7 +611,64 @@ int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t f
 }
 
 /* ------------------------------------------------------------------------ */
+/* Letting go of borrowed points */
+
+static void forget(struct tabby_song_sample *s)
+{
+	s->data = NULL;
+	s->ownership = TABBY_POINTS_LET_GO;
+}
+
+void tabby_song_bank_let_go(tabby_song_bank *b, uint32_t n, int how)
+{
+	tabby_edit *e = b ? b->edit : NULL;
+	struct tabby_bank_build *bb = e && e->state == TABBY_EDIT_PREPARED ? e->bank_build : NULL;
+	struct tabby_staged_sample *st;
+	struct tabby_song_link *l;
+	struct tabby_let_go g;
+	uint32_t i;
+
+	if (!b || n > b->count)
+		return;
+#if TABBY_CHECK_BORROWED
+	tabby_points_check(b, n);
+#endif
+	b->changes++;
+	g.bank = b;
+	g.n = n;
+	g.stop = how == TABBY_LET_GO_STOP;
+	g.edit = bb ? &bb->change : NULL;
+	/* the users stop voices with the points still there, and go by the bank's records */
+	for (l = b->users; l; l = l->next)
+		l->user->let_go(l->user, &g);
+	for (i = 1; bb && i <= bb->count; i++)
+		if (tabby_edit_lets_go(&g, i))
+			forget(&bb->change.now.samples[i - 1]);
+	for (st = e && e->state != TABBY_EDIT_COMMITTED ? e->samples : NULL; st; st = st->next)
+		if (tabby_lets_go(&g, source(e, st->n)))
+			st->was.data = st->rec.data = NULL;
+	for (i = 1; i <= b->count; i++)
+		if (tabby_lets_go(&g, i))
+			forget(&b->samples[i - 1]);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Commit and after */
+
+/* The edge records of new record i, whose points are final now */
+static void fill_lent(struct tabby_bank_build *bb, uint32_t i)
+{
+	struct tabby_song_bank *now = &bb->change.now;
+	const struct tabby_song_sample *s = &now->samples[i];
+
+	if (now->edge_it)
+		tabby_song_edge_it_fill(s, &now->edge_it[i], now->edge_it[i].before);
+	if (now->edge_bass)
+		now->edge_bass[i].count = tabby_song_edge_bass_list(s, now->edge_bass[i].ov);
+#if TABBY_CHECK_BORROWED
+	now->data_size[i] = tabby_points_sum(s);
+#endif
+}
 
 void tabby_edit_bank_swap(tabby_edit *e)
 {
@@ -575,6 +680,10 @@ void tabby_edit_bank_swap(tabby_edit *e)
 	if (!bb)
 		return;
 	now = &bb->change.now;
+	for (st = e->samples; st; st = st->next)
+		if (bb->what[st->n - 1] & TABBY_EDIT_LENT)
+			fill_lent(bb, st->n - 1);
+	b->changes++;
 	b->samples = now->samples;
 	b->data_size = now->data_size;
 	b->edge_it = now->edge_it;

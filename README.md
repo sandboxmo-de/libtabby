@@ -110,6 +110,9 @@ project overrides any of them in its own header and passes that header's name as
 something the build left out fails with an error that names what's missing. There's no fallback
 to another rule set.
 
+A debug build with `TABBY_CHECK_BORROWED` set to 1, in that header or as the CMake option,
+notices when a host changes or reuses sample points it lent (`borrow_changed` in `song.h`).
+
 ## Baselines
 
 Every change is checked against frozen reference outputs: hash manifests of renders, keyed by

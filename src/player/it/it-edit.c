@@ -233,15 +233,27 @@ void it_player_edit_commit(struct it_player *ip)
 /* ------------------------------------------------------------------------ */
 /* Edited samples and instruments (SPEC-edit 7.2, 8.1) */
 
+static int voice_muted(const struct it_player *ip, int i)
+{
+	const int ch = i < IT_CHANNELS ? i : ip->v[i].owner - 1;
+
+	return ch >= 0 && ((ip->en.muted >> ch) & 1);
+}
+
 void it_player_leave(struct it_player *ip, const struct tabby_song_change *change)
 {
 	int i;
 
-	for (i = 0; i < IT_VOICES; i++) {
-		const int ch = i < IT_CHANNELS ? i : ip->v[i].owner - 1;
+	for (i = 0; i < IT_VOICES; i++)
+		it_voice_leave(&ip->en, &ip->v[i], change, voice_muted(ip, i));
+}
 
-		it_voice_leave(&ip->en, &ip->v[i], change, ch >= 0 && ((ip->en.muted >> ch) & 1));
-	}
+void it_player_let_go(struct it_player *ip, const struct tabby_let_go *g)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++)
+		it_voice_let_go(&ip->en, &ip->v[i], g, voice_muted(ip, i));
 }
 
 void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own)
