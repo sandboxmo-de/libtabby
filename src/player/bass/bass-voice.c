@@ -3204,10 +3204,11 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 		ch->slid_smp = c->instr;
 		return;
 	}
+	/* after a note cut the channel only takes the number over */
+	if (ch->no_note && ch->keyon)
+		return;
 	volume_set(ch);
 	/* One with a number is a number alone, but after another key off it stops the note. */
-	if (ch->keyon)
-		ch->no_note = 0;
 	if (!sample_info(en, c->instr)) {
 		no_sample(en, ch, 0, c->instr);
 	} else if (ch->keyon) {
