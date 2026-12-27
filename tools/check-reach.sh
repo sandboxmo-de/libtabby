@@ -13,9 +13,10 @@
 #    layer there).
 # 2. Every symbol the program imports is an ISO C library or libm function, or a name in the
 #    implementation's reserved namespace (leading double underscore), such as the stack
-#    protector, fortified memcpy or assert's handler. bzero is allowed too: clang turns
-#    memset into it on Apple platforms. A static link has nothing left to import, so this
-#    only means something for a dynamic libc.
+#    protector, fortified memcpy or assert's handler. bzero and memset_pattern16 are allowed
+#    too: on Apple platforms clang turns memset into the one, and a loop that fills an array
+#    with the same int into the other. Both are in the C library there. A static link has
+#    nothing left to import, so this only means something for a dynamic libc.
 # 3. No decode, sfx, stream, music or song object except the -libc ones calls the
 #    libc heap, so a program that passes its own allocators never reaches malloc through the
 #    library.
@@ -88,7 +89,7 @@ pow powf powl printf putc putchar puts qsort rand realloc remainder remainderf r
 remquof remquol rint rintf rintl round roundf roundl scalbln scalblnf scalblnl scalbn scalbnf
 scalbnl sin sinf sinh sinhf sinhl sinl snprintf sprintf sqrt sqrtf sqrtl srand strchr strcmp
 strcpy strlen strncmp strncpy strrchr strstr strtod strtol strtoul tan tanf tanh tanhf tanhl tanl
-tgamma tgammaf tgammal trunc truncf truncl vfprintf vsnprintf bzero'
+tgamma tgammaf tgammal trunc truncf truncl vfprintf vsnprintf bzero memset_pattern16'
 
 # nm -u lists imports, with a @GLIBC_x version on ELF. Targets that put an underscore in front
 # of C names (Mach-O) show it on main too.
