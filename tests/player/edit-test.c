@@ -5393,6 +5393,9 @@ static int may_differ(const struct cell_song *s, const struct tabby_song_cell *i
 			|| (fx == TABBY_CMD_IT_LETTER('S') && (x == 5 || x == 6 || x == 7 || x == 9 || x == 10));
 	if (s->format == TABBY_SONG_FORMAT_MOD || s->format == TABBY_SONG_FORMAT_MTM)
 		return fx == TABBY_CMD_IT_LETTER('A') && p == 0x20;
+	if (s->format == TABBY_SONG_FORMAT_S3M)
+		/* BASS plays twice the pan that's in the volume column */
+		return it->type[0] == TABBY_CMD_IT_PAN && it->param[0] >= 1 && it->param[0] <= 63;
 	if (s->format == TABBY_SONG_FORMAT_MO3)
 		/* a fade is a track value that BASS doesn't take for a note off */
 		return it->note == TABBY_NOTE_FADE || (fx == TABBY_CMD_IT_LETTER('M') && p > 64);
