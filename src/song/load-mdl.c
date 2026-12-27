@@ -47,13 +47,13 @@ int tabby_probe_mdl(const void *data, size_t size)
 	return size >= 4 && memcmp(data, "DMDL", 4) == 0;
 }
 
-/* A reader over one block. One past the end of a block, or in one the file
- * doesn't have, reads zeros. */
+/* A reader at the start of a block. A block's length only says where the next one starts, so
+ * this one goes on to the end of the file (2). In a block the file doesn't have it reads zeros. */
 static void open_block(const struct mdl *m, int which, struct tabby_rd *rd)
 {
 	const struct block *b = &m->block[which];
 
-	tabby_rd_init(rd, m->imp->rd.d, (size_t)(b->at + b->bytes));
+	tabby_rd_init(rd, m->imp->rd.d, b->at ? (size_t)m->imp->rd.len : 0);
 	tabby_rd_seek(rd, (int64_t)b->at);
 }
 
@@ -95,12 +95,12 @@ static void read_song(struct mdl *m)
 	struct tabby_song_settings *st = &q->settings;
 	struct tabby_rd rd;
 	uint8_t h[91];
-	uint32_t i, orders, first = 0, last = 0;
+	uint32_t i, orders, there, first = 0, last = 0;
 
 	st->flags = TABBY_SONG_LINEAR | TABBY_SONG_OLD_EFFECTS | TABBY_SONG_COMPAT_GXX | TABBY_SONG_INSTRUMENTS;
 	tabby_import_repeat_raw(q);
 	open_block(m, BLOCK_IN, &rd);
-	if (m->block[BLOCK_IN].bytes < sizeof(h))
+	if (!tabby_rd_avail(&rd, sizeof(h)))
 		return;
 	tabby_rd_read(&rd, h, sizeof(h));
 
@@ -131,9 +131,9 @@ static void read_song(struct mdl *m)
 	st->raw_song_length = (uint16_t)orders;
 	if (orders > 255)
 		orders = 255;
-	tabby_rd_read(&rd, q->orders, orders);
+	there = (uint32_t)tabby_rd_read(&rd, q->orders, orders);
 	for (i = 0; i < orders; i++)
-		if (q->orders[i] >= 240)
+		if (i >= there || q->orders[i] >= 240)
 			q->orders[i] = 254;
 	q->order_length = orders;
 }
@@ -167,12 +167,13 @@ static void read_instrument_map(struct mdl *m)
 			if (tabby_rd_read(&rd, r, sizeof(r)) == 0)
 				break;
 			last = r[1] < 119 ? r[1] : 119;
-			if (!k)
+			if (!k || !r[0])
 				continue;
-			if (r[0])
-				m->record[r[0]] = at;
+			m->record[r[0]] = at;
 			for (; first <= last; first++)
 				m->map[k][first] = r[0];
+			/* also when this one's last note is below the start */
+			first = last + 1;
 		}
 	}
 }
@@ -415,8 +416,8 @@ static int find_tracks(struct mdl *m)
 
 	open_block(m, BLOCK_TR, &rd);
 	count = tabby_rd_u16le(&rd);
-	if (count > m->block[BLOCK_TR].bytes / 2)
-		count = (uint32_t)(m->block[BLOCK_TR].bytes / 2);
+	if (count > (rd.len - rd.pos) / 2)
+		count = (uint32_t)((rd.len - rd.pos) / 2);
 	if (!count)
 		return 0;
 	m->track = (uint64_t *)tabby_import_alloc(m->imp, &m->imp->scratch, count * sizeof(*m->track));
@@ -484,7 +485,7 @@ static void unpack_track(const struct mdl *m, uint32_t n, struct track_cell *t)
 		}
 		}
 	}
-	if (!m->block[BLOCK_II].at)
+	if (!m->version || !m->block[BLOCK_II].at)
 		return;    /* the numbers are samples already */
 	for (r = 0; r < ROWS; r++) {
 		if (t[r].note >= 1 && t[r].note <= 120)
@@ -576,9 +577,6 @@ static int import_blocks(struct mdl *m)
 	uint32_t instruments = 0, i;
 
 	find_blocks(m);
-	/* before version 1 the cells have sample numbers, and there are no instruments */
-	if (!m->version)
-		memset(&m->block[BLOCK_II], 0, sizeof(m->block[BLOCK_II]));
 	read_instrument_map(m);
 	m->patterns = count_patterns(m);
 	m->samples = count_samples(m);

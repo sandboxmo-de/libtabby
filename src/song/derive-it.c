@@ -739,7 +739,8 @@ static void far_cell(const struct tabby_song_cell *in, struct tabby_itr_cell *ou
 /* MDL cells (SPEC-load-mdl 7) */
 
 /* Digitrakker command c with parameter p on the effect-column scale. One
- * that does nothing keeps its parameter, which can be part of an offset. */
+ * that does nothing keeps its parameter, which can be part of an offset, except
+ * for a pan slide of 0. */
 static struct cmd mdl_effect(int c, int p)
 {
 	/* '*' is one the switch works out. '-' does nothing. */
@@ -759,10 +760,9 @@ static struct cmd mdl_effect(int c, int p)
 		switch (x) {
 		case 1:
 		case 2:
-			if (y) {
+			if (y)
 				r.c = FX('P');
-				r.p = x == 1 ? 16 * imin(y, 14) + 15 : 0xF0 + imin(y, 14);
-			}
+			r.p = !y ? 0 : x == 1 ? 16 * imin(y, 14) + 15 : 0xF0 + imin(y, 14);
 			break;
 		case 4: r.c = FX('S'); r.p = 0x30 + y; break;
 		case 6: r.c = FX('S'); r.p = 0xB0 + y; break;
