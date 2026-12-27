@@ -445,6 +445,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test past-bank $(PAST_BANK_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
+	$(TESTDIR)/edit-test s3m-pans $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m)
 
 $(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
@@ -456,6 +457,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test-asan past-bank $(PAST_BANK_FILES)
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
+	$(TESTDIR)/edit-test-asan s3m-pans $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

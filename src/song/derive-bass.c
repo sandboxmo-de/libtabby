@@ -1818,6 +1818,9 @@ static void it_form_cell(const struct tabby_bass_kind *k, const struct tabby_son
 	if (!dropped) {
 		if (add_xm_type(out, vol, c.param[0]))
 			;
+		else if (k->source == TABBY_SONG_FORMAT_S3M && vol == TABBY_CMD_IT_PAN)
+			/* as the stored cell plays (SPEC-edit 3.4) */
+			s3m_pan(out, 4 * c.param[0], k->rule1x);
 		else if (!xm || !xm_volume_cmd(out, vol, imin(c.param[0], vol == TABBY_CMD_IT_PAN ? 64 : 9)))
 			add_it_volume(out, vol, c.param[0]);
 	}
@@ -1849,6 +1852,7 @@ static void it_form_row(const struct tabby_bass_song *bs, const tabby_song_seque
 	kind.source = bs->source;
 	kind.made_from = q->profile.made_from;
 	kind.turned = q->mo3_slides_turned;
+	kind.rule1x = bs->rule1x;
 	for (c = 0; c < bs->width; c++) {
 		if (s3m && !bs->used[c])
 			continue;
@@ -1900,7 +1904,7 @@ void tabby_bass_source_cell(const struct tabby_bass_kind *k, const struct tabby_
 		break;
 	case TABBY_SONG_FORMAT_S3M:
 		s3m_types(&c);
-		s3m_bass_cell(&c, 0, 0, out);
+		s3m_bass_cell(&c, 0, k->rule1x, out);
 		break;
 	case TABBY_SONG_FORMAT_MO3:
 		mo3_bass_cell(cmds, tabby_mo3_commands(in, k->made_from, cmds), out);
@@ -1918,6 +1922,7 @@ void tabby_bass_kind_of(const tabby_song_sequence *q, struct tabby_bass_kind *k)
 	k->source = q->profile.format;
 	k->made_from = q->profile.made_from;
 	k->turned = q->mo3_slides_turned;
+	k->rule1x = q->profile.s3m_rule == TABBY_SONG_S3MRULE_1X;
 	k->flags = k->source == TABBY_SONG_FORMAT_IT ? TABBY_BF_IT : 0;
 	if (k->source == TABBY_SONG_FORMAT_MO3 && q->facts_len >= 19)
 		k->flags = mo3_le32(q->facts + 15);

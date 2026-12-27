@@ -441,6 +441,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
 		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES}
 			${TABBY_NOTE_VALUE_FILES})
+		file(GLOB TABBY_S3M_PAN_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-volpan-???.s3m)
+		add_test(NAME edit-s3m-pans COMMAND tabby-edit-test s3m-pans ${TABBY_S3M_PAN_FILES})
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)
