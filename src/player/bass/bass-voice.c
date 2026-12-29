@@ -2827,9 +2827,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 				if (xm && c->instr)
 					restart_instrument(en, ch);
 			} else if (xm) {
-				/* before the channel's first note the slide waits for one */
-				if (!ch->si)
-					set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
+				/* with nothing to play the slide waits for the next note */
+				set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
 				if (c->instr) {
 					number_defaults(en, ch, n, 0);
 					restart_by_number(en, ch);
