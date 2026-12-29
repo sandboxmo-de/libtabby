@@ -144,11 +144,11 @@ static uint32_t tune_word(const struct bass_chan *ch)
 	return ch->e5_on ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
 }
 
-/* The period of an XM's note n below 0, with Amiga slides and tuning t. BASS looks in front of
- * its table for it, at h half entries from the start, and finds values that never change. They're
- * large ones: shifted down they give a very low period, and not shifted one past the limit. Most
- * places give 0. */
-static int period_below_table(const struct bass_engine *en, int n, uint32_t t)
+/* The period of an XM's note with Amiga slides that BASS looks for in front of its table, h half
+ * entries before the start (h is below 0), to shift it down by shift. The values it finds there
+ * never change. They're large ones: shifted down they give a very low period, and not shifted one
+ * past the limit. Most places give 0. */
+static int period_below_table(const struct bass_engine *en, int h, int shift)
 {
 	static const uint16_t found[64] = {
 		374, 365, 357, 346, 336, 329, 323, 318, 314, 305, 297, 290, 284, 277, 271, 254,
@@ -157,14 +157,9 @@ static int period_below_table(const struct bass_engine *en, int n, uint32_t t)
 		222, 213, 205, 226, 248, 241, 235, 254, 146, 137, 129, 154, 180, 173, 167, 158,
 	};
 	const int x1 = (en->b & BASS_B_EFFECTS_1X) != 0;
-	const int shift = (n / 12) & 31, h = 16 * (n % 12) + (int)(t >> 3), k = h + (x1 ? 132 : 128);
+	const int k = h + (x1 ? 132 : 128);
 	int v = 0;
 
-	if (h >= 0) {
-		const int a = bass_amiga_table[h >> 1], b = bass_amiga_table[(h >> 1) + 1];
-
-		return (a + (b - a) * (int)(t & 15) / 16) >> shift;
-	}
 	if (x1 && !shift && (h == -4 || h == -1))
 		return h == -4 ? 2 : bass_amiga_table[0] / 2;
 	if (k >= 0 && k < 64)
@@ -182,9 +177,7 @@ static int note_period(const struct bass_engine *en, int n, const struct bass_ch
 	const uint32_t t = is_xm(en) && !ch->si ? 0 : tune_word(ch);
 	const uint32_t fl = en->flags;
 
-	/* an XM with linear slides goes on below its lowest note (period_freq) */
-	if (n < 0 && is_xm(en) && !(fl & BASS_FMT_LINEAR))
-		return period_below_table(en, n, t);
+	/* an XM goes on below its lowest note */
 	if (n < 0 && !is_xm(en))
 		n = 0;
 	if (fl & BASS_FMT_LINEAR)
@@ -202,11 +195,13 @@ static int note_period(const struct bass_engine *en, int n, const struct bass_ch
 		const int j = (int)(t >> 4) + 8 * (n % 12);
 		const int f = t & 15;
 		int a, b;
+		if (j < 0 && is_xm(en))
+			return period_below_table(en, 2 * j + (f >> 3), (n / 12) & 31);
 		if (j < 0 || j + (f != 0) >= 112)
 			return 0;
 		a = bass_amiga_table[j];
 		b = bass_amiga_table[j + (f != 0)];
-		return (a + (b - a) * f / 16) >> (n / 12);
+		return (a + (b - a) * f / 16) >> ((n / 12) & 31);
 	}
 }
 
