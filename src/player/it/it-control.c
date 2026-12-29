@@ -861,7 +861,13 @@ void it_voice_leave(const struct it_engine *en, struct it_voice *v, const struct
 
 void it_voice_let_go(const struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g)
 {
-	if (v->smp && en->recs[v->smp_rec].bank == g->bank && (!g->n || v->smp == g->n))
+	const struct tabby_song_sample *S;
+
+	if (!v->smp || en->recs[v->smp_rec].bank != g->bank || (g->n && v->smp != g->n))
+		return;
+	/* a note on an empty sample stays, as in an edit */
+	S = tabby_song_bank_sample(g->bank, v->smp);
+	if (S && (S->data || S->ownership == TABBY_POINTS_LET_GO))
 		stop_voice(en, v);
 }
 
