@@ -139,6 +139,26 @@ const char *tabby_song_command_name(unsigned type)
 		"oe0\0" "oe1\0" "oe2\0" "oe3\0" "oe4\0" "oe5\0" "oe6\0" "oe7\0" "oe8\0" "oe9\0" "oea\0" "oeb\0" "oec\0" "oed\0" "oee\0" "oef\0"
 		"of0\0" "of1\0" "of2\0" "of3\0" "of4\0" "of5\0" "of6\0" "of7\0" "of8\0" "of9\0" "ofa\0" "ofb\0" "ofc\0" "ofd\0" "ofe\0" "off";
 	static const char ultfx[] = "u0\0u1\0u2\0u3\0u4\0u5\0u6\0u7\0u8\0u9\0ua\0ub\0uc\0ud\0ue\0uf";
+	static const char farfx[] = "f0\0f1\0f2\0f3\0f4\0f5\0f6\0f7\0f8\0f9\0fa\0fb\0fc\0fd\0fe\0ff";
+	static const char mdlfx[] = "k00\0k01\0k02\0k03\0k04\0k05\0k06\0k07\0k08\0k09\0k0a\0k0b\0k0c\0k0d\0k0e\0k0f\0k10\0k11\0k12\0k13\0k14\0k15";
+	/* "p00" to "pff", four bytes each */
+	static const char psmfx[] =
+		"p00\0p01\0p02\0p03\0p04\0p05\0p06\0p07\0p08\0p09\0p0a\0p0b\0p0c\0p0d\0p0e\0p0f\0"
+		"p10\0p11\0p12\0p13\0p14\0p15\0p16\0p17\0p18\0p19\0p1a\0p1b\0p1c\0p1d\0p1e\0p1f\0"
+		"p20\0p21\0p22\0p23\0p24\0p25\0p26\0p27\0p28\0p29\0p2a\0p2b\0p2c\0p2d\0p2e\0p2f\0"
+		"p30\0p31\0p32\0p33\0p34\0p35\0p36\0p37\0p38\0p39\0p3a\0p3b\0p3c\0p3d\0p3e\0p3f\0"
+		"p40\0p41\0p42\0p43\0p44\0p45\0p46\0p47\0p48\0p49\0p4a\0p4b\0p4c\0p4d\0p4e\0p4f\0"
+		"p50\0p51\0p52\0p53\0p54\0p55\0p56\0p57\0p58\0p59\0p5a\0p5b\0p5c\0p5d\0p5e\0p5f\0"
+		"p60\0p61\0p62\0p63\0p64\0p65\0p66\0p67\0p68\0p69\0p6a\0p6b\0p6c\0p6d\0p6e\0p6f\0"
+		"p70\0p71\0p72\0p73\0p74\0p75\0p76\0p77\0p78\0p79\0p7a\0p7b\0p7c\0p7d\0p7e\0p7f\0"
+		"p80\0p81\0p82\0p83\0p84\0p85\0p86\0p87\0p88\0p89\0p8a\0p8b\0p8c\0p8d\0p8e\0p8f\0"
+		"p90\0p91\0p92\0p93\0p94\0p95\0p96\0p97\0p98\0p99\0p9a\0p9b\0p9c\0p9d\0p9e\0p9f\0"
+		"pa0\0pa1\0pa2\0pa3\0pa4\0pa5\0pa6\0pa7\0pa8\0pa9\0paa\0pab\0pac\0pad\0pae\0paf\0"
+		"pb0\0pb1\0pb2\0pb3\0pb4\0pb5\0pb6\0pb7\0pb8\0pb9\0pba\0pbb\0pbc\0pbd\0pbe\0pbf\0"
+		"pc0\0pc1\0pc2\0pc3\0pc4\0pc5\0pc6\0pc7\0pc8\0pc9\0pca\0pcb\0pcc\0pcd\0pce\0pcf\0"
+		"pd0\0pd1\0pd2\0pd3\0pd4\0pd5\0pd6\0pd7\0pd8\0pd9\0pda\0pdb\0pdc\0pdd\0pde\0pdf\0"
+		"pe0\0pe1\0pe2\0pe3\0pe4\0pe5\0pe6\0pe7\0pe8\0pe9\0pea\0peb\0pec\0ped\0pee\0pef\0"
+		"pf0\0pf1\0pf2\0pf3\0pf4\0pf5\0pf6\0pf7\0pf8\0pf9\0pfa\0pfb\0pfc\0pfd\0pfe\0pff";
 	static const char *const s3m[4] = { "sv", "sC", "sV", "sX" };
 	static const char *const letters[26] = {
 		"A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M",
@@ -165,6 +185,18 @@ const char *tabby_song_command_name(unsigned type)
 		return stmfx + 3 * (type - TABBY_CMD_STM_FX);
 	if (type >= TABBY_CMD_ULT_FX && type <= TABBY_CMD_ULT_FX + 15)
 		return ultfx + 3 * (type - TABBY_CMD_ULT_FX);
+	if (type >= TABBY_CMD_FAR_FX && type <= TABBY_CMD_FAR_FX + 15)
+		return farfx + 3 * (type - TABBY_CMD_FAR_FX);
+	if (type == TABBY_CMD_FAR_VOLUME)
+		return "fv";
+	if (type >= TABBY_CMD_MDL_FX && type <= TABBY_CMD_MDL_FX + 21)
+		return mdlfx + 4 * (type - TABBY_CMD_MDL_FX);
+	if (type == TABBY_CMD_MDL_VOLUME)
+		return "kv";
+	if (type >= TABBY_CMD_PSM_FX && type <= TABBY_CMD_PSM_FX + 255)
+		return psmfx + 4 * (type - TABBY_CMD_PSM_FX);
+	if (type == TABBY_CMD_PSM_VOLUME)
+		return "pv";
 	if (type >= TABBY_CMD_OKT_FX && type <= TABBY_CMD_OKT_FX + 255)
 		return oktfx + 4 * (type - TABBY_CMD_OKT_FX);
 	if (type >= TABBY_CMD_S3M_VOLUME && type <= TABBY_CMD_S3M_X)
@@ -255,7 +287,8 @@ static void bank_destroy(tabby_song_bank *b)
 	bank_free_edges(b, TABBY_EDGES_IT | TABBY_EDGES_BASS);
 	if (b->samples) {
 		for (i = 0; i < b->count; i++)
-			tabby_song_mem_free(&m, (void *)b->samples[i].data, b->data_size[i]);
+			if (b->samples[i].ownership == TABBY_POINTS_OWN)
+				tabby_song_mem_free(&m, (void *)b->samples[i].data, b->data_size[i]);
 		tabby_song_mem_free(&m, b->samples, sizeof(*b->samples) * b->cap);
 		tabby_song_mem_free(&m, b->data_size, sizeof(*b->data_size) * b->cap);
 	}
@@ -619,6 +652,13 @@ const struct tabby_song_sample *tabby_song_bank_sample(const tabby_song_bank *b,
 	return &b->samples[n - 1];
 }
 
+int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n)
+{
+	const struct tabby_song_sample *s = b ? tabby_song_bank_sample(b, n) : NULL;
+
+	return s ? s->ownership : TABBY_POINTS_OWN;
+}
+
 uint32_t tabby_song_instruments_count(const tabby_song_instruments *s)
 {
 	return s ? s->count : 0;
@@ -804,7 +844,7 @@ static void bank_free_edges(tabby_song_bank *b, unsigned which)
 	if ((which & TABBY_EDGES_BASS) && b->edge_bass) {
 		for (i = 0; i < b->count; i++)
 			tabby_song_mem_free(&b->mem, b->edge_bass[i].ov,
-				sizeof(*b->edge_bass[i].ov) * b->edge_bass[i].count);
+				sizeof(*b->edge_bass[i].ov) * b->edge_bass[i].room);
 		tabby_song_mem_free(&b->mem, b->edge_bass, sizeof(*b->edge_bass) * (b->count ? b->count : 1));
 		b->edge_bass = NULL;
 		b->edges &= ~TABBY_EDGES_BASS;
@@ -952,6 +992,11 @@ struct tabby_song_instrument *tabby_import_instrument(struct tabby_import *imp, 
 	return ins;
 }
 
+uint16_t tabby_import_raw_note(int b)
+{
+	return b <= 120 ? (uint16_t)b : b == 254 ? TABBY_NOTE_CUT : b == 255 ? TABBY_NOTE_OFF : TABBY_NOTE_FADE;
+}
+
 int tabby_import_pattern_slots(struct tabby_import *imp, uint32_t slots)
 {
 	tabby_song_sequence *q = imp->q;
@@ -1016,7 +1061,7 @@ int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t wi
 	size_t len = 0;
 
 	while (n > 0) {
-		uint8_t field[40];
+		uint8_t field[132];
 		const uint32_t part = n < width ? n : width;
 
 		if (len + part + 1 >= sizeof(text))
@@ -1059,11 +1104,15 @@ static void *assets_alloc(const struct tabby_song_allocator *a, size_t size)
 }
 
 /* Fresh, empty assets for one importer's try */
-static int assets_create(struct tabby_import *imp, const struct tabby_song_allocator *a)
+static int assets_create(struct tabby_import *imp, const struct tabby_song_allocator *a, const struct tabby_song_options *o)
 {
 	imp->q = (tabby_song_sequence *)assets_alloc(a, sizeof(*imp->q));
 	imp->ins = (tabby_song_instruments *)assets_alloc(a, sizeof(*imp->ins));
 	imp->bank = (tabby_song_bank *)assets_alloc(a, sizeof(*imp->bank));
+	if (imp->bank) {
+		imp->bank->borrow_changed = o->borrow_changed;
+		imp->bank->borrow_user = o->borrow_user;
+	}
 	if (imp->q) {
 		tabby_song_sequence *q = imp->q;
 		int i;
@@ -1131,11 +1180,15 @@ static const struct importer importers[] = {
 	{ TABBY_FMT_669, TABBY_SONG_FORMAT_669, 0, 1, tabby_probe_669, tabby_import_669 },
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 0, 0, tabby_probe_mod, tabby_import_mod },
 	{ TABBY_FMT_S3M, TABBY_SONG_FORMAT_S3M, 0, 0, tabby_probe_s3m, tabby_import_s3m },
+	{ TABBY_FMT_FAR, TABBY_SONG_FORMAT_FAR, 0, 1, tabby_probe_far, tabby_import_far },
 	{ TABBY_FMT_XM, TABBY_SONG_FORMAT_XM, 0, 0, tabby_probe_xm, tabby_import_xm },
 	{ TABBY_FMT_IT, TABBY_SONG_FORMAT_IT, 0, 0, tabby_probe_it, tabby_import_it },
 	{ TABBY_FMT_MTM, TABBY_SONG_FORMAT_MTM, 0, 0, tabby_probe_mtm, tabby_import_mtm },
 	{ TABBY_FMT_MO3, TABBY_SONG_FORMAT_MO3, 0, 0, tabby_probe_mo3, tabby_import_mo3 },
+	{ TABBY_FMT_MDL, TABBY_SONG_FORMAT_MDL, 0, 1, tabby_probe_mdl, tabby_import_mdl },
 	{ TABBY_FMT_OKT, TABBY_SONG_FORMAT_OKT, 0, 1, tabby_probe_okt, tabby_import_okt },
+	{ TABBY_FMT_PSM, TABBY_SONG_FORMAT_PSM, 0, 1, tabby_probe_psm, tabby_import_psm },
+	{ TABBY_FMT_PSM, TABBY_SONG_FORMAT_PSM16, 0, 1, tabby_probe_psm16, tabby_import_psm16 },
 	{ TABBY_FMT_ULT, TABBY_SONG_FORMAT_ULT, 0, 1, tabby_probe_ult, tabby_import_ult },
 	{ TABBY_FMT_STM, TABBY_SONG_FORMAT_STM, 0, 1, tabby_probe_stm, tabby_import_stm },
 	{ TABBY_FMT_MOD, TABBY_SONG_FORMAT_MOD, 1, 0, tabby_probe_mod15, tabby_import_mod15 },
@@ -1237,8 +1290,10 @@ int tabby_song_import(const void *data, size_t size, const struct tabby_song_opt
 		imp.ruleset = ruleset;
 		imp.structure_only = o.structure_only != 0;
 		imp.partial = o.out_of_memory == TABBY_SONG_OOM_PARTIAL;
+		imp.borrow = o.borrow;
+		imp.borrow_user = o.borrow_user;
 		imp.scratch.a = *a;
-		if (assets_create(&imp, a) != 0) {
+		if (assets_create(&imp, a, &o) != 0) {
 			assets_destroy(&imp);
 			return TABBY_SONG_ERR_NOMEM;
 		}
@@ -1299,12 +1354,16 @@ int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_s
 	const struct tabby_song_allocator *a = opt && opt->allocator ? opt->allocator : tabby_song_libc_allocator();
 	int ruleset = opt ? opt->ruleset : TABBY_SONG_RULES_DEFAULT;
 	struct tabby_song_settings *st;
+	struct tabby_song_options o;
 	struct tabby_import imp;
 	int i;
 
 	if (!out)
 		return TABBY_SONG_ERR_ARGUMENT;
 	memset(out, 0, sizeof(*out));
+	tabby_song_options_default(&o);
+	if (opt)
+		memcpy(&o, opt, opt->size < sizeof(o) ? opt->size : sizeof(o));
 	if (ruleset < TABBY_SONG_RULES_DEFAULT || ruleset > TABBY_SONG_RULES_BASS18 || !a->alloc || !a->free)
 		return TABBY_SONG_ERR_ARGUMENT;
 	if (ruleset == TABBY_SONG_RULES_DEFAULT)
@@ -1312,7 +1371,7 @@ int tabby_song_create_empty(const struct tabby_song_options *opt, struct tabby_s
 	if (!tabby_song_ruleset_built(ruleset))
 		return TABBY_SONG_ERR_RULESET;
 	memset(&imp, 0, sizeof(imp));
-	if (assets_create(&imp, a) != 0 || tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {
+	if (assets_create(&imp, a, &o) != 0 || tabby_song_edges_make(imp.bank, ruleset_edges(ruleset)) != 0) {
 		assets_destroy(&imp);
 		return TABBY_SONG_ERR_NOMEM;
 	}

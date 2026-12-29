@@ -65,6 +65,10 @@ enum tabby_song_format {
 	TABBY_SONG_FORMAT_STM,
 	TABBY_SONG_FORMAT_OKT,
 	TABBY_SONG_FORMAT_ULT,
+	TABBY_SONG_FORMAT_FAR,
+	TABBY_SONG_FORMAT_MDL,
+	TABBY_SONG_FORMAT_PSM,
+	TABBY_SONG_FORMAT_PSM16,
 };
 
 /* Rule sets. The import rule set decides the few places where Impulse
@@ -93,6 +97,18 @@ struct tabby_song_allocator {
 	void *user;
 };
 
+/* What an import asks its host about one sample (see borrow in the options below). */
+struct tabby_song_points {
+	uint32_t number;       /* the sample, from 1 */
+	uint32_t frames;       /* its length, 1 or more */
+	uint32_t flags;        /* TABBY_SAMPLE_16BIT and TABBY_SAMPLE_STEREO */
+	int estimate;          /* 1: only decoding tells the real length and format (an MO3's MP3) */
+	int bass_differs;      /* 1: BASS can read other points here than the IT rules do, and this is
+	                          an import for BASS. It's always 1 for an MO3's Vorbis and MP3. */
+	const void *points;    /* the answer: frames * channels signed points in native byte order,
+	                          interleaved. 16-bit ones are aligned for int16_t. */
+};
+
 /* Fill one in with tabby_song_options_default() and change what you need.
  * Fields past a caller's size keep their defaults. */
 struct tabby_song_options {
@@ -113,6 +129,33 @@ struct tabby_song_options {
 	 * TABBY_SONG_OOM_PARTIAL leaves out what didn't fit and reports each
 	 * omission in the result (SPEC-song 3.2). (FAIL) */
 	int out_of_memory;
+	/* For a host that has the samples decoded already: asked once for each sample with a
+	 * waveform, during the import. It sets p->points and returns 1 to lend them, or returns
+	 * 0 to have the import decode the sample. NULL: everything is decoded. (NULL)
+	 *
+	 * Lent points have to be finished by then. libtabby never writes to them and reads
+	 * nothing outside the frames. They stay the host's, at the same place and unchanged,
+	 * for as long as the bank has them: until it's freed, or an edit that gives the sample
+	 * another waveform, or takes it out, has been committed, or tabby_song_bank_let_go().
+	 * Two banks can have the same points, and each of them lets go for itself.
+	 *
+	 * With estimate or bass_differs set, the host puts the frames and flags its points
+	 * have into p, and the song plays them as they are. Otherwise the two have to be what
+	 * p says. An answer that doesn't fit counts as 0; tabby_song_bank_ownership() tells
+	 * afterwards. With bass_differs set, 0 is the answer that plays as BASS does.
+	 *
+	 * A failed import can have asked too, and keeps nothing. */
+	int (*borrow)(void *user, struct tabby_song_points *p);
+	void *borrow_user;
+	/* For debugging, in a build with TABBY_CHECK_BORROWED (tabby/config.h): called when
+	 * lent points aren't what they were, with the number the sample has then. Each render
+	 * call of a player or a preview looks through a part of the points its bank borrows,
+	 * and a commit and tabby_song_bank_let_go() through all of them, or all that go. It's
+	 * called from there, under the host's lock and maybe on the audio thread, and mustn't
+	 * call libtabby; stopping the program is fine. It comes again for as long as the points
+	 * differ. Freed memory that nothing has written to looks the same, and reading it can
+	 * be what stops the program. Other builds never call it. (NULL) */
+	void (*borrow_changed)(void *user, uint32_t number);
 };
 
 enum {
@@ -160,11 +203,12 @@ struct tabby_song {
 };
 
 /* Imports a module. Detection tries the importers in a fixed order (669,
- * MOD with a tag, S3M, XM, IT, MTM, MO3, OKT, ULT, STM, then MOD without a tag if untagged_mod is
- * set), and the first that claims the file decides the result. On success
- * out holds the three assets, bound together, and the bank already has the
- * edge records for the import's rule set. On any error out is zeroed and
- * nothing the call allocated is left. opt may be NULL.
+ * MOD with a tag, S3M, FAR, XM, IT, MTM, MO3, MDL, OKT, PSM, PSM16, ULT, STM,
+ * then MOD without a tag if untagged_mod is set), and the first that claims
+ * the file decides the result. On success out holds the three assets, bound
+ * together, and the bank already has the edge records for the import's rule
+ * set. On any error out is zeroed and nothing the call allocated is left. opt
+ * may be NULL.
  *
  * In TABBY_SONG_OOM_PARTIAL mode only an allocation the import can't go on
  * without gives TABBY_SONG_ERR_NOMEM: the asset objects, the song record and
@@ -172,9 +216,11 @@ struct tabby_song {
  * list itself, and the edge records. Anything else that doesn't fit is left
  * out and listed in out->omitted.
  *
- * Only the IT rules play 669, OKT, ULT and STM, and BASS 2.0 refuses an MTM whose last
- * order is past 127. Such a file imports under any rule set asked for, is
- * read as the IT rules read it, and has TABBY_SONG_RULES_IT in its profile; tabby_song_sequence_rulesets() says so beforehand. */
+ * Only the IT rules play 669, FAR, MDL, OKT, PSM, PSM16, ULT and STM, and
+ * BASS 2.0 refuses an MTM whose last order is past 127. Such a file imports
+ * under any rule set asked for, is read as the IT rules read it, and has
+ * TABBY_SONG_RULES_IT in its profile; tabby_song_sequence_rulesets() says so
+ * beforehand. */
 int tabby_song_import(const void *data, size_t size, const struct tabby_song_options *opt,
 	struct tabby_song *out);
 
@@ -211,7 +257,7 @@ tabby_song_instruments *tabby_song_sequence_instruments(const tabby_song_sequenc
 tabby_song_bank *tabby_song_sequence_bank(const tabby_song_sequence *q);
 
 /* Bytes the asset holds through its allocator: its records, data, edge
- * records and the asset struct itself. */
+ * records and the asset struct itself. Borrowed points don't count. */
 size_t tabby_song_bank_bytes(const tabby_song_bank *b);
 size_t tabby_song_instruments_bytes(const tabby_song_instruments *s);
 size_t tabby_song_sequence_bytes(const tabby_song_sequence *q);
@@ -335,12 +381,13 @@ struct tabby_song_settings {
 	uint16_t global_volume;           /* 0..510 */
 	uint8_t mixing_volume;
 	uint8_t pan_separation;
-	uint16_t restart;                 /* XM, MOD and 669 restart position, as stored */
+	uint16_t restart;                 /* where an XM, MOD, 669, FAR, MDL or PSM starts again, as stored */
 	uint8_t channel_count;            /* XM's, MOD's and MTM's stored count; 0 for other formats */
 	uint16_t raw_speed;               /* the header fields before any clamp */
 	uint16_t raw_tempo;
 	uint16_t raw_global_volume;
 	uint8_t raw_mixing_volume;
+	uint8_t raw_pan_separation;       /* MO3 only */
 	uint8_t highlight_minor;
 	uint8_t highlight_major;
 	uint16_t raw_song_length;         /* XM's header counts as stored */
@@ -389,7 +436,8 @@ struct tabby_song_channel {
 	uint16_t pan;        /* 0..256, 128 centre */
 	uint8_t volume;      /* 0..64 */
 	uint8_t flags;       /* TABBY_CHANNEL_* */
-	uint8_t raw_pan;     /* the header's bytes; MTM's and ULT's pan is 0..15 */
+	uint8_t raw_pan;     /* the header's bytes; MTM's and ULT's pan is 0..15,
+	                        FAR's and PSM16's are the low nibble, and MDL's bits 0 to 6 */
 	uint8_t raw_volume;
 	uint8_t setting;     /* S3M's channel setting; 0 for other formats */
 	uint8_t mute_edited; /* 1 once an edit has changed the muted flag, as for a sample's edited */
@@ -470,6 +518,13 @@ enum {
 	TABBY_CMD_S3M_C,                    /* pattern break, row in BCD */
 	TABBY_CMD_S3M_V,                    /* set global volume, 0..64 */
 	TABBY_CMD_S3M_X,                    /* set pan, 0..128, 0xA4 surround */
+	/* FAR's volume byte: the low nibble is the volume, and the IT rules leave out the
+	 * high one, Farandole's fine volume */
+	TABBY_CMD_FAR_VOLUME = 0x130,
+	/* MDL's volume, 1..255, in slot 2. Slots 0 and 1 have the two commands. */
+	TABBY_CMD_MDL_VOLUME = 0x131,
+	/* PSM's volume, 0..255 in half steps of IT's. PSM16 has IT's set volume. */
+	TABBY_CMD_PSM_VOLUME = 0x132,
 	/* XM effects by number, 0..255: 0..35 are FT2's 0..9, A..Z */
 	TABBY_CMD_XM_FX = 0x200,
 	/* ProTracker effects 0..F, which MTM has too */
@@ -483,11 +538,20 @@ enum {
 	TABBY_CMD_STM_FX = 0x320,
 	/* ULT commands by number, 0..15, two to a cell in slots 0 and 1 */
 	TABBY_CMD_ULT_FX = 0x330,
+	/* FAR commands by the high nibble of their byte, 0..15, the low nibble as
+	 * parameter. A pattern can also have an IT C with 0, which is where the song
+	 * leaves it; an import puts that on the 17th channel. */
+	TABBY_CMD_FAR_FX = 0x340,
+	/* MDL commands by number, 0..21, two to a cell in slots 0 and 1: Digitrakker's
+	 * 0..15, then G..L as 16..21, which it has in the second place only */
+	TABBY_CMD_MDL_FX = 0x350,
 	/* MO3 track commands by number, 0..255, which already name the effect
 	 * and the format it came from */
 	TABBY_CMD_MO3 = 0x400,
 	/* OKT effects by number, 0..255; Oktalyzer's keys 0..9 and A..Z are 0..35 */
 	TABBY_CMD_OKT_FX = 0x500,
+	/* PSM and PSM16 commands by number, 0..255; the two formats number them differently */
+	TABBY_CMD_PSM_FX = 0x600,
 };
 #define TABBY_CMD_IT_LETTER(c) (TABBY_CMD_IT_A + ((c) - 'A'))
 #define TABBY_CMD_XM_EFFECT(n) (TABBY_CMD_XM_FX + (n))
@@ -563,6 +627,14 @@ enum {
 	TABBY_FINETUNE_MTM = 2,   /* MTM: the whole signed byte, in eighths of a semitone */
 };
 
+/* Whose memory a sample's points are in */
+enum {
+	TABBY_POINTS_OWN = 0,       /* the bank's, or the sample has none */
+	TABBY_POINTS_BORROWED = 1,  /* the host's */
+	TABBY_POINTS_LET_GO = 2,    /* the host's, but it has taken them back: data is NULL until an
+	                               edit gives the sample a waveform */
+};
+
 enum { TABBY_VIB_SINE = 0, TABBY_VIB_RAMP_DOWN, TABBY_VIB_SQUARE, TABBY_VIB_RANDOM };
 
 struct tabby_song_sample {
@@ -583,7 +655,10 @@ struct tabby_song_sample {
 	int16_t mo3_shared_index;
 	uint8_t mo3_xm;           /* MO3: XM origin for the edge records (the not-XM flag is clear) */
 	int made_from;            /* MO3: the format the file was made from; otherwise NONE */
-	uint16_t volume;          /* 0..1020, IT's scale times 4 */
+	/* IT's scale times 4, so 256 is IT's loudest. The importers keep a louder one the file
+	 * has: up to 4080 from FAR, 1020 from IT, S3M, MTM and STM, and 512 from PSM. The players
+	 * bring what they mix down to 256. */
+	uint16_t volume;
 	uint8_t raw_volume;
 	uint8_t global_volume;
 	uint32_t pan;
@@ -600,6 +675,7 @@ struct tabby_song_sample {
 	uint8_t name_blank;
 	uint8_t edited;           /* 1 once an edit has changed it: the BASS rule sets then read the
 	                             fields above, where they'd read the record as stored */
+	uint8_t ownership;        /* TABBY_POINTS_*: whose memory data is */
 	/* length * channels points, 8-bit or 16-bit signed, interleaved; NULL
 	 * when there's no data */
 	const void *data;
@@ -608,6 +684,34 @@ struct tabby_song_sample {
 /* Samples are numbered 1..count. */
 uint32_t tabby_song_bank_count(const tabby_song_bank *b);
 const struct tabby_song_sample *tabby_song_bank_sample(const tabby_song_bank *b, uint32_t n);
+/* TABBY_POINTS_* for sample n, and TABBY_POINTS_OWN past the count */
+int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n);
+
+/* Takes back what the host lent for sample n, or with n 0 for every sample. After it returns
+ * nothing reads those points: not the bank, a player, a preview or an edit that's prepared.
+ * The host can change or free them, and then gives the sample a waveform again with an edit.
+ * Players have a copy of the pointer, so freeing lent points without this is only safe once
+ * a commit has replaced them, or everything that used the bank has gone.
+ *
+ * TABBY_LET_GO_KEEP leaves the notes on the sample as they are. If the edit is committed
+ * before the next render or seek, they carry on in the new waveform. Otherwise they stop
+ * there. An edit that comes in between can also stop one, by taking the sample out for
+ * example. Under the BASS rules neither has the short fade of a note cut, whose points are
+ * gone.
+ * TABBY_LET_GO_STOP stops them now, as TABBY_DATA_STOP_VOICES in tabby/edit.h does.
+ *
+ * To change points in place, prepare first, so running out of memory shows before they
+ * change: begin an edit, stage the sample's new waveform, prepare, let go with KEEP, change
+ * the points, commit. The edit keeps the waveforms it was given itself, even at the same
+ * address. Other edits can come in between; the sample stays silent until one gives it a
+ * waveform. A note that starts on it before then has no sound to the end, even if the
+ * points come while it lasts. A sample with points of the bank's own keeps them, and only
+ * STOP does anything.
+ *
+ * It never fails or allocates. It belongs to the control thread, and the lock that render
+ * holds has to be held around it. */
+enum { TABBY_LET_GO_KEEP = 0, TABBY_LET_GO_STOP = 1 };
+void tabby_song_bank_let_go(tabby_song_bank *b, uint32_t n, int how);
 
 /* ------------------------------------------------------------------------ */
 /* Instruments */

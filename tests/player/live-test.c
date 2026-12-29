@@ -23,7 +23,7 @@
  *                                 and that asking changes nothing
  *   live-test formats FILE...     an edit, a preview, a snapshot, a rebind, a sample past the
  *                                 count, a tracker key and mutes in a song in each of the
- *                                 formats 669, MTM, STM, OKT and ULT
+ *                                 formats 669, MTM, STM, OKT, ULT, FAR, MDL and PSM
  *   live-test played FILE...      the record of the samples and instruments played
  *   live-test oom FILE...         every allocation of a pool failed in turn
  *   live-test pool-fuzz FILE...   random previews, banks dropped at once, players that go
@@ -150,8 +150,11 @@ static int same_call(tabby_player *a, tabby_player *b, size_t n)
 	return tabby_player_render(b, y, n, TABBY_PLAYER_FLOAT) == got && !memcmp(x, y, got * 8);
 }
 
+/* 0 at tempo 0, where a song ends */
 static uint32_t tick_frames(int ruleset, unsigned tempo)
 {
+	if (!tempo)
+		return 0;
 	return ruleset == TABBY_SONG_RULES_IT ? RATE * 5u * 128u / (tempo * 256u) : RATE * 125u / (tempo * 50u);
 }
 
@@ -1541,6 +1544,11 @@ static void pool(int n, char **files)
 			note.bank = song.bank;
 			count = tabby_song_bank_count(song.bank);
 			for (s = 1; s <= count && !found; s++) {
+				const struct tabby_song_sample *const smp = tabby_song_bank_sample(song.bank, s);
+
+				/* at a few Hz the chord's lowest note has no rate left */
+				if (smp && smp->c5speed && smp->c5speed < 1000)
+					continue;
 				note.cell.instrument = s <= 255 ? (uint16_t)s : 0;
 				note.sample = s > 255 ? s : 0;
 				CHECK(tabby_preview_note_on(v, &note, &id) == TABBY_PLAYER_OK, "%s, %s: sample %u", name, files[i], s);
@@ -1996,7 +2004,8 @@ static void snapshot(int n, char **files)
 	printf("     %lu snapshots, %lu voices, %lu levels\n", shots, voices, levels);
 }
 
-/* The first sample that starts with a sound and plays for a while, or 0 */
+/* The first sample that starts with a sound and plays for a while, or 0. A loop of a few
+ * frames ends at higher notes, and a sample with a very low rate at once. */
 static uint32_t audible(const tabby_song_bank *bank)
 {
 	uint32_t i, k;
@@ -2004,7 +2013,8 @@ static uint32_t audible(const tabby_song_bank *bank)
 	for (i = 1; i <= tabby_song_bank_count(bank); i++) {
 		const struct tabby_song_sample *s = tabby_song_bank_sample(bank, i);
 
-		if (!s || !s->data || !s->volume
+		if (!s || !s->data || !s->volume || s->c5speed < 1000 || s->c5speed > 1000000
+		    || (s->flags & TABBY_SAMPLE_LOOP && s->loop_end - s->loop_start < 4)
 		    || (s->length <= 256 && !(s->flags & (TABBY_SAMPLE_LOOP | TABBY_SAMPLE_SUSTAIN))))
 			continue;
 		for (k = 0; k < s->length && k < 64; k++)
@@ -2074,7 +2084,8 @@ static void format_past_count(const char *file, int k, const struct tabby_song_c
 	if (import(file, r, &song) != TABBY_SONG_OK)
 		return;
 	past.instrument = (uint16_t)(tabby_song_bank_count(song.bank) + 1);
-	if (past.instrument <= 235 && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
+	if (past.instrument <= 235 && !(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS)
+	    && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
 	    && (p = player_on(&song, &po)) != NULL) {
 		do {
 			tabby_player_render(p, x, 512, TABBY_PLAYER_FLOAT);
@@ -2171,10 +2182,12 @@ static void format_mute(const char *file, int k, const struct tabby_song_cell *c
  * Both are heard, and both snapshots name the sample. */
 static void formats(int n, char **files)
 {
+	enum { FORMATS = 9 };
 	static const int want[] = { TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_STM,
-		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT };
+		TABBY_SONG_FORMAT_OKT, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL,
+		TABBY_SONG_FORMAT_PSM, TABBY_SONG_FORMAT_PSM16 };
 	static struct tabby_player_voice v[VOICES];
-	int songs[5][RULES] = { { 0 } }, i, k, f;
+	int songs[FORMATS][RULES] = { { 0 } }, i, k, f;
 
 	for (i = 0; i < n; i++)
 		for (k = 0; k < RULES; k++) {
@@ -2193,15 +2206,25 @@ static void formats(int n, char **files)
 
 			if (import(files[i], r, &song) != TABBY_SONG_OK)
 				continue;
-			for (f = 0; f < 5 && song.sequence->profile.format != want[f]; f++)
+			for (f = 0; f < FORMATS && song.sequence->profile.format != want[f]; f++)
 				;
 			memset(&cell, 0, sizeof(cell));
 			cell.note = 61;
 			cell.instrument = (uint16_t)audible(song.bank);
+			/* a song at no volume, or with a first tick longer than format_key()'s blocks */
+			if (!tabby_song_sequence_settings(song.sequence)->mixing_volume || tabby_song_sequence_settings(song.sequence)->tempo < 64)
+				cell.instrument = 0;
+			if (tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS) {
+				/* an instrument that plays the sample with its own number */
+				const struct tabby_song_instrument *in = tabby_song_instruments_get(song.instruments, cell.instrument);
+
+				if (!in || in->sample_map[60] != cell.instrument)
+					cell.instrument = 0;
+			}
 			options(&po, r);
 			po.loops = -1;
 			pool_options(&vo, r);
-			if (f < 5 && cell.instrument && !(tabby_song_sequence_channel(song.sequence, 0)->flags & TABBY_CHANNEL_MUTED)
+			if (f < FORMATS && cell.instrument && !(tabby_song_sequence_channel(song.sequence, 0)->flags & TABBY_CHANNEL_MUTED)
 			    && (p = player_on(&song, &po)) != NULL) {
 				static float x[2 * 4096];
 
@@ -2234,11 +2257,13 @@ static void formats(int n, char **files)
 			tabby_player_destroy(p);
 			tabby_song_release(&song);
 		}
-	for (f = 0; f < 5; f++)
+	for (f = 0; f < FORMATS; f++)
 		for (k = 0; k < (want[f] == TABBY_SONG_FORMAT_MTM ? RULES : 1); k++)
 			CHECK(songs[f][k] > 0, "%s: no song in format %d", rules[k].name, want[f]);
-	printf("     %d %d %d %d %d songs under the IT rules, %d and %d MTM under BASS's\n", songs[0][0], songs[1][0],
-		songs[2][0], songs[3][0], songs[4][0], songs[1][1], songs[1][2]);
+	printf("    ");
+	for (f = 0; f < FORMATS; f++)
+		printf(" %d", songs[f][0]);
+	printf(" songs under the IT rules, %d and %d MTM under BASS's\n", songs[1][1], songs[1][2]);
 }
 
 static void played(int n, char **files)

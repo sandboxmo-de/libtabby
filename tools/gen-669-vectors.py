@@ -21,6 +21,8 @@ import os
 import struct
 import sys
 
+from song_vectors import restart
+
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'tests/song/vectors/669'
 
 
@@ -225,36 +227,6 @@ def read(f):
                  if v[0] != '...' or v[1] or v[2] != '..' or v[3] != ('-', 0)}
         out['derive it'] += dump_cells(n, derived[n][0], cells, '%d %d %s %03d %s %s')
     return out
-
-
-def restart(orders, pats, target_order):
-    """SPEC-song 14.3"""
-    n = 0
-    while n < 256 and orders[n] < 240:
-        n += 1
-    last = max(n - 1, 0)
-    p = orders[last]
-    if p >= 240 or p not in pats:
-        return
-    if orders[:n].count(p) > 1:
-        new = max(orders[:n]) + 1
-        while new in pats:
-            new += 1
-        if new >= 240:
-            return
-        rows, cells = pats[p]
-        pats[new] = (rows, {k: list(v) for k, v in cells.items()})
-        orders[last] = p = new
-    rows, cells = pats[p]
-    for r in range(rows):
-        fx = [cells[r, c][3] if (r, c) in cells else ('-', 0) for c in range(64)]
-        target = None
-        for c in range(64):
-            if fx[c] == ('C', 0) or (fx[c][0] == '-' and target is None):
-                target = c
-        kinds = [x[0] for x in fx]
-        if 'B' not in kinds and target is not None and ('C' in kinds or r == rows - 1):
-            cells.setdefault((r, target), ['...', 0, '..', ('-', 0)])[3] = ('B', target_order)
 
 
 cases = []

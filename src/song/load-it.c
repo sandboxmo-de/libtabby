@@ -387,7 +387,8 @@ static void read_sample(struct tabby_import *imp, uint32_t n, const struct it_he
 	RD(&vit, 1);
 #undef RD
 	/* BASS looks at neither the mark nor the version (11.5) */
-	if (imp->ruleset == TABBY_SONG_RULES_IT && memcmp(id, "IMPS", 4) != 0)
+	imp->other_points = memcmp(id, "IMPS", 4) != 0;
+	if (imp->ruleset == TABBY_SONG_RULES_IT && imp->other_points)
 		return;
 
 	length = le32(w);
@@ -404,8 +405,12 @@ static void read_sample(struct tabby_import *imp, uint32_t n, const struct it_he
 		if (flg & 0x80)
 			s->flags |= TABBY_SAMPLE_SUS_PINGPONG;
 	}
-	if (imp->ruleset == TABBY_SONG_RULES_IT && h->cwtv < 0x214)
-		flg &= (uint8_t)~4u;
+	if (h->cwtv < 0x214) {
+		if (imp->ruleset == TABBY_SONG_RULES_IT)
+			flg &= (uint8_t)~4u;
+		else if (flg & 4)
+			imp->other_points = 1;
+	}
 	tabby_song_to_utf8(name, until_nul(name, 26), cp, 0, s->name, sizeof(s->name));
 	s->name_blank = tabby_song_name_blank(name, 25);
 	tabby_song_to_utf8(file, until_nul(file, 12), cp, 0, s->filename, sizeof(s->filename));
@@ -765,15 +770,12 @@ int tabby_import_it(struct tabby_import *imp)
 		st->flags |= TABBY_SONG_EMBED_MIDI;
 	if (h.flags & 0x1000)
 		st->flags |= TABBY_SONG_EXT_FILTER;
-	st->global_volume = h.gv > 128 ? 128 : h.gv;
-	st->mixing_volume = h.mv > 128 ? 128 : h.mv;
-	st->speed = h.is ? h.is : 6;
-	st->tempo = h.it < 31 ? 31 : h.it;
 	st->pan_separation = h.sep;
 	st->raw_global_volume = h.gv;
 	st->raw_mixing_volume = h.mv;
 	st->raw_speed = h.is;
 	st->raw_tempo = h.it;
+	tabby_song_header_values(st, TABBY_SONG_FORMAT_IT, 0);
 	st->created[0] = h.cwtv;
 	st->created[1] = h.cmwt;
 	st->created[2] = h.reserved;

@@ -161,8 +161,11 @@ uint32_t tabby_edit_source_channels(int format)
 	case TABBY_SONG_FORMAT_669:
 	case TABBY_SONG_FORMAT_OKT: return 8;
 	case TABBY_SONG_FORMAT_MTM:
+	case TABBY_SONG_FORMAT_MDL:
+	case TABBY_SONG_FORMAT_PSM16:
 	case TABBY_SONG_FORMAT_ULT: return 32;
 	case TABBY_SONG_FORMAT_STM: return 4;
+	case TABBY_SONG_FORMAT_FAR: return 17;
 	}
 	return GRID;
 }
@@ -176,6 +179,9 @@ static uint32_t source_rows(int format)
 	case TABBY_SONG_FORMAT_STM:
 	case TABBY_SONG_FORMAT_ULT: return 64;
 	case TABBY_SONG_FORMAT_OKT: return 200;
+	case TABBY_SONG_FORMAT_FAR: return 1023;
+	case TABBY_SONG_FORMAT_MDL: return 256;
+	case TABBY_SONG_FORMAT_PSM16: return 255;
 	}
 	return 65535;
 }
@@ -525,7 +531,7 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	if (!it && format == TABBY_SONG_FORMAT_MOD) {
 		if (c->note > 4095)
 			return 0;
-	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM)) {
+	} else if (!it && (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_MTM || format == TABBY_SONG_FORMAT_FAR)) {
 		if (c->note > TABBY_NOTE_LAST)
 			return 0;
 	} else if (c->note > last && c->note < special) {
@@ -537,6 +543,11 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 				return 0;
 		return 1;
 	}
+	if (!it && format == TABBY_SONG_FORMAT_MDL)
+		return (c->note <= last || c->note == TABBY_NOTE_OFF) && c->type[3] == TABBY_CMD_NONE
+			&& (vol_ok || in_range(vol, TABBY_CMD_MDL_FX, TABBY_CMD_MDL_FX + 21))
+			&& (fx_ok || in_range(fx, TABBY_CMD_MDL_FX, TABBY_CMD_MDL_FX + 21))
+			&& (c->type[2] == TABBY_CMD_NONE || (c->type[2] == TABBY_CMD_MDL_VOLUME && c->param[2]));
 	if (c->type[2] != TABBY_CMD_NONE || c->type[3] != TABBY_CMD_NONE)
 		return 0;
 	if (it) {
@@ -562,12 +573,39 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	} else if (format == TABBY_SONG_FORMAT_ULT) {
 		vol_ok |= in_range(vol, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
 		fx_ok |= in_range(fx, TABBY_CMD_ULT_FX, TABBY_CMD_ULT_FX + 15);
+	} else if (format == TABBY_SONG_FORMAT_PSM || format == TABBY_SONG_FORMAT_PSM16) {
+		vol_ok |= format == TABBY_SONG_FORMAT_PSM ? vol == TABBY_CMD_PSM_VOLUME : vol == TABBY_CMD_IT_VOLUME && c->param[0] <= 64;
+		fx_ok |= in_range(fx, TABBY_CMD_PSM_FX, TABBY_CMD_PSM_FX + 255);
+	} else if (format == TABBY_SONG_FORMAT_FAR) {
+		vol_ok |= vol == TABBY_CMD_FAR_VOLUME;
+		fx_ok |= (in_range(fx, TABBY_CMD_FAR_FX, TABBY_CMD_FAR_FX + 15) && c->param[1] < 16)
+			|| (fx == TABBY_CMD_IT_LETTER('C') && c->param[1] == 0);
 	} else if (format == TABBY_SONG_FORMAT_OKT) {
 		fx_ok |= in_range(fx, TABBY_CMD_OKT_FX, TABBY_CMD_OKT_FX + 255);
 	} else {
 		fx_ok |= in_range(fx, TABBY_CMD_MOD_FX, TABBY_CMD_MOD_FX + 15);
 	}
 	return vol_ok && fx_ok;
+}
+
+/* Whether a staged pattern is the one the song has, cell by cell. An MO3's is stored in another
+ * way once it's staged, so that never counts. */
+static int same_pattern(const tabby_song_sequence *q, const struct tabby_staged_pattern *s)
+{
+	const struct tabby_song_pattern *was = s->pattern < q->pattern_slots ? &q->patterns[s->pattern] : NULL;
+	uint32_t r, c;
+
+	if (!was || s->removed || was->rows != (int32_t)s->rows || was->form != s->form || q->profile.format == TABBY_SONG_FORMAT_MO3)
+		return 0;
+	for (r = 0; r < s->rows; r++)
+		for (c = 0; c < GRID; c++) {
+			struct tabby_song_cell cell;
+
+			tabby_song_cell_get(q, s->pattern, r, c, &cell);
+			if (memcmp(&cell, &s->grid[(size_t)r * GRID + c], sizeof(cell)) != 0)
+				return 0;
+		}
+	return 1;
 }
 
 /* Checks one staged pattern and makes the cells the sequence gets */
@@ -590,6 +628,10 @@ static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 			if (c >= s->width && !tabby_song_cell_empty(cell))
 				s->width = c + 1;
 		}
+	/* one that stays as it is keeps its blank channels too */
+	s->same = same_pattern(e->q, s);
+	if (s->same)
+		s->width = e->q->patterns[s->pattern].width;
 	if (!s->width)
 		return TABBY_SONG_OK;
 	s->cells = (struct tabby_song_cell *)tabby_song_mem_alloc(&e->q->mem, cell_bytes(s->rows, s->width));
@@ -630,7 +672,8 @@ static int build_table(tabby_edit *e)
 		p->width = s->width;
 		p->cells = s->cells;
 		p->form = (uint8_t)(s->removed ? TABBY_FORM_SOURCE : s->form);
-		p->edited = 1;
+		if (!s->same)
+			p->edited = 1;
 	}
 	return TABBY_SONG_OK;
 }
@@ -743,6 +786,9 @@ int tabby_edit_commit(tabby_edit *e)
 		return TABBY_SONG_ERR_BUSY;
 	q = e->q;
 	now = e->now;
+#if TABBY_CHECK_BORROWED
+	tabby_points_check(e->bank, 0);
+#endif
 	for (u = gather(e); u; u = u->chain)
 		u->leave(u, &e->change);
 	tabby_edit_bank_swap(e);

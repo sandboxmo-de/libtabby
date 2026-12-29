@@ -237,11 +237,16 @@ void it_player_leave(struct it_player *ip, const struct tabby_song_change *chang
 {
 	int i;
 
-	for (i = 0; i < IT_VOICES; i++) {
-		const int ch = i < IT_CHANNELS ? i : ip->v[i].owner - 1;
+	for (i = 0; i < IT_VOICES; i++)
+		it_voice_leave(&ip->en, &ip->v[i], change);
+}
 
-		it_voice_leave(&ip->en, &ip->v[i], change, ch >= 0 && ((ip->en.muted >> ch) & 1));
-	}
+void it_player_let_go(struct it_player *ip, const struct tabby_let_go *g)
+{
+	int i;
+
+	for (i = 0; i < IT_VOICES; i++)
+		it_voice_let_go(&ip->en, &ip->v[i], g);
 }
 
 void it_player_follow(struct it_player *ip, const struct tabby_bank_change *c, int own)
@@ -280,8 +285,7 @@ void it_player_follow_instruments(struct it_player *ip, const struct tabby_set_c
 		it_voice_follow_instrument(&ip->en, v, c);
 		if (i >= IT_CHANNELS || !numbers)
 			continue;
-		if (v->lastins > 0)
-			v->lastins = (int)tabby_new_instrument(c, (uint32_t)v->lastins);
+		/* the last number in the channel's cells stays what it was (SPEC-edit 7.4) */
 		v->pins = (int)tabby_new_instrument(c, (uint32_t)v->pins);
 		v->r_ins = (int)tabby_new_instrument(c, (uint32_t)v->r_ins);
 		if (!ip->live[i].direct)

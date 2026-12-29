@@ -331,6 +331,66 @@ static void it_compressed_channel(struct tabby_rd *rd, void *data, int step, uin
 	}
 }
 
+/* The next bits of Digitrakker's packed points, the lowest first. Past the
+ * end of the file they're 1. */
+struct mdl_bits {
+	const struct tabby_rd *rd;
+	uint64_t at;
+	int bit;
+};
+static unsigned mdl_bits(struct mdl_bits *b, int n)
+{
+	unsigned v = 0;
+	int i;
+
+	for (i = 0; i < n; i++) {
+		if (b->at >= b->rd->len)
+			return v | ((1u << n) - (1u << i));
+		v |= (b->rd->d[b->at] >> b->bit & 1u) << i;
+		if (++b->bit == 8) {
+			b->bit = 0;
+			b->at++;
+		}
+	}
+	return v;
+}
+
+/* Digitrakker's packed points into data, or past them without any. The
+ * high byte is a delta with a sign and a length in front of it, and a
+ * 16-bit point has its low byte as it is (SPEC-load-mdl 6). */
+static void mdl_packed(struct tabby_rd *rd, void *data, uint32_t len, int sixteen)
+{
+	struct mdl_bits b;
+	uint8_t point = 0;
+	uint32_t i, bytes;
+
+	if (!tabby_rd_avail(rd, 8))
+		return;
+	bytes = tabby_rd_u32le(rd);
+	b.rd = rd;
+	b.at = rd->pos;
+	b.bit = 0;
+	for (i = 0; data && i < len; i++) {
+		const unsigned low = sixteen ? mdl_bits(&b, 8) : 0, sign = mdl_bits(&b, 1);
+		unsigned h = 8;
+
+		if (mdl_bits(&b, 1)) {
+			h = mdl_bits(&b, 3);
+		} else {
+			while (!mdl_bits(&b, 1))
+				h += 16;
+			h += mdl_bits(&b, 4);
+		}
+		point = (uint8_t)(point + (sign ? h ^ 255 : h));
+		if (sixteen)
+			((int16_t *)data)[i] = (int16_t)(uint16_t)(point << 8 | low);
+		else
+			((int8_t *)data)[i] = (int8_t)point;
+	}
+	if (tabby_rd_seek_rel(rd, bytes) != 0)
+		tabby_rd_seek_end(rd, 0);
+}
+
 /* ------------------------------------------------------------------------ */
 
 void tabby_import_sample_cut_off(struct tabby_import *imp, struct tabby_song_sample *s, uint64_t bytes)
@@ -353,11 +413,128 @@ void tabby_import_adpcm_pass(struct tabby_import *imp, uint32_t frames)
 	read_adpcm(imp, NULL, frames);
 }
 
+int tabby_import_borrow(struct tabby_import *imp, uint32_t n, int estimate, int differs)
+{
+	const uint32_t format = TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO;
+	struct tabby_song_sample *s = &imp->bank->samples[n - 1];
+	struct tabby_song_points p;
+
+	if (!imp->borrow || s->length == 0)
+		return 0;
+	memset(&p, 0, sizeof(p));
+	p.number = n;
+	p.frames = s->length;
+	p.flags = s->flags & format;
+	p.estimate = estimate != 0;
+	p.bass_differs = differs != 0;
+	if (!imp->borrow(imp->borrow_user, &p) || !p.points || p.frames == 0 || p.frames > MAX_FRAMES || (p.flags & ~format)
+	    || ((p.flags & TABBY_SAMPLE_16BIT) && (uintptr_t)p.points % sizeof(int16_t))
+	    || (!estimate && !differs && (p.frames != s->length || p.flags != (s->flags & format))))
+		return 0;
+	s->length = p.frames;
+	s->flags = (s->flags & ~format) | p.flags;
+	s->data = p.points;
+	s->ownership = TABBY_POINTS_BORROWED;
+#if TABBY_CHECK_BORROWED
+	imp->bank->data_size[n - 1] = tabby_points_sum(s);
+#endif
+	return 1;
+}
+
+#if TABBY_CHECK_BORROWED
+/* Takes bytes from p into the sum. All parts but the last are a multiple of 8 long. */
+static uint64_t sum_part(uint64_t sum, const uint8_t *p, size_t bytes)
+{
+	while (bytes) {
+		const size_t n = bytes < 8 ? bytes : 8;
+		uint64_t w = 0;
+
+		memcpy(&w, p, n);
+		sum = (sum ^ w) * 0x9E3779B97F4A7C15u;
+		sum ^= sum >> 32;
+		p += n;
+		bytes -= n;
+	}
+	return sum;
+}
+
+size_t tabby_points_sum(const struct tabby_song_sample *s)
+{
+	return (size_t)sum_part(1, (const uint8_t *)s->data, s->length * tabby_song_frame_bytes(s));
+}
+
+int tabby_points_step(struct tabby_points_check *k, const tabby_song_bank *b, uint32_t n, size_t *left)
+{
+	const struct tabby_song_sample *s = tabby_song_bank_sample(b, n);
+	size_t bytes, part;
+
+	if (!s || s->ownership != TABBY_POINTS_BORROWED)
+		return 1;
+	if (k->bank != b || k->n != n || k->changes != b->changes) {
+		k->bank = b;
+		k->n = n;
+		k->changes = b->changes;
+		k->at = 0;
+		k->sum = 1;
+	}
+	bytes = s->length * tabby_song_frame_bytes(s) - k->at;
+	part = *left & ~(size_t)7;
+	if (part > bytes)
+		part = bytes;
+	k->sum = sum_part(k->sum, (const uint8_t *)s->data + k->at, part);
+	k->at += part;
+	*left -= part;
+	if (part < bytes) {
+		*left = 0;
+		return 0;
+	}
+	if ((size_t)k->sum != b->data_size[n - 1] && b->borrow_changed)
+		b->borrow_changed(b->borrow_user, n);
+	k->bank = NULL;
+	return 1;
+}
+
+void tabby_points_check(const tabby_song_bank *b, uint32_t n)
+{
+	uint32_t i;
+
+	for (i = n ? n : 1; i <= (n ? n : b->count); i++) {
+		struct tabby_points_check k = { 0 };
+		size_t all = SIZE_MAX;
+
+		tabby_points_step(&k, b, i, &all);
+	}
+}
+#endif
+
+/* Whether BASS reads other points than the IT rules do from what the reader is at */
+static int bass_differs(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f, uint32_t len)
+{
+	const uint64_t bytes = f->encoding == TABBY_SR_ADPCM ? 16 + ((uint64_t)len + 1) / 2
+		: (uint64_t)len * (f->layout == TABBY_SR_MONO ? 1 : 2) * (uint32_t)(f->bits / 8);
+	const int clamped = imp->adpcm_clamped;
+	int differs;
+
+	if (imp->other_points || (imp->moved_from && n >= imp->moved_from))
+		return 1;
+	if (imp->cut_samples && !tabby_rd_avail(&imp->rd, bytes))
+		return 1;
+	if (f->encoding != TABBY_SR_ADPCM || !imp->clamp_adpcm)
+		return 0;
+	imp->adpcm_clamped = 0;
+	read_adpcm(imp, NULL, len);
+	tabby_rd_seek_rel(&imp->rd, -(int64_t)bytes);
+	differs = imp->adpcm_clamped;
+	imp->adpcm_clamped = clamped;
+	return differs;
+}
+
 int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f)
 {
 	tabby_song_bank *b = imp->bank;
 	struct tabby_song_sample *s = &b->samples[n - 1];
 	const int stereo = f->layout != TABBY_SR_MONO;
+	uint32_t len;
 	size_t bytes;
 	void *data;
 
@@ -371,9 +548,17 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 	if (stereo)
 		s->flags |= TABBY_SAMPLE_STEREO;
 
-	bytes = (size_t)s->length * (stereo ? 2 : 1) * (f->bits == 16 ? 2 : 1);
-	data = tabby_import_try_alloc(&b->mem, bytes);
-	if (!data) {
+	len = s->length;
+	bytes = (size_t)len * tabby_song_frame_bytes(s);
+	if (imp->borrow && tabby_import_borrow(imp, n, 0, bass_differs(imp, n, f, len))) {
+		/* the reader still has to pass the stored data, but for these two only IT has,
+		 * whose importer looks up where each sample starts */
+		if (f->encoding == TABBY_SR_IT214 || f->encoding == TABBY_SR_IT215) {
+			tabby_song_loop_fixup(s);
+			return 0;
+		}
+		data = NULL;
+	} else if (!(data = tabby_import_try_alloc(&b->mem, bytes))) {
 		/* fail mode ends the import; partial mode keeps the header, length
 		 * and loop points included, without data (SPEC-song 8.5 step 4), and
 		 * still reads the stored data below with nowhere to put it, so the
@@ -392,19 +577,21 @@ int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct 
 		const int sixteen = f->bits == 16;
 
 		if (stereo) {
-			it_compressed_channel(&imp->rd, data, 2, s->length, sixteen, it215);
+			it_compressed_channel(&imp->rd, data, 2, len, sixteen, it215);
 			it_compressed_channel(&imp->rd, !data ? NULL : sixteen ? (void *)((int16_t *)data + 1)
-				: (void *)((int8_t *)data + 1), 2, s->length, sixteen, it215);
+				: (void *)((int8_t *)data + 1), 2, len, sixteen, it215);
 		} else {
-			it_compressed_channel(&imp->rd, data, 1, s->length, sixteen, it215);
+			it_compressed_channel(&imp->rd, data, 1, len, sixteen, it215);
 		}
+	} else if (f->encoding == TABBY_SR_MDL) {
+		mdl_packed(&imp->rd, data, len, f->bits == 16);
 	} else if (f->encoding == TABBY_SR_ADPCM) {
-		read_adpcm(imp, (int8_t *)data, s->length);
+		read_adpcm(imp, (int8_t *)data, len);
 	} else {
-		read_pcm(&imp->rd, data, s->length, f, imp->cut_samples);
+		read_pcm(&imp->rd, data, len, f, imp->cut_samples);
 	}
-	/* SPEC-song 8.8: only a sample whose data was allocated */
-	if (data)
+	/* SPEC-song 8.8: only a sample that has its data */
+	if (s->data)
 		tabby_song_loop_fixup(s);
 	return 0;
 }

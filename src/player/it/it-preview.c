@@ -390,7 +390,7 @@ static void leave(tabby_preview *v, const struct tabby_song_change *change)
 
 	for (s = 0; s < v->count; s++)
 		if (v->slots[s].state == PREVIEW_PLAYING)
-			it_voice_leave(&po->en, &po->v[s], change, 0);
+			it_voice_leave(&po->en, &po->v[s], change);
 }
 
 static void follow_samples(tabby_preview *v, const struct tabby_bank_change *c)
@@ -448,6 +448,16 @@ static void follow(tabby_preview *v, const struct tabby_song_change *change)
 		}
 }
 
+static void let_go(tabby_preview *v, const struct tabby_let_go *g)
+{
+	struct it_pool *po = pool_of(v);
+	int s;
+
+	for (s = 0; g->stop && s < v->count; s++)
+		if (v->slots[s].state == PREVIEW_PLAYING)
+			it_voice_let_go(&po->en, &po->v[s], g);
+}
+
 static size_t render(tabby_preview *v, void *out, size_t frames, int format)
 {
 	struct it_pool *po = pool_of(v);
@@ -497,5 +507,5 @@ static void snapshot(const tabby_preview *v, int s, struct tabby_player_voice *o
 }
 
 const struct preview_rules tabby_preview_it = {
-	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, leave, follow, render, snapshot,
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, leave, follow, let_go, render, snapshot,
 };

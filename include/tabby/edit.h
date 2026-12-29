@@ -23,7 +23,8 @@
  *
  * Threads: render may run on an audio thread. Every other call belongs to
  * one control thread. The host's lock is held around render, and around
- * tabby_edit_commit(); staging, prepare and end don't need it. Players on
+ * tabby_edit_commit() and tabby_song_bank_let_go(); staging, prepare and end
+ * don't need it, but a host can hold it around those too. Players on
  * different threads may render at the same time even on the same song, and
  * a commit has to exclude them all.
  *
@@ -92,10 +93,12 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * song's own form, remove it first (see tabby_edit_pattern_remove()).
  *
  * A source-form pattern holds what the format can: at most 64 rows of 8
- * channels in a 669 song, of 32 in an MTM or ULT and of 4 in an STM, and 200 rows
- * of 8 channels in an OKT. More is the argument error. A 669 pattern's speed
- * isn't in a cell: a pattern the file had keeps the one it had, and a new one
- * starts at the song's initial speed. In the IT form the speed is an A.
+ * channels in a 669 song, of 32 in an MTM or ULT and of 4 in an STM, 200 rows
+ * of 8 channels in an OKT, 1023 rows of 17 channels in a FAR, 256 rows of
+ * 32 channels in an MDL and 255 rows of 32 channels in a PSM16. More is the
+ * argument error. A 669 pattern's speed isn't in a cell: a pattern the file
+ * had keeps the one it had, and a new one starts at the song's initial speed.
+ * In the IT form the speed is an A.
  *
  * Players read the new cells the next time they read a row. A row that's
  * playing keeps what it read; a pattern delay's repeat reads the new cells
@@ -108,7 +111,10 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * adds and never goes down, so removing a pattern leaves it as it is. IT and
  * S3M songs store a pattern count too, which an edit leaves alone: under the
  * BASS rules it's the larger of that and the highest pattern there is, and
- * an order that names an absent pattern below it plays 64 blank rows. */
+ * an order that names an absent pattern below it plays 64 blank rows.
+ *
+ * A pattern staged with just the cells it has stays as the file has it. That matters in an IT,
+ * where the BASS rules count a channel with an instrument or effect byte that no cell shows. */
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form);
 /* Makes a pattern absent. It can be staged again later in the same edit, in either
  * form: the grid then starts empty, with the rows asked for (64 for 0), and the edit
@@ -205,8 +211,23 @@ int tabby_edit_restart_rewrite(tabby_edit *e);
  * to 65535, adds samples, with default ones in between. length, data and the 16-bit and
  * stereo flags belong to the next call and are ignored, and so are the stored forms
  * (raw_volume, raw_pan, the mo3_* fields and the rest an importer fills in), which
- * prepare brings along. Loops are fitted to the waveform as an import does it. For the
- * tuning, change c5speed, or tuning with the fields of that form; the other form follows.
+ * prepare brings along. The exception is raw_volume in a MOD or MTM. All bytes from 64 to 255
+ * are the same default volume there, but BASS plays them differently, so a changed one from
+ * that range is taken along with volume 256. Loops are fitted to the waveform as an import does
+ * it.
+ *
+ * For the tuning, change c5speed, or tuning with the fields of that form: relative_note and
+ * finetune, or mod_finetune and mod_alt. The other form follows. A copy of a sample should have
+ * them all, as a copy of the whole record does, since the C5 speed alone doesn't always say what
+ * BASS plays.
+ *
+ * The form an MO3 stores a tuning in, TABBY_TUNING_MO3 with mo3_word and mo3_transpose, goes along
+ * with such a copy to any number of the song. What the word means depends on the MO3, so where it
+ * doesn't give the record's C5 speed, or in a song of another format, the C5 speed counts and
+ * tuning becomes TABBY_TUNING_HZ. The BASS rules can then play another pitch.
+ *
+ * The default volume and pan can be anything an import gives, in a song of any format: 0 to
+ * 4080 for the volume, and 0 to 508 or UINT32_MAX for the pan.
  *
  * Voices follow a loop at once, and the global volume and vibrato at the next tick. The
  * default volume and pan and the tuning count from the next note. */
@@ -219,13 +240,27 @@ struct tabby_song_sample *tabby_edit_sample(tabby_edit *e, uint32_t n);
  *
  * A voice on the sample carries on at the same frame of the new data, with the loop the
  * record has then, or stops when it's past the end and has no loop. With
- * TABBY_DATA_STOP_VOICES they all stop. A voice stops as at a note cut. A sample with
+ * TABBY_DATA_STOP_VOICES they all stop. Under the BASS rules a voice stops as at a note cut.
+ * Under the IT rules it's silent at once, and the channel has no note, instrument or sample
+ * until a cell brings a number, also when its note had already ended. A sample with
  * TABBY_SAMPLE_ADLIB plays its registers and has no waveform. */
 enum { TABBY_DATA_16BIT = 0x1, TABBY_DATA_STEREO = 0x2, TABBY_DATA_STOP_VOICES = 0x4 };
 void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags);
 
+/* The same with points the host keeps, in the form borrow in tabby/song.h asks for, 16-bit
+ * ones aligned and at least one frame. The last of the two calls for a sample counts.
+ *
+ * The commit reads them, and prepare doesn't, so they can still change until then. From the
+ * commit on they have to stay as they are, as long as an import's do. That can be the memory
+ * the sample has now, changed in place after tabby_song_bank_let_go(), and two samples can
+ * trade theirs in one edit. If prepare fails, or the edit ends without a commit, the song
+ * goes on with what it had: points that haven't been let go have to be unchanged then.
+ *
+ * Returns an error code, TABBY_SONG_ERR_BUSY after prepare. */
+int tabby_edit_sample_borrow(tabby_edit *e, uint32_t n, const void *points, uint32_t frames, uint32_t flags);
+
 /* Moves samples: from[i] is the number of the one that goes into slot i + 1, or 0 for an
- * empty slot, and count is the bank's new count. Inserting, deleting, swapping and
+ * empty slot, and count is the bank's new count. Inserting, deleting, swapping, and
  * copying are all this one call. A number given twice makes a copy; one left out is gone.
  *
  * With fix_references, the instruments' sample maps, and the cells of a song in sample
@@ -236,26 +271,47 @@ void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_
  *
  * Voices follow their sample to its new number, and stop when it's gone. The call comes
  * once in an edit, before any other that uses sample numbers, which then takes the new
- * ones. In a sample-mode song that includes patterns, with fix_references. */
+ * ones. In a sample-mode song that includes patterns, with fix_references.
+ *
+ * Under BASS 1.8's rules a move can be heard after a key off in an IT with instruments: 1.8 can take
+ * sample 1, or one of the next instrument's, for the playing one, whatever has that number. */
 int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references);
 
 /* An instrument's record to change, valid until prepare. A number the set has no
  * instrument at, up to 65535, makes one with the defaults. The stored forms (xm_*,
  * layout, name_blank and the raw envelopes) belong to the importers and are ignored.
- * An envelope that changes can have 32 nodes, at ticks 0 to 65535 in any order, with values
- * up to 64 and any higher ones it had before. The loop's two node numbers are fitted to the
+ * An envelope that changes can have 32 nodes, at ticks 0 to 65535 in any order. Its values go
+ * up to 64, but an old IT file can have higher ones, so an edit takes them too. The fadeout goes
+ * up to 64 * 65535, for the same reason. The loop's two node numbers are fitted to the
  * nodes when one of them or the node count changes, and so are the sustain's. Until then one
  * from a file can be past the last node. The slots past the nodes are the importer's too, and
  * 0 once the count changes.
  *
  * Voices follow the envelopes at the next tick, each at the tick it has reached, and
- * the global volume, fadeout, pitch-pan separation, default pan, cutoff and resonance
- * with them. A pan or filter setting replaces what effects had set, and only when it was
- * itself changed. The rest counts from the next note, and the duplicate check from the
- * next check. */
+ * the global volume, fadeout, default pan, cutoff, and resonance with them. A pan or filter
+ * setting replaces what effects had set, and only when it was itself changed;
+ * tabby_edit_instrument_origin() has other ways. The pitch-pan separation and center count from
+ * the next note with TABBY_COMPAT_IT_PITCH_PAN_SEPARATION, and from the next tick without it. The
+ * rest counts from the next note, and the duplicate check from the next check. */
 struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n);
 
-/* Takes an instrument out, and leaves its number empty. Its voices stop. */
+/* How the instrument at n comes to have its record, for the notes that play it under the IT rules.
+ * A note takes some values from the instrument when it starts, and effects can change them:
+ * whether each envelope is on, the instrument's volume, the pan, the cutoff, and the resonance.
+ *
+ * TABBY_INSTRUMENT_CHANGED passes on those of them that the edit changed. It's what an edit without
+ * this call does. TABBY_INSTRUMENT_IN_PLACE is for a value the user set in the instrument itself:
+ * its notes get all of these values from the record again, whichever one was edited, and even
+ * when the record is as it was. TABBY_INSTRUMENT_FROM_ELSEWHERE is for a record that another
+ * instrument or a file had, and for drawn envelopes: the notes keep what they have of their own. An
+ * envelope that was off for a note then stays where it is, and one that was on goes on.
+ *
+ * What's read on every tick follows in all three, and the BASS rules make no difference between
+ * them. The number has to have an instrument, after a move or staged in this edit. */
+enum { TABBY_INSTRUMENT_CHANGED = 0, TABBY_INSTRUMENT_IN_PLACE = 1, TABBY_INSTRUMENT_FROM_ELSEWHERE = 2 };
+int tabby_edit_instrument_origin(tabby_edit *e, uint32_t n, int origin);
+
+/* Takes an instrument out, and leaves its number empty. Its voices stop, as they do for a sample. */
 int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n);
 
 /* Moves instruments, as tabby_edit_map_samples does samples: the same rules hold for from,
@@ -266,10 +322,12 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
 /* The song's own values to change, valid until prepare: the settings, channel 0..63, the
  * macros (TABBY_SONG_MACROS slots of 32 bytes), and the message, which the call copies.
  *
- * Of the settings an edit takes the title, flags, compat, speed (1..255), tempo (31..255),
- * global_volume, mixing_volume and pan_separation (0..128), restart (0..255) and the
- * highlights, and of a channel pan, volume, flags and mute_edited. The rest is ignored: the
- * raw fields are the file's header, which prepare brings along for what changed. The BASS
+ * Of the settings an edit takes the title, flags, compat, speed, tempo, global_volume (0..510),
+ * mixing_volume, pan_separation, restart, and the highlights, and of a channel pan, volume, flags,
+ * and mute_edited. Files can have a speed or tempo of 0, so an edit takes that too. The rest is
+ * ignored: the raw fields are the file's header, which prepare brings along for what changed.
+ * Where several raw values stand for the one that's asked for, a changed one in the record is
+ * taken if it's among them, so an import's record sets everything back. The BASS
  * rules play from it, so what a format's header has no field for, such as an XM's global volume or a
  * MOD's speed, only reaches the IT rules. The message is UTF-8 without NULs, and CR LF and
  * CR become LF.

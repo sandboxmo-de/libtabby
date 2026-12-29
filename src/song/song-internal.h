@@ -87,7 +87,7 @@ struct tabby_edge_override {
 
 struct tabby_edge_bass {
 	struct tabby_edge_override *ov;
-	uint32_t count;
+	uint32_t count, room;     /* there's memory for room of them */
 };
 
 /* Which edge records a bank has */
@@ -107,7 +107,12 @@ struct tabby_song_bank {
 	uint32_t count;
 	uint32_t cap;                         /* records allocated; at least count */
 	struct tabby_song_sample *samples;   /* count records; sample n is samples[n - 1] */
-	size_t *data_size;                    /* bytes of each sample's data */
+	/* bytes of each sample's own data. Borrowed points have 0, or with TABBY_CHECK_BORROWED
+	 * their checksum. */
+	size_t *data_size;
+	void (*borrow_changed)(void *user, uint32_t number);   /* the host's, or NULL */
+	void *borrow_user;
+	uint32_t changes;                     /* counts what can change the checksums */
 	unsigned edges;                       /* TABBY_EDGES_* */
 	struct tabby_edge_it *edge_it;        /* count records, or NULL */
 	struct tabby_edge_bass *edge_bass;
@@ -200,6 +205,8 @@ struct tabby_song_sequence {
 	/* MO3: 1 when an edit gave the song the other kind of pitch slides than the file's, which
 	 * its samples' tuning words are for */
 	uint8_t mo3_slides_turned;
+	/* MO3 made from an IT or S3M: 1 when its samples' tuning words are in Hz, and 0 when they're steps */
+	uint8_t mo3_words_hz;
 	/* S3M and MTM: the channels without a cell in the file, which an edit can add under the
 	 * BASS rules (SPEC-edit 8.2) */
 	uint64_t empty_channels;
@@ -223,6 +230,8 @@ enum {
 	TABBY_EDIT_LOOPS = 0x04,
 	TABBY_EDIT_GLOBAL_VOLUME = 0x08,
 	TABBY_EDIT_STOP = 0x10,           /* voices on it stop */
+	TABBY_EDIT_LENT = 0x20,           /* the host lent the waveform. It can still change it after
+	                                     prepare, so only the commit reads it. */
 };
 
 /* What an edit does to a bank. was and now have the bank's records before and after,
@@ -255,12 +264,32 @@ static inline uint32_t tabby_old_number(const struct tabby_bank_change *c, uint3
 	return n <= c->was.count ? n : 0;
 }
 
+/* What tabby_song_bank_let_go() tells the bank's users, while the points are still there */
+struct tabby_let_go {
+	const tabby_song_bank *bank;
+	uint32_t n;               /* the sample, or 0 for all of them */
+	int stop;                 /* the voices on it stop now */
+	/* an edit of the bank that's prepared and not committed, or NULL */
+	const struct tabby_bank_change *edit;
+};
+/* Whether old sample n's borrowed points go */
+static inline int tabby_lets_go(const struct tabby_let_go *g, uint32_t n)
+{
+	return n >= 1 && (!g->n || g->n == n) && tabby_song_bank_ownership(g->bank, n) == TABBY_POINTS_BORROWED;
+}
+/* The same for sample n of the edit's new table. One the edit gives a waveform has nothing to lose. */
+static inline int tabby_edit_lets_go(const struct tabby_let_go *g, uint32_t n)
+{
+	return !(g->edit->what[n - 1] & TABBY_EDIT_DATA) && tabby_lets_go(g, tabby_old_number(g->edit, n));
+}
+
 /* The same for an instrument set */
 struct tabby_set_change {
 	tabby_song_instruments *insset;
 	struct tabby_song_instruments was, now;
 	const uint32_t *moved;    /* as in tabby_bank_change */
 	int renumbered;
+	const uint8_t *origin;    /* TABBY_INSTRUMENT_* of each new record, or NULL with none */
 };
 static inline uint32_t tabby_new_instrument(const struct tabby_set_change *c, uint32_t n)
 {
@@ -280,6 +309,10 @@ static inline int tabby_instrument_gone(const struct tabby_set_change *c, uint32
  * FIELDS is for anything a host changed, where a renumbered map alone leaves an MO3's
  * record good. */
 enum { TABBY_EDITED_MAP = 1, TABBY_EDITED_FADEOUT = 2, TABBY_EDITED_FIELDS = 4, TABBY_EDITED_ENVELOPE = 8 };
+
+/* Whether the edit stops the notes on what was sample n: it had a waveform, and that has gone
+ * or is to stop them. */
+int tabby_sample_stops(const struct tabby_bank_change *c, uint32_t n);
 
 /* What becomes of a voice that played frame of what was sample n: 1 when it goes on. It stops when
  * the sample or its waveform has gone, or is replaced by one that's shorter and has no
@@ -317,6 +350,9 @@ struct tabby_song_user {
 	void (*leave)(struct tabby_song_user *u, const struct tabby_song_change *change);
 	/* Swaps it in, under the lock; can't fail and doesn't allocate */
 	void (*commit)(struct tabby_song_user *u, const struct tabby_song_change *change);
+	/* Under the lock: forgets the points that go, in what prepare made too, and stops voices
+	 * if asked. Can come more than once for one call. */
+	void (*let_go)(struct tabby_song_user *u, const struct tabby_let_go *g);
 	/* Frees what prepare made, or after a commit what it replaced */
 	void (*finish)(struct tabby_song_user *u);
 	/* while an edit goes over the users of its three assets, which can be there more
@@ -351,6 +387,31 @@ static inline int tabby_changed(const uint8_t *set, uint32_t p)
 
 /* 1 for a TABBY_SONG_RULES_* value this build has */
 int tabby_song_ruleset_built(int ruleset);
+
+/* Bytes in a frame of a sample's points */
+static inline size_t tabby_song_frame_bytes(const struct tabby_song_sample *s)
+{
+	return (size_t)1 << (((s->flags & TABBY_SAMPLE_16BIT) != 0) + ((s->flags & TABBY_SAMPLE_STEREO) != 0));
+}
+
+#if TABBY_CHECK_BORROWED
+/* Where a player or a pool is in checking borrowed points. It reads a part per render call and
+ * writes nothing to the bank, which other threads' players can be reading too. */
+struct tabby_points_check {
+	const tabby_song_bank *bank;
+	uint32_t n, changes;
+	size_t at;                /* bytes of the sample's points */
+	uint64_t sum;
+	int turn;                 /* the owner's: which bank or record is next */
+};
+#define TABBY_CHECK_SLICE 65536   /* bytes per render call */
+size_t tabby_points_sum(const struct tabby_song_sample *s);
+/* Goes on with sample n for at most *left bytes and takes what it read off that. Returns 1
+ * when the sample is done, which one that borrows nothing is at once. */
+int tabby_points_step(struct tabby_points_check *k, const tabby_song_bank *b, uint32_t n, size_t *left);
+/* Checks sample n's points, or everyone's with n 0 */
+void tabby_points_check(const tabby_song_bank *b, uint32_t n);
+#endif
 
 /* Defaults of SPEC-song 8.1 and 10.1 */
 void tabby_song_sample_defaults(struct tabby_song_sample *s);
@@ -413,6 +474,10 @@ struct tabby_import {
 	int adpcm_clamped;    /* and there was a sample that left it */
 	int nomem;            /* sticky: an allocation failed that ends the import */
 	int partial;          /* TABBY_SONG_OOM_PARTIAL */
+	int (*borrow)(void *user, struct tabby_song_points *p);   /* the host's, or NULL */
+	void *borrow_user;
+	int other_points;     /* IT: BASS reads the current sample's record as other points than the IT rules do */
+	uint32_t moved_from;  /* MOD: the first sample whose data BASS looks for somewhere else, or 0 */
 	tabby_song_sequence *q;
 	tabby_song_instruments *ins;
 	tabby_song_bank *bank;
@@ -450,6 +515,9 @@ int tabby_import_reserve_omissions(struct tabby_import *imp, uint32_t n);
 int tabby_import_samples(struct tabby_import *imp, uint32_t count);
 int tabby_import_instrument_slots(struct tabby_import *imp, uint32_t count);
 struct tabby_song_instrument *tabby_import_instrument(struct tabby_import *imp, uint32_t n);
+/* The note for a byte that a format uses as Schism numbers notes: 1 to 120, 254 a cut,
+ * 255 a key off, and a fade for the others */
+uint16_t tabby_import_raw_note(int b);
 int tabby_import_pattern_slots(struct tabby_import *imp, uint32_t slots);
 /* Allocates pattern p with rows rows and width channels per row, all empty.
  * NULL with no cells when rows or width is 0, or when the cells didn't fit
@@ -460,7 +528,7 @@ struct tabby_song_cell *tabby_import_pattern(struct tabby_import *imp, uint32_t 
 /* -1 only when the import has to stop (imp->nomem) */
 int tabby_import_message(struct tabby_import *imp, const uint8_t *src, size_t n, int codepage);
 /* A CP437 message at the reader's position, n bytes in lines of width bytes,
- * at most 40. It ends before a line that could make it 8000 bytes, by the
+ * at most 132. It ends before a line that could make it 8000 bytes, by the
  * line's width before anything is cut from it, and the reader moves past the
  * rest. Returns as tabby_import_message does. */
 int tabby_import_message_lines(struct tabby_import *imp, uint32_t n, uint32_t width);
@@ -472,6 +540,10 @@ void tabby_import_alternate_pans(tabby_song_sequence *q, int count);
  * tempo, global volume and mixing volume repeat the stored ones
  * (SPEC-song 7.1) */
 void tabby_import_repeat_raw(tabby_song_sequence *q);
+
+/* The settings that an IT, S3M, XM, or MO3 header's raw fields stand for: speed, tempo, global
+ * volume, and the rest that has a raw field, as far as the format stores it. made_from is an MO3's. */
+void tabby_song_header_values(struct tabby_song_settings *st, int format, int made_from);
 
 /* The shared sample reader (SPEC-song 8.5) */
 enum { TABBY_SR_MONO = 0, TABBY_SR_STEREO_INTERLEAVED, TABBY_SR_STEREO_SPLIT };
@@ -489,6 +561,10 @@ struct tabby_sr_format {
  * zeros and the reader stays, or with imp->cut_samples the bytes that are
  * there are read and zeros follow them. */
 int tabby_import_sample_data(struct tabby_import *imp, uint32_t n, const struct tabby_sr_format *f);
+/* Asks the host for sample n's points, with the length and format the record has.
+ * 1 when the record has them now. With estimate or differs the record's length and
+ * format become what the host said. */
+int tabby_import_borrow(struct tabby_import *imp, uint32_t n, int estimate, int differs);
 /* For BASS's rule about data the end of the file cuts short (SPEC-load-mod
  * 7.1), called at the start of a sample's bytes of data. With
  * imp->cut_samples it notes a sample that isn't all there in
@@ -519,6 +595,14 @@ int tabby_probe_xm(const void *data, size_t size);
 int tabby_probe_s3m(const void *data, size_t size);
 int tabby_probe_mod(const void *data, size_t size);
 int tabby_probe_mod15(const void *data, size_t size);
+int tabby_import_far(struct tabby_import *imp);
+int tabby_probe_far(const void *data, size_t size);
+int tabby_import_mdl(struct tabby_import *imp);
+int tabby_probe_mdl(const void *data, size_t size);
+int tabby_import_psm(struct tabby_import *imp);
+int tabby_probe_psm(const void *data, size_t size);
+int tabby_import_psm16(struct tabby_import *imp);
+int tabby_probe_psm16(const void *data, size_t size);
 int tabby_import_okt(struct tabby_import *imp);
 int tabby_probe_okt(const void *data, size_t size);
 int tabby_import_ult(struct tabby_import *imp);
@@ -558,12 +642,20 @@ void tabby_xm_autovib(const uint8_t raw[4], int vib[4]);
 uint32_t tabby_mod_bass_tag(const uint8_t *tag);
 /* The C5 speed of a MOD sample's finetune byte, by the usual rule or the alternative one */
 uint32_t tabby_mod_c5speed(uint8_t fine, int alt);
+/* The C5 speed of an MO3 sample's tuning word and transpose. words_hz is the sequence's
+ * mo3_words_hz. */
+uint32_t tabby_mo3_c5speed(int made_from, int words_hz, uint32_t word, int8_t transpose);
+
+/* And of an XM sample's relative note and finetune, in 128ths of a semitone together */
+uint32_t tabby_xm_c5speed(int steps);
 /* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
  * tag at 1080 and the song length byte at 950 */
 int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned byte950);
 
 /* ModPlug ADPCM (SPEC-load-mod 5.4) is a sample reader encoding too */
 #define TABBY_SR_ADPCM 5
+/* Digitrakker's packed points, one method for each width */
+#define TABBY_SR_MDL 7
 /* OKT's 7-bit points, a byte each, are doubled and clamped */
 #define TABBY_SR_7BIT 6
 

@@ -21,6 +21,7 @@ struct tabby_staged_pattern {
 	uint32_t pattern;
 	uint32_t rows;
 	int form;
+	int same;                       /* what's staged is what the song has */
 	int removed;
 	int from_restart;               /* the restart rewrite staged it in the source form */
 	struct tabby_song_cell *grid;   /* rows * 64 cells, or NULL */
@@ -39,6 +40,7 @@ struct tabby_staged_sample {
 	uint32_t frames, data_flags;    /* TABBY_DATA_* */
 	void *data;
 	size_t data_bytes;
+	const void *lent;               /* or the host's points */
 };
 
 /* The bank as prepare builds it: a new table of records beside the one that plays.
@@ -55,6 +57,7 @@ struct tabby_staged_instrument {
 	struct tabby_staged_instrument *next;
 	uint32_t n;
 	int removed;
+	int origin;                     /* TABBY_INSTRUMENT_* */
 	struct tabby_song_instrument was, rec;  /* as for samples */
 };
 
@@ -62,6 +65,7 @@ struct tabby_set_build {
 	struct tabby_set_change change;
 	uint8_t *mine;                  /* per new record: 1 when the edit made it */
 	uint8_t *kept;                  /* per old record: 1 when the new table has it too */
+	uint8_t *origin;                /* change.origin */
 };
 
 /* The settings, the channels, the macros and the message, which are staged together */

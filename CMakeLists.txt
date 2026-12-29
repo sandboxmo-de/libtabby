@@ -49,6 +49,7 @@ option(TABBY_SFX "Build the sound-effects pool (tabby/sfx.h)" ON)
 option(TABBY_STREAM "Build streams and the music player (tabby/stream.h); needs TABBY_DECODE and TABBY_SFX" ON)
 option(TABBY_SONG "Build the song model and its importers (tabby/song.h)" ON)
 option(TABBY_PLAYER "Build the players (tabby/player.h); needs TABBY_SONG" ON)
+option(TABBY_CHECK_BORROWED "Debugging: notice borrowed sample points the host changed (borrow_changed in tabby/song.h)" OFF)
 option(TABBY_BUILD_TOOLS "Build tabby-dump and tabby-play" ${TABBY_TOP_LEVEL})
 tabby_path_setting(TABBY_CONFIG FILEPATH
 	"Project header that sets the build masks (see include/tabby/config.h)")
@@ -118,11 +119,12 @@ endif()
 
 if(TABBY_SONG)
 	list(APPEND TABBY_SOURCES src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c
-		src/song/samples.c src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c
+		src/song/samples.c src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-far.c src/song/load-mdl.c src/song/load-psm.c src/song/load-mo3.c src/song/derive-bass.c
 		src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c)
 endif()
 
-# The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
+# The song code's and BASS player's logarithms and powers, and the player's sin, come from samebits'
+# f64 module, so that they're the same on every system (samebits 1.0.0,
 # github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to libtabby.
 # SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
 tabby_path_setting(SAMEBITS_DIR PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
@@ -134,15 +136,17 @@ if(TABBY_SONG AND TABBY_PLAYER)
 		src/player/it/it-edit.c src/player/it/it-preview.c src/player/it/it-snapshot.c
 		src/player/bass/bass-preview.c src/player/bass/bass-snapshot.c
 		src/player/preview.c)
+endif()
+if(TABBY_SONG)
 	if(GEOM_DIR AND NOT SAMEBITS_DIR)
-		message(FATAL_ERROR "tabby: the player needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR")
+		message(FATAL_ERROR "tabby: songs need samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR")
 	endif()
 	set(TABBY_SAMEBITS_DIR "${SAMEBITS_DIR}")
 	if(NOT TABBY_SAMEBITS_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../samebits")
 		get_filename_component(TABBY_SAMEBITS_DIR "${PROJECT_SOURCE_DIR}/../samebits" ABSOLUTE)
 	endif()
 	if(NOT EXISTS "${TABBY_SAMEBITS_DIR}/include/samebits/f64.h")
-		message(FATAL_ERROR "tabby: the player needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby")
+		message(FATAL_ERROR "tabby: songs need samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby")
 	endif()
 	file(STRINGS "${TABBY_SAMEBITS_DIR}/include/samebits/f64.h" TABBY_SAMEBITS_REVISION REGEX "^#define SB_F64_REVISION 2$")
 	if(NOT TABBY_SAMEBITS_REVISION)
@@ -173,7 +177,7 @@ target_include_directories(tabby PUBLIC
 target_include_directories(tabby PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
-if(TABBY_SONG AND TABBY_PLAYER)
+if(TABBY_SONG)
 	target_include_directories(tabby PRIVATE ${TABBY_SAMEBITS_DIR}/include)
 endif()
 # A player's events go on the effects pool's event ring; without the pool
@@ -402,7 +406,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/669/*.669 ${PROJECT_SOURCE_DIR}/tests/song/vectors/mtm/*.mtm
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/stm/*.stm
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/ult/*.ult
-			${PROJECT_SOURCE_DIR}/tests/song/vectors/okt/*.okt)
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/okt/*.okt
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/far/*.far
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/mdl/*.mdl
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/psm/*.psm)
 		list(SORT TABBY_PLAYER_FILES)
 		list(SORT TABBY_PLAYER_MORE_FILES)
 		file(GLOB TABBY_SILENT_XM_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-e-*.xm
@@ -426,7 +433,13 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_EDIT_VECTORS)
 		add_test(NAME it-player-reference COMMAND tabby-it-player-test reference
 			${PROJECT_SOURCE_DIR}/tests/player/edit-renders.txt ${TABBY_EDIT_VECTORS})
-		foreach(c forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
+		file(GLOB TABBY_IT_STOP_FILES ${PROJECT_SOURCE_DIR}/tests/player/it-stop/*.it)
+		add_test(NAME it-player-stops COMMAND tabby-it-player-test stops
+			${PROJECT_SOURCE_DIR}/tests/player/it-stop-renders.txt ${TABBY_IT_STOP_FILES})
+		add_test(NAME it-player-stops-borrow COMMAND tabby-it-player-test stops
+			${PROJECT_SOURCE_DIR}/tests/player/it-stop-renders.txt ${TABBY_IT_STOP_FILES})
+		set_tests_properties(it-player-stops-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)
+		foreach(c forms seeks durations speed-0 events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
 				tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi)
 			add_test(NAME it-player-${c} COMMAND tabby-it-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
@@ -435,11 +448,22 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-edit-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-edit-test PRIVATE src)
 		target_link_libraries(tabby-edit-test PRIVATE tabby)
-		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews oom fuzz)
+		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_VECTORS})
 		endforeach()
 		file(GLOB TABBY_ADD_CHANNEL_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-*-add-*)
+		# the same songs with sample points borrowed from the test (tests/lend.h)
+		add_test(NAME player-renders-borrow COMMAND tabby-player-test renders
+			${PROJECT_SOURCE_DIR}/tests/player/vectors ${PROJECT_SOURCE_DIR}/tests/player/renders.txt)
+		add_test(NAME it-player-renders-borrow COMMAND tabby-it-player-test renders
+			${PROJECT_SOURCE_DIR}/tests/player/it-renders.txt ${TABBY_IT_RENDER_FILES})
+		set_tests_properties(player-renders-borrow it-player-renders-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)
+		foreach(c same samples voices moves previews oom fuzz)
+			add_test(NAME edit-${c}-borrow COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
+				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_VECTORS})
+			set_tests_properties(edit-${c}-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)
+		endforeach()
 		add_test(NAME edit-add-channel COMMAND tabby-edit-test add-channel ${TABBY_ADD_CHANNEL_FILES})
 		file(GLOB TABBY_HIGH_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-notes-*.mo3
 			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*-notes-60.mo3)
@@ -447,6 +471,21 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME edit-past-bank COMMAND tabby-edit-test past-bank
 			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s-it.mo3
 			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-v3-it-gap-tremor18-g1-15-io-it.mo3)
+		file(GLOB TABBY_VOLUME_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mod/m01-t-*.mod
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/mtm/t02-*.mtm ${PROJECT_SOURCE_DIR}/tests/song/vectors/far/*.far
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/mdl/*.mdl ${PROJECT_SOURCE_DIR}/tests/song/vectors/psm/*.psm
+			${PROJECT_SOURCE_DIR}/tests/song/given/mdl/*.mdl ${PROJECT_SOURCE_DIR}/tests/song/given/psm/*.psm)
+		add_test(NAME edit-volumes COMMAND tabby-edit-test volumes ${TABBY_VOLUME_FILES})
+		foreach(f it xm s3m mod mtm mo3)
+			file(GLOB TABBY_RESEND_PART ${PROJECT_SOURCE_DIR}/tests/song/vectors/${f}/*.${f})
+			list(APPEND TABBY_RESEND_FILES ${TABBY_RESEND_PART})
+		endforeach()
+		file(GLOB TABBY_RESEND_PART ${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-load-used-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-z-m*-orders-0-25?-0.mo3)
+		list(APPEND TABBY_RESEND_FILES ${TABBY_RESEND_PART})
+		add_test(NAME edit-resend COMMAND tabby-edit-test resend ${TABBY_RESEND_FILES})
+		add_test(NAME edit-resend-borrow COMMAND tabby-edit-test resend ${TABBY_RESEND_FILES})
+		set_tests_properties(edit-resend-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)
 		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
 		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES}
 			${TABBY_NOTE_VALUE_FILES})
@@ -534,16 +573,35 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		foreach(c reader codepage compat_table sha256 tune macro_parse counting api vectors oom fuzz)
 			add_test(NAME song-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/it)
 		endforeach()
-		foreach(v xm s3m mod mo3 669 mtm stm okt ult)
+		foreach(v it xm s3m mod mo3 669 mtm stm okt ult far mdl psm)
+			foreach(c borrow borrow-edit borrow-fuzz)
+				add_test(NAME song-${v}-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
+			endforeach()
+		endforeach()
+		foreach(v xm s3m mod mo3 669 mtm stm okt ult far mdl psm)
 			foreach(c vectors oom)
 				add_test(NAME song-${v}-${c} COMMAND tabby-song-test ${c} ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
 			endforeach()
 		endforeach()
+		foreach(v mdl psm)
+			add_test(NAME song-${v}-given COMMAND tabby-song-test vectors ${PROJECT_SOURCE_DIR}/tests/song/given/${v})
+		endforeach()
 		foreach(v xm s3m mod mo3)
 			add_test(NAME song-${v}-fuzz COMMAND tabby-song-test fuzz ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
 		endforeach()
+		# the player tests' S3Ms, as in the Makefile
+		file(GLOB TABBY_S3M_IMPORT_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-*.s3m)
+		list(SORT TABBY_S3M_IMPORT_FILES)
+		set(TABBY_S3M_FUZZ_FILES ${TABBY_S3M_IMPORT_FILES})
+		list(FILTER TABBY_S3M_FUZZ_FILES INCLUDE REGEX "/p-s3m-(.*1\\.s3m|(add|break|cut-|pan|s9i|special|volume).*)$")
+		foreach(c borrow borrow-edit)
+			add_test(NAME song-player-s3m-${c} COMMAND tabby-song-test ${c} ${TABBY_S3M_IMPORT_FILES})
+		endforeach()
+		foreach(c fuzz-short borrow-fuzz)
+			add_test(NAME song-player-s3m-${c} COMMAND tabby-song-test ${c} ${TABBY_S3M_FUZZ_FILES})
+		endforeach()
 		# make check-song-fuzz-long runs these in full
-		foreach(v 669 mtm stm okt ult)
+		foreach(v 669 mtm stm okt ult far mdl psm)
 			add_test(NAME song-${v}-fuzz COMMAND tabby-song-test fuzz-short ${PROJECT_SOURCE_DIR}/tests/song/vectors/${v})
 		endforeach()
 	endif()

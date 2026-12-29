@@ -10,17 +10,18 @@ CFLAGS ?= -O2
 # A project header that sets the build masks (see include/tabby/config.h).
 TABBY_CONFIG ?=
 
-# The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
+# The song code's and BASS player's logarithms and powers, and the player's sin, come from samebits'
+# f64 module, so that they're the same on every system (samebits 1.0.0,
 # github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to this one.
 # SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
 ifeq ($(SAMEBITS_DIR),)
 ifneq ($(GEOM_DIR),)
-$(error libtabby's player needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR)
+$(error libtabby needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR)
 endif
 endif
 SAMEBITS_DIR ?= $(firstword $(wildcard ../samebits))
 ifeq ($(SAMEBITS_DIR),)
-$(error libtabby's player needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby)
+$(error libtabby needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby)
 endif
 ifeq ($(shell grep -c '^.define SB_F64_REVISION 2$$' $(SAMEBITS_DIR)/include/samebits/f64.h 2>/dev/null),1)
 else
@@ -40,7 +41,7 @@ DECODE_SRCS = src/decode/decode.c src/decode/decode-pcm.c src/decode/decode-libc
 SFX_SRCS = src/sfx/sfx.c src/sfx/sfx-libc.c src/sfx/sfx-bass.c src/sfx/events.c
 STREAM_SRCS = src/stream/stream.c src/stream/music.c src/stream/ring.c
 SONG_SRCS = src/song/song.c src/song/song-libc.c src/song/reader.c src/song/text.c src/song/samples.c \
-	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
+	src/song/edges.c src/song/load-669.c src/song/load-it.c src/song/load-xm.c src/song/load-s3m.c src/song/load-mod.c src/song/load-mtm.c src/song/load-stm.c src/song/load-okt.c src/song/load-ult.c src/song/load-far.c src/song/load-mdl.c src/song/load-psm.c src/song/load-mo3.c src/song/derive-bass.c src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c
 PLAYER_SRCS = src/player/player.c src/player/bass/bass.c src/player/bass/bass-voice.c \
 	src/player/bass/bass-mix.c src/player/bass/bass-model.c \
 	src/player/it/it-control.c src/player/it/it-voice.c src/player/it/it-mix.c src/player/it/it-player.c \
@@ -51,6 +52,8 @@ SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SR
 	$(PLAYER_SRCS)
 SAMEBITS_OBJS = src/player/samebits-f64_exp.o src/player/samebits-f64_trig.o
 OBJS = $(SRCS:.c=.o) $(SAMEBITS_OBJS)
+# the song files that work out a pitch or a level
+SAMEBITS_SONG_OBJS = $(foreach f,derive-bass derive-it edit-it-cell edit-samples load-mo3 load-mod load-psm load-ult load-xm,src/song/$(f).o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/edit.h include/tabby/player.h include/tabby/preview.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
@@ -80,7 +83,8 @@ src/player/player.o src/player/preview.o src/player/it/it-preview.o src/player/i
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/it/it-mix.o: src/player/it/it-interp.h
-src/player/bass/bass-voice.o: TABBY_CFLAGS += $(SAMEBITS_CFLAGS)
+src/player/bass/bass-voice.o $(SAMEBITS_SONG_OBJS): TABBY_CFLAGS += $(SAMEBITS_CFLAGS)
+$(SAMEBITS_SONG_OBJS): build/samebits-config
 src/player/bass/bass-voice.o: src/player/bass/bass_tables.h build/samebits-config
 src/player/bass/bass.o: src/player/bass/bass_tables.h
 
@@ -235,20 +239,24 @@ check-ring-tsan: $(TESTDIR)/ring-test-tsan
 	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/ring-test-tsan stress arguments
 
 # The song model and its importers: unit cases, the synthetic files of TESTPLAN-song-loaders
-# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3), and SPEC-load-669, -mtm, -stm, -okt and -ult, with their expected dump lines, the
+# 5.3 (IT), 6.2 (XM), 7.2 (S3M), 8.2 (MOD) and 9.2 (MO3), and SPEC-load-669, -mtm, -stm, -okt, -ult, -far, -mdl and -psm, with their expected dump lines, the
 # allocation-failure sweep over them, and cut and damaged copies of them (fuzz-lite).
-$(TESTDIR)/song-test: tests/song/song-test.c $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
+$(TESTDIR)/song-test: tests/song/song-test.c tests/lend.h $(DUMP_SRCS) $(DUMP_HEADERS) $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
 		libtabby.a -lm
 
 SONG_CASES = reader codepage compat_table sha256 tune macro_parse counting api vectors
-SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt ult
+BORROW_CASES = borrow borrow-edit borrow-fuzz
+SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt ult far mdl psm
 # Fuzzed in full by check-song-fuzz-long, and with fewer cuts and damaged copies by check
-SONG_FUZZ_LONG = 669 mtm stm okt ult
+SONG_FUZZ_LONG = 669 mtm stm okt ult far mdl psm
+# tests/song/given has files that no generator here makes, with lines that came with them
+SONG_GIVEN = mdl psm
 
 check-song: $(TESTDIR)/song-test build/tabby-dump
 	for c in $(SONG_CASES); do $(TESTDIR)/song-test $$c tests/song/vectors/it || exit 1; done
 	for v in $(filter-out it,$(SONG_VECTORS)); do $(TESTDIR)/song-test vectors tests/song/vectors/$$v || exit 1; done
+	for v in $(SONG_GIVEN); do $(TESTDIR)/song-test vectors tests/song/given/$$v || exit 1; done
 
 check-song-oom: $(TESTDIR)/song-test
 	for v in $(SONG_VECTORS); do $(TESTDIR)/song-test oom tests/song/vectors/$$v || exit 1; done
@@ -256,24 +264,59 @@ check-song-oom: $(TESTDIR)/song-test
 check-song-fuzz: $(TESTDIR)/song-test
 	for v in $(filter-out $(SONG_FUZZ_LONG),$(SONG_VECTORS)); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
 	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz-short tests/song/vectors/$$v || exit 1; done
+	$(TESTDIR)/song-test fuzz-short $(S3M_FUZZ_FILES)
+
+# The player tests' S3Ms, for the import cases. The slow ones get every file whose name ends in
+# 1, and the kinds that have few.
+S3M_IMPORT_FILES = $(sort $(wildcard tests/player/vectors/p-s3m-*.s3m))
+S3M_FUZZ_FILES = $(sort $(wildcard tests/player/vectors/p-s3m-*1.s3m) \
+	$(foreach k,add break cut- pan s9i special volume,$(wildcard tests/player/vectors/p-s3m-$(k)*.s3m)))
+
+# Imports that borrow their sample points from the host, and edits of them. The points are
+# in pages that can only be read, with none beside them. Then both players and the edits
+# with borrowed points in every song (TABBY_TEST_BORROW), against the same expected renders.
+check-song-borrow: $(TESTDIR)/song-test
+	for c in $(BORROW_CASES); do for v in $(SONG_VECTORS); do \
+		$(TESTDIR)/song-test $$c tests/song/vectors/$$v || exit 1; done; done
+	for c in borrow borrow-edit; do $(TESTDIR)/song-test $$c $(S3M_IMPORT_FILES) || exit 1; done
+	$(TESTDIR)/song-test borrow-fuzz $(S3M_FUZZ_FILES)
+
+check-player-borrow: $(TESTDIR)/player-test $(TESTDIR)/it-player-test $(TESTDIR)/edit-test
+	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
+	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test rules tests/player/mtm-renders.txt $(MTM_PLAYER_FILES)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test rules tests/player/xm-mod-renders.txt $(XM_MOD_PLAYER_FILES)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test rules tests/player/s3m-renders.txt $(S3M_PLAYER_FILES)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test rules tests/player/it-rules-renders.txt $(IT_RULE_FILES)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test rebind $(PLAYER_FILES)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test reference tests/player/edit-renders.txt $(EDIT_VECTORS)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test stops tests/player/it-stop-renders.txt $(wildcard tests/player/it-stop/*.it)
+	for c in forms seeks states; do TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
+	for c in same samples voices moves previews oom fuzz; do \
+		TABBY_TEST_BORROW=1 $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(S3M_FUZZ_FILES) $(EDIT_VECTORS) || exit 1; done
 
 # Every cut length up to 4000 bytes and 300 damaged copies of each file. Takes a few minutes,
 # so it isn't part of check.
 check-song-fuzz-long: $(TESTDIR)/song-test
 	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
+	for v in $(SONG_GIVEN); do $(TESTDIR)/song-test fuzz tests/song/given/$$v || exit 1; done
+	$(TESTDIR)/song-test fuzz $(S3M_FUZZ_FILES)
 
 # Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
 # fuzz case alone takes a minute or two this way.
 SAN_CFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
-$(TESTDIR)/song-test-asan: tests/song/song-test.c $(SONG_SRCS) $(DECODE_SRCS) $(DUMP_SRCS) $(DUMP_HEADERS) \
+$(TESTDIR)/song-test-asan: tests/song/song-test.c tests/lend.h $(SONG_SRCS) $(DECODE_SRCS) $(DUMP_SRCS) $(DUMP_HEADERS) \
 		$(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) -Isrc -Isrc/song -Itools/dump $(SAN_CFLAGS) -o $@ tests/song/song-test.c \
-		$(SONG_SRCS) $(DECODE_SRCS) src/version.c $(DUMP_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -Isrc/song -Itools/dump $(SAN_CFLAGS) -o $@ tests/song/song-test.c \
+		$(SONG_SRCS) $(DECODE_SRCS) src/version.c $(DUMP_SRCS) $(SAMEBITS_SRCS) -lm
 
 check-song-asan: $(TESTDIR)/song-test-asan
-	for c in $(SONG_CASES) oom fuzz; do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
-	for v in $(filter-out it,$(SONG_VECTORS)); do for c in vectors oom fuzz; do \
+	for c in $(SONG_CASES) oom fuzz $(BORROW_CASES); do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
+	for v in $(filter-out it,$(SONG_VECTORS)); do for c in vectors oom fuzz $(BORROW_CASES); do \
 		$(TESTDIR)/song-test-asan $$c tests/song/vectors/$$v || exit 1; done; done
+	for v in $(SONG_GIVEN); do for c in vectors oom fuzz $(BORROW_CASES); do \
+		$(TESTDIR)/song-test-asan $$c tests/song/given/$$v || exit 1; done; done
+	for c in oom fuzz-short $(BORROW_CASES); do $(TESTDIR)/song-test-asan $$c $(S3M_FUZZ_FILES) || exit 1; done
 
 # Regenerates the song model's code page tables and vectors and compares them with the
 # committed ones. Needs Python 3, so it isn't part of check.
@@ -310,6 +353,15 @@ check-song-generated: | $(TESTDIR)
 	rm -rf $(TESTDIR)/ult-vectors
 	$(PYTHON) tools/gen-ult-vectors.py $(TESTDIR)/ult-vectors > /dev/null
 	diff -r $(TESTDIR)/ult-vectors tests/song/vectors/ult
+	rm -rf $(TESTDIR)/far-vectors
+	$(PYTHON) tools/gen-far-vectors.py $(TESTDIR)/far-vectors > /dev/null
+	diff -r $(TESTDIR)/far-vectors tests/song/vectors/far
+	rm -rf $(TESTDIR)/mdl-vectors
+	$(PYTHON) tools/gen-mdl-vectors.py $(TESTDIR)/mdl-vectors > /dev/null
+	diff -r $(TESTDIR)/mdl-vectors tests/song/vectors/mdl
+	rm -rf $(TESTDIR)/psm-vectors
+	$(PYTHON) tools/gen-psm-vectors.py $(TESTDIR)/psm-vectors > /dev/null
+	diff -r $(TESTDIR)/psm-vectors tests/song/vectors/psm
 	@echo "ok   song tables and vectors match their generators"
 
 # Reruns the table generator and compares with the committed tables. Needs Python 3, so it
@@ -322,7 +374,7 @@ check-sfx-tables: | $(TESTDIR)
 	cmp $(TESTDIR)/sfx-bass-tables.h src/sfx/sfx-bass-tables.h
 	@echo "ok   src/sfx tables match their generator"
 
-$(TESTDIR)/player-test: tests/player/player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a build/samebits-config | $(TESTDIR)
+$(TESTDIR)/player-test: tests/player/player-test.c tests/lend.h tools/dump/sha256.c $(HEADERS) libtabby.a build/samebits-config | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/player-test.c tools/dump/sha256.c \
 		libtabby.a -lm
 
@@ -353,7 +405,8 @@ PLAYER_FILES = $(wildcard tests/player/vectors/*.it) $(MTM_PLAYER_FILES) $(XM_MO
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(wildcard tests/song/vectors/mod/*.mod) $(wildcard tests/song/vectors/mo3/*.mo3) \
 	$(wildcard tests/song/vectors/669/*.669) $(wildcard tests/song/vectors/mtm/*.mtm) \
-	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/ult/*.ult) $(wildcard tests/song/vectors/okt/*.okt)
+	$(wildcard tests/song/vectors/stm/*.stm) $(wildcard tests/song/vectors/ult/*.ult) $(wildcard tests/song/vectors/okt/*.okt) \
+	$(wildcard tests/song/vectors/far/*.far) $(wildcard tests/song/vectors/mdl/*.mdl) $(wildcard tests/song/vectors/psm/*.psm)
 PLAYER_SEEK_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/song/vectors/it/*.it) \
 	$(wildcard tests/song/vectors/xm/*.xm) $(wildcard tests/song/vectors/s3m/*.s3m) \
 	$(sort $(wildcard tests/player/vectors/p-xm-e-*.xm) $(wildcard tests/player/vectors/p-xm-c-never-*.xm) \
@@ -406,24 +459,26 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 # Songs for the edit tests, with the reference player's renders in edit-renders.txt
 EDIT_VECTORS = $(sort $(wildcard tests/player/edit-vectors/*))
 ADD_CHANNEL_FILES = $(sort $(wildcard tests/player/vectors/p-*-add-*))
-IT_PLAYER_CASES = forms seeks durations events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
+IT_PLAYER_CASES = forms seeks durations speed-0 events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states \
 	tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi
-$(TESTDIR)/it-player-test: tests/player/it-player-test.c tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
+$(TESTDIR)/it-player-test: tests/player/it-player-test.c tests/lend.h tools/dump/sha256.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(CFLAGS) -Isrc -Itools/dump -o $@ tests/player/it-player-test.c tools/dump/sha256.c \
 		libtabby.a -lm
 
 check-it-player: $(TESTDIR)/it-player-test
 	$(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
 	$(TESTDIR)/it-player-test reference tests/player/edit-renders.txt $(EDIT_VECTORS)
+	$(TESTDIR)/it-player-test stops tests/player/it-stop-renders.txt $(wildcard tests/player/it-stop/*.it)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
 
-$(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
+$(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tests/lend.h tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
 		tests/player/it-player-test.c tools/dump/sha256.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
 	$(TESTDIR)/it-player-test-asan reference tests/player/edit-renders.txt $(EDIT_VECTORS)
+	$(TESTDIR)/it-player-test-asan stops tests/player/it-stop-renders.txt $(wildcard tests/player/it-stop/*.it)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(PLAYER_FILES) || exit 1; done
 
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,
@@ -440,11 +495,17 @@ PAST_BANK_FILES = tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s
 EDIT_RESET_CASES = form-back settings
 EDIT_RESET_FILES = $(filter-out tests/player/vectors/p-mod-rwave-% tests/player/vectors/p-mtm-rwave-% \
 	tests/player/vectors/p-xm-rwave-%,$(PLAYER_FILES)) $(EDIT_VECTORS)
-EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews oom fuzz threads
+EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go oom fuzz threads
+# the formats whose samples can be louder than IT's loudest, MDLs, and a few MODs and MTMs for BASS
+VOLUME_FILES = $(sort $(wildcard tests/song/vectors/mod/m01-t-*.mod) $(wildcard tests/song/vectors/mtm/t02-*.mtm) \
+	$(foreach f,far mdl psm,$(wildcard tests/song/vectors/$(f)/*.$(f)) $(wildcard tests/song/given/$(f)/*.$(f))))
+# what an import gives, sent back in edits
+RESEND_FILES = $(sort $(foreach f,it xm s3m mod mtm mo3,$(wildcard tests/song/vectors/$(f)/*.$(f)))) \
+	$(wildcard tests/player/it-rules/p-it-load-used-*.it tests/player/vectors/p-mo3-z-m*-orders-0-25?-0.mo3)
 # without the ones with SA1, which the IT form of an S3M's cell has no place for
 S3M_PAN_FILES = $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m) \
 	$(filter-out %-v169-sa1-none.s3m %-v169-sa1-note.s3m %-v169-sa1-v.s3m %-v169-sa1-x.s3m,$(wildcard tests/player/vectors/p-s3m-sur169-v169-*.s3m))
-$(TESTDIR)/edit-test: tests/player/edit-test.c $(HEADERS) libtabby.a | $(TESTDIR)
+$(TESTDIR)/edit-test: tests/player/edit-test.c tests/lend.h $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
 check-edit: $(TESTDIR)/edit-test
@@ -453,11 +514,22 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test past-bank $(PAST_BANK_FILES)
+	$(TESTDIR)/edit-test volumes $(VOLUME_FILES)
+	$(TESTDIR)/edit-test resend $(RESEND_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 
-$(TESTDIR)/edit-test-asan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+# The build that notices borrowed points the host changed, with every point borrowed
+$(TESTDIR)/edit-test-checked: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DTABBY_CHECK_BORROWED=1 $(CFLAGS) -Wno-unused-function -o $@ \
+		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
+
+check-edit-checked: $(TESTDIR)/edit-test-checked
+	for c in same samples moves previews let-go oom fuzz; do \
+		TABBY_TEST_BORROW=1 $(TESTDIR)/edit-test-checked $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+
+$(TESTDIR)/edit-test-asan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(SAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
 		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
@@ -467,11 +539,13 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test-asan past-bank $(PAST_BANK_FILES)
+	$(TESTDIR)/edit-test-asan volumes $(VOLUME_FILES)
+	$(TESTDIR)/edit-test-asan resend $(RESEND_FILES)
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test-asan mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 
-$(TESTDIR)/edit-test-tsan: tests/player/edit-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
+$(TESTDIR)/edit-test-tsan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
 		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
@@ -524,7 +598,7 @@ check-live-tsan-long: $(TESTDIR)/live-test-tsan
 
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
-$(TESTDIR)/player-test-asan: tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
+$(TESTDIR)/player-test-asan: tests/player/player-test.c tests/lend.h tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -Itools/dump $(SAN_CFLAGS) -Wno-unused-function -o $@ \
 		tests/player/player-test.c tools/dump/sha256.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
@@ -576,7 +650,7 @@ check-reach: libtabby.a | $(TESTDIR)
 		-DTABBY_REACH_DECODE -DTABBY_REACH_SFX -DTABBY_REACH_STREAM -DTABBY_REACH_SONG
 
 check: check-ax-table check-ax-probe check-decode check-decode-fuzz check-step check-sfx check-stream \
-	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-bass-tables check-player check-it-player check-edit check-live check-reach
+	check-stream-fuzz check-ring check-song check-song-oom check-song-fuzz check-song-borrow check-bass-tables check-player check-it-player check-edit check-player-borrow check-edit-checked check-live check-reach
 
 # The sound back end for the Sandbox app framework (ports/sandbox/README.md), a library of its own beside
 # libtabby.a. It needs the framework's headers: SANDBOX_DIR is the folder that holds include/sbx. The app's
@@ -638,9 +712,9 @@ clean:
 	rm -f $(OBJS) libtabby.a $(SBX_OBJS) $(SBX_LIB)
 	rm -rf $(TESTDIR)
 
-.PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-fuzz-long check-song-generated \
+.PHONY: FORCE all clean tabby-dump tabby-play check check-song check-song-oom check-song-fuzz check-song-borrow check-player-borrow check-song-fuzz-long check-song-generated \
 	check-song-asan \
 	check-ax-table check-ax-probe check-decode check-decode-fuzz check-floor0-generated check-step check-sfx \
 	check-stream check-stream-fuzz check-ring check-ring-tsan check-sfx-tables check-bass-tables check-player check-player-asan \
-	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-tsan check-live check-live-asan check-live-tsan check-live-tsan-long bench-live \
+	check-it-player check-it-player-asan check-edit check-edit-asan check-edit-checked check-edit-tsan check-live check-live-asan check-live-tsan check-live-tsan-long bench-live \
 	check-reach sbx check-sbx check-sbx-hook check-sbx-asan check-sbx-tsan

@@ -85,6 +85,8 @@ struct preview_rules {
 	 * then what the others and the records take over (SPEC-edit 7.2) */
 	void (*leave)(tabby_preview *v, const struct tabby_song_change *change);
 	void (*follow)(tabby_preview *v, const struct tabby_song_change *change);
+	/* as struct tabby_song_user has it */
+	void (*let_go)(tabby_preview *v, const struct tabby_let_go *g);
 	size_t (*render)(tabby_preview *v, void *out, size_t frames, int format);
 	void (*snapshot)(const tabby_preview *v, int s, struct tabby_player_voice *out);
 };
@@ -108,6 +110,9 @@ struct tabby_preview {
 	/* assets only the pool still has, for collect */
 	tabby_song_bank *dead_banks;
 	tabby_song_instruments *dead_sets;
+#if TABBY_CHECK_BORROWED
+	struct tabby_points_check check;
+#endif
 };
 
 /* For the rule sets' render: starts and ticks everything that's due, and

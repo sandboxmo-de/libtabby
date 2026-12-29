@@ -14,13 +14,14 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 int tabby_bass_level(int m)
 {
 	if (m < 52)
 		return m - 52;
-	return (int)trunc(log((double)(m - 51)) * (double)6.4516129f);
+	return (int)trunc(sb_f64_log((double)(m - 51)) * (double)6.4516129f);
 }
 
 int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
@@ -34,10 +35,10 @@ int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
 		a = 2215.979582805273;
 		b = 0.00011957431543704412;
 	} else {
-		a = (double)(float)(1536.0 / log(2.0));
+		a = (double)(float)(1536.0 / sb_f64_log(2.0));
 		b = (double)(float)(1.0 / 8363.0);
 	}
-	y = a * log((double)c5speed * b) - 1408.0;
+	y = a * sb_f64_log((double)c5speed * b) - 1408.0;
 	y = y >= 0 ? y + 0.55 : y - 0.55;
 	return (int32_t)trunc(y);
 }
@@ -1248,7 +1249,7 @@ static int mod_bass_note(uint32_t period)
 {
 	if (period == 0)
 		return 0;
-	return mod_note_or_off((int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1);
+	return mod_note_or_off((int)trunc(12.0 * sb_f64_log2(6848.0 / (double)period) + 0.5) + 1);
 }
 
 /* A MOD or MTM cell as the player reads it */
@@ -1955,14 +1956,28 @@ static int32_t mod_tune(int finetune, int mtm)
 static void nearest_tuning(const struct tabby_song_sample *s, int to, struct tabby_bass_sample *o)
 {
 	/* in 1/128 semitones above 8363 Hz */
-	const double steps = 1536.0 * log2((double)(s->c5speed ? s->c5speed : 8363) / 8363.0);
-	int n = (int)floor(steps + 0.5);
+	const int mtm = to == TABBY_SONG_FORMAT_MTM;
+	const double steps = 1536.0 * sb_f64_log2((double)(s->c5speed ? s->c5speed : 8363) / 8363.0);
+	int f, n = (int)floor(steps + 0.5);
+	/* the first one whose C5 speed isn't below, which an XM's drops the fraction of */
+	const int first = (int)ceil(steps) + 7;
 
+	/* The C5 speeds of a MOD's or MTM's 16 finetunes aren't always the nearest ones to what BASS
+	 * plays for them. */
+	if (to != TABBY_SONG_FORMAT_XM)
+		for (f = 0; f < 16; f++)
+			if (tabby_mod_c5speed((uint8_t)f, mtm ? TABBY_FINETUNE_MTM : s->mod_alt) == s->c5speed) {
+				o->relnote = 0;
+				o->tune = mod_tune(f, mtm);
+				return;
+			}
+	if (to == TABBY_SONG_FORMAT_XM && tabby_xm_c5speed(first - (first & 7)) == s->c5speed)
+		n = first - (first & 7);
 	n = n < -96 * 128 ? -96 * 128 : n > 96 * 128 ? 96 * 128 : n;
 	o->relnote = (n + 64 + 128 * 128) / 128 - 128;
 	n -= o->relnote * 128;
 	o->tune = to == TABBY_SONG_FORMAT_XM ? (int32_t)((uint8_t)(n & 0xF8) ^ 0x80u)
-		: mod_tune((n + 72) / 16 - 4, to == TABBY_SONG_FORMAT_MTM);
+		: mod_tune((n + 72) / 16 - 4, mtm);
 }
 
 /* The format a sample or song has once MO3's packing is taken off */
@@ -1976,7 +1991,8 @@ static int unpacked(int format, int made_from)
 static int bass_loads(int format)
 {
 	return format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT
-		&& format != TABBY_SONG_FORMAT_ULT;
+		&& format != TABBY_SONG_FORMAT_ULT && format != TABBY_SONG_FORMAT_FAR && format != TABBY_SONG_FORMAT_MDL
+		&& format != TABBY_SONG_FORMAT_PSM && format != TABBY_SONG_FORMAT_PSM16;
 }
 
 /* Whether an MO3's tuning words go by its slides: a finetune's steps with linear ones, and Hz

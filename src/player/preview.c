@@ -73,6 +73,9 @@ static int take_record(tabby_preview *v, const struct preview_note *n)
 			return r;
 		}
 	}
+#if TABBY_CHECK_BORROWED
+	v->check.bank = NULL;
+#endif
 	v->recs[unused].insset = n->insset;
 	v->recs[unused].bank = n->bank;
 	v->recs[unused].ins = n->ins;
@@ -172,6 +175,13 @@ static void edit_commit(struct tabby_song_user *u, const struct tabby_song_chang
 		v->rules->follow(v, change);
 }
 
+static void points_go(struct tabby_song_user *u, const struct tabby_let_go *g)
+{
+	tabby_preview *v = pool_with(u);
+
+	v->rules->let_go(v, g);
+}
+
 static void edit_finish(struct tabby_song_user *u)
 {
 	(void)u;
@@ -235,6 +245,7 @@ int tabby_preview_create(tabby_preview **out, const struct tabby_preview_options
 	v->user.leave = edit_leave;
 	v->user.commit = edit_commit;
 	v->user.finish = edit_finish;
+	v->user.let_go = points_go;
 	v->slots = (struct preview_slot *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->slots) * o.voices);
 	v->recs = (struct preview_record *)tabby_song_mem_zalloc(&v->mem, sizeof(*v->recs) * o.voices);
 	if (v->slots && v->recs)
@@ -629,6 +640,22 @@ int tabby_preview_snapshot(const tabby_preview *v, struct tabby_player_voice *vo
 /* ------------------------------------------------------------------------ */
 /* Render */
 
+#if TABBY_CHECK_BORROWED
+/* The next part of the points the pool's notes borrow */
+static void check_points(tabby_preview *v)
+{
+	size_t left = TABBY_CHECK_SLICE;
+	int r;
+
+	for (r = 0; r < v->count && left; r++) {
+		const struct preview_record *rec = &v->recs[v->check.turn % v->count];
+
+		if (!rec->bank || tabby_points_step(&v->check, rec->bank, rec->smp, &left))
+			v->check.turn = (v->check.turn + 1) % v->count;
+	}
+}
+#endif
+
 size_t tabby_preview_render(tabby_preview *v, void *out, size_t frames, int format)
 {
 	if (!v || !out || format < TABBY_PLAYER_S16 || format > TABBY_PLAYER_S32)
@@ -638,6 +665,9 @@ size_t tabby_preview_render(tabby_preview *v, void *out, size_t frames, int form
 			memset(out, 0, frames * (size_t)v->opt.channels * (format == TABBY_PLAYER_S16 ? 2 : 4));
 		return frames;
 	}
+#if TABBY_CHECK_BORROWED
+	check_points(v);
+#endif
 	if (v->player)
 		v->rules->lend(v);
 	v->rules->render(v, out, frames, format);

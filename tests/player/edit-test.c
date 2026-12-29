@@ -37,6 +37,7 @@
  *   edit-test previews FILE...       a pool's notes while their bank is edited
  *   edit-test oom FILE...            every allocation of an edit failed in turn, two players on
  *                                    the song; a commit that allocates nothing
+ *   edit-test resend FILE...         the whole song sent back in edits, and its samples in other slots
  *   edit-test past-bank FILE...      an MO3's samples past the end of its bank
  *   edit-test fuzz FILE...           random edits while playing
  *   edit-test threads FILE...        edits on one thread, renders on two others (RT_THREADS) */
@@ -55,6 +56,8 @@
 #include "tabby/preview.h"
 #include "tabby/song.h"
 #include "player/bass/bass-engine.h"
+#define LEND_IMPORT
+#include "../lend.h"
 
 static int bad;
 
@@ -121,7 +124,7 @@ static int import(const char *path, int ruleset, const struct tabby_song_allocat
 		tabby_song_options_default(&so);
 		so.ruleset = ruleset;
 		so.allocator = a;
-		e = tabby_song_import(d, (size_t)n, &so, song);
+		e = lend_import(d, (size_t)n, &so, song);
 	}
 	free(d);
 	fclose(f);
@@ -185,6 +188,9 @@ static uint32_t row_limit(const tabby_song_sequence *q, int form)
 		case TABBY_SONG_FORMAT_STM:
 		case TABBY_SONG_FORMAT_ULT: return 64;
 		case TABBY_SONG_FORMAT_OKT: return 200;
+		case TABBY_SONG_FORMAT_FAR: return 1023;
+		case TABBY_SONG_FORMAT_MDL: return 256;
+		case TABBY_SONG_FORMAT_PSM16: return 255;
 		}
 	return 65535;
 }
@@ -198,8 +204,11 @@ static uint32_t channel_limit(const tabby_song_sequence *q, int form)
 		case TABBY_SONG_FORMAT_669:
 		case TABBY_SONG_FORMAT_OKT: return 8;
 		case TABBY_SONG_FORMAT_MTM:
+		case TABBY_SONG_FORMAT_MDL:
+		case TABBY_SONG_FORMAT_PSM16:
 		case TABBY_SONG_FORMAT_ULT: return 32;
 		case TABBY_SONG_FORMAT_STM: return 4;
+		case TABBY_SONG_FORMAT_FAR: return 17;
 		}
 	return 64;
 }
@@ -281,11 +290,12 @@ static void edit_669(void)
 	tabby_song_release(&song);
 }
 
-/* An MTM and an STM song without samples or patterns of their own */
+/* An MTM, an STM, a FAR, an MDL and two kinds of PSM song without samples or patterns of their own */
 static void edit_mtm_stm(void)
 {
 	uint8_t f[1040 + 128];
 	struct tabby_song song;
+	int i;
 
 	memset(f, 0, sizeof(f));
 	memcpy(f, "MTM", 3);
@@ -306,6 +316,47 @@ static void edit_mtm_stm(void)
 	CHECK(edit_cell(song.sequence, 1, 65, 0, TABBY_CMD_STM_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "STM: 65 rows");
 	CHECK(edit_cell(song.sequence, 1, 64, 4, TABBY_CMD_STM_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "STM: channel 4");
 	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_MOD_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "STM: a MOD effect");
+	tabby_song_release(&song);
+
+	memset(f, 0, sizeof(f));
+	memcpy(f, "FAR\xFE", 4);
+	memcpy(f + 44, "\r\n\x1A", 3);
+	f[47] = 869 & 255;
+	f[48] = 869 >> 8;
+	CHECK(tabby_song_import(f, 869 + 8, NULL, &song) == TABBY_SONG_OK, "FAR import");
+	CHECK(edit_cell(song.sequence, 1, 1023, 16, TABBY_CMD_FAR_FX + 1) == TABBY_SONG_OK, "FAR: a full pattern");
+	CHECK(edit_cell(song.sequence, 1, 1024, 0, TABBY_CMD_FAR_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "FAR: 1024 rows");
+	CHECK(edit_cell(song.sequence, 1, 64, 17, TABBY_CMD_FAR_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "FAR: channel 17");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_IT_LETTER('B')) == TABBY_SONG_ERR_ARGUMENT, "FAR: an IT effect");
+	tabby_song_release(&song);
+
+	CHECK(tabby_song_import("DMDL\x11", 5, NULL, &song) == TABBY_SONG_OK, "MDL import");
+	CHECK(edit_cell(song.sequence, 1, 256, 31, TABBY_CMD_MDL_FX + 21) == TABBY_SONG_OK, "MDL: a full pattern");
+	CHECK(edit_cell(song.sequence, 1, 257, 0, TABBY_CMD_MDL_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "MDL: 257 rows");
+	CHECK(edit_cell(song.sequence, 1, 64, 32, TABBY_CMD_MDL_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "MDL: channel 32");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_IT_LETTER('B')) == TABBY_SONG_ERR_ARGUMENT, "MDL: an IT effect");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_MDL_VOLUME) == TABBY_SONG_ERR_ARGUMENT, "MDL: a volume as an effect");
+	tabby_song_release(&song);
+
+	CHECK(tabby_song_import("PSM \0\0\0\0FILE", 12, NULL, &song) == TABBY_SONG_OK, "PSM import");
+	CHECK(edit_cell(song.sequence, 1, 1000, 63, TABBY_CMD_PSM_FX + 255) == TABBY_SONG_OK, "PSM: a full pattern");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_PSM_FX + 256) == TABBY_SONG_ERR_ARGUMENT, "PSM: command 256");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_IT_LETTER('B')) == TABBY_SONG_ERR_ARGUMENT, "PSM: an IT effect");
+	tabby_song_release(&song);
+
+	memset(f, 0, sizeof(f));
+	memcpy(f, "PSM\xFE", 4);
+	f[63] = 0x1A;
+	f[65] = 0x10;
+	f[67] = 6;
+	f[68] = 125;
+	for (i = 70; i < 82; i += 2)
+		f[i] = 1;
+	CHECK(tabby_song_import(f, 102, NULL, &song) == TABBY_SONG_OK, "PSM16 import");
+	CHECK(edit_cell(song.sequence, 1, 255, 31, TABBY_CMD_PSM_FX + 255) == TABBY_SONG_OK, "PSM16: a full pattern");
+	CHECK(edit_cell(song.sequence, 1, 256, 0, TABBY_CMD_PSM_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "PSM16: 256 rows");
+	CHECK(edit_cell(song.sequence, 1, 64, 32, TABBY_CMD_PSM_FX + 1) == TABBY_SONG_ERR_ARGUMENT, "PSM16: channel 32");
+	CHECK(edit_cell(song.sequence, 1, 64, 0, TABBY_CMD_PSM_VOLUME) == TABBY_SONG_ERR_ARGUMENT, "PSM16: a volume as an effect");
 	tabby_song_release(&song);
 }
 
@@ -1219,6 +1270,7 @@ static void slides(int n, char **files)
 {
 	static const int formats[] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_MOD,
 		TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_STM, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_OKT,
+		TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL, TABBY_SONG_FORMAT_PSM, TABBY_SONG_FORMAT_PSM16,
 		TABBY_SONG_FORMAT_MO3 };
 	unsigned long cells = 0;
 	int i, k, form, slot, up, songs = 0, okt = 0;
@@ -1467,7 +1519,7 @@ static void change_all(tabby_edit *e, const tabby_song_bank *bank, int round)
 			return;
 		switch ((n + (uint32_t)round) % 6) {
 		case 0:
-			s->volume = (uint16_t)(4 * (n * 7 % 65));
+			s->volume = (uint16_t)((n % 4 ? 4 : 60) * (n * 7 % 65));
 			break;
 		case 1:
 			s->global_volume = (uint8_t)(n * 11 % 65);
@@ -2042,7 +2094,21 @@ static void instrument_voices(int ruleset, const char *r)
 	/* and a change of something else leaves those alone, whatever effects made of them */
 	EDIT_INSTRUMENT(song, 1, (in->global_volume = 100, in->pps = 8, in->ppc = 48));
 	voice_after(p, 2 * tick, &w);
-	CHECK(w.cutoff == 40 && w.final_pan > 0, "%s: filter %d, final pan %d", r, w.cutoff, w.final_pan);
+	/* with IT's own pitch-pan separation the note has it from its start */
+	m = ruleset == TABBY_SONG_RULES_IT && (song.sequence->settings.compat & (1u << TABBY_COMPAT_IT_PITCH_PAN_SEPARATION));
+	CHECK(w.cutoff == 40 && (m ? w.final_pan == 0 : w.final_pan > 0), "%s: filter %d, final pan %d", r, w.cutoff,
+		w.final_pan);
+	if (m) {
+		/* the player's leaves a pan of 0 alone */
+		EDIT_INSTRUMENT(song, 1, in->pan = 100);
+		voice_after(p, 2 * tick, &w);
+		CHECK(w.final_pan == 100, "%s: final pan %d of 100", r, w.final_pan);
+		EDIT_SONG(song.sequence, st->compat &= ~(1u << TABBY_COMPAT_IT_PITCH_PAN_SEPARATION));
+		voice_after(p, 2 * tick, &w);
+		CHECK(w.final_pan > 100, "%s: final pan %d with the player's pitch-pan separation", r, w.final_pan);
+		EDIT_INSTRUMENT(song, 1, in->pan = 0);
+		EDIT_SONG(song.sequence, st->compat |= 1u << TABBY_COMPAT_IT_PITCH_PAN_SEPARATION);
+	}
 	/* a number that had no instrument */
 	EDIT_INSTRUMENT(song, 7, (in->sample_map[60] = 1, in->global_volume = 128));
 	{
@@ -2078,6 +2144,75 @@ static void instrument_voices(int ruleset, const char *r)
 	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && !tabby_song_instruments_get(song.instruments, 1),
 		"%s: removal", r);
 	CHECK(look(p, &w, 1) == 0 && silent_after(p, 4000), "%s: a removed instrument sounds", r);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	tabby_song_release(&song);
+	tabby_song_release(&other);
+}
+
+/* What tabby_edit_instrument_origin() makes of a sounding note. The renders of it-player-test
+ * have the details for the IT rules. */
+static void instrument_origins(int ruleset, const char *r)
+{
+	const size_t tick = 882;
+	const int it = ruleset == TABBY_SONG_RULES_IT;
+	struct tabby_player_voice v, w;
+	struct tabby_song song, other;
+	tabby_player *p, *q;
+	tabby_edit *e;
+	int k;
+
+	instrument_song(&song, ruleset);
+	instrument_song(&other, ruleset);
+	p = player_on(&song, ruleset, 0, NULL);
+	q = player_on(&other, ruleset, 0, NULL);
+	voice_after(p, 30 * tick, &v);
+	voice_after(q, 30 * tick, &w);
+	/* another instrument's record: the note keeps its pan and filter */
+	EDIT_INSTRUMENT(song, 1, (in->flags |= TABBY_INS_SET_PAN, in->pan = 0, in->cutoff = 128 | 40, in->resonance = 128 | 5,
+		tabby_edit_instrument_origin(e_, 1, TABBY_INSTRUMENT_FROM_ELSEWHERE)));
+	EDIT_INSTRUMENT(other, 1, (in->flags |= TABBY_INS_SET_PAN, in->pan = 0, in->cutoff = 128 | 40, in->resonance = 128 | 5));
+	for (k = 0; k < 5 && !it; k++)
+		CHECK(same_call(p, q, 1000), "%s: a record from elsewhere makes a difference", r);
+	if (it) {
+		voice_after(p, 2 * tick, &w);
+		CHECK(w.pan == v.pan && w.cutoff == v.cutoff && w.resonance == v.resonance, "%s: from elsewhere: pan %d, filter %d %d",
+			r, w.pan, w.cutoff, w.resonance);
+	}
+	/* the same record marked as edited: the note takes them now */
+	tabby_edit_begin(&e, song.sequence);
+	CHECK(tabby_edit_instrument_origin(e, 1, TABBY_INSTRUMENT_IN_PLACE) == TABBY_SONG_OK
+		&& tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a mark alone", r);
+	for (k = 0; k < 5 && !it; k++)
+		CHECK(same_call(p, q, 1000), "%s: an edit in place that changes nothing makes a difference", r);
+	if (it) {
+		voice_after(p, 2 * tick, &w);
+		CHECK(w.pan == 0 && w.cutoff == 40 && w.resonance == 5, "%s: in place: pan %d, filter %d %d", r, w.pan, w.cutoff,
+			w.resonance);
+	}
+	CHECK(tabby_edit_instrument_origin(NULL, 1, 0) == TABBY_SONG_ERR_ARGUMENT, "%s: no edit", r);
+	for (k = 0; k < 6; k++) {
+		static const struct {
+			uint32_t n;
+			int origin;
+		} wrong[] = { { 1, -1 }, { 1, 3 }, { 0, 1 }, { 8, 1 }, { UINT32_MAX, 1 }, { 1, 1 } };
+
+		tabby_edit_begin(&e, song.sequence);
+		if (k == 5)
+			tabby_edit_instrument_remove(e, 1);
+		CHECK(tabby_edit_instrument_origin(e, wrong[k].n, wrong[k].origin) == TABBY_SONG_ERR_ARGUMENT, "%s: wrong mark %d", r, k);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_ERR_ARGUMENT, "%s: an edit with wrong mark %d", r, k);
+		tabby_edit_end(e);
+	}
+	tabby_edit_begin(&e, song.sequence);
+	CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK && tabby_edit_instrument_origin(e, 1, 1) == TABBY_SONG_ERR_BUSY,
+		"%s: a mark after prepare", r);
+	tabby_edit_end(e);
+	/* an instrument that's new in the edit */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_instrument(e, 8);
+	CHECK(tabby_edit_instrument_origin(e, 8, TABBY_INSTRUMENT_IN_PLACE) == TABBY_SONG_OK
+		&& tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: a new instrument's mark", r);
 	tabby_player_destroy(p);
 	tabby_player_destroy(q);
 	tabby_song_release(&song);
@@ -2143,6 +2278,8 @@ static void random_instruments(tabby_edit *e, const tabby_song_instruments *set)
 
 		if (!in)
 			return;
+		if (draw() % 2)
+			tabby_edit_instrument_origin(e, n, (int)(draw() % 3));
 		if (n <= count && draw() % 9 == 0) {
 			tabby_edit_instrument_remove(e, n);
 			continue;
@@ -2155,7 +2292,7 @@ static void random_instruments(tabby_edit *e, const tabby_song_instruments *set)
 			for (j = 0; j < env->nodes; j++) {
 				env->ticks[j] = wild ? (int32_t)(draw() % (wild == 1 ? 65536 : 60)) : (j ? env->ticks[j - 1] : 0)
 					+ (int32_t)(draw() % 9);
-				env->values[j] = (uint8_t)(draw() % 65);
+				env->values[j] = (uint8_t)(draw() % (draw() % 8 ? 65 : 256));
 			}
 			env->loop_start = (uint8_t)(draw() % 34);
 			env->loop_end = (uint8_t)(draw() % 34);
@@ -2166,7 +2303,7 @@ static void random_instruments(tabby_edit *e, const tabby_song_instruments *set)
 		if (draw() % 2) {
 			in->global_volume = (uint8_t)(draw() % 129);
 			in->pan = (uint16_t)(draw() % 257);
-			in->fadeout = draw() % 1000;
+			in->fadeout = draw() % (draw() % 8 ? 1000 : 64 * 65535 + 1);
 			in->pps = (int8_t)((int)(draw() % 65) - 32);
 			in->cutoff = (uint8_t)draw();
 			in->resonance = (uint8_t)draw();
@@ -2549,15 +2686,18 @@ static unsigned long instrument_moves(int n, char **files)
 						for (s = 0; s < c; s++)
 							from[s] = s ? s : c;
 						break;
+					/* Under the IT rules an empty slot in front would silence notes without a number: the
+					 * last number in the channel's cells names it then (SPEC-edit 7.4). It goes to the
+					 * end there. */
 					case 1:
 						for (s = 0; s <= c; s++)
-							from[s] = s;
+							from[s] = k ? s : s < c ? s + 1 : 0;
 						c++;
 						break;
 					case 2:
 						c--;
 						for (s = 0; s < c; s++)
-							from[s] = s + 2;
+							from[s] = s + (k ? 2 : 1);
 						break;
 					default:
 						for (s = 0; s < c; s++)
@@ -2629,6 +2769,10 @@ static void instrument_numbers(int ruleset, const char *r)
 		grid[16 * 64].note = 70;
 		grid[24 * 64].instrument = 1;
 		grid[32 * 64].note = 68;
+		/* under the IT rules a note without a number needs an instrument at the channel's last number,
+		 * which the move leaves empty */
+		if (ruleset == TABBY_SONG_RULES_IT)
+			grid[8 * 64].instrument = grid[16 * 64].instrument = grid[32 * 64].instrument = 1;
 		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "script");
 		p[j] = player_on(&song[j], ruleset, 0, NULL);
 	}
@@ -3299,12 +3443,12 @@ static void turned_nodes(const char *path, int ruleset, const char *r)
 	tabby_song_release(&b);
 }
 
-/* What an edited envelope can't have, and the values above 64 it can keep */
+/* What an edited envelope can't have, and the values above 64 that it can */
 static void envelope_limits(int ruleset, const char *r)
 {
 	struct tabby_song song;
 	struct tabby_song_instrument was;
-	int error, k;
+	int error;
 
 	instrument_song(&song, ruleset);
 	was = *song.instruments->ins[0];
@@ -3323,23 +3467,18 @@ static void envelope_limits(int ruleset, const char *r)
 	REFUSED(in->env[0].ticks[1] = -1, "tick -1");
 	REFUSED(in->env[0].ticks[1] = 65536, "tick 65536");
 	REFUSED(in->env[0].nodes = 33, "33 nodes");
-	REFUSED(in->env[0].values[1] = 65, "value 65");
 	TAKEN((in->env[0].ticks[0] = 65535, in->env[0].ticks[1] = 0), "ticks 65535 and 0");
 	TAKEN((in->env[0].ticks[0] = 0, in->env[0].ticks[1] = 50), "ticks 0 and 50");
-	/* as an old IT instrument can have it from its file */
-	song.instruments->ins[0]->env[0].values[1] = 200;
-	was = *song.instruments->ins[0];
-	TAKEN(in->env[0].ticks[1] = 60, "moving the node with value 200");
-	TAKEN((in->env[0].nodes = 3, in->env[0].ticks[2] = 90, in->env[0].values[2] = 200, in->env[0].values[1] = 10),
-		"value 200 in another node");
-	REFUSED(in->env[0].values[2] = 201, "value 201");
-	REFUSED(in->env[0].values[1] = 100, "value 100");
-	REFUSED((in->env[1].ticks[0] = 0, in->env[1].values[0] = 200), "value 200 in the pan envelope");
-	/* a value of a slot that isn't a node doesn't count */
-	TAKEN(in->env[0].nodes = 2, "without the last node");
-	REFUSED((in->env[0].nodes = 3, in->env[0].ticks[2] = 90, in->env[0].values[2] = 200), "value 200 once it's gone");
-	for (k = 0; k < 2; k++)
-		CHECK(was.env[0].values[k] <= 64, "%s: value %d", r, was.env[0].values[k]);
+	/* an old IT instrument can have them from its file */
+	TAKEN(in->env[0].values[1] = 65, "value 65");
+	TAKEN((in->env[1].ticks[0] = 0, in->env[1].values[0] = 255), "value 255 in the pan envelope");
+	CHECK(was.env[0].values[1] == 65 && was.env[1].values[0] == 255, "%s: values %d and %d", r, was.env[0].values[1],
+		was.env[1].values[0]);
+	TAKEN(in->env[0].values[1] = 200, "value 200");
+	TAKEN(in->env[0].ticks[1] = 60, "another tick beside value 200");
+	TAKEN(in->env[0].values[1] = 201, "value 201");
+	TAKEN(in->fadeout = 64 * 65535, "the longest fadeout");
+	REFUSED(in->fadeout = 64 * 65535 + 1, "a longer fadeout");
 #undef REFUSED
 #undef TAKEN
 	tabby_song_release(&song);
@@ -3492,6 +3631,7 @@ static void instruments(int n, char **files)
 
 	for (k = 0; k < RULES; k++) {
 		instrument_voices(rules[k].ruleset, rules[k].name);
+		instrument_origins(rules[k].ruleset, rules[k].name);
 		instrument_pool(rules[k].ruleset, rules[k].name);
 		rebound(rules[k].ruleset, rules[k].name);
 		instrument_numbers(rules[k].ruleset, rules[k].name);
@@ -3583,6 +3723,13 @@ static void instruments(int n, char **files)
 			nudged);
 }
 
+/* Whether BASS has the same sample in two songs */
+static int same_bass_sample(const struct tabby_bass_sample *s, const struct tabby_bass_sample *t)
+{
+	return s->tune + 128 * s->relnote == t->tune + 128 * t->relnote && s->vol == t->vol && s->pan == t->pan && s->gvol == t->gvol
+		&& s->depth == t->depth && s->rate == t->rate && s->silent == t->silent;
+}
+
 /* Whether the BASS rules derive the same from two songs, but for the samples' order: those
  * of the first at the numbers map gives them */
 static int same_records(const tabby_song_sequence *a, const tabby_song_sequence *b, int ruleset, const uint32_t *map,
@@ -3606,8 +3753,7 @@ static int same_records(const tabby_song_sequence *a, const tabby_song_sequence 
 			: NULL;
 
 		/* one the derivation leaves out plays nothing in either */
-		if (!t ? !s->silent : s->tune != t->tune || s->relnote != t->relnote || s->vol != t->vol || s->pan != t->pan
-		    || s->gvol != t->gvol || s->depth != t->depth || s->rate != t->rate || s->silent != t->silent)
+		if (!t ? !s->silent : !same_bass_sample(s, t))
 			same = 0;
 	}
 	for (i = 0; i < x.instrument_count && i < y.instrument_count; i++)
@@ -4148,6 +4294,680 @@ static void previews(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Borrowed points the host takes back */
+
+/* What happens to the points, between two render calls. What's lent goes in all of them. */
+enum {
+	GO_KEEP,           /* let go, then an edit with the same waveforms */
+	GO_KEEP_PREPARED,  /* the edit is prepared first */
+	GO_STOP,
+	GO_STOP_PREPARED,
+	GO_IN_PLACE,       /* let go, the points change where they are, and they're lent again */
+	GO_IN_PLACE_PREPARED, /* the edit that lends them again, with other loops, is prepared first */
+	GO_TRADE,          /* two and two samples trade points */
+	GO_TRADE_STOP,
+	GO_FAILED,         /* an edit that lends other points fails in every way it can */
+	GO_ONE_BY_ONE,     /* sample by sample, and an edit of other values comes in between */
+	GO_LOOPS_PREPARED, /* an edit that leaves most waveforms alone is prepared */
+	GO_MOVE,           /* the samples move after it */
+	GO_MOVE_PREPARED,
+	GO_REBOUND,        /* the player has gone on to another bank, with notes on this one */
+	GO_TWICE,          /* another bank has the same points and plays on */
+	GO_NOTHING,        /* nothing takes their place */
+	GO_NOTHING_PREPARED, /* only an edit that was prepared before, on a tick */
+	GO_FREED,          /* and everything goes, the bank first */
+	GOES
+};
+
+struct go_side {
+	struct tabby_song song, other;
+	tabby_player *p;
+	tabby_preview *pool;
+	int lent;
+};
+
+static void go_note(struct go_side *s, uint32_t n, int note)
+{
+	struct tabby_note on;
+
+	memset(&on, 0, sizeof(on));
+	on.size = sizeof(on);
+	on.channel = TABBY_LANE_AUTO;
+	on.cell.note = (uint16_t)note;
+	on.sample = n;
+	on.bank = s->song.bank;
+	tabby_preview_note_on(s->pool, &on, NULL);
+}
+
+static int go_open(struct go_side *s, const char *path, int ruleset, struct lender *l, const struct tabby_song_allocator *mem)
+{
+	struct tabby_preview_options vo;
+	struct tabby_song_options so;
+	size_t size;
+	uint8_t *d;
+	FILE *f = fopen(path, "rb");
+	int e;
+
+	memset(s, 0, sizeof(*s));
+	if (!f)
+		return -1;
+	d = malloc(1 << 22);
+	size = d ? fread(d, 1, 1 << 22, f) : 0;
+	fclose(f);
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	so.allocator = mem;
+	if (l) {
+		so.borrow = lender_borrow;
+		so.borrow_user = l;
+		so.borrow_changed = lender_changed;
+	}
+	e = tabby_song_import(d, size, &so, &s->song);
+	free(d);
+	if (e != TABBY_SONG_OK)
+		return -1;
+	s->lent = l != NULL;
+	s->p = player_on(&s->song, ruleset, 0, NULL);
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	vo.rate = 44100;
+	if (!s->p || tabby_preview_create(&s->pool, &vo) != TABBY_PLAYER_OK) {
+		tabby_player_destroy(s->p);
+		tabby_song_release(&s->song);
+		return -1;
+	}
+	return 0;
+}
+
+static void go_close(struct go_side *s)
+{
+	tabby_preview_destroy(s->pool);
+	tabby_player_destroy(s->p);
+	if (s->other.sequence)
+		tabby_song_release(&s->other);
+	tabby_song_release(&s->song);
+}
+
+/* A few calls on both sides, with the players and the pools compared */
+static int go_render(struct go_side *a, struct go_side *b, int calls)
+{
+	static float x[2][2 * 1024];
+	int ok = 1;
+
+	while (calls-- && ok) {
+		const size_t n = 1 + draw() % 1024;
+
+		ok = same_call(a->p, b->p, n);
+		tabby_preview_render(a->pool, x[0], n, TABBY_PLAYER_FLOAT);
+		tabby_preview_render(b->pool, x[1], n, TABBY_PLAYER_FLOAT);
+		ok &= !memcmp(x[0], x[1], n * 8);
+	}
+	return ok;
+}
+
+static void go_all(tabby_edit *e, const tabby_song_bank *from, uint32_t flags)
+{
+	uint32_t n;
+
+	for (n = 1; n <= tabby_song_bank_count(from); n++)
+		stage_data(e, from, n, flags);
+}
+
+/* On the lent side: takes back sample n's points, or all of them, and checks what's said about it */
+static void go_take(struct go_side *s, struct lender *l, uint32_t n, int how, const char *what)
+{
+	uint32_t i;
+
+	if (!s->lent)
+		return;
+	for (i = n ? n : 1; i <= (n ? n : l->count); i++) {
+		const int was = tabby_song_bank_ownership(s->song.bank, i);
+
+		tabby_song_bank_let_go(s->song.bank, n, how);
+		CHECK((tabby_song_bank_ownership(s->song.bank, i) == TABBY_POINTS_OWN) == (was == TABBY_POINTS_OWN)
+			&& tabby_song_bank_ownership(s->song.bank, i) != TABBY_POINTS_BORROWED, "%s: sample %u's owner", what, (unsigned)i);
+		if (was != TABBY_POINTS_OWN)
+			CHECK(!tabby_song_bank_sample(s->song.bank, i)->data, "%s: sample %u's points", what, (unsigned)i);
+		CHECK(lender_take(l, i) == 0, "%s: pages", what);
+	}
+}
+
+/* The same for all of them, when they stay readable */
+static void go_take_back(struct go_side *s, int how, const char *what)
+{
+	uint32_t n;
+
+	if (s->lent)
+		tabby_song_bank_let_go(s->song.bank, 0, how);
+	for (n = 1; n <= tabby_song_bank_count(s->song.bank); n++)
+		CHECK(tabby_song_bank_ownership(s->song.bank, n) != TABBY_POINTS_BORROWED, "%s: sample %u's owner", what, (unsigned)n);
+}
+
+/* Gives sample n the points the lender has for sample from: lent, or on the other side a copy */
+static void go_points(tabby_edit *e, const struct go_side *s, const struct lender *l, uint32_t n, uint32_t from, uint32_t flags)
+{
+	const struct lent_sample *p = &l->s[from - 1];
+	void *d;
+
+	flags |= (p->flags & TABBY_SAMPLE_16BIT ? TABBY_DATA_16BIT : 0) | (p->flags & TABBY_SAMPLE_STEREO ? TABBY_DATA_STEREO : 0);
+	if (!p->points)
+		return;
+	if (s->lent) {
+		tabby_edit_sample_borrow(e, n, p->points, p->frames, flags);
+	} else if ((d = tabby_edit_sample_data(e, n, p->frames, flags)) != NULL) {
+		memcpy(d, p->points, lend_bytes(p->frames, p->flags));
+	}
+}
+
+static void go_change(const struct go_side *s, struct lender *l)
+{
+	uint32_t n;
+
+	for (n = 1; s->lent && n <= l->count; n++)
+		CHECK(lender_change(l, n) == 0, "changing points");
+}
+
+/* Edits that lend every sample other points and can't be prepared: one allocation after
+ * another fails, then a value is wrong. The last one can, and ends without a commit. */
+static void go_fail(struct go_side *s, const struct lender *l, struct counting *c, const char *what)
+{
+	static const int16_t other[64];
+	unsigned long k = 1;
+	int error = TABBY_SONG_ERR_NOMEM, wrong;
+
+	for (wrong = 0; wrong < 2; k = wrong ? 0 : k + 1) {
+		const size_t live = c->live;
+		tabby_edit *e = NULL;
+		uint32_t n;
+
+		c->fail_at = k ? c->calls + k : 0;
+		error = tabby_edit_begin(&e, s->song.sequence);
+		for (n = 1; e && n <= l->count && n <= 40; n++)
+			tabby_edit_sample_borrow(e, n, other, 64, n & 1 ? TABBY_DATA_16BIT : TABBY_DATA_STEREO);
+		if (e && wrong)
+			tabby_edit_sample(e, 1)->volume = 5000;
+		if (e)
+			error = tabby_edit_prepare(e);
+		tabby_edit_end(e);
+		c->fail_at = 0;
+		CHECK(c->live == live, "%s: %ld bytes left", what, (long)(c->live - live));
+		CHECK(error == (wrong ? TABBY_SONG_ERR_ARGUMENT : error == TABBY_SONG_OK ? TABBY_SONG_OK : TABBY_SONG_ERR_NOMEM),
+			"%s: the failed edit gave %d", what, error);
+		wrong = wrong ? 2 : error == TABBY_SONG_OK;
+	}
+}
+
+/* One side's part of an operation. from has the waveforms, and isn't edited yet. */
+static void go_edits(struct go_side *s, struct lender *l, const tabby_song_bank *from, int op, const char *what)
+{
+	const uint32_t count = tabby_song_bank_count(from);
+	const int stops = op == GO_STOP || op == GO_STOP_PREPARED;
+	const uint32_t trades = op == GO_TRADE_STOP ? TABBY_DATA_STOP_VOICES : 0;
+	const int how = stops ? TABBY_LET_GO_STOP : TABBY_LET_GO_KEEP;
+	/* where nothing is lent, the edit itself stops the notes */
+	const uint32_t flags = stops && !s->lent ? TABBY_DATA_STOP_VOICES : 0;
+	tabby_edit *e = NULL;
+	uint32_t n, *map;
+	int j;
+
+	CHECK(tabby_edit_begin(&e, s->song.sequence) == TABBY_SONG_OK, "%s: begin", what);
+	if (!e)
+		return;
+	switch (op) {
+	case GO_KEEP:
+	case GO_STOP:
+		go_take(s, l, 0, how, what);
+		go_all(e, from, flags);
+		break;
+	case GO_KEEP_PREPARED:
+	case GO_STOP_PREPARED:
+		go_all(e, from, flags);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take(s, l, 0, how, what);
+		break;
+	case GO_IN_PLACE:
+		go_take_back(s, how, what);
+		go_change(s, l);
+		for (n = 1; n <= l->count; n++)
+			go_points(e, s, l, n, n, 0);
+		break;
+	case GO_IN_PLACE_PREPARED:
+		for (n = 1; n <= l->count; n++) {
+			go_points(e, s, l, n, n, 0);
+			if (n % 3 == 1 && l->s[n - 1].points) {
+				tabby_edit_sample(e, n)->flags ^= TABBY_SAMPLE_LOOP | TABBY_SAMPLE_PINGPONG;
+				tabby_edit_sample(e, n)->loop_end = l->s[n - 1].frames / 2 + 1;
+			}
+		}
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take_back(s, how, what);
+		go_change(s, l);
+		break;
+	case GO_TRADE:
+	case GO_TRADE_STOP:
+		for (n = 2; n <= l->count; n += 2) {
+			go_points(e, s, l, n - 1, n, trades);
+			go_points(e, s, l, n, n - 1, trades);
+		}
+		break;
+	case GO_ONE_BY_ONE:
+		for (n = 1; n <= count; n++)
+			go_take(s, l, n, how, what);
+		change_all(e, s->song.bank, 2);
+		break;
+	case GO_LOOPS_PREPARED:
+		change_all(e, s->song.bank, 1);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take(s, l, 0, how, what);
+		break;
+	case GO_NOTHING_PREPARED:
+		tabby_edit_sample(e, 1)->global_volume = 50;
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+		go_take(s, l, 0, how, what);
+		break;
+	default:
+		map = calloc(count + 1u, sizeof(*map));
+		for (n = 0; map && n < count; n++)
+			map[n] = count - n;
+		if (op == GO_MOVE)
+			go_take(s, l, 0, how, what);
+		tabby_edit_map_samples(e, map, count, 1);
+		if (op == GO_MOVE_PREPARED) {
+			CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", what);
+			go_take(s, l, 0, how, what);
+		}
+		free(map);
+		break;
+	}
+	j = tabby_edit_prepare(e);
+	CHECK((j == TABBY_SONG_OK || j == TABBY_SONG_ERR_BUSY) && tabby_edit_commit(e) == TABBY_SONG_OK, "%s: the edit", what);
+	tabby_edit_end(e);
+}
+
+/* The waveforms, for a bank that was changed without them */
+static void go_again(struct go_side *s, const tabby_song_bank *from, const char *what)
+{
+	tabby_edit *e = NULL;
+
+	CHECK(tabby_edit_begin(&e, s->song.sequence) == TABBY_SONG_OK, "%s: begin again", what);
+	if (!e)
+		return;
+	go_all(e, from, 0);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: again", what);
+}
+
+/* Voices still on the bank */
+static int go_voices(const struct go_side *s)
+{
+	static struct tabby_player_voice v[320];
+	const int n = look(s->p, v, 320);
+	int i, on = 0;
+
+	for (i = 0; i < n && i < 320; i++)
+		on += v[i].bank == s->song.bank && tabby_song_bank_ownership(s->song.bank, v[i].sample) != TABBY_POINTS_OWN;
+	return on;
+}
+
+/* All the voices, the pool's too */
+static int go_sounding(const struct go_side *s)
+{
+	struct tabby_player_voice v;
+
+	return look(s->p, &v, 1) + tabby_preview_snapshot(s->pool, &v, 1);
+}
+
+/* A note of a "mute computer" instrument goes on in the voice that plays, and the ramps by
+ * loudness start from the point it's at. Here that's the first thing after the points went; the
+ * note's own sample is in the bank the player has gone on to. */
+static void go_carried(int ruleset, const char *r)
+{
+	int ticks;
+
+	for (ticks = 118; ticks <= 122; ticks++) {
+		struct tabby_player_options po;
+		struct tabby_player_voice v;
+		struct tabby_song song, other;
+		tabby_player *p = NULL;
+		void *points;
+
+		xm_song(&song, ruleset, 0, 1);
+		xm_song(&other, ruleset, 0, 1);
+		tabby_player_options_default(&po);
+		po.ruleset = ruleset;
+		po.rate = 44100;
+		/* the fade before a new note would stop the voice first */
+		po.flags = BASS_B_RAMPS | ((ruleset == TABBY_SONG_RULES_BASS18 ? BASS_B_PRESET_18 : BASS_B_PRESET_20)
+			& ~BASS_B_FADE_AHEAD);
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: ramps", r);
+		xm_ticks(p, ticks, &v);
+		EDIT_INSTRUMENT(song, 1, in->mute = 1);
+		/* the points are the host's from here on */
+		points = (void *)(uintptr_t)song.bank->samples[0].data;
+		song.bank->samples[0].ownership = TABBY_POINTS_BORROWED;
+		song.bank->data_size[0] = 0;
+		tabby_song_sequence_bind(song.sequence, song.instruments, other.bank);
+		CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "%s: rebind", r);
+		tabby_song_bank_let_go(song.bank, 1, TABBY_LET_GO_KEEP);
+		free(points);
+		xm_ticks(p, 1, &v);
+		CHECK(look(p, &v, 1) == 0 || v.bank != song.bank, "%s: a note goes on without points", r);
+		tabby_player_destroy(p);
+		tabby_song_release(&other);
+		tabby_song_release(&song);
+	}
+}
+
+/* What tabby_edit_sample_borrow() refuses, and which of two calls for a sample counts */
+static void go_arguments(int ruleset, const char *r)
+{
+	static const int16_t points[100] = { 1, 2, 3 };
+	static const struct { int at; uint32_t n, frames, flags; } wrong[] = {
+		{ -1, 1, 50, 0 }, { 0, 1, 0, 0 }, { 1, 1, 50, TABBY_DATA_16BIT }, { 0, 0, 50, 0 }, { 0, 65536, 50, 0 },
+		{ 0, 1, 0x10000001, 0 }, { 0, 1, 50, 8 },
+	};
+	struct tabby_song song;
+	tabby_edit *e;
+	size_t i;
+	void *d;
+
+	ramp_song(&song, ruleset);
+	for (i = 0; i < sizeof(wrong) / sizeof(wrong[0]); i++) {
+		tabby_edit_begin(&e, song.sequence);
+		CHECK(tabby_edit_sample_borrow(e, wrong[i].n, wrong[i].at < 0 ? NULL : (const char *)points + wrong[i].at,
+			wrong[i].frames, wrong[i].flags) == TABBY_SONG_ERR_ARGUMENT, "%s: wrong points %d are taken", r, (int)i);
+		CHECK(tabby_edit_prepare(e) == TABBY_SONG_ERR_ARGUMENT, "%s: and prepared", r);
+		tabby_edit_end(e);
+	}
+	CHECK(tabby_edit_sample_borrow(NULL, 1, points, 50, 0) == TABBY_SONG_ERR_ARGUMENT, "%s: no edit", r);
+	/* 8-bit points can be anywhere */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_sample_data(e, 1, 70, TABBY_DATA_16BIT);
+	CHECK(tabby_edit_sample_borrow(e, 1, (const char *)points + 1, 50, 0) == TABBY_SONG_OK
+		&& tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: lent after a copy", r);
+	CHECK(tabby_edit_sample_borrow(e, 1, points, 50, 0) == TABBY_SONG_ERR_BUSY && tabby_edit_commit(e) == TABBY_SONG_OK,
+		"%s: after prepare", r);
+	tabby_edit_end(e);
+	CHECK(tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_BORROWED && song.bank->samples[0].length == 50
+		&& song.bank->samples[0].data == (const char *)points + 1, "%s: the later call counts", r);
+	/* a loop is fitted to the sample while its points are away too */
+	tabby_song_bank_let_go(song.bank, 1, TABBY_LET_GO_KEEP);
+	loops_to(song.sequence, 10, 90, TABBY_SAMPLE_LOOP);
+	CHECK(song.bank->samples[0].loop_start == 10 && song.bank->samples[0].loop_end == 50
+		&& tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_LET_GO, "%s: a loop without points", r);
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_sample_borrow(e, 1, points, 50, TABBY_DATA_16BIT);
+	d = tabby_edit_sample_data(e, 1, 70, 0);
+	CHECK(d && tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK
+		&& tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_OWN && song.bank->samples[0].length == 70, "%s: a copy after it", r);
+	/* the FM synthesizer's voices have a point of their own */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_sample_borrow(e, 1, points, 50, 0);
+	tabby_edit_sample(e, 1)->flags |= TABBY_SAMPLE_ADLIB;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && tabby_song_bank_ownership(song.bank, 1) == TABBY_POINTS_OWN,
+		"%s: an AdLib sample with points", r);
+	tabby_song_release(&song);
+}
+
+#if TABBY_CHECK_BORROWED
+static unsigned long told[4];     /* samples 1 to 3, and any other number */
+
+static void changed(void *user, uint32_t number)
+{
+	(void)user;
+	told[number >= 1 && number <= 3 ? number - 1 : 3]++;
+}
+
+/* Whether only sample n was reported since the last call, or with n 0 nothing was */
+static int only(uint32_t n)
+{
+	int i, ok = 1;
+
+	for (i = 0; i < 4; i++)
+		ok &= !told[i] == (i + 1 != (int)n);
+	memset(told, 0, sizeof(told));
+	return ok;
+}
+
+/* Three samples are lent, and single bytes of them change: the first, the last, and others. Each
+ * change is noticed by a player, a preview, a commit and a let-go, for its own sample. */
+static void go_noticed(int ruleset, const char *r)
+{
+	enum { FRAMES = 100003 };
+	static int16_t points[3][2 * FRAMES];
+	static const uint32_t flags[3] = { 0, TABBY_DATA_16BIT, TABBY_DATA_16BIT | TABBY_DATA_STEREO };
+	static const uint32_t bytes[3] = { FRAMES, 2 * FRAMES, 4 * FRAMES };
+	static float x[2 * 64];
+	struct tabby_song_options so;
+	struct tabby_preview_options vo;
+	struct tabby_note on;
+	struct tabby_song song, other;
+	tabby_preview *pool = NULL;
+	tabby_player *p;
+	tabby_edit *e;
+	int i, k, m;
+
+	tabby_song_options_default(&so);
+	so.ruleset = ruleset;
+	so.borrow_changed = changed;
+	CHECK(tabby_song_create_empty(&so, &song) == TABBY_SONG_OK && tabby_edit_begin(&e, song.sequence) == TABBY_SONG_OK, "%s: song", r);
+	for (i = 0; i < 3; i++) {
+		tabby_edit_sample_borrow(e, 1 + (uint32_t)i, points[i], FRAMES, flags[i]);
+		tabby_edit_sample(e, 1 + (uint32_t)i)->flags |= TABBY_SAMPLE_LOOP;
+		tabby_edit_sample(e, 1 + (uint32_t)i)->loop_end = FRAMES;
+	}
+	tabby_edit_pattern(e, 0, 64, TABBY_FORM_SOURCE);
+	tabby_edit_orders(e, (const uint8_t[]){ 0 }, 1, TABBY_FORM_SOURCE, TABBY_KEEP_ORDER_NUMBER);
+	/* until the commit they can change */
+	CHECK(tabby_edit_prepare(e) == TABBY_SONG_OK, "%s: prepare", r);
+	points[1][500] ^= 7;
+	CHECK(tabby_edit_commit(e) == TABBY_SONG_OK, "%s: commit", r);
+	tabby_edit_end(e);
+	p = player_on(&song, ruleset, 0, NULL);
+	tabby_preview_options_default(&vo);
+	vo.ruleset = ruleset;
+	CHECK(p && tabby_preview_create(&pool, &vo) == TABBY_PLAYER_OK, "%s: players", r);
+	if (bad)
+		return;
+	memset(&on, 0, sizeof(on));
+	on.size = sizeof(on);
+	on.channel = TABBY_LANE_AUTO;
+	on.cell.note = 61;
+	on.bank = song.bank;
+	for (on.sample = 1; on.sample <= 3; on.sample++)
+		tabby_preview_note_on(pool, &on, NULL);
+	for (i = 0; i < 3; i++)
+		for (k = 0; k < 5; k++) {
+			uint8_t *const at = (uint8_t *)points[i] + (k == 0 ? 0 : k == 1 ? bytes[i] - 1 : k == 2 ? 65536 : draw() % bytes[i]);
+
+			for (m = 0; m < 40; m++) {
+				tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+				tabby_preview_render(pool, x, 64, TABBY_PLAYER_FLOAT);
+			}
+			CHECK(only(0), "%s: nothing changed", r);
+			*at ^= 0x10;
+			/* there are 700,021 bytes, looked through at 64 KB a call, so twice around is enough */
+			for (m = 0; m < 24; m++)
+				tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+			CHECK(only(1 + (uint32_t)i), "%s: a player, sample %d, change %d", r, i + 1, k);
+			for (m = 0; m < 24; m++)
+				tabby_preview_render(pool, x, 64, TABBY_PLAYER_FLOAT);
+			CHECK(only(1 + (uint32_t)i), "%s: a preview, sample %d, change %d", r, i + 1, k);
+			tabby_edit_begin(&e, song.sequence);
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(only(1 + (uint32_t)i), "%s: a commit, sample %d, change %d", r, i + 1, k);
+			*at ^= 0x10;
+			for (m = 0; m < 12; m++) {
+				tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+				tabby_preview_render(pool, x, 64, TABBY_PLAYER_FLOAT);
+			}
+			memset(told, 0, sizeof(told));
+		}
+	/* changed too early: the let-go of that sample says so, and then it can */
+	points[0][9] ^= 1;
+	points[2][9] ^= 1;
+	tabby_song_bank_let_go(song.bank, 3, TABBY_LET_GO_KEEP);
+	CHECK(only(3), "%s: a let-go", r);
+	points[2][9] ^= 1;
+	points[0][9] ^= 1;
+	/* the numbers follow a move */
+	tabby_edit_begin(&e, song.sequence);
+	tabby_edit_map_samples(e, (const uint32_t[]){ 3, 1, 2 }, 3, 1);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && only(0), "%s: moved", r);
+	points[1][70000] ^= 1;
+	for (m = 0; m < 24; m++)
+		tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+	CHECK(only(3), "%s: after a move", r);
+	/* the bank a player's notes stay on after a rebind counts too */
+	points[1][70000] ^= 1;
+	ramp_song(&other, ruleset);
+	tabby_song_sequence_bind(song.sequence, song.instruments, other.bank);
+	CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "%s: rebind", r);
+	points[0][70] ^= 1;
+	for (m = 0; m < 24; m++)
+		tabby_player_render(p, x, 64, TABBY_PLAYER_FLOAT);
+	CHECK(only(2), "%s: the bank before a rebind", r);
+	tabby_song_release(&other);
+	tabby_preview_destroy(pool);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+	memset(points, 0, sizeof(points));
+}
+#endif
+
+static void let_go(int n, char **files)
+{
+	unsigned long kept = 0, went = 0, silent = 0, unfaded = 0;
+	int i, k, op;
+
+	for (k = 0; k < RULES; k++)
+		go_arguments(rules[k].ruleset, rules[k].name);
+#if TABBY_CHECK_BORROWED
+	for (k = 0; k < RULES; k++)
+		go_noticed(rules[k].ruleset, rules[k].name);
+#endif
+	for (k = 1; k < RULES; k++)
+		go_carried(rules[k].ruleset, rules[k].name);
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++)
+			for (op = 0; op < GOES && bad < 20; op++) {
+				struct go_side a, b, c;
+				struct lender l;
+				struct counting mc = { 0 };
+				const struct tabby_song_allocator mem = { c_alloc, c_free, &mc };
+				struct tabby_song plain;
+				char what[300];
+				uint32_t count, s;
+				int j, on, bare = 0, start = 2 + (i + op) % 40;
+
+				if (import(files[i], rules[k].ruleset, NULL, &plain) != TABBY_SONG_OK)
+					break;
+				j = lender_make(&l, plain.bank);
+				tabby_song_release(&plain);
+				l.only = -2;
+				if (j || go_open(&a, files[i], rules[k].ruleset, NULL, NULL) != 0) {
+					lender_free(&l);
+					break;
+				}
+				CHECK(go_open(&b, files[i], rules[k].ruleset, &l, &mem) == 0, "%s: lent", files[i]);
+				if (bad)
+					return;
+				snprintf(what, sizeof(what), "%s %s, %d", files[i], rules[k].name, op);
+				count = tabby_song_bank_count(a.song.bank);
+				for (j = 0; j < 3 && count; j++) {
+					go_note(&a, 1 + (uint32_t)(i + j) % count, 45 + 8 * j);
+					go_note(&b, 1 + (uint32_t)(i + j) % count, 45 + 8 * j);
+				}
+				if (op != GO_NOTHING_PREPARED)
+					CHECK(go_render(&a, &b, start), "%s: before", what);
+				else
+					for (j = 0; j < start; j++)
+						CHECK(same_call(a.p, b.p, 882), "%s: before", what);
+				on = go_voices(&b);
+				switch (op) {
+				case GO_FAILED:
+					go_fail(&b, &l, &mc, what);
+					break;
+				case GO_REBOUND:
+					/* one that has gone on to other samples lets go of the old ones too */
+					for (j = 0; j < 2; j++) {
+						struct go_side *t = j ? &b : &a;
+
+						import(files[i], rules[k].ruleset, NULL, &t->other);
+						tabby_song_sequence_bind(t->song.sequence, t->song.instruments, t->other.bank);
+						CHECK(tabby_player_rebind(t->p) == TABBY_PLAYER_OK, "%s: rebind", what);
+						tabby_song_bank_let_go(t->song.bank, 0, TABBY_LET_GO_STOP);
+					}
+					for (s = 1; s <= l.count; s++)
+						lender_take(&l, s);
+					break;
+				case GO_TWICE:
+					CHECK(go_open(&c, files[i], rules[k].ruleset, &l, NULL) == 0, "%s: lent twice", what);
+					tabby_song_bank_let_go(c.song.bank, 0, TABBY_LET_GO_STOP);
+					go_close(&c);
+					break;
+				case GO_NOTHING:
+				case GO_NOTHING_PREPARED:
+				case GO_FREED:
+					if (op == GO_NOTHING_PREPARED)
+						go_edits(&b, &l, a.song.bank, op, what);
+					else
+						go_take(&b, &l, 0, op == GO_FREED ? TABBY_LET_GO_STOP : TABBY_LET_GO_KEEP, what);
+					if (op == GO_FREED) {
+						CHECK(!go_voices(&b), "%s: stopped, but %d play", what, go_voices(&b));
+						break;
+					}
+					/* new notes on it too, and a seek */
+					go_note(&b, 1, 60);
+					for (j = 0; j < 30; j++) {
+						static float x[2 * 512];
+
+						const size_t got = tabby_player_render(b.p, x, 1 + draw() % 512, TABBY_PLAYER_FLOAT);
+
+						tabby_preview_render(b.pool, x, 1 + draw() % 512, TABBY_PLAYER_FLOAT);
+						/* an ended song keeps the notes it ended with */
+						if (!j && got)
+							CHECK(!go_voices(&b), "%s: %d play on", what, go_voices(&b));
+						if (j == 20)
+							tabby_player_seek(b.p, 0, 0, TABBY_SEEK_RESET);
+					}
+					break;
+				default: {
+					struct go_side *const side[2] = { &b, &a };
+
+					s = (uint32_t)go_sounding(&a);
+					for (j = 0; j < 2; j++)
+						go_edits(side[j], &l, a.song.bank, op, what);
+					CHECK(go_sounding(&a) == go_sounding(&b), "%s: %d notes, %d with lent points", what,
+						go_sounding(&a), go_sounding(&b));
+					/* a note this edit stops has no points left for BASS's fade */
+					bare = k && (op == GO_IN_PLACE_PREPARED || op >= GO_ONE_BY_ONE) && go_sounding(&a) < (int)s;
+					if (op >= GO_IN_PLACE && op <= GO_TRADE_STOP)
+						for (s = 1; s <= l.count - (op >= GO_TRADE && l.count & 1); s++)
+							CHECK(!l.s[op >= GO_TRADE ? (s - 1) ^ 1 : s - 1].points || tabby_song_bank_ownership(b.song.bank, s) == TABBY_POINTS_BORROWED,
+								"%s: sample %u isn't lent", what, (unsigned)s);
+					if (op >= GO_ONE_BY_ONE)
+						for (j = 0; j < 2; j++)
+							go_again(side[j], a.song.bank, what);
+					CHECK(edges_right(b.song.bank), "%s: the edge records", what);
+					break;
+				}
+				}
+				unfaded += (unsigned long)bare;
+				if (op < GO_NOTHING && !bare)
+					CHECK(go_render(&a, &b, 25), "%s: after", what);
+				*(op >= GO_NOTHING ? &silent : op == GO_STOP || op == GO_STOP_PREPARED || op == GO_TRADE_STOP ? &went : &kept)
+					+= (unsigned long)on;
+				go_close(&a);
+				go_close(&b);
+				CHECK(!mc.live, "%s: %ld bytes left", what, (long)mc.live);
+				lender_free(&l);
+			}
+	if (!bad)
+		printf("     %lu notes went on, %lu were stopped, %lu had nothing left; %lu edits without a fade\n", kept, went, silent,
+			unfaded);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Out of memory */
 
 /* An edit that makes every player derive something of each kind */
@@ -4217,6 +5037,7 @@ static int busy_edit(tabby_edit **e, tabby_song_sequence *q)
 		if (in)
 			in->global_volume = 100;
 		tabby_edit_instrument(*e, count + 2);
+		tabby_edit_instrument_origin(*e, count + 2, TABBY_INSTRUMENT_IN_PLACE);
 		if (count > 1)
 			tabby_edit_instrument_remove(*e, 2);
 	}
@@ -4361,6 +5182,21 @@ static void random_cell(struct tabby_song_cell *c, int format, int form)
 		c->type[0] = (uint16_t)(TABBY_CMD_ULT_FX + draw() % 16);
 		c->param[0] = (uint8_t)draw();
 		c->type[1] = (uint16_t)(TABBY_CMD_ULT_FX + draw() % 16);
+	} else if (format == TABBY_SONG_FORMAT_FAR) {
+		c->type[0] = TABBY_CMD_FAR_VOLUME;
+		c->param[0] = (uint8_t)draw();
+		c->type[1] = (uint16_t)(TABBY_CMD_FAR_FX + draw() % 16);
+		c->param[1] &= 15;
+	} else if (format == TABBY_SONG_FORMAT_MDL) {
+		c->type[0] = (uint16_t)(TABBY_CMD_MDL_FX + draw() % 16);
+		c->param[0] = (uint8_t)draw();
+		c->type[1] = (uint16_t)(TABBY_CMD_MDL_FX + draw() % 22);
+		c->type[2] = (uint16_t)(draw() % 2 ? TABBY_CMD_MDL_VOLUME : 0);
+		c->param[2] = (uint8_t)(c->type[2] ? 1 + draw() % 255 : 0);
+	} else if (format == TABBY_SONG_FORMAT_PSM || format == TABBY_SONG_FORMAT_PSM16) {
+		c->type[0] = format == TABBY_SONG_FORMAT_PSM ? TABBY_CMD_PSM_VOLUME : TABBY_CMD_IT_VOLUME;
+		c->param[0] = (uint8_t)(format == TABBY_SONG_FORMAT_PSM ? draw() : draw() % 65);
+		c->type[1] = (uint16_t)(TABBY_CMD_PSM_FX + draw() % 80);
 	} else if (format == TABBY_SONG_FORMAT_OKT) {
 		c->type[1] = (uint16_t)(TABBY_CMD_OKT_FX + draw() % 40);
 	} else {
@@ -4387,16 +5223,29 @@ static void random_samples(tabby_edit *e, const tabby_song_bank *bank)
 			s->sustain_end = draw() % (s->length + 10);
 			s->flags = draw() & 0x7F;
 			s->global_volume = (uint8_t)(draw() % 66);
-			s->volume = (uint16_t)(draw() % 260);
+			s->pan = draw() % 4 ? draw() % 510 : draw() % 2 ? UINT32_MAX : draw();
+			s->volume = (uint16_t)(draw() % 2 ? draw() % 260 : draw() % 20 ? draw() % 4081 : 4081);
 			s->c5speed = draw() % 60000;
+			s->tuning = draw() % 40 ? (int)(draw() % 3) : TABBY_TUNING_MO3;
+			s->mo3_word = draw() % 2 ? s->c5speed : draw();
+			s->mo3_transpose = (int8_t)draw();
+			s->mod_finetune = (uint8_t)draw();
+			s->mod_alt = (uint8_t)(draw() % 3);
 			if (draw() % 20 == 0)
 				s->flags |= TABBY_SAMPLE_ADLIB;
 		}
 		if (draw() % 2) {
 			const uint32_t frames = draw() % 5 ? 1 + draw() % 6000 : 0, flags = draw() % 8;
-			uint8_t *d = (uint8_t *)tabby_edit_sample_data(e, n, frames, flags);
+			static int16_t lent[4 * 6000 / 2];
+			uint8_t *d = NULL;
 			size_t bytes = (size_t)frames << ((flags & 1) + (flags >> 1 & 1)), b;
 
+			for (b = 0; !lent[0] && b < sizeof(lent) / sizeof(lent[0]); b++)
+				lent[b] = (int16_t)(draw() | 1);
+			if (frames && draw() % 3 == 0)
+				tabby_edit_sample_borrow(e, n, (const int8_t *)lent + 2 * (draw() % 2 * (sizeof(lent) - bytes) / 2), frames, flags);
+			else
+				d = (uint8_t *)tabby_edit_sample_data(e, n, frames, flags);
 			for (b = 0; d && b < bytes; b++)
 				d[b] = (uint8_t)draw();
 		}
@@ -4421,13 +5270,13 @@ static void random_settings(tabby_edit *e)
 	if (draw() % 4 == 0)
 		s->compat ^= draw() & TABBY_COMPAT_ALL;
 	if (draw() % 3 == 0) {
-		s->speed = (uint8_t)(1 + draw() % 9);
-		s->tempo = (uint8_t)(31 + draw() % 225);
-		s->global_volume = (uint16_t)(draw() % 129);
+		s->speed = (uint8_t)(draw() % 20 ? 1 + draw() % 9 : 0);
+		s->tempo = (uint8_t)(draw() % 20 ? 31 + draw() % 225 : draw() % 31);
+		s->global_volume = (uint16_t)(draw() % (draw() % 8 ? 129 : 512));
 	}
 	if (draw() % 3 == 0) {
-		s->mixing_volume = (uint8_t)(draw() % 129);
-		s->pan_separation = (uint8_t)(draw() % 129);
+		s->mixing_volume = (uint8_t)(draw() % 256);
+		s->pan_separation = (uint8_t)(draw() % 256);
 	}
 	if (draw() % 3 == 0)
 		s->restart = (uint16_t)(draw() % 4);
@@ -4749,12 +5598,20 @@ static void raw_header(const char *path)
 		CHECK(c->raw_pan == (c->pan == 200 ? 0x2C : 0x22), "%s: raw pan %d", path, c->raw_pan);
 	else if (format == TABBY_SONG_FORMAT_MTM)
 		CHECK(c->raw_pan == (c->pan == 200 ? 12 : 2), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_FAR)
+		CHECK(c->raw_pan == ((was.raw_pan & 0xF0) | (c->pan == 200 ? 12 : 2)), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_MDL)
+		CHECK(c->raw_pan == ((was.raw_pan & 128) | (c->pan == 200 ? 100 : 20)), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_PSM)
+		CHECK(c->raw_pan == (c->pan == 200 ? 72 : 168), "%s: raw pan %d", path, c->raw_pan);
+	else if (format == TABBY_SONG_FORMAT_PSM16)
+		CHECK(c->raw_pan == ((was.raw_pan & 0xF0) | (c->pan == 200 ? 3 : 13)), "%s: raw pan %d", path, c->raw_pan);
 	else if (format == TABBY_SONG_FORMAT_ULT)
 		CHECK(c->raw_pan == (h[0] < 3 ? was.raw_pan : c->pan == 200 ? 12 : 2), "%s: raw pan %d", path, c->raw_pan);
 	else if (format == TABBY_SONG_FORMAT_MO3 && n >= 422)
 		CHECK(h[13] == s->speed && h[86] == (surround ? 127 : c->pan), "%s: the MO3's header", path);
 	EDIT_SONG(song.sequence, ch->flags ^= TABBY_CHANNEL_MUTED);
-	if (format == TABBY_SONG_FORMAT_IT)
+	if (format == TABBY_SONG_FORMAT_IT || format == TABBY_SONG_FORMAT_MDL)
 		CHECK((c->raw_pan >> 7) == (c->flags & TABBY_CHANNEL_MUTED), "%s: the muted flag's bit", path);
 	tabby_song_release(&song);
 }
@@ -5154,6 +6011,520 @@ static void fuzz(int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Sample volumes past IT's 256, which FAR and PSM songs have */
+
+static const uint16_t loud[] = { 256, 257, 512, 1020, 3840, 4080 };
+#define LOUD (sizeof(loud) / sizeof(loud[0]))
+
+/* Two songs from the start of a new player each, for as long as the notes of a short song */
+static int starts_alike(const struct tabby_song *a, const struct tabby_song *b, int ruleset)
+{
+	tabby_player *p = player_on(a, ruleset, 0, NULL), *q = player_on(b, ruleset, 0, NULL);
+	int m, same = p && q;
+
+	for (m = 0; same && m < 30; m++)
+		same = same_call(p, q, 2048);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	return same;
+}
+
+/* How a host sends a sample's record: the whole of it, or the values it has names for, with the C5
+ * speed for the pitch */
+enum { SEND_WHOLE, SEND_PLAIN, SEND_WAYS };
+
+/* Puts sample n of from into slot at. Lent points are lent again. */
+static void send_sample(tabby_edit *e, const tabby_song_bank *from, uint32_t n, uint32_t at, int way)
+{
+	const struct tabby_song_sample *s = tabby_song_bank_sample(from, n);
+	struct tabby_song_sample *t = tabby_edit_sample(e, at);
+	const uint32_t form = (s->flags & TABBY_SAMPLE_16BIT ? TABBY_DATA_16BIT : 0) | (s->flags & TABBY_SAMPLE_STEREO
+		? TABBY_DATA_STEREO : 0);
+
+	if (way == SEND_WHOLE) {
+		*t = *s;
+	} else {
+		t->flags = s->flags;
+		t->loop_start = s->loop_start;
+		t->loop_end = s->loop_end;
+		t->sustain_start = s->sustain_start;
+		t->sustain_end = s->sustain_end;
+		t->c5speed = s->c5speed;
+		t->volume = s->volume;
+		t->global_volume = s->global_volume;
+		t->pan = s->pan;
+		t->vib_type = s->vib_type;
+		t->vib_rate = s->vib_rate;
+		t->vib_depth = s->vib_depth;
+		t->vib_speed = s->vib_speed;
+		memcpy(t->adlib, s->adlib, sizeof(t->adlib));
+		strcpy(t->name, s->name);
+		strcpy(t->filename, s->filename);
+	}
+	if (s->flags & TABBY_SAMPLE_ADLIB)
+		return;
+	if (!s->data)
+		tabby_edit_sample_data(e, at, 0, 0);
+	else if (s->ownership == TABBY_POINTS_BORROWED)
+		tabby_edit_sample_borrow(e, at, s->data, s->length, form);
+	else
+		memcpy(tabby_edit_sample_data(e, at, s->length, form), s->data, (size_t)s->length * tabby_song_frame_bytes(s));
+}
+
+/* The first sample of a that isn't sample map[n - 1] of b, in what an import sets and an edit can, or
+ * 0. One without a waveform only keeps its length, flags and loops as long as no edit sends it. */
+static uint32_t other_sample(const struct tabby_song *a, const struct tabby_song *b, const uint32_t *map)
+{
+	uint32_t n;
+
+	for (n = 1; n <= tabby_song_bank_count(a->bank); n++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(a->bank, n), *t = tabby_song_bank_sample(b->bank, map[n - 1]);
+
+		if (!t || s->volume != t->volume || s->global_volume != t->global_volume
+		    || (s->data && s->c5speed != t->c5speed) || s->pan != t->pan || s->origin != t->origin || !s->data != !t->data
+		    || (s->data && !(s->flags & TABBY_SAMPLE_ADLIB) && (s->flags != t->flags || s->length != t->length || s->loop_start != t->loop_start
+				|| s->loop_end != t->loop_end || s->sustain_start != t->sustain_start || s->sustain_end != t->sustain_end))
+		    || strcmp(s->name, t->name) != 0)
+			return n;
+	}
+	return 0;
+}
+
+/* The same in what BASS plays. *retuned gets whether it plays a sample at another pitch because an
+ * MO3's form of its tuning wasn't sent along. */
+static uint32_t other_record(const struct tabby_song *a, const struct tabby_song *b, int ruleset, const uint32_t *map,
+	int *retuned)
+{
+	struct tabby_song_mem mem;
+	struct tabby_bass_song x, y;
+	uint32_t i, n = other_sample(a, b, map);
+
+	*retuned = 0;
+	if (n || ruleset == TABBY_SONG_RULES_IT)
+		return n;
+	mem.a = *tabby_song_libc_allocator();
+	mem.bytes = 0;
+	if (tabby_bass_derive(a->sequence, ruleset, &mem, &x) != 0)
+		return 0;
+	if (tabby_bass_derive(b->sequence, ruleset, &mem, &y) != 0) {
+		tabby_bass_free(&x);
+		return 0;
+	}
+	for (i = 0; !n && i < tabby_song_bank_count(a->bank) && i < x.sample_count; i++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(a->bank, i + 1);
+		const struct tabby_song_sample *t = tabby_song_bank_sample(b->bank, map[i]);
+		struct tabby_bass_sample u = x.samples[i];
+
+		/* BASS doesn't get to every sample of a damaged XM, and an edited one is always there */
+		if (!s->data || (s->flags & TABBY_SAMPLE_ADLIB) || (s->origin == TABBY_SONG_FORMAT_XM && !s->xm_reached))
+			continue;
+		/* only an IT plays a global volume, and an XM's vibrato is its instrument's */
+		if (!(x.flags & TABBY_BF_IT))
+			u.gvol = y.samples[map[i] - 1].gvol;
+		if (!(x.flags & TABBY_BF_NOT_XM)) {
+			u.depth = y.samples[map[i] - 1].depth;
+			u.rate = y.samples[map[i] - 1].rate;
+		}
+		/* an MO3's form of the tuning and a MOD's volume byte past 64 only go with the whole record */
+		if (s->tuning == TABBY_TUNING_MO3 && t->tuning != TABBY_TUNING_MO3) {
+			*retuned |= u.tune != y.samples[map[i] - 1].tune || u.relnote != y.samples[map[i] - 1].relnote;
+			u.tune = y.samples[map[i] - 1].tune;
+			u.relnote = y.samples[map[i] - 1].relnote;
+		}
+		/* BASS leaves out the high half of an MTM's finetune byte, which its C5 speed doesn't show */
+		if (s->tuning == TABBY_TUNING_MOD && s->mod_finetune > 15 && t->tuning == TABBY_TUNING_HZ) {
+			u.tune = y.samples[map[i] - 1].tune;
+			u.relnote = y.samples[map[i] - 1].relnote;
+		}
+		if (s->raw_volume > 64 && t->raw_volume != s->raw_volume && s->volume == t->volume)
+			u.vol = y.samples[map[i] - 1].vol;
+		if (!same_bass_sample(&u, &y.samples[map[i] - 1]))
+			n = i + 1;
+	}
+	tabby_bass_free(&y);
+	tabby_bass_free(&x);
+	return n;
+}
+
+#define SLOTS 1024
+
+static uint32_t neighbor(uint32_t n, uint32_t count)
+{
+	const uint32_t to = ((n - 1) ^ 1) + 1;
+
+	return to <= count ? to : n;
+}
+
+/* The song's samples in other slots, sent there by the host: a slot in front, which goes again,
+ * neighbors that trade places and trade back, and a copy of each one after the last. Each keeps
+ * its pitch and the rest, and in the end the song is the import. */
+static void move_slots(const char *path, const struct tabby_song *a, struct tabby_song *b, int ruleset, const char *r, int way)
+{
+	static const char *const what[] = { "a slot in front", "without it", "a trade", "a trade back", "copies" };
+	static uint32_t from[SLOTS], map[SLOTS];
+	const uint32_t count = tabby_song_bank_count(a->bank);
+	const char *how = way == SEND_WHOLE ? "whole" : "plain";
+	tabby_edit *e;
+	uint32_t n;
+	int step, error, retuned;
+
+	/* a number past the bank would name one of the new slots */
+	for (step = names_missing(a) ? 2 : 0; step < (names_missing(a) ? 4 : 5); step++) {
+		CHECK(tabby_edit_begin(&e, b->sequence) == TABBY_SONG_OK, "%s", path);
+		if (step < 2) {
+			for (n = 0; n < count + !step; n++)
+				from[n] = step ? n + 2 : n;
+			tabby_edit_map_samples(e, from, n, 1);
+		}
+		for (n = 1; n <= count; n++) {
+			map[n - 1] = step == 0 ? n + 1 : step == 2 ? neighbor(n, count) : step == 4 ? count + n : n;
+			if (step == 0 || step == 4)
+				send_sample(e, a->bank, n, map[n - 1], way);
+			else if (step == 2 || step == 3)
+				send_sample(e, b->bank, n, neighbor(n, count), way);
+		}
+		error = tabby_edit_apply(e, NULL, NULL, NULL);
+		CHECK(error == TABBY_SONG_OK, "%s %s: %s gave %d", path, r, what[step], error);
+		if (error != TABBY_SONG_OK)
+			return;
+		n = other_record(a, b, ruleset, map, &retuned);
+		CHECK(!retuned || way != SEND_WHOLE, "%s %s: another pitch after %s", path, r, what[step]);
+		CHECK(!n, "%s %s: sample %u after %s, sent %s", path, r, (unsigned)n, what[step], how);
+		CHECK(step == 2 || retuned || starts_alike(a, b, ruleset), "%s %s: the song after %s, sent %s", path, r, what[step], how);
+	}
+}
+
+/* The settings, channels, macros and message of one song into another */
+static void send_settings(tabby_edit *e, const struct tabby_song *a)
+{
+	const tabby_song_sequence *q = a->sequence;
+	size_t length;
+	const char *message = tabby_song_sequence_message(q, &length);
+	int n;
+
+	*tabby_edit_settings(e) = q->settings;
+	for (n = 0; n < TABBY_SONG_CHANNELS; n++)
+		*tabby_edit_channel(e, n) = q->channels[n];
+	memcpy(tabby_edit_macros(e), q->macros, sizeof(q->macros));
+	tabby_edit_message(e, message, length);
+}
+
+/* Whether a pattern of an IT file has a byte on a channel whose cells show nothing. BASS counts
+ * the channel, as long as the pattern stays as it is. */
+static int hides_channels(const tabby_song_sequence *q)
+{
+	uint32_t p, c;
+	int32_t r;
+
+	for (p = 0; q->profile.format == TABBY_SONG_FORMAT_IT && p < tabby_song_sequence_pattern_slots(q); p++) {
+		uint64_t shown = 0;
+		struct tabby_song_cell cell;
+
+		for (r = 0; r < tabby_song_pattern_rows(q, p); r++)
+			for (c = 0; c < 64; c++) {
+				tabby_song_cell_get(q, p, (uint32_t)r, c, &cell);
+				if (cell.instrument || cell.type[1] != TABBY_CMD_NONE)
+					shown |= (uint64_t)1 << c;
+			}
+		if (q->patterns[p].written & ~shown)
+			return 1;
+	}
+	return 0;
+}
+
+/* The whole song sent again: over itself, or with wipe over one that has no samples and whose
+ * patterns, orders and settings are others */
+static void resend_song(const char *path, const struct tabby_song *a, struct tabby_song *b, int ruleset, const char *r, int way,
+	int wipe)
+{
+	static uint32_t map[SLOTS];
+	const uint32_t count = tabby_song_bank_count(a->bank);
+	const char *what = wipe ? "rebuilt" : "sent again", *how = way == SEND_WHOLE ? "whole" : "plain";
+	tabby_edit *e;
+	uint32_t n, p;
+	int error, retuned;
+
+	/* a pattern stored with 0 rows is something no edit makes */
+	for (p = 0; p < tabby_song_sequence_pattern_slots(a->sequence); p++)
+		if (tabby_song_pattern_rows(a->sequence, p) == 0)
+			return;
+	if (wipe && hides_channels(a->sequence))
+		return;
+	if (wipe) {
+		struct tabby_song_settings *st;
+
+		wreck(b->sequence);
+		tabby_edit_begin(&e, b->sequence);
+		tabby_edit_map_samples(e, NULL, 0, 0);
+		st = tabby_edit_settings(e);
+		st->speed = st->speed == 9 ? 8 : 9;
+		st->tempo = st->tempo == 99 ? 98 : 99;
+		st->global_volume = st->global_volume == 70 ? 72 : 70;
+		st->mixing_volume = st->mixing_volume == 71 ? 73 : 71;
+		st->pan_separation = st->pan_separation == 72 ? 74 : 72;
+		st->restart = 0;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && !tabby_song_bank_count(b->bank), "%s: wiping", path);
+	}
+	tabby_edit_begin(&e, b->sequence);
+	for (n = 1; n <= count; n++) {
+		send_sample(e, a->bank, n, n, way);
+		map[n - 1] = n;
+	}
+	for (n = 1; a->instruments && n <= tabby_song_instruments_count(a->instruments); n++)
+		if (tabby_song_instruments_get(a->instruments, n))
+			*tabby_edit_instrument(e, n) = *tabby_song_instruments_get(a->instruments, n);
+	send_settings(e, a);
+	error = tabby_edit_apply(e, NULL, NULL, NULL);
+	CHECK(error == TABBY_SONG_OK, "%s %s: the song %s, %s, gave %d", path, r, what, how, error);
+	if (error != TABBY_SONG_OK)
+		return;
+	CHECK(restore(b->sequence, a->sequence) == TABBY_SONG_OK, "%s: restore", path);
+	n = other_record(a, b, ruleset, map, &retuned);
+	CHECK(!retuned || way != SEND_WHOLE, "%s %s: another pitch in the song %s", path, r, what);
+	CHECK(!n, "%s %s: sample %u of the song %s, %s", path, r, (unsigned)n, what, how);
+	CHECK(retuned || starts_alike(a, b, ruleset), "%s %s: the song %s, %s", path, r, what, how);
+}
+
+/* An MO3 sample's record in a new slot, and what becomes of the form of its tuning */
+static void copy_own_tuning(const char *path, struct tabby_song *b, const char *r)
+{
+	const struct tabby_song_sample was = tabby_song_bank_count(b->bank) ? *tabby_song_bank_sample(b->bank, 1)
+		: (struct tabby_song_sample){ 0 };
+	const uint32_t to = tabby_song_bank_count(b->bank) + 1;
+	const struct tabby_song_sample *now;
+	struct tabby_song_sample *t;
+	tabby_edit *e;
+	int k;
+
+	if (was.tuning != TABBY_TUNING_MO3)
+		return;
+	/* as it is, with a C5 speed that the word doesn't give, and from an MO3 of another kind */
+	for (k = 0; k < 3; k++) {
+		tabby_edit_begin(&e, b->sequence);
+		t = tabby_edit_sample(e, to + (uint32_t)k);
+		*t = was;
+		if (k == 1)
+			t->c5speed = was.c5speed / 2 + 1000;
+		if (k == 2)
+			t->made_from = was.made_from == TABBY_SONG_FORMAT_XM ? TABBY_SONG_FORMAT_IT : TABBY_SONG_FORMAT_XM;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s %s: an MO3's record %d in a new slot", path, r, k);
+		now = tabby_song_bank_sample(b->bank, to + (uint32_t)k);
+		CHECK(now->c5speed == (k == 1 ? was.c5speed / 2 + 1000 : was.c5speed) && now->tuning == (k ? TABBY_TUNING_HZ : TABBY_TUNING_MO3)
+			&& (k || (now->mo3_word == was.mo3_word && now->mo3_transpose == was.mo3_transpose)),
+			"%s %s: record %d: form %d, %u Hz", path, r, k, now->tuning, (unsigned)now->c5speed);
+	}
+	/* and the slots go again */
+	tabby_edit_begin(&e, b->sequence);
+	{
+		static uint32_t from[SLOTS];
+		uint32_t n;
+
+		for (n = 0; n < to - 1; n++)
+			from[n] = n + 1;
+		tabby_edit_map_samples(e, from, to - 1, 0);
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s %s: without the copies", path, r);
+}
+
+/* What an import gives can be sent back in an edit, anywhere in the song. Three things can't be
+ * the same by rule:
+ * - The form that an MO3 stores its tunings in goes with the whole record. A sample sent to another
+ *   slot with only the C5 speed can have another pitch under the BASS rules, and there the sound
+ *   isn't compared.
+ * - An IT's pattern can have bytes on a channel whose cells show nothing, which BASS counts and a
+ *   cell can't say. Such a song is only sent over itself, not rebuilt.
+ * - After a key off in instrument mode, BASS 1.8 can take sample 1, or one of the next instrument's, for
+ *   the playing one, so a slot in front of the samples changes what it plays. The files given here
+ *   don't have that. */
+static void resend(int n, char **files)
+{
+	unsigned long songs = 0;
+	int i, k, m, way;
+
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song a, b;
+			tabby_player *p = open_song(files[i], rules[k].ruleset, 0, &a);
+
+			if (!p)
+				continue;
+			tabby_player_destroy(p);
+			if (tabby_song_bank_count(a.bank) > SLOTS / 2 - 2) {
+				tabby_song_release(&a);
+				continue;
+			}
+			songs++;
+			for (way = 0; way < SEND_WAYS; way++)
+				for (m = 0; m < 3; m++) {
+					if (import(files[i], rules[k].ruleset, NULL, &b) != TABBY_SONG_OK)
+						continue;
+					if (m == 0)
+						copy_own_tuning(files[i], &b, rules[k].name);
+					if (m == 2)
+						move_slots(files[i], &a, &b, rules[k].ruleset, rules[k].name, way);
+					else
+						resend_song(files[i], &a, &b, rules[k].ruleset, rules[k].name, way, m);
+					tabby_song_release(&b);
+				}
+			tabby_song_release(&a);
+		}
+	if (!bad)
+		printf("     %lu songs\n", songs);
+}
+
+/* The byte the sample's format stores for a volume */
+static int stored_volume(int origin, int volume)
+{
+	const int v = origin == TABBY_SONG_FORMAT_FAR ? volume / 16 : origin == TABBY_SONG_FORMAT_PSM ? (volume - 1) / 2
+		: origin == TABBY_SONG_FORMAT_ULT || origin == TABBY_SONG_FORMAT_MDL ? volume : volume / 4;
+	const int most = origin == TABBY_SONG_FORMAT_MOD || origin == TABBY_SONG_FORMAT_XM || origin == TABBY_SONG_FORMAT_MO3
+		|| origin == TABBY_SONG_FORMAT_PSM16 || origin == TABBY_SONG_FORMAT_669 || origin == TABBY_SONG_FORMAT_OKT ? 64 : 255;
+
+	return v < most ? v : most;
+}
+
+/* A song of one note on a full-scale square wave, with nothing turned down */
+static void loud_song(struct tabby_song *song, int ruleset, const char *r)
+{
+	int16_t *d;
+	tabby_edit *e;
+	uint32_t f;
+
+	instrument_song(song, ruleset);
+	EDIT_SONG(song->sequence, (st->global_volume = 128, st->mixing_volume = 128, ch->volume = 64));
+	EDIT_INSTRUMENT(*song, 1, in->global_volume = 128);
+	tabby_edit_begin(&e, song->sequence);
+	d = (int16_t *)tabby_edit_sample_data(e, 1, RAMP, TABBY_DATA_16BIT);
+	for (f = 0; f < RAMP; f++)
+		d[f] = f / 50 % 2 ? 32767 : -32768;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the square wave", r);
+}
+
+static void set_volume(struct tabby_song *song, uint16_t volume, int want, const char *what)
+{
+	tabby_edit *e;
+	int err;
+
+	tabby_edit_begin(&e, song->sequence);
+	tabby_edit_sample(e, 1)->volume = volume;
+	err = tabby_edit_apply(e, NULL, NULL, NULL);
+	CHECK(err == want, "%s: volume %d gave %d", what, volume, err);
+}
+
+static void volumes(int n, char **files)
+{
+	static uint8_t state[1 << 20];
+	static uint32_t map[200];
+	unsigned long songs = 0, past = 0;
+	size_t j;
+	int i, k, m;
+
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song a, b, it[2];
+			tabby_player *p = open_song(files[i], rules[k].ruleset, 0, &a);
+			uint32_t count, s, top = 0;
+
+			if (!p)
+				continue;
+			tabby_player_destroy(p);
+			count = tabby_song_bank_count(a.bank);
+			if (!count || count > 200) {
+				tabby_song_release(&a);
+				continue;
+			}
+			songs++;
+			for (s = 1; s <= count; s++) {
+				const struct tabby_song_sample *t = tabby_song_bank_sample(a.bank, s);
+
+				past += t->volume > 256;
+				map[s - 1] = s;
+				if (t->data && (!top || t->volume > tabby_song_bank_sample(a.bank, top)->volume))
+					top = s;
+			}
+			/* the loudest with a waveform, copied into an IT: a held note there is as loud as IT's loudest */
+			for (m = 0; m < 2 && top; m++) {
+				tabby_edit *e;
+
+				ramp_song(&it[m], rules[k].ruleset);
+				tabby_edit_begin(&e, it[m].sequence);
+				send_sample(e, a.bank, top, 1, SEND_WHOLE);
+				if (m && tabby_edit_sample(e, 1)->volume > 256)
+					tabby_edit_sample(e, 1)->volume = 256;
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: copying sample %u", files[i], (unsigned)top);
+			}
+			if (top) {
+				CHECK(tabby_song_bank_sample(it[0].bank, 1)->volume == tabby_song_bank_sample(a.bank, top)->volume
+					&& starts_alike(&it[0], &it[1], rules[k].ruleset), "%s %s: the copy in an IT", files[i], rules[k].name);
+				tabby_song_release(&it[0]);
+				tabby_song_release(&it[1]);
+			}
+			/* each volume edited into the song, against the same record without an edit */
+			for (j = 0; j < LOUD && top && !bad; j++) {
+				tabby_edit *e;
+				struct tabby_song_sample *t;
+
+				import(files[i], rules[k].ruleset, NULL, &b);
+				tabby_edit_begin(&e, b.sequence);
+				tabby_edit_sample(e, top)->volume = loud[j];
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: volume %d", files[i], loud[j]);
+				t = &a.bank->samples[top - 1];
+				if (t->volume != loud[j])
+					t->raw_volume = (uint8_t)stored_volume(t->origin, loud[j]);
+				t->volume = loud[j];
+				CHECK(!other_sample(&a, &b, map) && t->raw_volume == b.bank->samples[top - 1].raw_volume && starts_alike(&a, &b, rules[k].ruleset), "%s %s: volume %d in the song", files[i],
+					rules[k].name, loud[j]);
+				tabby_song_release(&b);
+			}
+			tabby_song_release(&a);
+		}
+	/* a held note with everything at its loudest */
+	for (k = 0; k < RULES && !bad; k++)
+		for (j = 0; j < LOUD; j++) {
+			struct tabby_song song[2];
+			tabby_player *p[2], *late;
+			struct tabby_player_voice v[2];
+			size_t size;
+
+			for (m = 0; m < 2; m++) {
+				loud_song(&song[m], rules[k].ruleset, rules[k].name);
+				set_volume(&song[m], m ? 256 : loud[j], TABBY_SONG_OK, rules[k].name);
+				p[m] = player_on(&song[m], rules[k].ruleset, 0, NULL);
+			}
+			for (m = 0; m < 20; m++)
+				CHECK(same_call(p[0], p[1], 1024), "%s: volume %d isn't 256 in call %d", rules[k].name, loud[j], m);
+			for (m = 0; m < 2; m++)
+				CHECK(look(p[m], &v[m], 1) == 1, "%s: the held note", rules[k].name);
+			CHECK(v[0].volume == 64 && v[0].final_volume == v[1].final_volume && v[0].final_volume > 0 && v[0].final_volume <= 65535,
+				"%s: volume %d: %d, final %d", rules[k].name, loud[j], v[0].volume, v[0].final_volume);
+			/* a state holds the voice's volume */
+			if (!k) {
+				size = tabby_player_save_state(p[0], state, sizeof(state));
+				late = player_on(&song[0], rules[k].ruleset, 0, NULL);
+				CHECK(size && tabby_player_load_state(late, state, size) == TABBY_PLAYER_OK, "a state at volume %d", loud[j]);
+				for (m = 0; m < 20; m++)
+					CHECK(same_call(p[0], late, 1024), "after the state at volume %d", loud[j]);
+				tabby_player_destroy(late);
+			}
+			for (m = 0; m < 2; m++) {
+				tabby_player_destroy(p[m]);
+				tabby_song_release(&song[m]);
+			}
+		}
+	/* past what any import gives */
+	{
+		struct tabby_song song;
+
+		loud_song(&song, TABBY_SONG_RULES_IT, "it");
+		set_volume(&song, 4081, TABBY_SONG_ERR_ARGUMENT, "it");
+		set_volume(&song, 65535, TABBY_SONG_ERR_ARGUMENT, "it");
+		tabby_song_release(&song);
+	}
+	if (!bad)
+		printf("     %lu songs, %lu samples past 256\n", songs, past);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Threads: two players on one song, each rendered by a thread of its own at
  * the same time, while this thread stages and prepares, commits under the
  * lock, and makes and destroys more players */
@@ -5259,7 +6630,7 @@ static void threads(int n, char **files)
 /* One IT cell in the source form (SPEC-edit 3.4) */
 
 static const char *const format_names[] = {
-	"none", "it", "s3m", "xm", "mod", "mo3", "mtm", "669", "stm", "okt", "ult",
+	"none", "it", "s3m", "xm", "mod", "mo3", "mtm", "669", "stm", "okt", "ult", "far", "mdl", "psm", "psm16",
 };
 
 /* A pattern staged in the source form, and what the cells read as */
@@ -5431,7 +6802,7 @@ static int put_cell(struct cell_song *s, uint32_t row, uint32_t channel, const s
 	else
 		s->differs++;
 	read = read_cell(s, &got, row, channel);
-	if (!reads_equal(&read, it, it->type[1] || (from && s->format != TABBY_SONG_FORMAT_MO3 && s->format != TABBY_SONG_FORMAT_ULT
+	if (!reads_equal(&read, it, it->type[1] || (from && s->format != TABBY_SONG_FORMAT_MO3 && s->format != TABBY_SONG_FORMAT_ULT && s->format != TABBY_SONG_FORMAT_MDL
 	    && s->format != TABBY_SONG_FORMAT_XM && s->format != TABBY_SONG_FORMAT_669)))
 		complain(s, "it reads as another cell", it, &got, from, r);
 	if (!tabby_song_cell_ok(&got, s->format, s->from, TABBY_FORM_SOURCE))
@@ -5516,6 +6887,10 @@ static void source_cells(struct cell_song *s, int all)
 	case TABBY_SONG_FORMAT_STM: base = TABBY_CMD_STM_FX; n = 16; break;
 	case TABBY_SONG_FORMAT_OKT: base = TABBY_CMD_OKT_FX; n = 36; break;
 	case TABBY_SONG_FORMAT_ULT: base = TABBY_CMD_ULT_FX; n = 16; break;
+	case TABBY_SONG_FORMAT_FAR: base = TABBY_CMD_FAR_FX; n = 16; break;
+	case TABBY_SONG_FORMAT_MDL: base = TABBY_CMD_MDL_FX; n = 22; break;
+	case TABBY_SONG_FORMAT_PSM:
+	case TABBY_SONG_FORMAT_PSM16: base = TABBY_CMD_PSM_FX; n = 0x4C; break;
 	case TABBY_SONG_FORMAT_MO3: base = TABBY_CMD_MO3 + 3; n = 51; break;
 	}
 	if (f == TABBY_SONG_FORMAT_S3M) {
@@ -5571,9 +6946,30 @@ static void source_cells(struct cell_song *s, int all)
 						c = make_cell(0, 0, base + v, q, base + k, p);
 						there_and_back(s, &c);
 					}
-			} else if (f == TABBY_SONG_FORMAT_669 || f == TABBY_SONG_FORMAT_STM) {
+			} else if (f == TABBY_SONG_FORMAT_MDL) {
+				for (v = 0; v < 22; v++)
+					for (q = all ? 0 : (int)(draw() % 211); q < 256; q += all ? 1 : 211) {
+						c = make_cell(0, 0, base + v, q, base + k, p);
+						if ((p + q) % 3 == 0) {
+							c.type[2] = TABBY_CMD_MDL_VOLUME;
+							c.param[2] = (uint8_t)(1 + (p + q) % 255);
+						}
+						there_and_back(s, &c);
+					}
+			} else if (f == TABBY_SONG_FORMAT_PSM) {
+				c = make_cell(0, 0, TABBY_CMD_PSM_VOLUME, p, base + k, p);
+				there_and_back(s, &c);
+			} else if (f == TABBY_SONG_FORMAT_PSM16 || f == TABBY_SONG_FORMAT_669 || f == TABBY_SONG_FORMAT_STM) {
 				c = make_cell(0, 0, TABBY_CMD_IT_VOLUME, p % 65, base + k, p);
 				there_and_back(s, &c);
+			} else if (f == TABBY_SONG_FORMAT_FAR) {
+				/* the break as well, once */
+				c = make_cell(0, 0, TABBY_CMD_FAR_VOLUME, p, k ? base + k : TABBY_CMD_IT_LETTER('C'), 0);
+				there_and_back(s, &c);
+				for (q = 0; q < 256; q += 7) {
+					c = make_cell(0, 0, TABBY_CMD_FAR_VOLUME, q, base + k, p);
+					there_and_back(s, &c);
+				}
 			}
 		}
 	if (f == TABBY_SONG_FORMAT_XM)
@@ -5689,6 +7085,13 @@ static void random_source_cell(struct cell_song *s, struct tabby_song_cell *c)
 	case TABBY_SONG_FORMAT_669: *c = make_cell(note, ins, 0, 0, TABBY_CMD_669_FX + n % 9, p % 16); break;
 	case TABBY_SONG_FORMAT_STM: *c = make_cell(note, ins, 0, 0, TABBY_CMD_STM_FX + n % 11, p); break;
 	case TABBY_SONG_FORMAT_OKT: *c = make_cell(note, ins, 0, 0, TABBY_CMD_OKT_FX + n % 32, p); break;
+	case TABBY_SONG_FORMAT_FAR: *c = make_cell(note, ins, TABBY_CMD_FAR_VOLUME, p, TABBY_CMD_FAR_FX + n % 16, (n >> 8) % 16); break;
+	case TABBY_SONG_FORMAT_MDL: *c = make_cell(note, ins, TABBY_CMD_MDL_FX + n % 16, p, TABBY_CMD_MDL_FX + (n >> 8) % 22, p); break;
+	case TABBY_SONG_FORMAT_PSM:
+	case TABBY_SONG_FORMAT_PSM16:
+		*c = make_cell(note, ins, s->format == TABBY_SONG_FORMAT_PSM ? TABBY_CMD_PSM_VOLUME : TABBY_CMD_IT_VOLUME, p % 65,
+			TABBY_CMD_PSM_FX + n % 0x4A, p);
+		break;
 	case TABBY_SONG_FORMAT_ULT: *c = make_cell(note, ins, TABBY_CMD_ULT_FX + n % 16, p, TABBY_CMD_ULT_FX + (n >> 8) % 16, p); break;
 	case TABBY_SONG_FORMAT_S3M: *c = make_cell(note, ins, draw() % 2 ? TABBY_CMD_IT_VOLUME : 0, p % 65, TABBY_CMD_IT_A + n % 23, p); break;
 	default: *c = make_cell(note, ins, TABBY_CMD_MO3 + 3 + n % 50, p, draw() % 2 ? TABBY_CMD_MO3 + 3 + (n >> 8) % 50 : 0, p); break;
@@ -5914,7 +7317,9 @@ static void it_cell_tests(int n, char **files, int all)
 				cells_in_place(files[i], &short_mtm);
 		/* one song of each format, which BASS plays if it can */
 		if (seen[format] || (!(plays & (1u << TABBY_SONG_RULES_BASS20))
-		    && format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT && format != TABBY_SONG_FORMAT_ULT))
+		    && format != TABBY_SONG_FORMAT_669 && format != TABBY_SONG_FORMAT_STM && format != TABBY_SONG_FORMAT_OKT && format != TABBY_SONG_FORMAT_ULT
+		    && format != TABBY_SONG_FORMAT_FAR && format != TABBY_SONG_FORMAT_MDL
+		    && format != TABBY_SONG_FORMAT_PSM && format != TABBY_SONG_FORMAT_PSM16))
 			continue;
 		seen[format] = 1;
 		if (format == TABBY_SONG_FORMAT_669 || format == TABBY_SONG_FORMAT_STM)
@@ -5924,9 +7329,9 @@ static void it_cell_tests(int n, char **files, int all)
 		for (k = 0; format == TABBY_SONG_FORMAT_MO3 && k < 5; k++)
 			cells_of(files[i], from[k], all);
 	}
-	for (i = TABBY_SONG_FORMAT_S3M, k = 0; i <= TABBY_SONG_FORMAT_ULT; i++)
+	for (i = TABBY_SONG_FORMAT_S3M, k = 0; i <= TABBY_SONG_FORMAT_PSM16; i++)
 		k += seen[i];
-	CHECK(k == 9, "%d of the 9 formats have a song", k);
+	CHECK(k == 13, "%d of the 13 formats have a song", k);
 	CHECK(short_mtm > 0, "no MTM with a break for its short patterns");
 }
 
@@ -7331,6 +8736,7 @@ static void note_range(void)
 {
 	static const int formats[] = { TABBY_SONG_FORMAT_IT, TABBY_SONG_FORMAT_S3M, TABBY_SONG_FORMAT_XM, TABBY_SONG_FORMAT_MOD,
 		TABBY_SONG_FORMAT_MTM, TABBY_SONG_FORMAT_669, TABBY_SONG_FORMAT_STM, TABBY_SONG_FORMAT_ULT, TABBY_SONG_FORMAT_OKT,
+		TABBY_SONG_FORMAT_FAR, TABBY_SONG_FORMAT_MDL, TABBY_SONG_FORMAT_PSM, TABBY_SONG_FORMAT_PSM16,
 		TABBY_SONG_FORMAT_MO3 };
 	static const struct { int from, last; } made[] = { { TABBY_SONG_FORMAT_IT, 120 }, { TABBY_SONG_FORMAT_XM, 132 },
 		{ TABBY_SONG_FORMAT_MOD, 189 }, { TABBY_SONG_FORMAT_S3M, 132 }, { TABBY_SONG_FORMAT_MTM, 190 } };
@@ -7338,7 +8744,7 @@ static void note_range(void)
 	int i, k, form, n;
 
 	memset(&c, 0, sizeof(c));
-	for (i = 0; i < 10; i++)
+	for (i = 0; i < (int)(sizeof(formats) / sizeof(formats[0])); i++)
 		for (k = 0; k < 5; k++)
 			for (form = 0; form < 2; form++)
 				for (n = 0; n < 0x10000; n++) {
@@ -7346,10 +8752,12 @@ static void note_range(void)
 						: formats[i] == TABBY_SONG_FORMAT_MO3 ? made[k].last : 120;
 
 					/* the special notes: an ignored one for every value of an MO3's track that isn't
-					 * a note, only the S3M's in the rest, and none of either in the IT form */
+					 * a note, only the S3M's in the rest, an MDL's key off, and none of either in the IT form */
 					const int special = formats[i] == TABBY_SONG_FORMAT_MOD && !form ? 0x10000
 						: form || formats[i] == TABBY_SONG_FORMAT_IT ? 0xFFFD
-						: formats[i] == TABBY_SONG_FORMAT_669 || formats[i] == TABBY_SONG_FORMAT_MTM ? 0x10000
+						: formats[i] == TABBY_SONG_FORMAT_669 || formats[i] == TABBY_SONG_FORMAT_MTM
+							|| formats[i] == TABBY_SONG_FORMAT_FAR ? 0x10000
+						: formats[i] == TABBY_SONG_FORMAT_MDL ? TABBY_NOTE_OFF
 						: formats[i] != TABBY_SONG_FORMAT_MO3 ? 0xFFFC : made[k].last > 133 ? 0xFFB1 : 0xFF78;
 
 					c.note = (uint16_t)n;
@@ -7770,7 +9178,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "past-bank", past_bank }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
 #endif

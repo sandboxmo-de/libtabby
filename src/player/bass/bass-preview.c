@@ -311,7 +311,7 @@ static void fill(tabby_preview *v, int r, const struct tabby_song_sample *ss, st
 	/* an AdLib sample has none and doesn't play, whatever the record held before */
 	memset(smp, 0, sizeof(*smp));
 	count = tabby_song_sample_has_edges(ss) ? tabby_song_edge_bass_list(ss, ov) : 0;
-	if (count && bass_smp_setup(smp, ss, en->b, kind->flags, ov, count)) {
+	if ((count || ss->ownership == TABBY_POINTS_LET_GO) && bass_smp_setup(smp, ss, en->b, kind->flags, ov, count)) {
 		smp->win = (int16_t *)(void *)(po->windows + (size_t)r * BASS_WINDOW_BYTES);
 		bass_smp_window(smp, en->b, ov, count);
 	}
@@ -634,6 +634,26 @@ static void follow(tabby_preview *v, const struct tabby_song_change *change)
 	}
 }
 
+static void let_go(tabby_preview *v, const struct tabby_let_go *g)
+{
+	struct bass_pool *po = pool_of(v);
+	int s, r;
+
+	for (r = 0; r < v->count; r++) {
+		const struct preview_record *rec = &v->recs[r];
+
+		if (rec->bank != g->bank || (g->n && rec->smp != g->n))
+			continue;
+		for (s = 0; g->stop && s < v->count; s++)
+			if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r && po->ch[s].v.on) {
+				enter(v, s);
+				bass_voice_stop(&po->en, &po->ch[s], 1);
+			}
+		if (tabby_lets_go(g, rec->smp))
+			po->smp[r + 1].data = NULL;
+	}
+}
+
 static size_t render(tabby_preview *v, void *out, size_t frames, int format)
 {
 	struct bass_pool *po = pool_of(v);
@@ -678,5 +698,5 @@ static void snapshot(const tabby_preview *v, int s, struct tabby_player_voice *o
 }
 
 const struct preview_rules tabby_preview_bass = {
-	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, leave, follow, render, snapshot,
+	create, destroy, options, lend, keep, mapped, load, start, tick, tick_frames, sounds, off, end, steal, join, leave, follow, let_go, render, snapshot,
 };

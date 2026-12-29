@@ -17,6 +17,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 struct xm_header {
@@ -154,6 +155,11 @@ static void make_cell(struct tabby_song_cell *c, int n, int i, int v, int e, int
 /* ------------------------------------------------------------------------ */
 /* The header (1, 2) */
 
+uint32_t tabby_xm_c5speed(int steps)
+{
+	return (uint32_t)trunc(8363.0 * sb_f64_exp2((double)steps / 1536.0));
+}
+
 static int read_header(struct tabby_rd *rd, struct xm_header *h)
 {
 	uint32_t *words[10];
@@ -198,10 +204,9 @@ static void header_to_model(struct xm *x)
 	st->flags = TABBY_SONG_OLD_EFFECTS | TABBY_SONG_COMPAT_GXX | TABBY_SONG_INSTRUMENTS;
 	if (h->flags & 1)
 		st->flags |= TABBY_SONG_LINEAR;
-	st->speed = (uint8_t)(h->tempo == 0 ? 255 : h->tempo > 255 ? 255 : h->tempo);
-	st->tempo = (uint8_t)(h->bpm < 31 ? 31 : h->bpm > 255 ? 255 : h->bpm);
 	st->raw_speed = (uint16_t)h->tempo;
 	st->raw_tempo = (uint16_t)h->bpm;
+	tabby_song_header_values(st, TABBY_SONG_FORMAT_XM, 0);
 	st->global_volume = 128;
 	st->mixing_volume = 48;
 	st->raw_global_volume = 128;
@@ -583,8 +588,7 @@ static uint32_t read_sample_headers(struct xm *x, uint32_t n0, uint32_t m, int32
 		s->raw_pan = (uint8_t)(b & 0xFF);
 		s->relative_note = (int8_t)(uint8_t)(tabby_rd_byte(rd) & 0xFF);
 		s->tuning = TABBY_TUNING_XM;
-		s->c5speed = (uint32_t)trunc(8363.0 * pow(2.0,
-			(double)(s->relative_note * 128 + s->finetune) / 1536.0));
+		s->c5speed = tabby_xm_c5speed(s->relative_note * 128 + s->finetune);
 		b = tabby_rd_byte(rd);
 		x->adpcm[n] = b == 0xAD && !(s->flags & (TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO));
 		tabby_rd_read(rd, name, 22);

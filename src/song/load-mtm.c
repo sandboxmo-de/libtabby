@@ -12,7 +12,6 @@
  * 64 rows, a track that isn't in the file is empty where the IT rules refuse
  * the file, and 1.8 takes a last order past the list's end at its word. */
 
-#include <math.h>
 #include <string.h>
 
 #include "song-internal.h"

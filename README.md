@@ -22,7 +22,7 @@ Read them before opening anything outside this repository.
 |---|---|
 | `include/tabby/` | public headers: `version.h`, `config.h`, `ax.h` (the Wii AX voice renderer), `decode.h` (WAV, AU, MP3, Vorbis and FLAC to PCM, whole or a budgeted step at a time), `sfx.h` (the sound-effects voice pool), `asset.h` (effects banks with retain and release, and the event ring), `stream.h` (streamed decoding, PCM and byte rings, and the music player), `song.h` (the song model: sample banks, instrument sets and sequences, and the module importers), `edit.h` (changing a song while it plays), `player.h` (the IT-rules and BASS-rules players, with transport and recorded notes for a tracker), `preview.h` (trying samples and instruments out beside a song) |
 | `ports/` | code tied to one platform, a folder each; `ports/wii/` is the software AX voice renderer and its generated polyphase table, built on every platform as part of the library; `ports/sandbox/` is an optional sound back end for the Sandbox app framework, a library of its own (see its README) |
-| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the module importers (IT, XM, S3M, MOD, MO3, 669, MTM, STM, OKT and ULT) and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
+| `src/` | library sources; `src/decode/` is the decode calls and the format readers, `src/sfx/` the effects pool with its generated tables, banks and event ring, `src/stream/` streams, rings and the music player, `src/song/` the song model, its byte and sample readers, the module importers (IT, XM, S3M, MOD, MO3, 669, MTM, STM, OKT, ULT, FAR, MDL and PSM) and what the IT-rules and BASS players derive; `src/tabby-atomic.h` has the atomics the rings use |
 | `src/bundled/` | the vendored minimp3 (CC0), stb_vorbis (public domain) and dr_flac (public domain or MIT-0), as released apart from the changes to stb_vorbis in `PATCHES.md`, which include floor type 0 for files from early encoders |
 | `tools/` | generators for the committed tables and test vectors, the reach check, and `tabby-dump` (the song model's structural dump; `make tabby-dump` builds it as `build/tabby-dump`) |
 | `config/` | example per-project build configurations |
@@ -39,8 +39,9 @@ Read them before opening anything outside this repository.
 
 ## Building
 
-The players need samebits 1.0.0 or later (MIT, github.com/sandboxmo-de/samebits; 1.0.2 is the newest one
-tested) for the BASS player's ln, sin and powers of two, which come out the same on every platform.
+The song code and the players need samebits 1.0.0 or later (MIT, github.com/sandboxmo-de/samebits; 1.0.2
+is the newest one tested) for their logarithms, powers and sines, which come out the same on every platform.
+A CMake build with `TABBY_SONG` on and `TABBY_PLAYER` off needs it too.
 Put it in a `samebits` folder next to
 libtabby, or point `SAMEBITS_DIR` at it (`make SAMEBITS_DIR=...`, `cmake -DSAMEBITS_DIR=...`). Two of its
 source files are compiled into the library.
@@ -53,7 +54,7 @@ make check      # builds the tests and runs them
 make check-ring-tsan   # the rings' producer-thread case under ThreadSanitizer
 make check-song-generated   # regenerates the song tables and vectors and compares (Python 3)
 make check-floor0-generated   # the same for the Vorbis floor 0 vectors
-make check-song-fuzz-long   # every cut length of the 669, MTM, STM, OKT and ULT vectors, a few minutes
+make check-song-fuzz-long   # every cut length of the 669, MTM, STM, OKT, ULT, FAR, MDL and PSM vectors, a few minutes
 make check-song-asan   # the song tests under AddressSanitizer and UndefinedBehaviorSanitizer
 make check-player-asan # the player tests under AddressSanitizer and UndefinedBehaviorSanitizer
 make check-it-player-asan # the same for the IT-rules player's tests
@@ -109,6 +110,9 @@ project overrides any of them in its own header and passes that header's name as
 `TABBY_USER_CONFIG`; the `TABBY_CONFIG=` make variable does this. A file or a preset that needs
 something the build left out fails with an error that names what's missing. There's no fallback
 to another rule set.
+
+A debug build with `TABBY_CHECK_BORROWED` set to 1, in that header or as the CMake option,
+notices when a host changes or reuses sample points it lent (`borrow_changed` in `song.h`).
 
 ## Baselines
 

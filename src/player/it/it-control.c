@@ -209,10 +209,16 @@ uint32_t it_compat(const struct it_engine *en, uint32_t song)
 	return en->tracker_compat ? song | set : song;
 }
 
+/* The note a channel has before its first one */
+static int first_note(const struct it_engine *en)
+{
+	return compat(en, TABBY_COMPAT_IT_INITIAL_NOTE_MEMORY) ? 1 : 0;
+}
+
 void it_voice_init(const struct it_engine *en, struct it_voice *v)
 {
 	memset(v, 0, sizeof(*v));
-	v->note = v->pnote = compat(en, TABBY_COMPAT_IT_INITIAL_NOTE_MEMORY) ? 1 : 0;
+	v->note = v->pnote = first_note(en);
 	v->cutoff = 127;
 	v->vol = 256;
 	v->pan = 128;
@@ -800,9 +806,9 @@ static void activate_sustain_loop(struct it_voice *v, const struct tabby_song_sa
 /* Edited samples (SPEC-edit 7.2) */
 
 /* Whether a voice plays a sample of the bank. One that has ended keeps its number. */
-static int plays_on(const struct it_engine *en, const struct it_voice *v, const struct tabby_bank_change *c)
+static int plays_on(const struct it_engine *en, const struct it_voice *v, const tabby_song_bank *bank)
 {
-	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == c->bank;
+	return v->smp && v->has_data && v->plen && en->recs[v->smp_rec].bank == bank;
 }
 
 void it_voice_silence(struct it_engine *en, struct it_voice *v, int muted)
@@ -821,15 +827,48 @@ void it_voice_silence(struct it_engine *en, struct it_voice *v, int muted)
 	v->flags &= ~IT_F_BACKWARDS;
 }
 
-void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change, int muted)
+/* Ends the note of a voice an edit stops (SPEC-edit 7.4). The channel has no note, instrument or
+ * sample then, as at the song's start, and keeps everything else. Its last value doesn't decay. */
+static void stop_voice(const struct it_engine *en, struct it_voice *v)
+{
+	int k;
+
+	for (k = 0; k < 2; k++)
+		v->cur[k] = v->tgt[k] = v->step[k] = v->tail[k] = 0;
+	v->rampn = 0;
+	v->smp = v->ins = 0;
+	v->has_data = 0;
+	v->note = v->pnote = first_note(en);
+	v->pins = 0;
+	v->pos = v->inc = 0;
+	v->plen = v->loop_start = v->loop_end = 0;
+	v->freq = 0;
+	v->fade = 0;
+	v->flags = (v->flags & ~IT_F_BACKWARDS) | IT_F_KEYOFF | IT_F_NOTEFADE;
+}
+
+void it_voice_leave(const struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change)
 {
 	const struct tabby_bank_change *c = change->bank;
 
-	if (c && plays_on(en, v, c) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
-		it_voice_silence(en, v, muted);
-	else if (change->set && v->has_data && v->plen && en->recs[v->ins_rec].insset == change->set->insset
-	    && tabby_instrument_gone(change->set, v->ins))
-		it_voice_silence(en, v, muted);
+	/* a voice whose note has ended still has its sample and instrument */
+	if ((c && v->smp && en->recs[v->smp_rec].bank == c->bank && tabby_sample_stops(c, v->smp))
+	    || (c && plays_on(en, v, c->bank) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
+	    || (change->set && v->ins && en->recs[v->ins_rec].insset == change->set->insset
+		&& tabby_instrument_gone(change->set, v->ins)))
+		stop_voice(en, v);
+}
+
+void it_voice_let_go(const struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g)
+{
+	const struct tabby_song_sample *S;
+
+	if (!v->smp || en->recs[v->smp_rec].bank != g->bank || (g->n && v->smp != g->n))
+		return;
+	/* a note on an empty sample stays, as in an edit */
+	S = tabby_song_bank_sample(g->bank, v->smp);
+	if (S && (S->data || S->ownership == TABBY_POINTS_LET_GO))
+		stop_voice(en, v);
 }
 
 /* The loop a sounding voice should be in: the sustain loop until it's released, then the
@@ -872,7 +911,7 @@ void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struc
 {
 	const struct tabby_song_sample *S;
 	const struct tabby_song_instrument *I;
-	const int plays = plays_on(en, v, c);
+	const int plays = plays_on(en, v, c->bank);
 	const uint32_t was = v->smp;
 	int what;
 
@@ -932,20 +971,37 @@ static void instrument_pan(struct it_engine *en, struct it_voice *v, const struc
 	v->flags &= ~IT_F_SURROUND;
 }
 
-/* What the pitch-pan separation adds for the voice's note */
-static int32_t separation(const struct it_voice *v, const struct tabby_song_instrument *I)
+static const uint32_t env_on[3] = { IT_F_VOLENV, IT_F_PANENV, IT_F_PITCHENV };
+
+/* All that a note has of its own from its instrument, set again (SPEC-edit 8.1) */
+static void edited_in_place(struct it_engine *en, struct it_voice *v, const struct tabby_song_instrument *I,
+	const struct tabby_song_sample *S)
 {
-	return v->note ? ((v->note - (int32_t)I->ppc - 1) * I->pps) / 2 : 0;
+	int k;
+
+	for (k = 0; k < 3; k++)
+		v->flags = I->flags & (TABBY_INS_ENV_ON << (4 * k)) ? v->flags | env_on[k] : v->flags & ~env_on[k];
+	if (S) {
+		v->ivol = (S->global_volume * I->global_volume) >> 7;
+		instrument_pan(en, v, I, S);
+	}
+	v->reso = 0;
+	v->cutoff = 127;
+	if (!(I->resonance & 0x80))
+		v->flags &= ~IT_F_FILTER;
+	initial_filter(v, I);
+	/* a filter goes on from the points it has. One that's all the way open isn't set up, and
+	 * stays on or off as it is by now. */
+	if ((I->cutoff | I->resonance) & 0x80)
+		it_filter_setup(en, v, 256, 0);
 }
 
 void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const struct tabby_set_change *c)
 {
-	static const uint32_t on[3] = { IT_F_VOLENV, IT_F_PANENV, IT_F_PITCHENV };
-	const int in_pan = compat(en, TABBY_COMPAT_IT_PITCH_PAN_SEPARATION);
 	const struct tabby_song_instrument *was, *I;
 	const struct tabby_song_sample *S;
 	const uint32_t from = v->ins;
-	int k, pan;
+	int k, origin;
 
 	if (!from || en->recs[v->ins_rec].insset != c->insset)
 		return;
@@ -957,11 +1013,19 @@ void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const 
 	I = c->now.ins[v->ins - 1];
 	if (!was || !I || was == I)
 		return;
-	/* the envelopes' places are ticks, which stay. One that S7x switched stays so. */
+	S = it_voice_sample(en, v);
+	/* the envelopes' places are ticks, which stay */
+	origin = c->origin ? c->origin[v->ins - 1] : TABBY_INSTRUMENT_CHANGED;
+	if (origin == TABBY_INSTRUMENT_FROM_ELSEWHERE)
+		return;
+	if (origin == TABBY_INSTRUMENT_IN_PLACE) {
+		edited_in_place(en, v, I, S);
+		return;
+	}
+	/* an envelope that S7x switched stays so */
 	for (k = 0; k < 3; k++)
 		if ((was->flags ^ I->flags) & (TABBY_INS_ENV_ON << (4 * k)))
-			v->flags = I->flags & (TABBY_INS_ENV_ON << (4 * k)) ? v->flags | on[k] : v->flags & ~on[k];
-	S = it_voice_sample(en, v);
+			v->flags = I->flags & (TABBY_INS_ENV_ON << (4 * k)) ? v->flags | env_on[k] : v->flags & ~env_on[k];
 	if (S && was->global_volume != I->global_volume)
 		v->ivol = (S->global_volume * I->global_volume) >> 7;
 	if (was->cutoff != I->cutoff && (I->cutoff & 0x80))
@@ -975,23 +1039,13 @@ void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const 
 		else
 			it_filter_setup(en, v, 256, !(v->flags & IT_F_FILTER));
 	}
-
-	pan = (I->flags & TABBY_INS_SET_PAN) && (was->pan != I->pan || !(was->flags & TABBY_INS_SET_PAN));
-	if (pan) {
+	if ((I->flags & TABBY_INS_SET_PAN) && (was->pan != I->pan || !(was->flags & TABBY_INS_SET_PAN))) {
 		const uint16_t span = v->span;
 
 		instrument_pan(en, v, I, S);
 		/* what a later row goes back to is the channel's own */
 		if (span)
 			v->span = span;
-	}
-	/* with the switch it's in the pan since the note, otherwise the voice update adds it */
-	if (in_pan && (pan || was->pps != I->pps || was->ppc != I->ppc)) {
-		const int32_t p = v->pan + separation(v, I) - (pan ? 0 : separation(v, was));
-
-		if (!v->span)
-			v->span = (uint16_t)(v->pan + 1);
-		v->pan = p < 0 ? 0 : p > 256 ? 256 : p;
 	}
 }
 

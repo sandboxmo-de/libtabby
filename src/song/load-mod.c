@@ -12,9 +12,9 @@
  * either way: it decides whether the file is a MOD at all, and it reads the
  * sample headers and data. */
 
-#include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 struct mod {
@@ -157,9 +157,9 @@ static const uint32_t finetune_hz[16] = {
 uint32_t tabby_mod_c5speed(uint8_t fine, int alt)
 {
 	if (alt == TABBY_FINETUNE_MTM)
-		return (uint32_t)(8363.0 * pow(2.0, 16.0 * (double)(int8_t)fine / 1536.0));
+		return (uint32_t)(8363.0 * sb_f64_exp2(16.0 * (double)(int8_t)fine / 1536.0));
 	if (alt)
-		return (uint32_t)(8363.0 * pow(2.0, -(double)(int8_t)(uint8_t)((fine * 8) & 0xFF) / 1536.0));
+		return (uint32_t)(8363.0 * sb_f64_exp2(-(double)(int8_t)(uint8_t)((fine * 8) & 0xFF) / 1536.0));
 	return finetune_hz[fine & 15];
 }
 
@@ -187,7 +187,12 @@ static int read_sample_headers(struct mod *m)
 		tabby_song_to_utf8(name, n, TABBY_SONG_CP437, 0, s->name, sizeof(s->name));
 		s->name_blank = tabby_song_name_blank(name, 22);
 		s->length = m->bass_samples && len == 1 ? 0 : len * 2;
-		m->samples_differ |= s->length != len * 2;
+		if (s->length != len * 2) {
+			m->samples_differ = 1;
+			/* its bytes aren't skipped, so the next one starts there */
+			if (!imp->moved_from)
+				imp->moved_from = i + 2;
+		}
 		s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 		s->raw_volume = vol;
 		s->loop_start = rs * 2;

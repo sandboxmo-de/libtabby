@@ -20,6 +20,8 @@
 #include "song-internal.h"
 #include "sha256.h"
 #include "song-dump.h"
+#include "tabby/edit.h"
+#include "../lend.h"
 
 static int failures;
 
@@ -594,7 +596,11 @@ static int section_match(const char *dump, const char *section, const char *patt
 struct vector {
 	char name[128];
 	char sha[65];
+	const char *path;        /* a file named on the command line, which has no hash */
 };
+
+static char **named_files;
+static int named_count;
 
 static int load_manifest(const char *dir, struct vector **out)
 {
@@ -604,6 +610,16 @@ static int load_manifest(const char *dir, struct vector **out)
 	char *p, *rest;
 	int n = 0, cap = 0;
 
+	if (named_count) {
+		*out = (struct vector *)calloc((size_t)named_count, sizeof(**out));
+		for (n = 0; *out && n < named_count; n++) {
+			const char *slash = strrchr(named_files[n], '/');
+
+			(*out)[n].path = named_files[n];
+			snprintf((*out)[n].name, sizeof((*out)[n].name), "%s", slash ? slash + 1 : named_files[n]);
+		}
+		return n;
+	}
 	snprintf(path, sizeof(path), "%s/MANIFEST", dir);
 	m = read_file(path, &size);
 	if (!m) {
@@ -617,6 +633,7 @@ static int load_manifest(const char *dir, struct vector **out)
 			cap = cap ? cap * 2 : 64;
 			*out = (struct vector *)realloc(*out, sizeof(**out) * cap);
 		}
+		(*out)[n].path = NULL;
 		if (sscanf(p, "%127s %64s", (*out)[n].name, (*out)[n].sha) == 2)
 			n++;
 	}
@@ -638,6 +655,8 @@ static unsigned char *load_vector(const char *dir, const struct vector *v, size_
 	unsigned char *d;
 
 	snprintf(path, sizeof(path), "%s/%s.%s", dir, v->name, vector_extension(dir));
+	if (v->path)
+		snprintf(path, sizeof(path), "%s", v->path);
 	d = read_file(path, size);
 	if (!d) {
 		printf("FAIL can't read %s\n", path);
@@ -645,7 +664,7 @@ static unsigned char *load_vector(const char *dir, const struct vector *v, size_
 		return NULL;
 	}
 	sha256_of(d, *size, h);
-	if (strcmp(h, v->sha) != 0) {
+	if (!v->path && strcmp(h, v->sha) != 0) {
 		printf("FAIL %s: hash differs from the manifest\n", v->name);
 		failures++;
 	}
@@ -909,6 +928,9 @@ static int oom_one(const char *name, const unsigned char *data, size_t size, int
 	 * list, the sample and instrument tables, the pattern slots, and the edge
 	 * records the import makes (a table and one block per sample with data) */
 	essential_bound = 8 + 1 + with_data;
+	/* MDL adds its import record and the table of its tracks */
+	if (size >= 4 && memcmp(data, "DMDL", 4) == 0)
+		essential_bound += 2;
 	/* MO3 adds the unpacked music data and the instrument record table (SPEC-load-mo3 11) */
 	if (size >= 3 && memcmp(data, "MO3", 3) == 0)
 		essential_bound += 2;
@@ -1140,14 +1162,453 @@ static int case_fuzz(const char *dir, int quick)
 	return 0;
 }
 
+/* ------------------------------------------------------------------------ */
+/* Borrowed points */
+
+static const int all_rules[3] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+
+#define BORROW_CHECK(cond, ...) do { \
+	if (!(cond)) { \
+		printf("FAIL borrow %s, rule set %d, line %d: ", name, ruleset, __LINE__); \
+		printf(__VA_ARGS__); \
+		printf("\n"); \
+		bad++; \
+	} \
+} while (0)
+
+/* The next allocation to fail: each of the first hundred, then ever fewer, since some files
+ * have thousands of samples */
+#define NEXT_FAIL(k) ((k) + 1 + (k) / 100 * ((k) / 20))
+
+static int borrow_import(const unsigned char *data, size_t size, int ruleset, const struct tabby_song_allocator *a,
+	struct lender *l, int partial, struct tabby_song *song)
+{
+	struct tabby_song_options o;
+
+	tabby_song_options_default(&o);
+	o.ruleset = ruleset;
+	o.untagged_mod = 1;
+	o.allocator = a;
+	o.out_of_memory = partial ? TABBY_SONG_OOM_PARTIAL : TABBY_SONG_OOM_FAIL;
+	if (l) {
+		o.borrow = lender_borrow;
+		o.borrow_user = l;
+		l->asked = l->lent = l->differs = l->estimates = 0;
+	}
+	return tabby_song_import(data, size, &o, song);
+}
+
+/* A song's dump without the count of MO3 samples whose data can't be decoded: the import
+ * doesn't try the ones that are lent */
+static char *borrow_dump(struct tabby_song *song, const struct tabby_song_allocator *a)
+{
+	char *text = tabby_song_dump_song(song, a, NULL), *line = text ? strstr(text, "warning mo3-silenced-samples ") : NULL;
+
+	if (line) {
+		const char *next = strchr(line, '\n');
+
+		next = next ? next + 1 : line + strlen(line);
+		memmove(line, next, strlen(next) + 1);
+	}
+	return text;
+}
+
+struct borrow_counts {
+	unsigned long imports, lent, differs, estimates, edits, failed;
+};
+
+/* One import with what l lends, against the dump and the bank of one that decodes everything */
+static int borrow_one(const char *name, const unsigned char *data, size_t size, int ruleset, struct lender *l,
+	const char *want, size_t want_bytes, struct borrow_counts *n)
+{
+	struct counting c;
+	struct tabby_song_allocator a = counting_allocator(&c);
+	struct tabby_song song;
+	unsigned long borrowed = 0;
+	uint32_t i;
+	size_t saved = 0, bytes;
+	char *got;
+	int bad = 0, r = borrow_import(data, size, ruleset, &a, l, 0, &song);
+
+	n->imports++;
+	BORROW_CHECK(r == TABBY_SONG_OK, "the import gave %d", r);
+	if (r != TABBY_SONG_OK)
+		return bad;
+	bytes = tabby_song_bank_bytes(song.bank);
+	for (i = 1; i <= tabby_song_bank_count(song.bank); i++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(song.bank, i);
+		int here;
+
+		if (tabby_song_bank_ownership(song.bank, i) != TABBY_POINTS_BORROWED)
+			continue;
+		borrowed++;
+		here = i <= l->count && s->data == l->s[i - 1].points;
+		BORROW_CHECK(here, "sample %u has other points", (unsigned)i);
+		saved += lend_bytes(s->length, s->flags);
+	}
+	BORROW_CHECK(borrowed == l->lent, "%lu borrowed, %lu lent", borrowed, l->lent);
+	BORROW_CHECK(!want_bytes || bytes + saved == want_bytes, "%lu bytes and %lu borrowed, not %lu", (unsigned long)bytes,
+		(unsigned long)saved, (unsigned long)want_bytes);
+	got = borrow_dump(&song, &a);
+	BORROW_CHECK(got && (!want || !strcmp(got, want)), "the song differs");
+	free(got);
+	tabby_song_release(&song);
+	BORROW_CHECK(!c.live && !c.blocks && !c.size_mismatch, "%lld bytes left", c.live);
+	n->lent += l->lent;
+	n->differs += l->differs;
+	n->estimates += l->estimates;
+	return bad;
+}
+
+/* Where BASS's points aren't the IT rules' ones, the import has to say so */
+static int borrow_says(const char *name, int ruleset, const struct lender *l, const struct lender *it)
+{
+	uint32_t i;
+	int bad = 0;
+
+	for (i = 0; i < l->count; i++) {
+		const struct lent_sample *b = &l->s[i], *s = i < it->count ? &it->s[i] : NULL;
+
+		if (!b->points || b->differs)
+			continue;
+		BORROW_CHECK(s && s->points && s->frames == b->frames && s->flags == b->flags
+			&& !memcmp(s->points, b->points, lend_bytes(b->frames, b->flags)), "sample %u has other points for BASS",
+			(unsigned)i + 1);
+	}
+	return bad;
+}
+
+static int borrow_file(const char *name, const unsigned char *data, size_t size, struct borrow_counts *n)
+{
+	struct lender it;
+	struct tabby_song song;
+	int bad = 0, i, k, ruleset = TABBY_SONG_RULES_IT;
+
+	if (borrow_import(data, size, ruleset, NULL, NULL, 0, &song) != TABBY_SONG_OK)
+		return 0;
+	BORROW_CHECK(lender_make(&it, song.bank) == 0, "no memory");
+	tabby_song_release(&song);
+	for (i = 0; i < 3 && !bad; i++) {
+		struct lender l;
+		char *want;
+		size_t bytes;
+
+		ruleset = all_rules[i];
+		if (borrow_import(data, size, ruleset, NULL, NULL, 0, &song) != TABBY_SONG_OK)
+			continue;
+		BORROW_CHECK(lender_make(&l, song.bank) == 0, "no memory");
+		bytes = tabby_song_bank_bytes(song.bank);
+		want = borrow_dump(&song, NULL);
+		tabby_song_release(&song);
+		/* all of them, every other one, and none */
+		for (k = -1; k <= 2; k++) {
+			l.only = k;
+			bad += borrow_one(name, data, size, ruleset, &l, want, bytes, n);
+			BORROW_CHECK(k != -1 || !l.lent, "lent some after all");
+		}
+		bad += borrow_says(name, ruleset, &l, &it);
+		l.only = 0;
+		for (k = 1; k < LEND_SPOILS; k++) {
+			l.spoil = k;
+			bad += borrow_one(name, data, size, ruleset, &l, want, bytes, n);
+		}
+		/* points decoded for the IT rules are BASS's too where the import doesn't say otherwise */
+		it.only = -2;
+		bad += borrow_one(name, data, size, ruleset, &it, want, bytes, n);
+		/* and the song plays them where it does */
+		it.only = 0;
+		bad += borrow_one(name, data, size, ruleset, &it, NULL, 0, n);
+		free(want);
+		lender_free(&l);
+	}
+	lender_free(&it);
+	return bad;
+}
+
+static int case_borrow(const char *dir)
+{
+	struct vector *v;
+	struct borrow_counts c;
+	int n = load_manifest(dir, &v), i, bad = 0;
+
+	memset(&c, 0, sizeof(c));
+	if (n <= 0)
+		return 1;
+	for (i = 0; i < n; i++) {
+		size_t size;
+		unsigned char *d = strstr(v[i].name, "huge") ? NULL : load_vector(dir, &v[i], &size);
+
+		if (!d)
+			continue;
+		bad += borrow_file(v[i].name, d, size, &c);
+		/* an IT's samples without their marks, which only BASS reads */
+		if (size > 4 && !memcmp(d, "IMPM", 4)) {
+			size_t at;
+
+			for (at = 4; at + 4 <= size; at++)
+				if (!memcmp(d + at, "IMPS", 4))
+					d[at] = 'X';
+			bad += borrow_file(v[i].name, d, size, &c);
+		}
+		free(d);
+	}
+	printf("%s borrow: %lu imports, %lu samples lent, %lu asked for with other points for BASS, %lu with an "
+		"estimate; %d failed\n", bad ? "FAIL" : "ok  ", c.imports, c.lent, c.differs, c.estimates, bad);
+	failures += bad || !c.lent;
+	free(v);
+	return 0;
+}
+
+/* Edits of a bank with n samples: each kind that keeps, moves, copies, drops or replaces points */
+enum { BORROW_LOOP, BORROW_MOVE, BORROW_REPLACE, BORROW_CLEAR, BORROW_ADLIB, BORROW_COPY_EDITED, BORROW_EDITS };
+
+static int borrow_edit(struct tabby_song *song, int kind)
+{
+	const uint32_t n = tabby_song_bank_count(song->bank);
+	struct tabby_song_sample *s;
+	uint32_t *from = NULL, i;
+	tabby_edit *e;
+	int r = tabby_edit_begin(&e, song->sequence);
+
+	if (r != TABBY_SONG_OK)
+		return r;
+	if (n && (kind == BORROW_MOVE || kind == BORROW_COPY_EDITED)) {
+		/* back to front, a move without the last one, and then the first one twice more */
+		from = (uint32_t *)calloc(n + 2u, sizeof(*from));
+		for (i = 0; from && i < n; i++)
+			from[i] = n - i;
+		if (from && kind == BORROW_MOVE && n > 1)
+			from[0] = 0;
+		if (from) {
+			from[n] = 1;
+			from[n + 1] = 1;
+			tabby_edit_map_samples(e, from, n + 2, 0);
+		}
+		free(from);
+	}
+	for (i = 1; i <= n + (n && kind == BORROW_COPY_EDITED ? 2 : 0) && kind != BORROW_MOVE; i++) {
+		if (kind == BORROW_REPLACE || kind == BORROW_CLEAR) {
+			signed char *p = (signed char *)tabby_edit_sample_data(e, i, kind == BORROW_CLEAR ? 0 : 5, 0);
+
+			if (p && kind == BORROW_REPLACE)
+				memset(p, (int)i, 5);
+			continue;
+		}
+		s = tabby_edit_sample(e, i);
+		if (!s)
+			continue;
+		if (kind == BORROW_ADLIB) {
+			s->flags |= TABBY_SAMPLE_ADLIB;
+		} else {
+			s->flags |= TABBY_SAMPLE_LOOP;
+			s->loop_start = s->length / 3;
+			s->loop_end = s->length;
+		}
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+static int borrow_edit_file(const char *name, const unsigned char *data, size_t size, struct borrow_counts *n)
+{
+	int bad = 0, i, kind;
+
+	for (i = 0; i < 3 && !bad; i++) {
+		const int ruleset = all_rules[i];
+
+		for (kind = 0; kind < BORROW_EDITS && !bad; kind++) {
+			struct counting c;
+			struct tabby_song_allocator a = counting_allocator(&c);
+			struct tabby_song own, song;
+			struct lender l;
+			char *want, *got;
+			unsigned long k, first;
+			uint32_t j, count, borrowed = 0;
+			int r;
+
+			if (borrow_import(data, size, ruleset, NULL, NULL, 0, &own) != TABBY_SONG_OK)
+				return bad;
+			count = tabby_song_bank_count(own.bank);
+			/* staging thousands of samples one by one takes a while, so those only move */
+			if (count > 500 && kind != BORROW_MOVE) {
+				tabby_song_release(&own);
+				continue;
+			}
+			BORROW_CHECK(lender_make(&l, own.bank) == 0, "no memory");
+			r = borrow_edit(&own, kind);
+			BORROW_CHECK(r == TABBY_SONG_OK, "edit %d of its own points gave %d", kind, r);
+			want = borrow_dump(&own, NULL);
+			tabby_song_release(&own);
+			BORROW_CHECK(borrow_import(data, size, ruleset, &a, &l, 0, &song) == TABBY_SONG_OK, "import");
+			/* the edit's allocations failed in turn, then the edit itself */
+			for (k = 1, r = TABBY_SONG_ERR_NOMEM; r == TABBY_SONG_ERR_NOMEM && !bad; k = NEXT_FAIL(k)) {
+				const long long live = c.live;
+
+				first = c.calls;
+				c.fail_at = first + k;
+				c.fail_only_one = 1;
+				r = borrow_edit(&song, kind);
+				c.fail_at = 0;
+				BORROW_CHECK(r == TABBY_SONG_OK || (r == TABBY_SONG_ERR_NOMEM && c.live == live),
+					"edit %d, allocation %lu gave %d", kind, k, r);
+				n->failed++;
+			}
+			for (j = 1; j <= tabby_song_bank_count(song.bank); j++) {
+				const struct tabby_song_sample *s = tabby_song_bank_sample(song.bank, j);
+
+				if (tabby_song_bank_ownership(song.bank, j) != TABBY_POINTS_BORROWED)
+					continue;
+				borrowed++;
+				/* a moved sample took its points with it, and a copy has its own */
+				BORROW_CHECK(j <= count && s->data == l.s[(kind == BORROW_MOVE || kind == BORROW_COPY_EDITED ? count - j + 1
+					: j) - 1].points, "edit %d: sample %u has other points", kind, (unsigned)j);
+			}
+			BORROW_CHECK(borrowed == (kind == BORROW_LOOP || kind == BORROW_COPY_EDITED ? l.lent
+				: kind == BORROW_MOVE ? l.lent - (count > 1 && l.s[count - 1].points) : 0), "edit %d: %u still borrowed", kind,
+				(unsigned)borrowed);
+			got = borrow_dump(&song, &a);
+			BORROW_CHECK(got && want && !strcmp(got, want), "edit %d: the song differs", kind);
+			n->edits++;
+			n->lent += l.lent;
+			free(got);
+			free(want);
+			tabby_song_release(&song);
+			BORROW_CHECK(!c.live && !c.blocks && !c.size_mismatch, "edit %d: %lld bytes left", kind, c.live);
+			lender_free(&l);
+		}
+	}
+	return bad;
+}
+
+/* Edits of borrowed samples, against the same edits of a song with its own */
+static int case_borrow_edit(const char *dir)
+{
+	struct vector *v;
+	struct borrow_counts c;
+	int n = load_manifest(dir, &v), i, bad = 0;
+
+	memset(&c, 0, sizeof(c));
+	if (n <= 0)
+		return 1;
+	for (i = 0; i < n; i++) {
+		size_t size;
+		unsigned char *d = strstr(v[i].name, "huge") ? NULL : load_vector(dir, &v[i], &size);
+
+		if (!d)
+			continue;
+		bad += borrow_edit_file(v[i].name, d, size, &c);
+		free(d);
+	}
+	printf("%s borrow-edit: %lu edits, %lu runs with a failed allocation; %d failed\n", bad ? "FAIL" : "ok  ", c.edits,
+		c.failed - c.edits, bad);
+	failures += bad || !c.lent;
+	free(v);
+	return 0;
+}
+
+/* The allocations of a borrowing import failed in turn, and cut and damaged files that borrow what
+ * an import of the same bytes decoded */
+static int borrow_damage(const char *name, const unsigned char *data, size_t size, struct borrow_counts *n)
+{
+	unsigned char *copy = (unsigned char *)malloc(size ? size : 1);
+	struct tabby_song song;
+	struct counting c;
+	struct tabby_song_allocator a;
+	unsigned x = 0x5EED;
+	int bad = 0, i, ruleset = TABBY_SONG_RULES_IT;
+
+	for (i = 0; i < 4; i++) {
+		struct lender l;
+		unsigned long k;
+		int r = TABBY_SONG_ERR_NOMEM;
+
+		ruleset = all_rules[i & 1];
+		if (borrow_import(data, size, ruleset, NULL, NULL, 0, &song) != TABBY_SONG_OK)
+			continue;
+		BORROW_CHECK(lender_make(&l, song.bank) == 0, "no memory");
+		tabby_song_release(&song);
+		l.only = 1;
+		for (k = 1; !bad; k = NEXT_FAIL(k)) {
+			a = counting_allocator(&c);
+			c.fail_at = k;
+			c.fail_only_one = 1;
+			r = borrow_import(data, size, ruleset, &a, &l, i >> 1, &song);
+			if (r == TABBY_SONG_OK)
+				tabby_song_release(&song);
+			BORROW_CHECK((r == TABBY_SONG_OK || r == TABBY_SONG_ERR_NOMEM) && !c.live && !c.blocks && !c.size_mismatch,
+				"allocation %lu gave %d, %lld bytes left", k, r, c.live);
+			n->failed++;
+			if (c.calls < k)
+				break;
+		}
+		lender_free(&l);
+	}
+	for (i = 0; i < 60 && !bad && size; i++) {
+		const size_t cut = i & 1 ? size - (x >> 8) % size : size;
+		struct lender l;
+		char *want;
+		int m;
+
+		memcpy(copy, data, size);
+		for (m = 0; m < i % 7; m++) {
+			x = x * 1103515245u + 12345u;
+			copy[(x >> 8) % size] = (unsigned char)(x >> 24);
+		}
+		x = x * 1103515245u + 12345u;
+		ruleset = all_rules[i % 3];
+		a = counting_allocator(&c);
+		c.ceiling = FUZZ_CEILING;
+		if (borrow_import(copy, cut, ruleset, &a, NULL, 0, &song) != TABBY_SONG_OK)
+			continue;
+		BORROW_CHECK(lender_make(&l, song.bank) == 0, "no memory");
+		want = borrow_dump(&song, NULL);
+		tabby_song_release(&song);
+		if (want)
+			bad += borrow_one(name, copy, cut, ruleset, &l, want, 0, n);
+		free(want);
+		lender_free(&l);
+	}
+	free(copy);
+	return bad;
+}
+
+static int case_borrow_fuzz(const char *dir)
+{
+	struct vector *v;
+	struct borrow_counts c;
+	int n = load_manifest(dir, &v), i, bad = 0;
+
+	memset(&c, 0, sizeof(c));
+	if (n <= 0)
+		return 1;
+	for (i = 0; i < n; i++) {
+		size_t size;
+		unsigned char *d = strstr(v[i].name, "huge") ? NULL : load_vector(dir, &v[i], &size);
+
+		if (!d)
+			continue;
+		bad += borrow_damage(v[i].name, d, size, &c);
+		free(d);
+	}
+	printf("%s borrow-fuzz: %lu runs with a failed allocation, %lu damaged songs, %lu samples lent; %d failed\n",
+		bad ? "FAIL" : "ok  ", c.failed, c.imports, c.lent, bad);
+	failures += bad;
+	free(v);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	const char *dir = argc > 2 ? argv[2] : "tests/song/vectors/it";
 	const char *c;
 
 	if (argc < 2) {
-		printf("usage: song-test CASE [VECTOR-DIR]\n");
+		printf("usage: song-test CASE [VECTOR-DIR]\n"
+			"       song-test oom|fuzz|fuzz-short|borrow|borrow-edit|borrow-fuzz FILE FILE...\n");
 		return 2;
+	}
+	if (argc > 3) {
+		named_files = argv + 2;
+		named_count = argc - 2;
 	}
 	c = argv[1];
 	if (strcmp(c, "reader") == 0)
@@ -1174,6 +1635,12 @@ int main(int argc, char **argv)
 		case_fuzz(dir, 0);
 	else if (strcmp(c, "fuzz-short") == 0)
 		case_fuzz(dir, 1);
+	else if (strcmp(c, "borrow") == 0)
+		case_borrow(dir);
+	else if (strcmp(c, "borrow-edit") == 0)
+		case_borrow_edit(dir);
+	else if (strcmp(c, "borrow-fuzz") == 0)
+		case_borrow_fuzz(dir);
 	else {
 		printf("unknown case %s\n", c);
 		return 2;

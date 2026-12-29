@@ -385,6 +385,7 @@ struct tabby_song_change;
 /* own: the song's patterns or orders changed; the bank's changes are for everyone on it */
 int bass_player_edit_prepare(struct bass_player *bp, const struct tabby_song_change *change, int own);
 void bass_player_leave(struct bass_player *bp, const struct tabby_song_change *change);
+void bass_player_let_go(struct bass_player *bp, const struct tabby_let_go *g);
 void bass_player_edit_commit(struct bass_player *bp, const struct tabby_song_change *change);
 void bass_player_edit_finish(struct bass_player *bp);
 /* The order count and rows of the song the prepared edit makes */

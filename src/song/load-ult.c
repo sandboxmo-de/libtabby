@@ -8,9 +8,9 @@
  * the model keeps as the file has them. How they share IT's volume and
  * effect columns belongs to the IT-rules derivation in derive-it.c. */
 
-#include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 #define MARK "MAS_UTrack_V00"
@@ -58,7 +58,7 @@ static void read_sample_header(struct tabby_import *imp, struct tabby_song_sampl
 		s->flags |= TABBY_SAMPLE_PINGPONG;
 	/* UltraTracker's volumes go to 255, where the model's 256 is IT's 64 */
 	s->volume = s->raw_volume = b[0];
-	s->c5speed = finetune ? (uint32_t)((double)rate * pow(2.0, (double)finetune / 393216.0)) : rate;
+	s->c5speed = finetune ? (uint32_t)((double)rate * sb_f64_exp2((double)finetune / 393216.0)) : rate;
 }
 
 /* One stored cell (4) from an event's five bytes */

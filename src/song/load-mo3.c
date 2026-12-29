@@ -12,6 +12,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 #include "../decode/decode-internal.h"
 
@@ -507,26 +508,57 @@ static void put_hex(char *p, unsigned v)
 	p[1] = hex[v & 15];
 }
 
+void tabby_song_header_values(struct tabby_song_settings *st, int format, int made_from)
+{
+	const unsigned speed = st->raw_speed, tempo = st->raw_tempo, gv = st->raw_global_volume;
+	const int level = st->raw_mixing_volume < 128 ? st->raw_mixing_volume : st->raw_mixing_volume - 256;
+	double mv;
+
+	switch (format) {
+	case TABBY_SONG_FORMAT_IT:
+		st->speed = (uint8_t)(speed ? speed : 6);
+		st->tempo = (uint8_t)(tempo < 31 ? 31 : tempo);
+		st->global_volume = (uint16_t)(gv > 128 ? 128 : gv);
+		st->mixing_volume = st->raw_mixing_volume > 128 ? 128 : st->raw_mixing_volume;
+		break;
+	case TABBY_SONG_FORMAT_S3M:
+		st->speed = (uint8_t)(speed ? speed : 6);
+		st->tempo = (uint8_t)(tempo <= 32 ? 125 : tempo);
+		st->global_volume = (uint16_t)(2 * gv);
+		break;
+	case TABBY_SONG_FORMAT_XM:
+		st->speed = (uint8_t)(speed == 0 || speed > 255 ? 255 : speed);
+		st->tempo = (uint8_t)(tempo < 31 ? 31 : tempo > 255 ? 255 : tempo);
+		break;
+	case TABBY_SONG_FORMAT_MO3:
+		st->speed = (uint8_t)(speed ? speed : 6);
+		st->tempo = (uint8_t)(tempo == 0 ? 125 : tempo < 31 ? 31 : tempo);
+		st->global_volume = (uint16_t)(made_from == TABBY_SONG_FORMAT_IT ? (gv > 128 ? 128 : gv)
+			: made_from == TABBY_SONG_FORMAT_S3M ? (gv > 64 ? 64 : gv) * 2 : 128);
+		mv = level < 0 ? level + 52.0 : trunc(sb_f64_exp(level * 3.1 / 20.0)) + 51.0;
+		st->mixing_volume = (uint8_t)(mv < 0 ? 0 : mv > 128 ? 128 : mv);
+		st->pan_separation = made_from == TABBY_SONG_FORMAT_IT ? st->raw_pan_separation
+			: made_from == TABBY_SONG_FORMAT_MOD ? 64 : 128;
+		break;
+	default:
+		break;
+	}
+}
+
 static void song_values(struct mo3 *m)
 {
 	tabby_song_sequence *q = m->imp->q;
 	struct tabby_song_settings *st = &q->settings;
 	const uint8_t *h = m->h;
 	const int type = m->type;
-	const int8_t sv = (int8_t)h[21];
 	int n, any = 0;
-	double mv;
 
-	st->speed = h[13] ? h[13] : 6;
-	st->tempo = h[14] ? h[14] : 125;
-	if (st->tempo < 31)
-		st->tempo = 31;
 	st->raw_speed = h[13];
 	st->raw_tempo = h[14];
 	st->raw_global_volume = h[19];
-	st->global_volume = type == TABBY_SONG_FORMAT_IT ? (h[19] > 128 ? 128 : h[19])
-		: type == TABBY_SONG_FORMAT_S3M ? (uint16_t)((h[19] > 64 ? 64 : h[19]) * 2) : 128;
-	st->pan_separation = type == TABBY_SONG_FORMAT_IT ? h[20] : type == TABBY_SONG_FORMAT_MOD ? 64 : 128;
+	st->raw_pan_separation = h[20];
+	st->raw_mixing_volume = (uint8_t)h[21];
+	tabby_song_header_values(st, TABBY_SONG_FORMAT_MO3, type);
 
 	st->flags = 0;
 	if (type == TABBY_SONG_FORMAT_IT) {
@@ -546,9 +578,6 @@ static void song_values(struct mo3 *m)
 	if (type != TABBY_SONG_FORMAT_XM && (m->flags & 0x200))
 		st->flags |= TABBY_SONG_INSTRUMENTS;
 
-	mv = sv < 0 ? sv + 52.0 : trunc(exp(sv * 3.1 / 20.0)) + 51.0;
-	st->mixing_volume = (uint8_t)(mv < 0 ? 0 : mv > 128 ? 128 : mv);
-	st->raw_mixing_volume = (uint8_t)h[21];
 	st->restart = (uint8_t)m->restart;
 	st->compat = TABBY_COMPAT_ALL;
 	st->channel_count = (uint8_t)(m->channels > 255 ? 255 : m->channels);
@@ -763,11 +792,22 @@ static void instrument_form(struct mo3 *m, const uint8_t *r, struct tabby_song_i
 static uint32_t c5_linear(uint32_t word)
 {
 	const int32_t s = (int32_t)(uint32_t)(word + 1408u);
-	const double x = 8363.0 * pow(2.0, (double)s / 1536.0) + 0.5;
+	const double x = 8363.0 * sb_f64_exp2((double)s / 1536.0) + 0.5;
 
 	if (!(x < 4294967296.0))
 		return 4294967295u;
 	return (uint32_t)x;
+}
+
+uint32_t tabby_mo3_c5speed(int made_from, int words_hz, uint32_t word, int8_t transpose)
+{
+	int f = (int8_t)(uint8_t)(word & 0xFF);
+
+	if (made_from == TABBY_SONG_FORMAT_IT || made_from == TABBY_SONG_FORMAT_S3M)
+		return words_hz ? word : c5_linear(word);
+	if (made_from != TABBY_SONG_FORMAT_MTM)
+		f = (int8_t)(uint8_t)((f - 128) & 0xFF);
+	return (uint32_t)(8363.0 * sb_f64_exp2(((double)transpose * 128 + f) / 1536.0));
 }
 
 static void sample_header(struct mo3 *m, struct tabby_song_sample *s, const uint8_t *r)
@@ -782,15 +822,7 @@ static void sample_header(struct mo3 *m, struct tabby_song_sample *s, const uint
 	s->tuning = TABBY_TUNING_MO3;
 	s->mo3_word = word;
 	s->mo3_transpose = transpose;
-	if (m->type == TABBY_SONG_FORMAT_IT || m->type == TABBY_SONG_FORMAT_S3M) {
-		s->c5speed = (m->version == 5 || !(m->flags & 1)) ? word : c5_linear(word);
-	} else {
-		int f = (int8_t)(uint8_t)(word & 0xFF);
-
-		if (m->type != TABBY_SONG_FORMAT_MTM)
-			f = (int8_t)(uint8_t)((f - 128) & 0xFF);
-		s->c5speed = (uint32_t)(8363.0 * pow(2.0, ((double)transpose * 128 + f) / 1536.0));
-	}
+	s->c5speed = tabby_mo3_c5speed(m->type, m->imp->q->mo3_words_hz, word, transpose);
 	s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 	s->raw_volume = (uint8_t)vol;
 	if (pan <= 256) {
@@ -845,11 +877,6 @@ static void *data_alloc(struct tabby_import *imp, uint32_t n, size_t bytes)
 	b->data_size[n - 1] = bytes ? bytes : 1;
 	b->samples[n - 1].data = p;
 	return p;
-}
-
-static size_t frame_bytes(const struct tabby_song_sample *s)
-{
-	return (size_t)((s->flags & TABBY_SAMPLE_16BIT) ? 2 : 1) * ((s->flags & TABBY_SAMPLE_STEREO) ? 2 : 1);
 }
 
 /* The lossless codecs (7.4). A stream's bits go from each byte's top bit
@@ -1057,7 +1084,7 @@ static int vorbis_put(void *user, float **pcm, int channels, int frames)
 
 	if (!v->called) {
 		v->called = 1;
-		v->out = data_alloc(v->imp, v->n, (size_t)v->s->length * frame_bytes(v->s));
+		v->out = data_alloc(v->imp, v->n, (size_t)v->s->length * tabby_song_frame_bytes(v->s));
 		if (!v->out) {
 			v->failed = 1;
 			return 1;
@@ -1124,7 +1151,7 @@ static int decode_vorbis(struct mo3 *m, uint32_t n, const uint8_t *head, size_t 
 			s->flags &= ~TABBY_SAMPLE_16BIT;
 		return 1;
 	}
-	if (!v.called && !data_alloc(imp, n, (size_t)s->length * frame_bytes(s)))
+	if (!v.called && !data_alloc(imp, n, (size_t)s->length * tabby_song_frame_bytes(s)))
 		return -1;
 	return 0;
 #else
@@ -1331,7 +1358,7 @@ static void silent(struct mo3 *m, uint32_t n)
 
 	if (s->length > MAX_FRAMES)
 		s->length = MAX_FRAMES;
-	data_alloc(imp, n, (size_t)s->length * frame_bytes(s));
+	data_alloc(imp, n, (size_t)s->length * tabby_song_frame_bytes(s));
 	imp->q->warnings[TABBY_WARN_MO3_SILENCED]++;
 }
 
@@ -1401,6 +1428,42 @@ static void short_pcm(struct tabby_song_sample *s, const uint8_t *d, size_t avai
 	}
 }
 
+/* Whether sample n's data, or that of the one it copies, is Vorbis or MP3, which BASS
+ * decodes in its own way */
+static int bass_decodes(const struct mo3 *m, uint32_t n)
+{
+	const struct tabby_song_sample *s = m->imp->bank->samples;
+	int32_t csize;
+	uint32_t cmp;
+
+	if (m->imp->ruleset == TABBY_SONG_RULES_IT)
+		return 0;
+	while ((csize = (int32_t)le32(s[n - 1].mo3_record + 35)) < 0 && (int64_t)n + csize >= 1)
+		n = (uint32_t)((int64_t)n + csize);
+	cmp = le16(s[n - 1].mo3_record + 20) & 0xF000;
+	return cmp == CMP_VORBIS || cmp == CMP_SHARED || cmp == CMP_MP3;
+}
+
+/* Asks the host for sample n's points. The length and format it's asked with are what
+ * decoding would give, as far as the record tells. When the answer is no, the record has
+ * its own again. */
+static int lent(struct mo3 *m, uint32_t n, uint32_t cmp)
+{
+	struct tabby_song_sample *s = &m->imp->bank->samples[n - 1];
+	const uint32_t flags = s->flags, length = s->length;
+	const int differs = bass_decodes(m, n);
+
+	if (cmp == CMP_MP3 || differs)
+		s->flags |= TABBY_SAMPLE_16BIT;
+	if (s->length > MAX_FRAMES)
+		s->length = MAX_FRAMES;
+	if (tabby_import_borrow(m->imp, n, cmp == CMP_MP3, differs))
+		return 1;
+	s->flags = flags;
+	s->length = length;
+	return 0;
+}
+
 static int sample_data(struct mo3 *m)
 {
 	struct tabby_import *imp = m->imp;
@@ -1431,7 +1494,7 @@ static int sample_data(struct mo3 *m)
 			tabby_rd_seek(rd, (int64_t)pos);
 			if (tabby_import_sample_data(imp, n, &f) != 0)
 				return -1;
-			if (s->data && next - pos < b->data_size[n - 1])
+			if (s->data && s->ownership == TABBY_POINTS_OWN && next - pos < b->data_size[n - 1])
 				short_pcm(s, rd->d + pos, (size_t)(next - pos));
 		}
 		pos = next;
@@ -1458,11 +1521,14 @@ static int sample_data(struct mo3 *m)
 			s->length = f->length;
 			s->flags = (s->flags & ~keep) | (f->flags & keep);
 			memcpy(s->adlib, f->adlib, sizeof(s->adlib));
+			if (!(s->flags & TABBY_SAMPLE_ADLIB) && tabby_import_borrow(imp, n, 0, bass_decodes(m, n)))
+				continue;
 			if (f->data) {
-				void *p = data_alloc(imp, n, b->data_size[from - 1]);
+				const size_t bytes = (size_t)f->length * tabby_song_frame_bytes(f);
+				void *p = data_alloc(imp, n, bytes);
 
 				if (p)
-					memcpy(p, f->data, b->data_size[from - 1]);
+					memcpy(p, f->data, bytes);
 				else if (imp->nomem)
 					return -1;
 			} else if (omitted(imp, from)) {
@@ -1482,13 +1548,17 @@ static int sample_data(struct mo3 *m)
 			s->flags |= TABBY_SAMPLE_STEREO;
 		if (cmp == CMP_DELTA || cmp == CMP_PREDICT) {
 			const uint64_t cap = (uint64_t)len * ((s->flags & TABBY_SAMPLE_STEREO) ? 2 : 4);
-			void *out;
 
 			if (s->length > cap)
 				s->length = (uint32_t)cap;
 			if (s->length > MAX_FRAMES)
 				s->length = MAX_FRAMES;
-			out = data_alloc(imp, n, (size_t)s->length * frame_bytes(s));
+		}
+		if (cmp != CMP_OPL && lent(m, n, cmp))
+			continue;
+		if (cmp == CMP_DELTA || cmp == CMP_PREDICT) {
+			void *out = data_alloc(imp, n, (size_t)s->length * tabby_song_frame_bytes(s));
+
 			if (!out) {
 				if (imp->nomem)
 					return -1;
@@ -1667,6 +1737,7 @@ static int music(struct mo3 *m)
 		return TABBY_IMPORT_NOMEM;
 	memcpy(q->facts, m->h, MO3_HEADER);
 	q->facts_len = MO3_HEADER;
+	q->mo3_words_hz = m->version == 5 || !(m->flags & 1);
 	song_values(m);
 
 	/* 4: orders */

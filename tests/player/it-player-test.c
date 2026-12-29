@@ -41,6 +41,8 @@
 #include "player/player-internal.h"
 #include "player/it/it.h"
 #include "sha256.h"
+#define LEND_IMPORT
+#include "../lend.h"
 
 static int bad;
 
@@ -115,7 +117,7 @@ static int import(const char *path, struct tabby_song *song, int structure_only)
 	tabby_song_options_default(&so);
 	so.ruleset = TABBY_SONG_RULES_IT;
 	so.structure_only = structure_only;
-	e = tabby_song_import(d, size, &so, song);
+	e = lend_import(d, size, &so, song);
 	free(d);
 	return e;
 }
@@ -322,6 +324,263 @@ static void reference(const char *list, int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Edits that stop notes (SPEC-edit 7.4) */
+
+/* What slot n of the bank has now goes into slot at, with a stop for the notes there. sixteen makes
+ * 8-bit points 16-bit ones, and frames cuts them. */
+static void stage_sample(tabby_edit *e, const tabby_song_bank *bank, uint32_t n, uint32_t at, uint32_t frames, int sixteen)
+{
+	const struct tabby_song_sample *s = tabby_song_bank_sample(bank, n);
+	const int was16 = s && (s->flags & TABBY_SAMPLE_16BIT), stereo = s && (s->flags & TABBY_SAMPLE_STEREO);
+	struct tabby_song_sample *t = tabby_edit_sample(e, at);
+	uint32_t k;
+	void *d;
+
+	if (!s || !s->data) {
+		tabby_edit_sample_data(e, at, 0, TABBY_DATA_STOP_VOICES);
+		return;
+	}
+	if (n != at)
+		*t = *s;
+	if (frames > s->length)
+		frames = s->length;
+	d = tabby_edit_sample_data(e, at, frames, (was16 || sixteen ? TABBY_DATA_16BIT : 0) | (stereo ? TABBY_DATA_STEREO : 0)
+		| TABBY_DATA_STOP_VOICES);
+	if (!sixteen || was16)
+		memcpy(d, s->data, (size_t)frames << (!!was16 + !!stereo));
+	else
+		for (k = 0; k < frames << !!stereo; k++)
+			((int16_t *)d)[k] = (int16_t)(((const int8_t *)s->data)[k] * 256);
+}
+
+/* Empties a slot */
+static void clear_sample(tabby_edit *e, uint32_t n)
+{
+	struct tabby_song_sample *s = tabby_edit_sample(e, n);
+
+	s->volume = 256;
+	s->global_volume = 64;
+	s->flags = 0;
+	tabby_edit_sample_data(e, n, 0, 0);
+}
+
+static uint8_t other(uint32_t n)
+{
+	return (uint8_t)(n == 1 ? 2 : n == 2 ? 1 : n);
+}
+
+/* Swaps the samples' numbers 1 and 2: in the note maps, or without instruments in the cells */
+static void swap_numbers(tabby_edit *e, const struct tabby_song *song)
+{
+	uint32_t n, k;
+
+	if (tabby_edit_settings(e)->flags & TABBY_SONG_INSTRUMENTS) {
+		for (n = 1; n <= tabby_song_instruments_count(song->instruments); n++) {
+			struct tabby_song_instrument *I = tabby_edit_instrument(e, n);
+
+			for (k = 0; k < 120; k++)
+				I->sample_map[k] = other(I->sample_map[k]);
+		}
+		return;
+	}
+	for (n = 0; n < tabby_song_sequence_pattern_slots(song->sequence); n++) {
+		const int32_t rows = tabby_song_pattern_rows(song->sequence, n);
+		struct tabby_song_cell *c = rows > 0 ? tabby_edit_pattern(e, n, 0, TABBY_FORM_SOURCE) : NULL;
+
+		for (k = 0; c && k < 64 * (uint32_t)rows; k++)
+			c[k].instrument = other(c[k].instrument);
+	}
+}
+
+/* Clears the samples instrument 1 has in its map, and with keep only the ones no other one has */
+static void clear_map(tabby_edit *e, const struct tabby_song *song, int keep)
+{
+	const uint32_t samples = tabby_song_bank_count(song->bank), count = tabby_song_instruments_count(song->instruments);
+	uint32_t s, n, k;
+
+	for (s = 1; s <= samples; s++) {
+		int used = 0, elsewhere = 0;
+
+		for (n = 1; n <= count; n++) {
+			const struct tabby_song_instrument *I = tabby_song_instruments_get(song->instruments, n);
+
+			for (k = 0; I && k < 120; k++)
+				if (I->sample_map[k] == s)
+					*(n == 1 ? &used : &elsewhere) = 1;
+		}
+		if (used && !(keep && elsewhere))
+			clear_sample(e, s);
+	}
+}
+
+/* An edit in place of an instrument that only turns a switch over or sets a value: "env-..." and
+ * "set-..." in SPEC-edit 7.4's list */
+static void change_instrument(struct tabby_song_instrument *in, const char *what)
+{
+	static const struct {
+		const char *name;
+		uint32_t flags;
+	} switches[] = {
+		{ "env-vol", TABBY_INS_ENV_ON << 4 * TABBY_ENV_VOLUME },
+		{ "env-pan", TABBY_INS_ENV_ON << 4 * TABBY_ENV_PAN },
+		{ "env-pitch", TABBY_INS_ENV_ON << 4 * TABBY_ENV_PITCH },
+		{ "env-filter", TABBY_INS_FILTER },
+		{ "env-all", TABBY_INS_ENV_ON * 0x111u },
+		{ "env-loops", TABBY_INS_ENV_LOOP * 0x111u },
+		{ "env-sustains", TABBY_INS_ENV_SUSTAIN * 0x111u },
+		{ "env-carry", TABBY_INS_ENV_CARRY * 0x111u },
+	};
+	size_t i;
+
+	if (!in)
+		return;
+	for (i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
+		if (!strcmp(what, switches[i].name)) {
+			in->flags ^= switches[i].flags;
+			return;
+		}
+	if (!strcmp(what, "set-volume")) {
+		in->global_volume = 48;
+	} else if (!strcmp(what, "set-fadeout")) {
+		in->fadeout = 1024;
+	} else if (!strcmp(what, "set-pan")) {
+		in->pan = 40;
+		in->flags |= TABBY_INS_SET_PAN;
+	} else if (!strcmp(what, "set-no-pan")) {
+		in->flags &= ~TABBY_INS_SET_PAN;
+	} else if (!strcmp(what, "set-cutoff")) {
+		in->cutoff = 0x80 | 45;
+		in->resonance = 0;
+	} else if (!strcmp(what, "set-resonance")) {
+		in->cutoff = 0;
+		in->resonance = 0x80 | 100;
+	} else if (!strcmp(what, "set-filter")) {
+		in->cutoff = 0x80 | 60;
+		in->resonance = 0x80 | 90;
+	} else if (!strcmp(what, "set-open-filter")) {
+		in->cutoff = 0x80 | 127;
+		in->resonance = 0x80;
+	} else if (!strcmp(what, "set-no-filter")) {
+		in->cutoff = 0;
+		in->resonance = 0;
+	} else {
+		CHECK(!strcmp(what, "set-nothing"), "unknown edit %s", what);
+	}
+}
+
+static int stop_edit(const struct tabby_song *song, const char *what)
+{
+	const uint32_t samples = tabby_song_bank_count(song->bank);
+	const uint32_t count = song->instruments ? tabby_song_instruments_count(song->instruments) : 0;
+	uint32_t from[100], n;
+	tabby_edit *e = NULL;
+
+	if (!strcmp(what, "none"))
+		return TABBY_SONG_OK;
+	if (samples > 98 || count > 98 || tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return -1;
+	if (!strncmp(what, "rewrite-", 8)) {
+		stage_sample(e, song->bank, (uint32_t)(what[8] - '0'), (uint32_t)(what[8] - '0'), UINT32_MAX, 0);
+	} else if (!strcmp(what, "cut-1")) {
+		struct tabby_song_sample *s = tabby_edit_sample(e, 1);
+
+		stage_sample(e, song->bank, 1, 1, 512, 0);
+		if (s->loop_end > 512)
+			s->loop_end = 512;
+	} else if (!strcmp(what, "convert-1")) {
+		stage_sample(e, song->bank, 1, 1, UINT32_MAX, 1);
+	} else if (!strcmp(what, "clear-1")) {
+		clear_sample(e, 1);
+	} else if (!strcmp(what, "exchange-1-2") || !strcmp(what, "swap-1-2")) {
+		stage_sample(e, song->bank, 2, 1, UINT32_MAX, 0);
+		stage_sample(e, song->bank, 1, 2, UINT32_MAX, 0);
+		if (what[0] == 's')
+			swap_numbers(e, song);
+	} else if (!strcmp(what, "insert-1")) {
+		for (n = 0; n <= samples; n++)
+			from[n] = n;
+		tabby_edit_map_samples(e, from, samples + 1, 1);
+	} else if (!strcmp(what, "wipe-ins-1")) {
+		tabby_edit_instrument_remove(e, 1);
+	} else if (!strcmp(what, "delete-ins-1") || !strcmp(what, "delete-ins-1-keep")) {
+		clear_map(e, song, what[12] != 0);
+		tabby_edit_instrument_remove(e, 1);
+	} else if (!strcmp(what, "exchange-ins-1-2") || !strcmp(what, "swap-ins-1-2")) {
+		for (n = 0; n < count || n < 2; n++)
+			from[n] = n == 0 ? (count > 1 ? 2 : 0) : n == 1 ? 1 : n + 1;
+		tabby_edit_map_instruments(e, from, n, what[0] == 's');
+	} else if (!strcmp(what, "copy-ins-2-1")) {
+		*tabby_edit_instrument(e, 1) = *tabby_song_instruments_get(song->instruments, 2);
+		tabby_edit_instrument_origin(e, 1, TABBY_INSTRUMENT_FROM_ELSEWHERE);
+	} else if (!strncmp(what, "env-", 4) || !strncmp(what, "set-", 4)) {
+		change_instrument(tabby_edit_instrument(e, 1), what);
+		tabby_edit_instrument_origin(e, 1, TABBY_INSTRUMENT_IN_PLACE);
+	} else if (!strcmp(what, "insert-ins-1")) {
+		for (n = 0; n <= count; n++)
+			from[n] = n;
+		tabby_edit_map_instruments(e, from, count + 1, 1);
+	} else {
+		tabby_edit_end(e);
+		return -1;
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+static void stops(const char *list, int n, char **files)
+{
+	size_t size = 0;
+	char *text = read_file(list, &size), *line, *next;
+	int i, lines = 0;
+
+	for (line = text; line && line < text + size; line = next) {
+		char name[80], what[40], want[128], got[128], hex[65];
+		struct tabby_player_options po;
+		struct tabby_song song;
+		struct sha256 h;
+		int16_t buf[512 * 2];
+		tabby_player *p = NULL;
+		size_t done = 0, k;
+
+		next = memchr(line, '\n', size - (size_t)(line - text));
+		if (!next)
+			break;
+		*next++ = 0;
+		if (*line == '#')
+			continue;
+		lines++;
+		if (sscanf(line, "%79s %39s %127s", name, what, want) != 3) {
+			CHECK(0, "%s: line %d", list, lines);
+			continue;
+		}
+		for (i = 0; i < n && strcmp(base_name(files[i]), name) != 0; i++)
+			;
+		CHECK(i < n, "no file for %s", name);
+		if (i == n || import(files[i], &song, 0) != TABBY_SONG_OK)
+			continue;
+		defaults(&po);
+		po.seed = 1;
+		po.loops = 0;
+		po.ignore_backward_jumps = 1;
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: no player", name);
+		sha256_init(&h);
+		do {
+			if (done == 51200)
+				CHECK(stop_edit(&song, what) == TABBY_SONG_OK, "%s: %s", name, what);
+			k = p ? tabby_player_render(p, buf, 512, TABBY_PLAYER_S16) : 0;
+			sha256_update(&h, buf, k * 4);
+			done += k;
+		} while (k == 512);
+		sha256_hex(&h, hex);
+		snprintf(got, sizeof(got), "%s:%lu", hex, (unsigned long)done);
+		CHECK(!strcmp(got, want), "%s, %s: %s, the reference gives %s", name, what, got, want);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+	CHECK(lines >= n && lines, "%d files, and %d lines in %s", n, lines, list);
+	free(text);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Output forms */
 
 /* The same song in all four forms, stereo and mono */
@@ -490,6 +749,129 @@ static void durations(int n, char **files)
 	}
 	printf("     %d songs jump back, %d don't, %d durations change without the jumps\n", back, straight, differ);
 	CHECK(back && straight && differ, "durations: one kind of song never came up");
+}
+
+/* ------------------------------------------------------------------------ */
+/* Speed 0 (SPEC-player-it-control 5.4): a row lasts 2^32 ticks. Creating a player, its duration and
+ * a seek don't play them. */
+
+#define ENDLESS ((uint64_t)1 << 32)
+
+/* A song of two orders with four rows each, at the speed given. Each order's first row has the
+ * effects in one string, such as "A06 T11", from channel 1 on. */
+static tabby_player *song_at_speed(struct tabby_song *song, int speed, const char *fx0, const char *fx1)
+{
+	const char *const fx[2] = { fx0, fx1 };
+	static const uint8_t orders[2] = { 0, 1 };
+	struct tabby_song_options so;
+	struct tabby_player_options po;
+	tabby_player *p = NULL;
+	tabby_edit *e;
+	size_t k;
+	int i;
+
+	tabby_song_options_default(&so);
+	so.ruleset = TABBY_SONG_RULES_IT;
+	if (tabby_song_create_empty(&so, song) != TABBY_SONG_OK || tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return NULL;
+	tabby_edit_settings(e)->tempo = 125;
+	for (i = 0; i < 2; i++) {
+		struct tabby_song_cell *c = tabby_edit_pattern(e, (uint32_t)i, 4, TABBY_FORM_SOURCE);
+
+		for (k = 0; c && k < strlen(fx[i]); k += 4) {
+			c[k / 4].type[1] = TABBY_CMD_IT_LETTER(fx[i][k]);
+			c[k / 4].param[1] = (uint8_t)strtoul(fx[i] + k + 1, NULL, 16);
+		}
+	}
+	if (tabby_edit_orders(e, orders, 2, TABBY_FORM_SOURCE, 0) != TABBY_SONG_OK
+		|| tabby_edit_apply(e, NULL, NULL, NULL) != TABBY_SONG_OK)
+		return NULL;
+	/* no edit makes it 0, but a file can */
+	((tabby_song_sequence *)(uintptr_t)song->sequence)->settings.speed = (uint8_t)speed;
+	defaults(&po);
+	po.loops = 0;
+	CHECK(tabby_player_create(&p, song->sequence, &po) == TABBY_PLAYER_OK, "speed 0: create");
+	return p;
+}
+
+static void speed_0(int n, char **files)
+{
+	static float buf[2 * 4096];
+	struct tabby_song song;
+	struct tabby_player_position pos;
+	tabby_player *p;
+	uint64_t want;
+	uint32_t rate;
+	int i, t, k;
+
+	(void)n;
+	(void)files;
+	/* nothing sets a speed: eight endless rows */
+	p = song_at_speed(&song, 0, "", "");
+	CHECK(p != NULL, "speed 0: no song");
+	if (!p)
+		return;
+	rate = tabby_player_it_of(p)->en.rate;
+	CHECK(tabby_player_duration(p) == 8 * ENDLESS * it_tick_length(rate, 125), "speed 0: duration %llu",
+		(unsigned long long)tabby_player_duration(p));
+	for (i = 0; i < 200; i++)
+		CHECK(tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT) == 4096, "speed 0: the song ends");
+	tabby_player_position(p, &pos);
+	CHECK(pos.order == 0 && pos.row == 0, "speed 0: at %d/%d", pos.order, pos.row);
+	for (i = 0; i < 2; i++)
+		for (k = i ? 0 : 1; k < 4; k++) {
+			CHECK(tabby_player_seek(p, i, k, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_SEEK_UNREACHED, "speed 0: a seek past an endless row");
+			tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT);
+			tabby_player_position(p, &pos);
+			CHECK(pos.order == i && pos.row == k, "speed 0: a seek to %d/%d is at %d/%d", i, k, pos.order, pos.row);
+		}
+	CHECK(tabby_player_seek(p, 0, 0, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_OK, "speed 0: a seek to the start");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* the song sets one itself, so nothing is endless */
+	p = song_at_speed(&song, 0, "A06", "");
+	CHECK(p && tabby_player_duration(p) == 8 * 6 * it_tick_length(rate, 125), "speed 0 and A06: duration");
+	CHECK(p && tabby_player_seek(p, 1, 2, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_OK, "speed 0 and A06: a seek");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* only from the second order on: that seek still has the first one's rows before it */
+	p = song_at_speed(&song, 0, "", "A06");
+	CHECK(p && tabby_player_duration(p) == (4 * ENDLESS + 4 * 6) * it_tick_length(rate, 125), "speed 0, then A06: duration");
+	CHECK(p && tabby_player_seek(p, 1, 2, TABBY_SEEK_PLAYTHROUGH) == TABBY_PLAYER_SEEK_UNREACHED, "speed 0, then A06: a seek");
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* a tempo slide in an endless row: a step each tick up to 255, and then the same for good */
+	p = song_at_speed(&song, 0, "T11", "");
+	want = it_tick_length(rate, 125);
+	for (t = 126; t < 255; t++)
+		want += it_tick_length(rate, (uint32_t)t);
+	want += (8 * ENDLESS - 130) * it_tick_length(rate, 255);
+	CHECK(p && tabby_player_duration(p) == want, "speed 0 and T11: duration %llu, not %llu",
+		p ? (unsigned long long)tabby_player_duration(p) : 0, (unsigned long long)want);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+
+	/* rows long enough to be skipped through, whose repeats slide the tempo again */
+	for (i = 0; i < 4; i++) {
+		static const char *const fx[4] = { "SE2 T01", "SE1 T11 S63", "T12 T01", "SD5 T01 T11" };
+		uint64_t got = 0;
+		size_t m;
+
+		p = song_at_speed(&song, 40, fx[i], "T1F T02");
+		if (!p)
+			break;
+		do {
+			m = tabby_player_render(p, buf, 4096, TABBY_PLAYER_FLOAT);
+			got += m;
+		} while (m == 4096);
+		CHECK(got == tabby_player_duration(p), "speed 40 and %s: %llu frames play, the duration is %llu", fx[i],
+			(unsigned long long)got, (unsigned long long)tabby_player_duration(p));
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
 }
 
 /* ------------------------------------------------------------------------ */
@@ -2868,7 +3250,9 @@ static void idle(int n, char **files)
 		for (k = 0; k < 60 && ip->mode != TABBY_MODE_IDLE; k++)
 			tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
 		tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
-		CHECK(!idle_first && ip->mode == TABBY_MODE_IDLE, "%s: %d idle ticks start a row", files[i], idle_first);
+		/* a song at tempo 0 ends in its first tick instead */
+		CHECK(!idle_first && (ip->mode == TABBY_MODE_IDLE || (!ip->en.tempo && tabby_player_ended(p))),
+			"%s: %d idle ticks start a row", files[i], idle_first);
 		idle_first = 0;
 		tabby_player_destroy(p);
 	}
@@ -3448,7 +3832,7 @@ int main(int argc, char **argv)
 		{ "forms", forms }, { "seeks", seeks }, { "events", events }, { "mute", mute }, { "rebind", rebind },
 		{ "options", options }, { "states", states }, { "edits", edits }, { "oom", oom }, { "fuzz", fuzz },
 		{ "fuzz-states", fuzz_states }, { "empty-envelope", empty_envelope },
-		{ "gaussian", gaussian }, { "durations", durations }, { "tracker-mute", tracker_mute },
+		{ "gaussian", gaussian }, { "durations", durations }, { "speed-0", speed_0 }, { "tracker-mute", tracker_mute },
 		{ "mute-tail", mute_tail },
 		{ "mute-mark", mute_mark }, { "voice-limit", voice_limit }, { "past-count", past_count },
 		{ "restored-pan", restored_pan }, { "tracker-compat", tracker_compat },
@@ -3462,6 +3846,8 @@ int main(int argc, char **argv)
 		renders(argv[2], argc - 3, argv + 3);
 	} else if (argc >= 4 && !strcmp(argv[1], "reference")) {
 		reference(argv[2], argc - 3, argv + 3);
+	} else if (argc >= 4 && !strcmp(argv[1], "stops")) {
+		stops(argv[2], argc - 3, argv + 3);
 	} else if (argc >= 4 && !strcmp(argv[1], "write")) {
 		FILE *f = fopen(argv[2], "w");
 
