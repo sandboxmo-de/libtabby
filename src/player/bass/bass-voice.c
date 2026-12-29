@@ -1216,7 +1216,8 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 			ch->fading = 1;
 		} else {
 			ch->fading = 1;
-			if (!with_instr) {
+			/* before an XM channel's first note it leaves the volume alone */
+			if (!with_instr && !(is_xm(en) && !ch->has_sample && !ch->failed)) {
 				ch->vol = 0;
 				ch->short_ramp = 1;
 				volume_set(ch);
