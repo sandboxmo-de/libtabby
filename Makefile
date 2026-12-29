@@ -299,7 +299,7 @@ check-song-asan: $(TESTDIR)/song-test-asan
 	for c in $(SONG_CASES) oom fuzz $(BORROW_CASES); do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done
 	for v in $(filter-out it,$(SONG_VECTORS)); do for c in vectors oom fuzz $(BORROW_CASES); do \
 		$(TESTDIR)/song-test-asan $$c tests/song/vectors/$$v || exit 1; done; done
-	for v in $(SONG_GIVEN); do for c in vectors fuzz; do \
+	for v in $(SONG_GIVEN); do for c in vectors oom fuzz $(BORROW_CASES); do \
 		$(TESTDIR)/song-test-asan $$c tests/song/given/$$v || exit 1; done; done
 
 # Regenerates the song model's code page tables and vectors and compares them with the
