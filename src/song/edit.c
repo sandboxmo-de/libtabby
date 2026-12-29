@@ -588,6 +588,26 @@ int tabby_song_cell_ok(const struct tabby_song_cell *c, int format, int made_fro
 	return vol_ok && fx_ok;
 }
 
+/* Whether a staged pattern is the one the song has, cell by cell. An MO3's is stored in another
+ * way once it's staged, so that never counts. */
+static int same_pattern(const tabby_song_sequence *q, const struct tabby_staged_pattern *s)
+{
+	const struct tabby_song_pattern *was = s->pattern < q->pattern_slots ? &q->patterns[s->pattern] : NULL;
+	uint32_t r, c;
+
+	if (!was || s->removed || was->rows != (int32_t)s->rows || was->form != s->form || q->profile.format == TABBY_SONG_FORMAT_MO3)
+		return 0;
+	for (r = 0; r < s->rows; r++)
+		for (c = 0; c < GRID; c++) {
+			struct tabby_song_cell cell;
+
+			tabby_song_cell_get(q, s->pattern, r, c, &cell);
+			if (memcmp(&cell, &s->grid[(size_t)r * GRID + c], sizeof(cell)) != 0)
+				return 0;
+		}
+	return 1;
+}
+
 /* Checks one staged pattern and makes the cells the sequence gets */
 static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 {
@@ -608,6 +628,10 @@ static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 			if (c >= s->width && !tabby_song_cell_empty(cell))
 				s->width = c + 1;
 		}
+	/* one that stays as it is keeps its blank channels too */
+	s->same = same_pattern(e->q, s);
+	if (s->same)
+		s->width = e->q->patterns[s->pattern].width;
 	if (!s->width)
 		return TABBY_SONG_OK;
 	s->cells = (struct tabby_song_cell *)tabby_song_mem_alloc(&e->q->mem, cell_bytes(s->rows, s->width));
@@ -648,7 +672,8 @@ static int build_table(tabby_edit *e)
 		p->width = s->width;
 		p->cells = s->cells;
 		p->form = (uint8_t)(s->removed ? TABBY_FORM_SOURCE : s->form);
-		p->edited = 1;
+		if (!s->same)
+			p->edited = 1;
 	}
 	return TABBY_SONG_OK;
 }

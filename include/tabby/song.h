@@ -387,6 +387,7 @@ struct tabby_song_settings {
 	uint16_t raw_tempo;
 	uint16_t raw_global_volume;
 	uint8_t raw_mixing_volume;
+	uint8_t raw_pan_separation;       /* MO3 only */
 	uint8_t highlight_minor;
 	uint8_t highlight_major;
 	uint16_t raw_song_length;         /* XM's header counts as stored */

@@ -109,18 +109,16 @@ int tabby_edit_message(tabby_edit *e, const char *utf8, size_t length)
 /* ------------------------------------------------------------------------ */
 /* Prepare */
 
-/* The settings an edit can change, checked where they were changed */
+/* The settings an edit can change. An import can give any value of their fields but for a
+ * global volume past an S3M's 255 times 2. */
 static int tidy_settings(const struct tabby_song_settings *was, const struct tabby_song_settings *in,
 	struct tabby_song_settings *out)
 {
 	struct tabby_song_settings s = *was;
 
 	if (!tabby_edit_text_ok(in->title) || ((in->flags ^ was->flags) & ~SONG_FLAGS)
-	    || ((in->compat ^ was->compat) & ~(uint32_t)TABBY_COMPAT_ALL) || (in->speed != was->speed && !in->speed)
-	    || (in->tempo != was->tempo && in->tempo < 31) || (in->global_volume != was->global_volume && in->global_volume > 128)
-	    || (in->mixing_volume != was->mixing_volume && in->mixing_volume > 128)
-	    || (in->pan_separation != was->pan_separation && in->pan_separation > 128)
-	    || (in->restart != was->restart && in->restart > 255))
+	    || ((in->compat ^ was->compat) & ~(uint32_t)TABBY_COMPAT_ALL)
+	    || (in->global_volume != was->global_volume && in->global_volume > 510))
 		return TABBY_SONG_ERR_ARGUMENT;
 	memcpy(s.title, in->title, sizeof(s.title));
 	s.flags = in->flags;
@@ -142,21 +140,41 @@ static int same_channel(const struct tabby_song_channel *a, const struct tabby_s
 	return a->pan == b->pan && a->volume == b->volume && a->flags == b->flags && !a->mute_edited == !b->mute_edited;
 }
 
-/* The header's fields for the settings that changed */
-static void raw_settings(tabby_song_sequence *now, const struct tabby_song_settings *was)
+/* The header's fields for the settings that changed. Several bytes can stand for one value, so
+ * the host's own, as in the record of an import, is taken where that's what it means. */
+static void raw_settings(tabby_song_sequence *now, const struct tabby_song_settings *was, const struct tabby_song_settings *in)
 {
-	struct tabby_song_settings *s = &now->settings;
+	struct tabby_song_settings *s = &now->settings, means = *in;
 	const int s3m = now->profile.format == TABBY_SONG_FORMAT_S3M;
 
-	if (s->speed != was->speed)
+	means.speed = means.tempo = 0;
+	means.global_volume = UINT16_MAX;
+	tabby_song_header_values(&means, now->profile.format, now->profile.made_from);
+	if (in->raw_speed != was->raw_speed && means.speed && means.speed == s->speed)
+		s->raw_speed = in->raw_speed;
+	else if (s->speed != was->speed)
 		s->raw_speed = s->speed;
-	if (s->tempo != was->tempo)
+	if (in->raw_tempo != was->raw_tempo && means.tempo && means.tempo == s->tempo)
+		s->raw_tempo = in->raw_tempo;
+	else if (s->tempo != was->tempo)
 		s->raw_tempo = s->tempo;
-	if (s->global_volume != was->global_volume)
+	if (in->raw_global_volume != was->raw_global_volume && means.global_volume == s->global_volume)
+		s->raw_global_volume = in->raw_global_volume;
+	else if (s->global_volume != was->global_volume)
 		s->raw_global_volume = now->profile.format == TABBY_SONG_FORMAT_MDL && s->global_volume
-			? 2 * s->global_volume - 1 : s3m || now->profile.format == TABBY_SONG_FORMAT_STM ? s->global_volume / 2
-			: s->global_volume;
-	if (s->mixing_volume != was->mixing_volume)
+			? 2 * s->global_volume - 1 : s3m || now->profile.format == TABBY_SONG_FORMAT_STM
+			|| (now->profile.format == TABBY_SONG_FORMAT_MO3 && now->profile.made_from != TABBY_SONG_FORMAT_IT)
+			? s->global_volume / 2 : s->global_volume;
+	if (now->profile.format == TABBY_SONG_FORMAT_MO3) {
+		if (in->raw_mixing_volume != was->raw_mixing_volume && means.mixing_volume == s->mixing_volume)
+			s->raw_mixing_volume = in->raw_mixing_volume;
+		else if (s->mixing_volume != was->mixing_volume)
+			s->raw_mixing_volume = (uint8_t)tabby_bass_level(s->mixing_volume);
+		if (in->raw_pan_separation != was->raw_pan_separation && means.pan_separation == s->pan_separation)
+			s->raw_pan_separation = in->raw_pan_separation;
+		else if (s->pan_separation != was->pan_separation)
+			s->raw_pan_separation = s->pan_separation;
+	} else if (s->mixing_volume != was->mixing_volume)
 		s->raw_mixing_volume = s3m ? (uint8_t)((s->raw_mixing_volume & 0x80)
 			| (s->mixing_volume > 127 ? 127 : s->mixing_volume)) : s->mixing_volume;
 	if (s3m && ((s->flags ^ was->flags) & TABBY_SONG_MONO))
@@ -271,16 +289,11 @@ static void mo3_header(tabby_song_sequence *now, const struct tabby_song_setting
 	if (now->facts_len < 422)
 		return;
 	flags = h[15] | (uint32_t)h[16] << 8 | (uint32_t)h[17] << 16 | (uint32_t)h[18] << 24;
-	if (s->speed != was->speed)
-		h[13] = s->speed;
-	if (s->tempo != was->tempo)
-		h[14] = s->tempo;
-	if (s->global_volume != was->global_volume)
-		h[19] = (uint8_t)(type == TABBY_SONG_FORMAT_IT ? s->global_volume : s->global_volume / 2);
-	if (s->pan_separation != was->pan_separation)
-		h[20] = s->pan_separation;
-	if (s->mixing_volume != was->mixing_volume)
-		h[21] = (uint8_t)tabby_bass_level(s->mixing_volume);
+	h[13] = (uint8_t)s->raw_speed;
+	h[14] = (uint8_t)s->raw_tempo;
+	h[19] = (uint8_t)(s->raw_global_volume > 255 ? 255 : s->raw_global_volume);
+	h[20] = s->raw_pan_separation;
+	h[21] = s->raw_mixing_volume;
 	if (changed & TABBY_SONG_LINEAR) {
 		flags ^= TABBY_BF_LINEAR;
 		now->mo3_slides_turned ^= 1;
@@ -329,8 +342,12 @@ int tabby_edit_song_build(tabby_edit *e)
 	error = tidy_settings(&q->settings, &st->settings, &now->settings);
 	if (error != TABBY_SONG_OK)
 		return error;
-	raw_settings(now, &c->was);
-	changed = c->macros || now->settings.flags != c->was.flags || now->settings.compat != c->was.compat
+	raw_settings(now, &c->was, &st->settings);
+	changed = c->macros || now->settings.raw_speed != c->was.raw_speed || now->settings.raw_tempo != c->was.raw_tempo
+		|| now->settings.raw_global_volume != c->was.raw_global_volume
+		|| now->settings.raw_mixing_volume != c->was.raw_mixing_volume
+		|| now->settings.raw_pan_separation != c->was.raw_pan_separation
+		|| now->settings.flags != c->was.flags || now->settings.compat != c->was.compat
 		|| now->settings.speed != c->was.speed || now->settings.tempo != c->was.tempo
 		|| now->settings.global_volume != c->was.global_volume || now->settings.mixing_volume != c->was.mixing_volume
 		|| now->settings.pan_separation != c->was.pan_separation || now->settings.restart != c->was.restart;

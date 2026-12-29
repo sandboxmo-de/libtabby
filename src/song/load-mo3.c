@@ -508,26 +508,57 @@ static void put_hex(char *p, unsigned v)
 	p[1] = hex[v & 15];
 }
 
+void tabby_song_header_values(struct tabby_song_settings *st, int format, int made_from)
+{
+	const unsigned speed = st->raw_speed, tempo = st->raw_tempo, gv = st->raw_global_volume;
+	const int level = st->raw_mixing_volume < 128 ? st->raw_mixing_volume : st->raw_mixing_volume - 256;
+	double mv;
+
+	switch (format) {
+	case TABBY_SONG_FORMAT_IT:
+		st->speed = (uint8_t)(speed ? speed : 6);
+		st->tempo = (uint8_t)(tempo < 31 ? 31 : tempo);
+		st->global_volume = (uint16_t)(gv > 128 ? 128 : gv);
+		st->mixing_volume = st->raw_mixing_volume > 128 ? 128 : st->raw_mixing_volume;
+		break;
+	case TABBY_SONG_FORMAT_S3M:
+		st->speed = (uint8_t)(speed ? speed : 6);
+		st->tempo = (uint8_t)(tempo <= 32 ? 125 : tempo);
+		st->global_volume = (uint16_t)(2 * gv);
+		break;
+	case TABBY_SONG_FORMAT_XM:
+		st->speed = (uint8_t)(speed == 0 || speed > 255 ? 255 : speed);
+		st->tempo = (uint8_t)(tempo < 31 ? 31 : tempo > 255 ? 255 : tempo);
+		break;
+	case TABBY_SONG_FORMAT_MO3:
+		st->speed = (uint8_t)(speed ? speed : 6);
+		st->tempo = (uint8_t)(tempo == 0 ? 125 : tempo < 31 ? 31 : tempo);
+		st->global_volume = (uint16_t)(made_from == TABBY_SONG_FORMAT_IT ? (gv > 128 ? 128 : gv)
+			: made_from == TABBY_SONG_FORMAT_S3M ? (gv > 64 ? 64 : gv) * 2 : 128);
+		mv = level < 0 ? level + 52.0 : trunc(sb_f64_exp(level * 3.1 / 20.0)) + 51.0;
+		st->mixing_volume = (uint8_t)(mv < 0 ? 0 : mv > 128 ? 128 : mv);
+		st->pan_separation = made_from == TABBY_SONG_FORMAT_IT ? st->raw_pan_separation
+			: made_from == TABBY_SONG_FORMAT_MOD ? 64 : 128;
+		break;
+	default:
+		break;
+	}
+}
+
 static void song_values(struct mo3 *m)
 {
 	tabby_song_sequence *q = m->imp->q;
 	struct tabby_song_settings *st = &q->settings;
 	const uint8_t *h = m->h;
 	const int type = m->type;
-	const int8_t sv = (int8_t)h[21];
 	int n, any = 0;
-	double mv;
 
-	st->speed = h[13] ? h[13] : 6;
-	st->tempo = h[14] ? h[14] : 125;
-	if (st->tempo < 31)
-		st->tempo = 31;
 	st->raw_speed = h[13];
 	st->raw_tempo = h[14];
 	st->raw_global_volume = h[19];
-	st->global_volume = type == TABBY_SONG_FORMAT_IT ? (h[19] > 128 ? 128 : h[19])
-		: type == TABBY_SONG_FORMAT_S3M ? (uint16_t)((h[19] > 64 ? 64 : h[19]) * 2) : 128;
-	st->pan_separation = type == TABBY_SONG_FORMAT_IT ? h[20] : type == TABBY_SONG_FORMAT_MOD ? 64 : 128;
+	st->raw_pan_separation = h[20];
+	st->raw_mixing_volume = (uint8_t)h[21];
+	tabby_song_header_values(st, TABBY_SONG_FORMAT_MO3, type);
 
 	st->flags = 0;
 	if (type == TABBY_SONG_FORMAT_IT) {
@@ -547,9 +578,6 @@ static void song_values(struct mo3 *m)
 	if (type != TABBY_SONG_FORMAT_XM && (m->flags & 0x200))
 		st->flags |= TABBY_SONG_INSTRUMENTS;
 
-	mv = sv < 0 ? sv + 52.0 : trunc(sb_f64_exp(sv * 3.1 / 20.0)) + 51.0;
-	st->mixing_volume = (uint8_t)(mv < 0 ? 0 : mv > 128 ? 128 : mv);
-	st->raw_mixing_volume = (uint8_t)h[21];
 	st->restart = (uint8_t)m->restart;
 	st->compat = TABBY_COMPAT_ALL;
 	st->channel_count = (uint8_t)(m->channels > 255 ? 255 : m->channels);

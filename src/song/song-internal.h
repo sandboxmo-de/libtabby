@@ -538,6 +538,10 @@ void tabby_import_alternate_pans(tabby_song_sequence *q, int count);
  * (SPEC-song 7.1) */
 void tabby_import_repeat_raw(tabby_song_sequence *q);
 
+/* The settings that an IT, S3M, XM, or MO3 header's raw fields stand for: speed, tempo, global
+ * volume, and the rest that has a raw field, as far as the format stores it. made_from is an MO3's. */
+void tabby_song_header_values(struct tabby_song_settings *st, int format, int made_from);
+
 /* The shared sample reader (SPEC-song 8.5) */
 enum { TABBY_SR_MONO = 0, TABBY_SR_STEREO_INTERLEAVED, TABBY_SR_STEREO_SPLIT };
 enum {
@@ -635,6 +639,8 @@ void tabby_xm_autovib(const uint8_t raw[4], int vib[4]);
 uint32_t tabby_mod_bass_tag(const uint8_t *tag);
 /* The C5 speed of a MOD sample's finetune byte, by the usual rule or the alternative one */
 uint32_t tabby_mod_c5speed(uint8_t fine, int alt);
+/* And of an XM sample's relative note and finetune, in 128ths of a semitone together */
+uint32_t tabby_xm_c5speed(int steps);
 /* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
  * tag at 1080 and the song length byte at 950 */
 int tabby_mod_bass_walk_ok(uint64_t file_length, const uint8_t *tag, unsigned byte950);

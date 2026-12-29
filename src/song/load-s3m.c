@@ -88,12 +88,10 @@ static int header_to_model(tabby_song_sequence *q, const struct s3m_header *h)
 	for (n = 0; n < 25 && h->name[n]; n++)
 		;
 	tabby_song_to_utf8(h->name, n, TABBY_SONG_CP437, 0, st->title, sizeof(st->title));
-	st->global_volume = (uint16_t)(gv * 2);
-	st->speed = (uint8_t)(is == 0 ? 6 : is);
-	st->tempo = (uint8_t)(it <= 32 ? 125 : it);
 	st->raw_global_volume = (uint16_t)gv;
 	st->raw_speed = (uint16_t)is;
 	st->raw_tempo = (uint16_t)it;
+	tabby_song_header_values(st, TABBY_SONG_FORMAT_S3M, 0);
 	st->raw_mixing_volume = (uint8_t)mv;
 	st->flags = TABBY_SONG_OLD_EFFECTS;
 	if (!(mv & 0x80))

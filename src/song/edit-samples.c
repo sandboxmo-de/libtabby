@@ -28,6 +28,9 @@ enum { KEEP_DATA = 1, KEEP_IT = 2, KEEP_BASS = 4, KEEP_ALL = 7 };
 /* The loudest volume an import gives, a FAR's byte of 255 times 16 */
 #define VOLUME_MAX 4080
 
+/* The highest pan an import gives, 4 times an IT's 127. A damaged XM's is UINT32_MAX. */
+#define PAN_MAX 508
+
 /* The volume as the format the sample came from stores it, up to the most an import takes
  * from its byte. BASS reads a MOD's byte as it is, and a slide down from one past 64 takes
  * longer to be heard than under the IT rules, so an edited one stops there. */
@@ -65,6 +68,9 @@ static void new_record(const tabby_edit *e, struct tabby_song_sample *s)
 {
 	tabby_song_sample_defaults(s);
 	s->origin = e->bank->format;
+	/* all of a file's samples follow the same rule */
+	if (e->bank->count)
+		s->mod_alt = e->bank->samples[0].mod_alt;
 	if (s->origin == TABBY_SONG_FORMAT_MO3) {
 		s->made_from = e->q->profile.made_from;
 		s->mo3_xm = s->made_from == TABBY_SONG_FORMAT_XM;
@@ -285,7 +291,7 @@ static uint8_t raw_pan(const struct tabby_song_sample *s)
 	const uint32_t pan = s->pan > 255 ? 255 : s->pan;
 
 	if (s->origin == TABBY_SONG_FORMAT_IT)
-		return (uint8_t)((s->pan > 256 ? 256 : s->pan) / 4 | (s->flags & TABBY_SAMPLE_PAN ? 128 : 0));
+		return (uint8_t)((s->pan > PAN_MAX ? PAN_MAX : s->pan) / 4 | (s->flags & TABBY_SAMPLE_PAN ? 128 : 0));
 	return (uint8_t)pan;
 }
 
@@ -294,7 +300,7 @@ static uint8_t raw_pan(const struct tabby_song_sample *s)
 static int tidy_tuning(const struct tabby_song_sample *was, struct tabby_song_sample *s)
 {
 	const int form = s->tuning != was->tuning || s->relative_note != was->relative_note || s->finetune != was->finetune
-		|| s->mod_finetune != was->mod_finetune;
+		|| s->mod_finetune != was->mod_finetune || s->mod_alt != was->mod_alt;
 
 	if (!form) {
 		if (s->c5speed != was->c5speed)
@@ -305,7 +311,7 @@ static int tidy_tuning(const struct tabby_song_sample *was, struct tabby_song_sa
 	case TABBY_TUNING_HZ:
 		return 0;
 	case TABBY_TUNING_XM:
-		s->c5speed = (uint32_t)trunc(8363.0 * sb_f64_exp2((double)(s->relative_note * 128 + s->finetune) / 1536.0));
+		s->c5speed = tabby_xm_c5speed(s->relative_note * 128 + s->finetune);
 		return 0;
 	case TABBY_TUNING_MOD:
 		s->c5speed = tabby_mod_c5speed(s->mod_finetune, s->mod_alt);
@@ -333,6 +339,7 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 	s.relative_note = in->relative_note;
 	s.finetune = in->finetune;
 	s.mod_finetune = in->mod_finetune;
+	s.mod_alt = in->mod_alt;
 	s.volume = in->volume;
 	s.global_volume = in->global_volume;
 	s.pan = in->pan;
@@ -344,8 +351,8 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 	memcpy(s.name, in->name, sizeof(s.name));
 	memcpy(s.filename, in->filename, sizeof(s.filename));
 
-	if ((s.volume != was->volume && s.volume > VOLUME_MAX) || (s.global_volume != was->global_volume && s.global_volume > 64)
-	    || (s.pan != was->pan && s.pan > 256) || (s.vib_type != was->vib_type && s.vib_type > TABBY_VIB_RANDOM)
+	if ((s.volume != was->volume && s.volume > VOLUME_MAX)
+	    || (s.pan != was->pan && s.pan > PAN_MAX && s.pan != UINT32_MAX) || s.mod_alt > TABBY_FINETUNE_MTM
 	    || !tabby_edit_text_ok(s.name) || !tabby_edit_text_ok(s.filename) || tidy_tuning(was, &s) < 0)
 		return TABBY_SONG_ERR_ARGUMENT;
 	/* An empty slot has the model's default byte, which isn't the default volume's in a FAR or
@@ -354,6 +361,10 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 	if (s.volume != was->volume || (st->data_staged && st->frames && !was->data
 	    && (s.origin == TABBY_SONG_FORMAT_FAR || s.origin == TABBY_SONG_FORMAT_PSM)))
 		s.raw_volume = raw_volume(&s);
+	/* a MOD's or MTM's byte past 64 comes with the record of its sample */
+	if ((s.origin == TABBY_SONG_FORMAT_MOD || s.origin == TABBY_SONG_FORMAT_MTM) && s.volume == 256
+	    && in->raw_volume != was->raw_volume && in->raw_volume >= 64)
+		s.raw_volume = in->raw_volume;
 	if (s.pan != was->pan || (s.flags ^ was->flags) & TABBY_SAMPLE_PAN)
 		s.raw_pan = raw_pan(&s);
 	if (strcmp(s.name, was->name) != 0)
@@ -373,7 +384,7 @@ static int same_values(const struct tabby_song_sample *a, const struct tabby_son
 {
 	return a->flags == b->flags && a->tuning == b->tuning && a->c5speed == b->c5speed
 		&& a->relative_note == b->relative_note && a->finetune == b->finetune && a->mod_finetune == b->mod_finetune
-		&& a->volume == b->volume && a->global_volume == b->global_volume && a->pan == b->pan
+		&& a->mod_alt == b->mod_alt && a->raw_volume == b->raw_volume && a->volume == b->volume && a->global_volume == b->global_volume && a->pan == b->pan
 		&& a->vib_type == b->vib_type && a->vib_rate == b->vib_rate && a->vib_depth == b->vib_depth
 		&& a->vib_speed == b->vib_speed && !memcmp(a->adlib, b->adlib, sizeof(a->adlib));
 }
@@ -548,8 +559,11 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 		}
 		*kept &= (uint8_t)~KEEP_DATA;
 	}
-	/* a record without data keeps the loop its header had */
-	if (s.data || s.ownership == TABBY_POINTS_LET_GO)
+	/* a record without data keeps the loop its header had, and so does one whose loop and data
+	 * nothing changed */
+	if (!what && same_loops(&s, &st->was))
+		;
+	else if (s.data || s.ownership == TABBY_POINTS_LET_GO)
 		tabby_song_loop_fixup(&s);
 	else if (what)
 		s.loop_start = s.loop_end = s.sustain_start = s.sustain_end = 0, s.flags &= ~LOOP_FLAGS;

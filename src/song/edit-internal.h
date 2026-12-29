@@ -21,6 +21,7 @@ struct tabby_staged_pattern {
 	uint32_t pattern;
 	uint32_t rows;
 	int form;
+	int same;                       /* what's staged is what the song has */
 	int removed;
 	int from_restart;               /* the restart rewrite staged it in the source form */
 	struct tabby_song_cell *grid;   /* rows * 64 cells, or NULL */

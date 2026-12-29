@@ -12,6 +12,8 @@
 #include "edit-internal.h"
 
 #define MAX_INSTRUMENTS 65535u
+/* the highest fadeout an import gives, 64 times the word in an IT of the old layout */
+#define FADEOUT_MAX (64u * 65535u)
 
 /* What a host can change in flags */
 #define EDIT_FLAGS (0xFFFu | TABBY_INS_FILTER | TABBY_INS_SET_PAN)
@@ -179,18 +181,8 @@ static void fit_pair(uint8_t *start, uint8_t *end, uint8_t nodes)
 		*end = *start;
 }
 
-static int had_value(const struct tabby_song_envelope *env, uint8_t value)
-{
-	int k;
-
-	for (k = 0; k < env->nodes && k < TABBY_ENV_NODES; k++)
-		if (env->values[k] == value)
-			return 1;
-	return 0;
-}
-
-/* Checks a changed envelope. The ticks can come in any order, as they do in files. A value
- * above 64 only comes from an old IT instrument, and stays allowed in an envelope that has it.
+/* Checks a changed envelope. The ticks can come in any order, as they do in files, and an
+ * old IT instrument has values above 64.
  * Files can also have a loop or sustain past the last node, which stays until one of its
  * numbers or the node count changes. */
 static int tidy_envelope(struct tabby_song_envelope *env, const struct tabby_song_envelope *was)
@@ -200,7 +192,7 @@ static int tidy_envelope(struct tabby_song_envelope *env, const struct tabby_son
 	if (env->nodes > TABBY_ENV_NODES)
 		return -1;
 	for (k = 0; k < env->nodes; k++)
-		if (env->ticks[k] < 0 || env->ticks[k] > 65535 || (env->values[k] > 64 && !had_value(was, env->values[k])))
+		if (env->ticks[k] < 0 || env->ticks[k] > 65535)
 			return -1;
 	if (env->nodes != was->nodes || env->loop_start != was->loop_start || env->loop_end != was->loop_end)
 		fit_pair(&env->loop_start, &env->loop_end, env->nodes);
@@ -256,7 +248,7 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, str
 	    || (s.nna != was->nna && s.nna > 3) || (s.dct != was->dct && s.dct > 3) || (s.dca != was->dca && s.dca > 2)
 	    || (s.pps != was->pps && (s.pps < -32 || s.pps > 32)) || (s.ppc != was->ppc && s.ppc > 119)
 	    || (s.vol_swing != was->vol_swing && s.vol_swing > 100) || (s.pan_swing != was->pan_swing && s.pan_swing > 64)
-	    || (s.fadeout != was->fadeout && s.fadeout > 65535))
+	    || (s.fadeout != was->fadeout && s.fadeout > FADEOUT_MAX))
 		return TABBY_SONG_ERR_ARGUMENT;
 	for (k = 0; k < 120; k++)
 		if (s.note_map[k] != was->note_map[k] && s.note_map[k] > 119)

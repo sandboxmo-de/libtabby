@@ -1947,14 +1947,28 @@ static int32_t mod_tune(int finetune, int mtm)
 static void nearest_tuning(const struct tabby_song_sample *s, int to, struct tabby_bass_sample *o)
 {
 	/* in 1/128 semitones above 8363 Hz */
+	const int mtm = to == TABBY_SONG_FORMAT_MTM;
 	const double steps = 1536.0 * sb_f64_log2((double)(s->c5speed ? s->c5speed : 8363) / 8363.0);
-	int n = (int)floor(steps + 0.5);
+	int f, n = (int)floor(steps + 0.5);
+	/* the first one whose C5 speed isn't below, which an XM's drops the fraction of */
+	const int first = (int)ceil(steps) + 7;
 
+	/* The C5 speeds of a MOD's or MTM's 16 finetunes aren't always the nearest ones to what BASS
+	 * plays for them. */
+	if (to != TABBY_SONG_FORMAT_XM)
+		for (f = 0; f < 16; f++)
+			if (tabby_mod_c5speed((uint8_t)f, mtm ? TABBY_FINETUNE_MTM : s->mod_alt) == s->c5speed) {
+				o->relnote = 0;
+				o->tune = mod_tune(f, mtm);
+				return;
+			}
+	if (to == TABBY_SONG_FORMAT_XM && tabby_xm_c5speed(first - (first & 7)) == s->c5speed)
+		n = first - (first & 7);
 	n = n < -96 * 128 ? -96 * 128 : n > 96 * 128 ? 96 * 128 : n;
 	o->relnote = (n + 64 + 128 * 128) / 128 - 128;
 	n -= o->relnote * 128;
 	o->tune = to == TABBY_SONG_FORMAT_XM ? (int32_t)((uint8_t)(n & 0xF8) ^ 0x80u)
-		: mod_tune((n + 72) / 16 - 4, to == TABBY_SONG_FORMAT_MTM);
+		: mod_tune((n + 72) / 16 - 4, mtm);
 }
 
 /* The format a sample or song has once MO3's packing is taken off */

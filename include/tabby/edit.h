@@ -111,7 +111,10 @@ int tabby_edit_apply(tabby_edit *e, void (*lock)(void *), void (*unlock)(void *)
  * adds and never goes down, so removing a pattern leaves it as it is. IT and
  * S3M songs store a pattern count too, which an edit leaves alone: under the
  * BASS rules it's the larger of that and the highest pattern there is, and
- * an order that names an absent pattern below it plays 64 blank rows. */
+ * an order that names an absent pattern below it plays 64 blank rows.
+ *
+ * A pattern staged with just the cells it has stays as the file has it. That matters in an IT,
+ * where the BASS rules count a channel with an instrument or effect byte that no cell shows. */
 struct tabby_song_cell *tabby_edit_pattern(tabby_edit *e, uint32_t pattern, uint32_t rows, int form);
 /* Makes a pattern absent. It can be staged again later in the same edit, in either
  * form: the grid then starts empty, with the rows asked for (64 for 0), and the edit
@@ -208,9 +211,18 @@ int tabby_edit_restart_rewrite(tabby_edit *e);
  * to 65535, adds samples, with default ones in between. length, data and the 16-bit and
  * stereo flags belong to the next call and are ignored, and so are the stored forms
  * (raw_volume, raw_pan, the mo3_* fields and the rest an importer fills in), which
- * prepare brings along. Loops are fitted to the waveform as an import does it. For the
- * tuning, change c5speed, or tuning with the fields of that form; the other form follows.
- * The default volume can be anything an import gives, 0 to 4080, in a song of any format.
+ * prepare brings along. The exception is raw_volume in a MOD or MTM. All bytes from 64 to 255
+ * are the same default volume there, but BASS plays them differently, so a changed one from
+ * that range is taken along with volume 256. Loops are fitted to the waveform as an import does
+ * it.
+ *
+ * For the tuning, change c5speed, or tuning with the fields of that form: relative_note and
+ * finetune, or mod_finetune and mod_alt. The other form follows. A copy of a sample should have
+ * them all, as a copy of the whole record does, since the C5 speed alone doesn't always say what
+ * BASS plays. An MO3's own form can only stay where the file has it.
+ *
+ * The default volume and pan can be anything an import gives, in a song of any format: 0 to
+ * 4080 for the volume, and 0 to 508 or UINT32_MAX for the pan.
  *
  * Voices follow a loop at once, and the global volume and vibrato at the next tick. The
  * default volume and pan and the tuning count from the next note. */
@@ -260,8 +272,9 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
 /* An instrument's record to change, valid until prepare. A number the set has no
  * instrument at, up to 65535, makes one with the defaults. The stored forms (xm_*,
  * layout, name_blank and the raw envelopes) belong to the importers and are ignored.
- * An envelope that changes can have 32 nodes, at ticks 0 to 65535 in any order, with values
- * up to 64 and any higher ones it had before. The loop's two node numbers are fitted to the
+ * An envelope that changes can have 32 nodes, at ticks 0 to 65535 in any order. Its values go
+ * up to 64, but an old IT file can have higher ones, so an edit takes them too. The fadeout goes
+ * up to 64 * 65535, for the same reason. The loop's two node numbers are fitted to the
  * nodes when one of them or the node count changes, and so are the sustain's. Until then one
  * from a file can be past the last node. The slots past the nodes are the importer's too, and
  * 0 once the count changes.
@@ -284,10 +297,12 @@ int tabby_edit_map_instruments(tabby_edit *e, const uint32_t *from, uint32_t cou
 /* The song's own values to change, valid until prepare: the settings, channel 0..63, the
  * macros (TABBY_SONG_MACROS slots of 32 bytes), and the message, which the call copies.
  *
- * Of the settings an edit takes the title, flags, compat, speed (1..255), tempo (31..255),
- * global_volume, mixing_volume and pan_separation (0..128), restart (0..255) and the
- * highlights, and of a channel pan, volume, flags and mute_edited. The rest is ignored: the
- * raw fields are the file's header, which prepare brings along for what changed. The BASS
+ * Of the settings an edit takes the title, flags, compat, speed, tempo, global_volume (0..510),
+ * mixing_volume, pan_separation, restart, and the highlights, and of a channel pan, volume, flags,
+ * and mute_edited. Files can have a speed or tempo of 0, so an edit takes that too. The rest is
+ * ignored: the raw fields are the file's header, which prepare brings along for what changed.
+ * Where several raw values stand for the one that's asked for, a changed one in the record is
+ * taken if it's among them, so an import's record sets everything back. The BASS
  * rules play from it, so what a format's header has no field for, such as an XM's global volume or a
  * MOD's speed, only reaches the IT rules. The message is UTF-8 without NULs, and CR LF and
  * CR become LF.

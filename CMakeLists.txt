@@ -476,6 +476,16 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/mdl/*.mdl ${PROJECT_SOURCE_DIR}/tests/song/vectors/psm/*.psm
 			${PROJECT_SOURCE_DIR}/tests/song/given/mdl/*.mdl ${PROJECT_SOURCE_DIR}/tests/song/given/psm/*.psm)
 		add_test(NAME edit-volumes COMMAND tabby-edit-test volumes ${TABBY_VOLUME_FILES})
+		foreach(f it xm s3m mod mtm mo3)
+			file(GLOB TABBY_RESEND_PART ${PROJECT_SOURCE_DIR}/tests/song/vectors/${f}/*.${f})
+			list(APPEND TABBY_RESEND_FILES ${TABBY_RESEND_PART})
+		endforeach()
+		file(GLOB TABBY_RESEND_PART ${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-load-used-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-z-m*-orders-0-25?-0.mo3)
+		list(APPEND TABBY_RESEND_FILES ${TABBY_RESEND_PART})
+		add_test(NAME edit-resend COMMAND tabby-edit-test resend ${TABBY_RESEND_FILES})
+		add_test(NAME edit-resend-borrow COMMAND tabby-edit-test resend ${TABBY_RESEND_FILES})
+		set_tests_properties(edit-resend-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)
 		file(GLOB TABBY_IGNORED_NOTE_FILES ${PROJECT_SOURCE_DIR}/tests/song/vectors/mo3/o13-held-*.mo3)
 		add_test(NAME edit-ignored-notes COMMAND tabby-edit-test ignored-notes ${TABBY_IGNORED_NOTE_FILES}
 			${TABBY_NOTE_VALUE_FILES})
