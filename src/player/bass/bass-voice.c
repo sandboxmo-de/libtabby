@@ -144,6 +144,38 @@ static uint32_t tune_word(const struct bass_chan *ch)
 	return ch->e5_on ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
 }
 
+/* The period of an XM's note n below 0, with Amiga slides and tuning t. BASS looks in front of
+ * its table for it, at h half entries from the start, and finds values that never change. They're
+ * large ones: shifted down they give a very low period, and not shifted one past the limit. Most
+ * places give 0. */
+static int period_below_table(const struct bass_engine *en, int n, uint32_t t)
+{
+	static const uint16_t found[64] = {
+		374, 365, 357, 346, 336, 329, 323, 318, 314, 305, 297, 290, 284, 277, 271, 254,
+		494, 501, 509, 482, 456, 465, 475, 446, 418, 425, 433, 410, 388, 397, 407, 430,
+		70, 77, 85, 90, 96, 105, 115, 126, 10, 17, 25, 34, 44, 53, 63, 78,
+		222, 213, 205, 226, 248, 241, 235, 254, 146, 137, 129, 154, 180, 173, 167, 158,
+	};
+	const int x1 = (en->b & BASS_B_EFFECTS_1X) != 0;
+	const int shift = (n / 12) & 31, h = 16 * (n % 12) + (int)(t >> 3), k = h + (x1 ? 132 : 128);
+	int v = 0;
+
+	if (h >= 0) {
+		const int a = bass_amiga_table[h >> 1], b = bass_amiga_table[(h >> 1) + 1];
+
+		return (a + (b - a) * (int)(t & 15) / 16) >> shift;
+	}
+	if (x1 && !shift && (h == -4 || h == -1))
+		return h == -4 ? 2 : bass_amiga_table[0] / 2;
+	if (k >= 0 && k < 64)
+		v = found[k];
+	else if (k == 95)
+		v = 15;
+	else if (k == 103)
+		v = 511;
+	return !v ? 0 : shift ? v >> (shift - 22) : 32767;
+}
+
 static int note_period(const struct bass_engine *en, int n, const struct bass_chan *ch)
 {
 	/* an XM channel that has started nothing has tune word 0 */
@@ -151,7 +183,9 @@ static int note_period(const struct bass_engine *en, int n, const struct bass_ch
 	const uint32_t fl = en->flags;
 
 	/* an XM with linear slides goes on below its lowest note (period_freq) */
-	if (n < 0 && !(is_xm(en) && (fl & BASS_FMT_LINEAR)))
+	if (n < 0 && is_xm(en) && !(fl & BASS_FMT_LINEAR))
+		return period_below_table(en, n, t);
+	if (n < 0 && !is_xm(en))
 		n = 0;
 	if (fl & BASS_FMT_LINEAR)
 		return (145 - n) * 64 - ((int32_t)t >> 1);
