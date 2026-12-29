@@ -1237,16 +1237,18 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 /* ------------------------------------------------------------------------ */
 /* MOD (SPEC-load-mod 8) */
 
-/* BASS's note for a MOD period: 0 for none. A period above note 96 gives a key off
- * when it comes to 97, and nothing past that. */
+/* What BASS plays for note n of a MOD: 97 is a key off, and there's none above it */
+static int mod_note_or_off(int n)
+{
+	return n < 97 ? n : n == 97 ? TABBY_BASS_NOTE_OFF : 0;
+}
+
+/* BASS's note for a MOD period: 0 for none */
 static int mod_bass_note(uint32_t period)
 {
-	int n;
-
 	if (period == 0)
 		return 0;
-	n = (int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1;
-	return n < 97 ? n : n == 97 ? TABBY_BASS_NOTE_OFF : 0;
+	return mod_note_or_off((int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1);
 }
 
 /* A MOD or MTM cell as the player reads it */
@@ -1820,6 +1822,9 @@ static void it_form_cell(const struct tabby_bass_kind *k, const struct tabby_son
 	}
 	c.type[0] = c.type[1] = TABBY_CMD_NONE;
 	derive_cell(&c, dropped, out);
+	/* a MOD's as the period that's stored for it plays */
+	if (!dropped && k->source == TABBY_SONG_FORMAT_MOD && c.note >= TABBY_NOTE_FIRST && c.note <= TABBY_NOTE_LAST)
+		out->note = (uint8_t)mod_note_or_off(c.note);
 	if (!dropped) {
 		if (add_xm_type(out, vol, c.param[0]))
 			;

@@ -20,10 +20,12 @@
  *   edit-test add-channel FILE...   cells on channels an S3M or MTM doesn't have, under the BASS rules
  *   edit-test restart FILE...       the restart rewrite in XM, MOD and MO3 songs: the same for the IT
  *                                    rules, and the same sound under BASS up to the song's end
- *   edit-test form-back FILE...     patterns converted to the IT form and brought back, as an undo does
+ *   edit-test form-back FILE...     patterns converted to the IT form and brought back, as an undo does;
+ *                                    without songs that use random numbers, which go on after a reset
  *   edit-test high-notes FILE...    an MO3's notes above the IT form's highest one, kept through edits
  *   edit-test ignored-notes FILE... an MO3's note values past the ordinary notes, kept through edits
  *   edit-test s3m-pans FILE...       the pans of an S3M's volume column, typed and in the IT form
+ *   edit-test mod-periods FILE...    a MOD's periods above BASS's highest note, in the IT form
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -5331,8 +5333,6 @@ static struct tabby_bass_cell bass_reads(const struct cell_song *s, const struct
 			b.param[n++] = b.param[i];
 		}
 	b.count = (uint8_t)n;
-	if (b.note > (s->format == TABBY_SONG_FORMAT_MOD && source ? 120 : 255))
-		b.note = 0;
 	return b;
 }
 
@@ -7698,11 +7698,78 @@ static void s3m_pans(int n, char **files)
 		printf("     %d pans typed in %d songs\n", typed, n * RULES);
 }
 
+/* Takes away a MOD's notes with periods from 14 to 27 and returns the last such period, or 0 */
+static int blank_high_periods(const char *name, tabby_song_sequence *q)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
+	tabby_edit *e;
+	uint32_t p, i;
+	int found = 0;
+
+	tabby_edit_begin(&e, q);
+	for (p = 0; p < slots; p++) {
+		const int32_t rows = tabby_song_pattern_rows(q, p);
+		struct tabby_song_cell *grid = rows > 0 ? tabby_edit_pattern(e, p, 0, TABBY_FORM_SOURCE) : NULL;
+
+		for (i = 0; grid && i < 64 * (uint32_t)rows; i++)
+			if (grid[i].note >= 14 && grid[i].note <= 27) {
+				found = grid[i].note;
+				grid[i].note = TABBY_NOTE_NONE;
+			}
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the notes taken away", name);
+	return found;
+}
+
+/* MODs with a period from 14 to 27 each. The IT rules play a very high note there, and BASS none, or
+ * a key off for 26 and 27. The IT form plays the same under every rule set. */
+static void mod_periods(int n, char **files)
+{
+	struct kept_pattern kept[256];
+	int i, k, period, high = 0;
+
+	for (k = 0; k < RULES; k++)
+		for (i = 0; i < n && bad < 20; i++) {
+			struct tabby_song a, b, c;
+			tabby_player *p, *q;
+			char name[1100];
+
+			if (import(files[i], rules[k].ruleset, NULL, &a) || import(files[i], rules[k].ruleset, NULL, &b)
+			    || import(files[i], rules[k].ruleset, NULL, &c)) {
+				CHECK(0, "%s doesn't load", files[i]);
+				continue;
+			}
+			snprintf(name, sizeof(name), "%s %s", files[i], rules[k].name);
+			period = blank_high_periods(name, c.sequence);
+			high += period > 0;
+			if (period && (!k || period < 26))
+				CHECK(same_songs(&a, &c, rules[k].ruleset) == (k > 0), "%s: period %d %s", name, period,
+					k ? "plays a note" : "plays nothing");
+			p = player_on(&a, rules[k].ruleset, 0, NULL);
+			q = player_on(&b, rules[k].ruleset, 0, NULL);
+			CHECK(p && q && same_call(p, q, 4000), "%s: the start", name);
+			to_it_form(name, b.sequence, -1, kept);
+			CHECK(!k || !differing(&a, &b, rules[k].ruleset, NULL), "%s: BASS reads other cells in the IT form", name);
+			CHECK(p && q && same_rest(p, q), "%s: converted while it plays", name);
+			CHECK(same_songs(&a, &b, rules[k].ruleset), "%s: the IT form plays differently", name);
+			to_own_form(name, b.sequence, kept);
+			CHECK(same_songs(&a, &b, rules[k].ruleset), "%s: brought back, it plays differently", name);
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+			tabby_song_release(&c);
+		}
+	CHECK(high, "no high periods");
+	if (!bad)
+		printf("     %d songs with a high period, of %d\n", high, n * RULES);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "past-bank", past_bank }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },

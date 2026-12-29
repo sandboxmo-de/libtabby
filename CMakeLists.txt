@@ -455,6 +455,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		# the IT form of an S3M's cell has no place for SA1
 		list(FILTER TABBY_S3M_PAN_FILES EXCLUDE REGEX "-v169-sa1-")
 		add_test(NAME edit-s3m-pans COMMAND tabby-edit-test s3m-pans ${TABBY_S3M_PAN_FILES})
+		file(GLOB TABBY_MOD_PERIOD_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-range-*.mod)
+		add_test(NAME edit-mod-periods COMMAND tabby-edit-test mod-periods ${TABBY_MOD_PERIOD_FILES})
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)

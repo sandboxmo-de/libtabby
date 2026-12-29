@@ -802,9 +802,6 @@ static int differs(const struct job *j, const struct tabby_song_cell *c, int not
 	tabby_bass_kind_of(j->q, &kind);
 	tabby_bass_source_cell(&kind, &a, &from_a);
 	tabby_bass_note_cell(&kind, &b, &from_b);
-	/* a MOD's lowest and highest periods come out as numbers near those of the off and the cut */
-	if (j->format == TABBY_SONG_FORMAT_MOD && from_a.note > TABBY_NOTE_LAST)
-		from_a.note = 0;
 	if ((!note_kept && bass_note(j, &from_a) != bass_note(j, &from_b)) || (!ins_kept && from_a.instrument != from_b.instrument))
 		return 1;
 	bass_commands(&from_a);
