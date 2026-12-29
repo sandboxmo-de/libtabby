@@ -53,6 +53,26 @@ the host against the headers of the libtabby it links.
   settings can be put back exactly.
 - A pattern staged with the cells it has stays as the file has it.
 
+### Playback under the BASS rules
+
+These follow the original library more closely, also in MO3s made from the same formats. The IT rules
+play as before.
+
+- XM and MOD: notes outside the range BASS plays are left out or act as a key off, and an XM's notes
+  and slides below its lowest pitch play as BASS plays them.
+- XM and MOD: an instrument number alone before a channel's first note sets the volume to 0, and an
+  XM's also centers the pan. In an XM, a note whose number names no sample is what a later retrigger or
+  delay plays, and a slide to note still takes it as its target.
+- XM: glissando, the top of an arpeggio, a slide to note beside one in the volume column, and the
+  volume of Rxy have changed. Hxy has one memory for the whole song.
+- XM, MOD, and MTM: the random vibrato and tremolo waveforms (E43, E47, E73, and E77) are picked again on
+  every tick. They use the player's random numbers, which go on after a reset seek.
+- MTM: a 9xx beside a note with a missing sample moves the sound that's still playing.
+- S3M: Vxx and Wxy act in their channel's turn and share one memory, a slide to note keeps the volume
+  that a tremolo or tremor holds, and note cuts beside a slide and repeated SDx have changed.
+- In a MOD, `tabby_edit_it_cell()` answers 0 for the notes above BASS's highest one, and those cells play
+  the same in both forms.
+
 ### Fixed
 
 - Sending an unchanged pattern, loop, or setting again could change what the BASS rules play.
