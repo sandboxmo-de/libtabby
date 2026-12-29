@@ -207,7 +207,7 @@ static const struct field voice_fields[] = {
 	V(vib_pos, 1, 1, 0, 255),
 	V(cvol, 1, 1, 0, 255),
 	V(pan, 2, 1, -32768, 32767),
-	V(vol, 2, 1, 0, 1024),
+	V(vol, 2, 1, 0, 4080),
 	V(cutoff, 1, 1, 0, 255),
 	V(note, 1, 1, 0, 255),
 	V(pnote, 1, 1, 0, 255),
