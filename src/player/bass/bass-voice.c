@@ -3131,9 +3131,10 @@ static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct 
 		ch->ignored = c->instr;
 	else if (c->instr)
 		ch->ins = c->instr;
-	if (!slides)
+	/* one beside a slide leaves a silent S3M channel as it was */
+	if (is_it(en) ? !slides : !e->porta)
 		ch->no_note = 1;
-	else if (!is_it(en))
+	else if (!is_it(en) && slides)
 		ch->no_note = 0;
 }
 
