@@ -23,6 +23,7 @@
  *   edit-test form-back FILE...     patterns converted to the IT form and brought back, as an undo does
  *   edit-test high-notes FILE...    an MO3's notes above the IT form's highest one, kept through edits
  *   edit-test ignored-notes FILE... an MO3's note values past the ordinary notes, kept through edits
+ *   edit-test s3m-pans FILE...       the pans of an S3M's volume column, typed and in the IT form
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -8370,11 +8371,130 @@ static void ignored_notes(int n, char **files)
 	CHECK(bad || held == 5 * RULES, "%d of the o13-held files", held);
 }
 
+/* ------------------------------------------------------------------------ */
+/* The pans in an S3M's volume column (SPEC-edit 3.4) */
+
+/* Clears the pans of the volume column and types them again, each into the pattern's own form.
+ * Returns how many there are. */
+static int type_pans(const char *name, tabby_song_sequence *q)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(q);
+	struct tabby_song_cell *grid, it;
+	tabby_edit *e;
+	uint32_t p, r, c;
+	int count = 0, got;
+
+	tabby_edit_begin(&e, q);
+	for (p = 0; p < slots; p++) {
+		const int32_t rows = tabby_song_pattern_rows(q, p);
+
+		grid = rows > 0 ? tabby_edit_pattern(e, p, 0, TABBY_FORM_SOURCE) : NULL;
+		for (r = 0; grid && r < (uint32_t)rows; r++)
+			for (c = 0; c < 32; c++) {
+				struct tabby_song_cell *at = &grid[64 * r + c];
+				const struct tabby_song_cell was = *at;
+
+				/* an effect can read as another in the IT form */
+				if (was.type[0] != TABBY_CMD_IT_PAN || was.type[1] != TABBY_CMD_NONE)
+					continue;
+				at->type[0] = TABBY_CMD_NONE;
+				at->param[0] = 0;
+				it = was;
+				got = tabby_edit_it_cell(e, p, r, c, &it);
+				CHECK(got == TABBY_CELL_SAME, "%s: typing p%02d gives %d", name, was.param[0], got);
+				CHECK(!memcmp(at, &was, sizeof(was)), "%s: p%02d is stored as another cell", name, was.param[0]);
+				count++;
+			}
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the typed pans", name);
+	return count;
+}
+
+/* What BASS reads for pan n in a song of this kind, stored and in the IT form */
+static void read_pans(const char *name, const struct tabby_bass_kind *kind, int rule1x)
+{
+	const int s3m = kind->source == TABBY_SONG_FORMAT_S3M;
+	struct tabby_bass_cell stored, typed;
+	struct tabby_song_cell in;
+	int n, pan;
+
+	for (n = 0; n <= 64; n++) {
+		memset(&in, 0, sizeof(in));
+		in.type[0] = TABBY_CMD_IT_PAN;
+		in.param[0] = (uint8_t)n;
+		in.type[1] = TABBY_CMD_IT_LETTER('P');
+		in.param[1] = 4;
+		pan = (s3m ? 8 : 4) * n > 255 ? 255 : (s3m ? 8 : 4) * n;
+		tabby_bass_note_cell(kind, &in, &typed);
+		if (s3m && n == 41 && !rule1x)
+			CHECK(typed.count == 2 && typed.cmd[0] == TABBY_BASS_SURROUND, "%s: p41 isn't surround", name);
+		else
+			CHECK(typed.count == 2 && typed.cmd[0] == TABBY_BASS_SET_PAN && typed.param[0] == pan, "%s: p%02d is pan %d", name, n, typed.param[0]);
+		if (!s3m)
+			continue;
+		tabby_bass_source_cell(kind, &in, &stored);
+		CHECK(bass_cells_equal(&stored, &typed), "%s: p%02d reads as another command in the IT form", name, n);
+	}
+}
+
+/* Each file has one value of the volume column from 128 to 192, in cells with and without a note */
+static void s3m_pans(int n, char **files)
+{
+	struct kept_pattern kept[256];
+	struct tabby_bass_kind kind;
+	int i, k, typed = 0;
+
+	for (k = 0; k < RULES; k++)
+		for (i = 0; i < n && bad < 20; i++) {
+			struct tabby_song a, b;
+			tabby_player *p, *q;
+			char name[1100];
+
+			if (import(files[i], rules[k].ruleset, NULL, &a) || import(files[i], rules[k].ruleset, NULL, &b)) {
+				CHECK(0, "%s doesn't load", files[i]);
+				continue;
+			}
+			snprintf(name, sizeof(name), "%s %s", files[i], rules[k].name);
+			if (!i && k) {
+				tabby_bass_kind_of(a.sequence, &kind);
+				read_pans(name, &kind, rules[k].ruleset == TABBY_SONG_RULES_BASS18);
+			}
+			typed += type_pans(name, b.sequence);
+			CHECK(same_songs(&a, &b, rules[k].ruleset), "%s: typed pans play differently", name);
+			/* to the IT form while it plays, and back as an undo does it */
+			p = player_on(&a, rules[k].ruleset, 0, NULL);
+			q = player_on(&b, rules[k].ruleset, 0, NULL);
+			CHECK(p && q && same_call(p, q, 4000), "%s: the start", name);
+			to_it_form(name, b.sequence, -1, kept);
+			CHECK(!k || !differing(&a, &b, rules[k].ruleset, NULL), "%s: BASS reads other cells in the IT form", name);
+			CHECK(p && q && same_rest(p, q), "%s: converted while it plays", name);
+			CHECK(same_songs(&a, &b, rules[k].ruleset), "%s: the IT form plays differently", name);
+			tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+			tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+			CHECK(p && q && same_call(p, q, 4000), "%s: the start again", name);
+			to_own_form(name, b.sequence, kept);
+			CHECK(p && q && same_rest(p, q), "%s: brought back while it plays", name);
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+	/* no encoder writes such a pan into an MO3 made from an S3M, so there it has IT's scale */
+	memset(&kind, 0, sizeof(kind));
+	kind.source = TABBY_SONG_FORMAT_MO3;
+	kind.made_from = TABBY_SONG_FORMAT_S3M;
+	kind.flags = TABBY_BF_S3M | TABBY_BF_NOT_XM;
+	read_pans("an MO3 made from an S3M", &kind, 0);
+	CHECK(typed, "nothing typed");
+	if (!bad)
+		printf("     %d pans typed in %d songs\n", typed, n * RULES);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "past-bank", past_bank }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },

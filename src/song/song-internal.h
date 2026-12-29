@@ -784,6 +784,9 @@ enum {
 	TABBY_BASS_IT_VOLCOL_SLIDE = 0x30,   /* parameter 0..39 */
 	TABBY_BASS_IT_VOLCOL_PITCH_DOWN = 0x31,
 	TABBY_BASS_IT_VOLCOL_PITCH_UP = 0x32,
+	/* libtabby's own: the pan of an S3M's Xxx that's surround on 2.0 (SPEC-load-s3m 8.8). Unlike
+	 * S91, a later S00 doesn't repeat it. */
+	TABBY_BASS_SURROUND = 0xFF,
 };
 
 #define TABBY_BASS_NOTE_OFF 0xFF
@@ -925,6 +928,7 @@ struct tabby_bass_kind {
 	int source;              /* TABBY_SONG_FORMAT_* */
 	int made_from;           /* MO3: what the file was made from */
 	int turned;              /* MO3: the sequence's mo3_slides_turned */
+	int rule1x;              /* S3M: BASS 1.x's rules, where a pan of 0xA4 isn't surround */
 };
 /* How many sample records a player on such a song has for a bank, when it had had */
 /* The same for instruments */
@@ -935,8 +939,7 @@ int tabby_bass_note_shift(const struct tabby_bass_kind *k);
 /* An IT-form cell as the player reads it in such a song */
 void tabby_bass_note_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
 	struct tabby_bass_cell *out);
-/* And one in the song's own form, in a format BASS loads. An S3M's X is read
- * as 2.0 does. */
+/* And one in the song's own form, in a format BASS loads */
 void tabby_bass_source_cell(const struct tabby_bass_kind *k, const struct tabby_song_cell *in,
 	struct tabby_bass_cell *out);
 /* The kind of a sequence whose BASS form hasn't been derived; flags only has

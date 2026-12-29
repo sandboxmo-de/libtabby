@@ -373,8 +373,9 @@ XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wild
 	$(wildcard tests/player/vectors/p-xma-*.xm) $(wildcard tests/player/vectors/p-mo3-z-*.mo3))
 # p-s3m-add-volumes is only for the edit test
 S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
-	$(foreach k,add again numg r rows s60 s9f s9i tempo ticks time,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
-	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3) $(wildcard tests/player/vectors/p-mo3s-off-*.mo3)))
+	$(foreach k,add again cutnum cutnum2 numg numlast pansur r rows s60 s9f s9i sur169 sur26 tempo ticks time vibmiss vibnum volpan,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
+	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3) $(wildcard tests/player/vectors/p-mo3s3m-*.mo3) \
+	$(wildcard tests/player/vectors/p-mo3s-off*-*.mo3)))
 # ITs, and MO3s made from ITs, for the rules that BASS plays them by, with retail's results in
 # it-rules-renders.txt. They aren't among PLAYER_FILES.
 IT_RULE_FILES = $(sort $(wildcard tests/player/it-rules/*.it) $(wildcard tests/player/it-rules/*.mo3))
@@ -472,6 +473,9 @@ HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
 PAST_BANK_FILES = tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s-it.mo3 \
 	tests/player/mo3-rules/p-mo3-v3-it-gap-tremor18-g1-15-io-it.mo3
 EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go oom fuzz threads
+# without the ones with SA1, which the IT form of an S3M's cell has no place for
+S3M_PAN_FILES = $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m) \
+	$(filter-out %-v169-sa1-none.s3m %-v169-sa1-note.s3m %-v169-sa1-v.s3m %-v169-sa1-x.s3m,$(wildcard tests/player/vectors/p-s3m-sur169-v169-*.s3m))
 $(TESTDIR)/edit-test: tests/player/edit-test.c tests/lend.h $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
@@ -481,6 +485,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test past-bank $(PAST_BANK_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
+	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 
 # The build that notices borrowed points the host changed, with every point borrowed
 $(TESTDIR)/edit-test-checked: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -501,6 +506,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test-asan past-bank $(PAST_BANK_FILES)
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
+	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

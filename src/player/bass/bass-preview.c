@@ -38,13 +38,14 @@ static struct bass_pool *pool_of(const tabby_preview *v)
 
 /* How BASS reads a sample's note with no song around it: as in a song of the
  * sample's format, with the defaults its files have */
-static void format_kind(const struct tabby_song_sample *s, struct tabby_bass_kind *k)
+static void format_kind(const struct tabby_song_sample *s, uint32_t b, struct tabby_bass_kind *k)
 {
 	const int format = s->origin == TABBY_SONG_FORMAT_MO3 ? s->made_from : s->origin;
 
 	k->source = s->origin == TABBY_SONG_FORMAT_NONE ? TABBY_SONG_FORMAT_IT : s->origin;
 	k->made_from = s->made_from;
 	k->turned = 0;
+	k->rule1x = (b & BASS_B_S3M_1X) != 0;
 	switch (format) {
 	case TABBY_SONG_FORMAT_XM:
 		k->flags = BASS_FMT_LINEAR;
@@ -288,7 +289,7 @@ static uint32_t mapped(const tabby_preview *v, const struct preview_note *n)
 	if (!count)
 		return 0;
 	if (!v->lent)
-		format_kind(&n->bank->samples[s >= 1 && s <= count ? s - 1 : 0], &kind);
+		format_kind(&n->bank->samples[s >= 1 && s <= count ? s - 1 : 0], pool_of(v)->en.b, &kind);
 	tabby_bass_note_cell(&kind, &n->n->cell, &cell);
 	if (cell.note < 1 || cell.note > 120 || !tabby_bass_instrument_record(&kind, n->insset, n->ins, count, &ins))
 		return 0;
@@ -331,7 +332,7 @@ static void load(tabby_preview *v, int s, int r, const struct preview_note *n)
 	struct tabby_song_cell in = n->n->cell;
 
 	if (!v->lent)
-		format_kind(ss, &kind);
+		format_kind(ss, po->en.b, &kind);
 	p->flags = kind.flags;
 	p->insmode = n->ins != 0;
 	enter(v, s);
@@ -567,7 +568,7 @@ static void new_units(tabby_preview *v, int r, const struct tabby_song_sample *s
 	for (s = 0; s < v->count; s++)
 		if (v->slots[s].state == PREVIEW_PLAYING && v->slots[s].rec == r)
 			return;
-	format_kind(ss, &po->kinds[r]);
+	format_kind(ss, po->en.b, &po->kinds[r]);
 	for (s = 0; s < v->count; s++)
 		if (v->slots[s].state == PREVIEW_WAITING && v->slots[s].rec == r)
 			v->slots[s].flags = po->kinds[r].flags;

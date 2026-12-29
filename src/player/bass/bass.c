@@ -1784,6 +1784,7 @@ void bass_player_kind(const struct bass_player *bp, struct tabby_bass_kind *kind
 	kind->source = bp->bs->model.source;
 	kind->made_from = bp->seq->profile.made_from;
 	kind->turned = bp->seq->mo3_slides_turned;
+	kind->rule1x = bp->bs->model.rule1x;
 }
 
 void bass_player_lend(const struct bass_player *bp, struct bass_engine *en, struct tabby_bass_kind *kind)

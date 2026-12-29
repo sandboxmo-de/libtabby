@@ -716,23 +716,29 @@ static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint3
 static void s3m_pan(struct tabby_bass_cell *out, int p, int rule1x)
 {
 	if (p == 0xA4 && !rule1x)
-		add_it_effect(out, TABBY_CMD_IT_LETTER('S'), 0x91);
+		add_cmd(out, TABBY_BASS_SURROUND, 0);
 	else
 		add_cmd(out, TABBY_BASS_SET_PAN, imin(2 * p, 255));
 }
 
-/* The player's cell for one of those */
+/* The player's cell for one of those. A pan v in the volume column is an X with 4 * v, before
+ * the effect. */
 static void s3m_bass_cell(struct tabby_song_cell *cell, int dropped, int rule1x, struct tabby_bass_cell *out)
 {
-	int pan = -1;
+	const unsigned fx = cell->type[1];
+	const int vol_pan = cell->type[0] == TABBY_CMD_IT_PAN;
 
-	if (cell->type[1] == TABBY_CMD_S3M_X) {
-		pan = cell->param[1];
+	if (vol_pan)
+		cell->type[0] = TABBY_CMD_NONE;
+	if (vol_pan || fx == TABBY_CMD_S3M_X)
 		cell->type[1] = TABBY_CMD_NONE;
-	}
 	derive_cell(cell, dropped, out);
-	if (pan >= 0)
-		s3m_pan(out, pan, rule1x);
+	if (vol_pan && !dropped)
+		s3m_pan(out, 4 * cell->param[0], rule1x);
+	if (fx == TABBY_CMD_S3M_X)
+		s3m_pan(out, cell->param[1], rule1x);
+	else if (vol_pan && !add_xm_type(out, fx, cell->param[1]))
+		add_it_effect(out, fx, cell->param[1]);
 }
 
 /* The stored cells count, so an SAx or an SC0 alone makes a channel used */
@@ -935,7 +941,8 @@ static void mo3_bass_cell(const uint8_t *c, unsigned count, struct tabby_bass_ce
 		} else if (k == 0x02) {
 			out->instrument = (uint8_t)((v + 1) & 255);
 		} else if (k != 0) {
-			add_cmd(out, (uint16_t)k, (int)v);
+			/* BASS has nothing for 254 or 255 in a track, and 255 is TABBY_BASS_SURROUND here */
+			add_cmd(out, (uint16_t)(k == 255 ? 254 : k), (int)v);
 		}
 	}
 }
@@ -967,8 +974,8 @@ static void s3m_mo3_pan(struct tabby_bass_cell *out, int rule1x)
 		if (out->cmd[i] != TABBY_BASS_SET_PAN)
 			continue;
 		if (out->param[i] == 0xA4 && !rule1x) {
-			out->cmd[i] = TABBY_BASS_IT_SPECIAL;
-			out->param[i] = 0x91;
+			out->cmd[i] = TABBY_BASS_SURROUND;
+			out->param[i] = 0;
 		} else {
 			out->param[i] = (uint8_t)imin(2 * out->param[i], 255);
 		}
@@ -1812,6 +1819,9 @@ static void it_form_cell(const struct tabby_bass_kind *k, const struct tabby_son
 	if (!dropped) {
 		if (add_xm_type(out, vol, c.param[0]))
 			;
+		else if (k->source == TABBY_SONG_FORMAT_S3M && vol == TABBY_CMD_IT_PAN)
+			/* as the stored cell plays (SPEC-edit 3.4) */
+			s3m_pan(out, 4 * c.param[0], k->rule1x);
 		else if (!xm || !xm_volume_cmd(out, vol, imin(c.param[0], vol == TABBY_CMD_IT_PAN ? 64 : 9)))
 			add_it_volume(out, vol, c.param[0]);
 	}
@@ -1843,6 +1853,7 @@ static void it_form_row(const struct tabby_bass_song *bs, const tabby_song_seque
 	kind.source = bs->source;
 	kind.made_from = q->profile.made_from;
 	kind.turned = q->mo3_slides_turned;
+	kind.rule1x = bs->rule1x;
 	for (c = 0; c < bs->width; c++) {
 		if (s3m && !bs->used[c])
 			continue;
@@ -1894,7 +1905,7 @@ void tabby_bass_source_cell(const struct tabby_bass_kind *k, const struct tabby_
 		break;
 	case TABBY_SONG_FORMAT_S3M:
 		s3m_types(&c);
-		s3m_bass_cell(&c, 0, 0, out);
+		s3m_bass_cell(&c, 0, k->rule1x, out);
 		break;
 	case TABBY_SONG_FORMAT_MO3:
 		mo3_bass_cell(cmds, tabby_mo3_commands(in, k->made_from, cmds), out);
@@ -1912,6 +1923,7 @@ void tabby_bass_kind_of(const tabby_song_sequence *q, struct tabby_bass_kind *k)
 	k->source = q->profile.format;
 	k->made_from = q->profile.made_from;
 	k->turned = q->mo3_slides_turned;
+	k->rule1x = q->profile.s3m_rule == TABBY_SONG_S3MRULE_1X;
 	k->flags = k->source == TABBY_SONG_FORMAT_IT ? TABBY_BF_IT : 0;
 	if (k->source == TABBY_SONG_FORMAT_MO3 && q->facts_len >= 19)
 		k->flags = mo3_le32(q->facts + 15);

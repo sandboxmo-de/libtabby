@@ -965,7 +965,7 @@ static void bass_commands(struct tabby_bass_cell *c)
 	int i, n = 0;
 
 	for (i = 0; i < c->count; i++)
-		if (c->cmd[i] <= 50) {
+		if (c->cmd[i] <= 50 || c->cmd[i] == TABBY_BASS_SURROUND) {
 			c->cmd[n] = c->cmd[i];
 			c->param[n++] = c->param[i];
 		}

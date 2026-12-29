@@ -1044,7 +1044,8 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	ch->period = note_period(en, play_note_number(en, ch, note), ch);
 	ch->vib_ofs = ch->arp_ofs = 0;
 	ch->vc_vib = 0;
-	if (!is_ft(en) && !(en->b & BASS_B_VIBRATO_1X) && !(is_it(en) && how != START_BY_NOTE))
+	/* on 2.x only a note starts the vibrato again, and not one that a Gxx slides to */
+	if (!is_ft(en) && !(en->b & BASS_B_VIBRATO_1X) && how == START_BY_NOTE)
 		ch->vib_pos = 0;
 	/* autovibrato: the position starts one step into the cycle */
 	ch->av_acc = 0;
@@ -2012,6 +2013,10 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			ch->surround = 0;
 		}
 		break;
+	case BC_SURROUND:
+		if (!tick && first)
+			ch->surround = 1;
+		break;
 	case BC_VCSLIDE: {
 		const int kind = p / 10;
 		int amt = p % 10;
@@ -2334,6 +2339,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		int hi, lo;
 		if (reads && p)
 			ch->mem_p = p;
+		/* after surround it slides from one below far left, which an IT's pan already is */
+		if (ch->surround)
+			ch->pan = -1;
 		hi = ch->mem_p >> 4;
 		lo = ch->mem_p & 15;
 		if (lo == 15 && hi) {
@@ -3025,6 +3033,8 @@ static void sample_note(struct bass_engine *en, struct bass_chan *ch, int n, con
 
 	if (!sample_plays(en, smpnum)) {
 		no_sample(en, ch, 0, smpnum);
+		if (!is_it(en) && how == START_BY_NOTE && !(en->b & BASS_B_VIBRATO_1X))
+			ch->vib_pos = 0;
 		/* a number alone can play it later */
 		if (is_it(en) || how != START_BY_GXX)
 			ch->start_note = n;
@@ -3080,7 +3090,8 @@ static void plain_off(const struct bass_engine *en, struct bass_chan *ch, int n)
 }
 
 /* A note cut in an S3M's or IT's cell. In an IT, one that a Qxy takes the place of counts as a
- * key off for 1.x, and a number beside either waits for a note without one. */
+ * key off for 1.x, and a number beside either waits for a note without one. In an S3M the
+ * number becomes the channel's right away. */
 static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c,
 	const struct cell_effects *e)
 {
@@ -3097,6 +3108,8 @@ static void note_cut(struct bass_engine *en, struct bass_chan *ch, const struct 
 	}
 	if (c->instr && is_it(en))
 		ch->ignored = c->instr;
+	else if (c->instr)
+		ch->ins = c->instr;
 	if (!slides)
 		ch->no_note = 1;
 	else if (!is_it(en))
@@ -3201,10 +3214,11 @@ static void sample_off_or_cut(struct bass_engine *en, struct bass_chan *ch, cons
 		ch->slid_smp = c->instr;
 		return;
 	}
+	/* after a note cut the channel only takes the number over */
+	if (ch->no_note && ch->keyon)
+		return;
 	volume_set(ch);
 	/* One with a number is a number alone, but after another key off it stops the note. */
-	if (ch->keyon)
-		ch->no_note = 0;
 	if (!sample_info(en, c->instr)) {
 		no_sample(en, ch, 0, c->instr);
 	} else if (ch->keyon) {
@@ -3282,8 +3296,9 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	}
 	smpnum = map_note(en, ch->ins, n, &mapped);
 	if (!it) {
-		/* in an S3M's MO3 the number of a key off counts as the sample that plays */
-		other = c->instr && smpnum != ch->slid_smp;
+		/* 2.x goes by the number named last, 1.x by the sample that plays, or that of a
+		 * key off's number in an MO3 */
+		other = c->instr && (en->b & BASS_B_EFFECTS_1X ? smpnum != ch->slid_smp : !same);
 	} else if (note && slides) {
 		if (!shared && c->instr && !same && ch->off_plain) {
 			if (retrig_saves_slide(en, ch, num, &e))
@@ -3325,6 +3340,10 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 			key_on(ch);
 			if (e.porta ? shared : !(en->flags & BASS_FMT_ITNEW))
 				sample_pan(en, ch, smpnum);
+		} else if (e.porta && num > en->nsamples) {
+			/* 2.x; an empty sample leaves the voice alone */
+			no_sample(en, ch, 0, smpnum);
+			return;
 		}
 		if (!e.porta)
 			ch->slide_dir = 0;
@@ -3458,7 +3477,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	const struct bass_sample_info *si;
 	int num, same, slides, smpnum, mapped, restart, from_cell;
 
-	if (names_no_sample(en, ch, c)) {
+	if ((c->note || c->instr) && names_no_sample(en, ch, c)) {
 		ch->no_sample = 1;
 		return;
 	}
@@ -3754,11 +3773,6 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		channel_row(en, ch, &ch->cell, first);
 	}
 	if (is_it(en)) {
-		/* a cell without a sample to play does nothing on its tick 0 */
-		const int lost = ch->no_sample && !et && first;
-
-		if (lost)
-			before_delayed_cell(en, ch, tick, 1);
 		/* a voice that has faded out was still there for the row to find */
 		if (ch->stop_next)
 			faded_out(ch);
@@ -3766,8 +3780,13 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 			it_autovibrato(en, ch);
 		/* In instrument mode nothing acts beside a note that comes before any number,
 		 * but the ticks after it still learn the parameters. */
-		if (lost || (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en)))
+		if (!et && !ch->ins && ch->cell.note && ch->cell.note < BASS_NOTE_CUT && ins_mode(en))
 			return;
+		/* a cell without a sample to play does nothing on its tick 0 */
+		if (ch->no_sample && !et && first) {
+			before_delayed_cell(en, ch, tick, 1);
+			return;
+		}
 	}
 	channel_effects(en, ch, &ch->cell, et, first);
 	/* when the row repeats, the volume column slides on the tick the cell plays too */
