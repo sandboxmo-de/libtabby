@@ -2857,6 +2857,10 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		if (!si || smpnum > en->nsmp || !en->smp[smpnum].data || (past && c->instr)) {
 			const struct bass_instrument *named = instrument_of(en, ch->ins);
 
+			/* beside a missing sample the old sound goes to a 9xx's offset and fades from
+			 * there */
+			if (mtm && has_offset && !past && ch->v.on)
+				mtm_move(ch, offset);
 			no_sample(en, ch, c->instr != 0, smpnum);
 			/* an XM's Rxy, E9x or delay plays it once there's a sample */
 			if (xm || n >= notes_end(en))
