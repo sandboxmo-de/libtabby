@@ -2600,14 +2600,18 @@ static void end_tick_offsets(const struct bass_engine *en, struct bass_chan *ch)
 static void channel_effects(struct bass_engine *en, struct bass_chan *ch, const struct bass_cell *c, int tick,
 	int first)
 {
-	int i, has_vib = 0;
+	int i, has_vib = 0, slides = 0;
 
 	end_tick_offsets(en, ch);
 	for (i = 0; i < c->ncmd; i++) {
 		const int cmd = c->cmd[i][0];
+		int p = c->cmd[i][1];
 
+		/* beside a slide to note in an XM's volume column a 3xx is a 300 */
+		if (cmd == BC_TONEPORTA && is_xm(en) && slides++)
+			p = 0;
 		has_vib |= cmd == BC_VIBRATO || cmd == BC_FINEVIBRATO || cmd == BC_VIBRATOVOL || cmd == BC_XMVCVIBDEPTH;
-		run_command(en, ch, c, cmd, c->cmd[i][1], tick, first);
+		run_command(en, ch, c, cmd, p, tick, first);
 	}
 
 	/* without vibrato on the row the offset goes, except an XM volume
