@@ -2695,14 +2695,13 @@ static void mtm_move(struct bass_chan *ch, uint32_t offset)
 /* An instrument number that starts no note resets the volume, and the pan where
  * the format has one. A MOD takes the sample the number names, unless the cell has a
  * key off (off), and an XM or MTM the one that the channel's last note started. After a
- * note that found nothing the volume goes to 0, and before the first note it stays as it
- * is. */
+ * note that found nothing, and before the first note, the volume goes to 0. */
 static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n, int off)
 {
 	const int started = ch->has_sample && !ch->failed;
 
 	volume_set(ch);
-	if (ch->failed)
+	if (!started)
 		ch->vol = 0;
 	if (is_mod(en) && !off) {
 		if (started)
@@ -2713,7 +2712,7 @@ static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n,
 			ch->pan = ch->si->pan;
 			ch->surround = 0;
 		}
-	} else if (is_mtm(en)) {
+	} else if (is_mtm(en) || (is_xm(en) && !ch->failed)) {
 		ch->pan = ch->chpan = 128;
 	}
 }
