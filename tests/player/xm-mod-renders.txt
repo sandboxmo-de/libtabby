@@ -6628,202 +6628,202 @@ p-xm-prepan-off-p20-numa.xm bass20 44982 da0e099275ff2e9f99012fc7340a685d7dea1c4
 p-xm-prepan-off-p20-numa.xm bass18 44982 ccbea0ff9e0592da68f7c9bc209a9e7810d30880fe389b90f9b26da548d99f86
 p-xm-prepan-off-p20-vol.xm bass20 44982 24fa77a28f2c7939a9545e8376dd61ede035495c53bcb4ecb4abebefa3a657a9
 p-xm-prepan-off-p20-vol.xm bass18 44982 07bf76c5f88cd290261d60721a4e6466739248948a695464d67f5649fd102f57
-p-xm-range--1-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--1-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--1-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--1-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--1-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--1-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--1-bare.xm bass20 -
+p-xm-range--1-bare.xm bass18 -
+p-xm-range--1-e91.xm bass20 -
+p-xm-range--1-e91.xm bass18 -
+p-xm-range--1-first.xm bass20 -
+p-xm-range--1-first.xm bass18 -
 p-xm-range--1-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--1-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--1-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--1-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--1-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--1-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
+p-xm-range--1-late.xm bass20 -
+p-xm-range--1-late.xm bass18 -
+p-xm-range--1-num.xm bass20 -
+p-xm-range--1-num.xm bass18 -
 p-xm-range--100-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--100-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--11-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--11-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--11-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--11-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--11-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--11-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--11-bare.xm bass20 -
+p-xm-range--11-bare.xm bass18 -
+p-xm-range--11-e91.xm bass20 -
+p-xm-range--11-e91.xm bass18 -
+p-xm-range--11-first.xm bass20 -
+p-xm-range--11-first.xm bass18 -
 p-xm-range--11-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--11-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--11-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--11-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--11-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--11-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--12-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--12-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--12-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--12-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--12-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--12-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--11-late.xm bass20 -
+p-xm-range--11-late.xm bass18 -
+p-xm-range--11-num.xm bass20 -
+p-xm-range--11-num.xm bass18 -
+p-xm-range--12-bare.xm bass20 -
+p-xm-range--12-bare.xm bass18 -
+p-xm-range--12-e91.xm bass20 -
+p-xm-range--12-e91.xm bass18 -
+p-xm-range--12-first.xm bass20 -
+p-xm-range--12-first.xm bass18 -
 p-xm-range--12-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--12-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--12-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--12-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--12-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--12-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
+p-xm-range--12-late.xm bass20 -
+p-xm-range--12-late.xm bass18 -
+p-xm-range--12-num.xm bass20 -
+p-xm-range--12-num.xm bass18 -
 p-xm-range--126-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--126-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--13-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--13-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--13-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--13-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--13-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--13-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--13-bare.xm bass20 -
+p-xm-range--13-bare.xm bass18 -
+p-xm-range--13-e91.xm bass20 -
+p-xm-range--13-e91.xm bass18 -
+p-xm-range--13-first.xm bass20 -
+p-xm-range--13-first.xm bass18 -
 p-xm-range--13-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--13-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--13-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--13-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--13-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--13-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--2-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--2-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--2-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--2-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--2-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--2-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--13-late.xm bass20 -
+p-xm-range--13-late.xm bass18 -
+p-xm-range--13-num.xm bass20 -
+p-xm-range--13-num.xm bass18 -
+p-xm-range--2-bare.xm bass20 -
+p-xm-range--2-bare.xm bass18 -
+p-xm-range--2-e91.xm bass20 -
+p-xm-range--2-e91.xm bass18 -
+p-xm-range--2-first.xm bass20 -
+p-xm-range--2-first.xm bass18 -
 p-xm-range--2-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--2-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--2-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--2-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--2-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--2-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--21-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--21-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--21-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--21-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--21-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--21-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--2-late.xm bass20 -
+p-xm-range--2-late.xm bass18 -
+p-xm-range--2-num.xm bass20 -
+p-xm-range--2-num.xm bass18 -
+p-xm-range--21-bare.xm bass20 -
+p-xm-range--21-bare.xm bass18 -
+p-xm-range--21-e91.xm bass20 -
+p-xm-range--21-e91.xm bass18 -
+p-xm-range--21-first.xm bass20 -
+p-xm-range--21-first.xm bass18 -
 p-xm-range--21-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--21-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--21-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--21-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--21-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--21-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--24-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--24-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--24-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--24-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--24-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--24-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--21-late.xm bass20 -
+p-xm-range--21-late.xm bass18 -
+p-xm-range--21-num.xm bass20 -
+p-xm-range--21-num.xm bass18 -
+p-xm-range--24-bare.xm bass20 -
+p-xm-range--24-bare.xm bass18 -
+p-xm-range--24-e91.xm bass20 -
+p-xm-range--24-e91.xm bass18 -
+p-xm-range--24-first.xm bass20 -
+p-xm-range--24-first.xm bass18 -
 p-xm-range--24-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--24-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--24-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--24-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--24-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--24-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--25-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--25-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--25-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--25-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--25-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--25-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--24-late.xm bass20 -
+p-xm-range--24-late.xm bass18 -
+p-xm-range--24-num.xm bass20 -
+p-xm-range--24-num.xm bass18 -
+p-xm-range--25-bare.xm bass20 -
+p-xm-range--25-bare.xm bass18 -
+p-xm-range--25-e91.xm bass20 -
+p-xm-range--25-e91.xm bass18 -
+p-xm-range--25-first.xm bass20 -
+p-xm-range--25-first.xm bass18 -
 p-xm-range--25-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--25-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--25-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--25-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--25-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--25-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--3-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--3-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--3-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--3-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--3-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--3-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--25-late.xm bass20 -
+p-xm-range--25-late.xm bass18 -
+p-xm-range--25-num.xm bass20 -
+p-xm-range--25-num.xm bass18 -
+p-xm-range--3-bare.xm bass20 -
+p-xm-range--3-bare.xm bass18 -
+p-xm-range--3-e91.xm bass20 -
+p-xm-range--3-e91.xm bass18 -
+p-xm-range--3-first.xm bass20 -
+p-xm-range--3-first.xm bass18 -
 p-xm-range--3-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--3-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--3-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--3-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--3-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--3-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--30-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--30-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--30-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--30-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--30-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--30-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--3-late.xm bass20 -
+p-xm-range--3-late.xm bass18 -
+p-xm-range--3-num.xm bass20 -
+p-xm-range--3-num.xm bass18 -
+p-xm-range--30-bare.xm bass20 -
+p-xm-range--30-bare.xm bass18 -
+p-xm-range--30-e91.xm bass20 -
+p-xm-range--30-e91.xm bass18 -
+p-xm-range--30-first.xm bass20 -
+p-xm-range--30-first.xm bass18 -
 p-xm-range--30-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range--30-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range--30-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--30-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--30-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--30-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--40-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--40-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--40-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--40-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--40-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--40-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--30-late.xm bass20 -
+p-xm-range--30-late.xm bass18 -
+p-xm-range--30-num.xm bass20 -
+p-xm-range--30-num.xm bass18 -
+p-xm-range--40-bare.xm bass20 -
+p-xm-range--40-bare.xm bass18 -
+p-xm-range--40-e91.xm bass20 -
+p-xm-range--40-e91.xm bass18 -
+p-xm-range--40-first.xm bass20 -
+p-xm-range--40-first.xm bass18 -
 p-xm-range--40-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--40-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--40-late.xm bass20 21168 78dcd4b4ed8e4831732778dcef5ead984ac21aa9883b63312dc5a146a63fc3ac
-p-xm-range--40-late.xm bass18 21168 278fbdc9e2b1f40f7e3999f3eceba3cc227bf248206d48e35ae767cf5c8eed44
-p-xm-range--40-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--40-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--48-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--48-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--48-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--48-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--48-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--48-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--40-late.xm bass20 -
+p-xm-range--40-late.xm bass18 -
+p-xm-range--40-num.xm bass20 -
+p-xm-range--40-num.xm bass18 -
+p-xm-range--48-bare.xm bass20 -
+p-xm-range--48-bare.xm bass18 -
+p-xm-range--48-e91.xm bass20 -
+p-xm-range--48-e91.xm bass18 -
+p-xm-range--48-first.xm bass20 -
+p-xm-range--48-first.xm bass18 -
 p-xm-range--48-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--48-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--48-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--48-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--48-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--48-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--60-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--60-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--60-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--60-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--60-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--60-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--48-late.xm bass20 -
+p-xm-range--48-late.xm bass18 -
+p-xm-range--48-num.xm bass20 -
+p-xm-range--48-num.xm bass18 -
+p-xm-range--60-bare.xm bass20 -
+p-xm-range--60-bare.xm bass18 -
+p-xm-range--60-e91.xm bass20 -
+p-xm-range--60-e91.xm bass18 -
+p-xm-range--60-first.xm bass20 -
+p-xm-range--60-first.xm bass18 -
 p-xm-range--60-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--60-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--60-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--60-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--60-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--60-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--61-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--61-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--61-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--61-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--61-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--61-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--60-late.xm bass20 -
+p-xm-range--60-late.xm bass18 -
+p-xm-range--60-num.xm bass20 -
+p-xm-range--60-num.xm bass18 -
+p-xm-range--61-bare.xm bass20 -
+p-xm-range--61-bare.xm bass18 -
+p-xm-range--61-e91.xm bass20 -
+p-xm-range--61-e91.xm bass18 -
+p-xm-range--61-first.xm bass20 -
+p-xm-range--61-first.xm bass18 -
 p-xm-range--61-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--61-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--61-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--61-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--61-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--61-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range--80-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range--80-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range--80-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range--80-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range--80-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range--80-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--61-late.xm bass20 -
+p-xm-range--61-late.xm bass18 -
+p-xm-range--61-num.xm bass20 -
+p-xm-range--61-num.xm bass18 -
+p-xm-range--80-bare.xm bass20 -
+p-xm-range--80-bare.xm bass18 -
+p-xm-range--80-e91.xm bass20 -
+p-xm-range--80-e91.xm bass18 -
+p-xm-range--80-first.xm bass20 -
+p-xm-range--80-first.xm bass18 -
 p-xm-range--80-gxx.xm bass20 21168 44a6432ea9d113c1c6154a4372b81a0f01f53ad89333c74e955562cf7c19bc04
 p-xm-range--80-gxx.xm bass18 21168 994ec0d2e9d8bc7985493b54fdf67e9f222d2b70c28503c8304b5daf9ffde7be
-p-xm-range--80-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range--80-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range--80-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range--80-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
-p-xm-range-0-bare.xm bass20 23814 7f3fc262d14feb5959d2e834775c46575df3bb9056fb6448ccd9633b51dba179
-p-xm-range-0-bare.xm bass18 23814 6a7a859e6b1e8d85a1634d4929d8063062b858c1cf12d7c52c2b1da66d4db6e1
-p-xm-range-0-e91.xm bass20 18522 6736272ed30936da3efcff46bfb2c417b6f0e83d801eea71c39bcd5a6ed288bb
-p-xm-range-0-e91.xm bass18 18522 fbb70b13374921ef269be7393508f2e03ac69b7e661f5fffa32d3c62aa99cff8
-p-xm-range-0-first.xm bass20 15876 4cddd88d8c0effee39ddb5afd7ef1522f90f62af6c2d7179bee9e2cc0b974f91
-p-xm-range-0-first.xm bass18 15876 3f0715771dd15000f4ffce5104d6e20bf3ae2227dc622ff2ff48b067bb459244
+p-xm-range--80-late.xm bass20 -
+p-xm-range--80-late.xm bass18 -
+p-xm-range--80-num.xm bass20 -
+p-xm-range--80-num.xm bass18 -
+p-xm-range-0-bare.xm bass20 -
+p-xm-range-0-bare.xm bass18 -
+p-xm-range-0-e91.xm bass20 -
+p-xm-range-0-e91.xm bass18 -
+p-xm-range-0-first.xm bass20 -
+p-xm-range-0-first.xm bass18 -
 p-xm-range-0-gxx.xm bass20 21168 9c263a62cd6a65e0ff8657c8ae3da4df937cea25b58d8cb142fc6151b1d34d0f
 p-xm-range-0-gxx.xm bass18 21168 7893b2f37212a8dff314e580eae161f8baf2913ab6d4694531f804ff20d107a8
-p-xm-range-0-late.xm bass20 21168 e884efdbf32ee5e427a7a463946a3fb9f371148bf8d854daf8d7ce0e2789e1fe
-p-xm-range-0-late.xm bass18 21168 bf8703d3a5387b14a984f13285456daaa2162771b62302135da61a39aa741332
-p-xm-range-0-num.xm bass20 21168 bac7dae11aeaa23143a82c8e0efa5029399b6df5fd8cec3d33e0d24638fd8939
-p-xm-range-0-num.xm bass18 21168 ec6e6fdcb636eabec6f68c7603bfc8268da85eb748ec2fe8985a89ccb8c3d519
+p-xm-range-0-late.xm bass20 -
+p-xm-range-0-late.xm bass18 -
+p-xm-range-0-num.xm bass20 -
+p-xm-range-0-num.xm bass18 -
 p-xm-range-1-bare.xm bass20 23814 2699667676898f62669de98ed45e1056e48633a0e275c1cb13294ad23016c07a
 p-xm-range-1-bare.xm bass18 23814 0b0e20514e19aa5632fbedbc636c9acf976a3d772084d42d190a10b05d73d331
 p-xm-range-1-e91.xm bass20 18522 c9349627f2b7c1a5c2b275f929bd281801da803f1e6a9cc668a8a81556805636

@@ -680,19 +680,10 @@ static int play_note_number(const struct bass_engine *en, const struct bass_chan
 	return n;
 }
 
-/* Where an XM's note n lies with the relative note of sample si: 1 above the notes there are,
- * -1 below them, else 0. Below them only linear slides have silent ones, and those end where
- * BASS reads outside its tables. The rest plays the lowest note. */
-static int note_range(const struct bass_engine *en, const struct bass_sample_info *si, int n)
+/* Whether an XM's note n is above the notes there are, with the relative note of sample si */
+static int above_range(const struct bass_engine *en, const struct bass_sample_info *si, int n)
 {
-	int sum;
-
-	if (!is_xm(en) || n < 0 || !si)
-		return 0;
-	sum = n + 1 + si->relnote;
-	if (sum > 119)
-		return 1;
-	return sum < 1 && sum > -100 && (en->flags & BASS_FMT_LINEAR) ? -1 : 0;
+	return is_xm(en) && si && n >= 0 && n + 1 + si->relnote > 119;
 }
 
 /* An XM envelope after an edit. It goes on from the tick it had come to. One that
@@ -1100,8 +1091,6 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	start_voice(en, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
 	ch->voice_ins = ch->ins;
-	if (note_range(en, si, n) < 0)
-		ch->v.on = 0;
 	mark_played(en, ch);
 	/* 1.x starts an IT's or S3M's tremor again with each note; 2.x keeps
 	 * counting across notes */
@@ -1932,11 +1921,10 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = instrument_of(en, ch->ins);
 	const int before = !ch->si && !ch->failed;
-	int note, range, s = map_note(en, ch->ins, ch->start_note, &note);
+	int note, s = map_note(en, ch->ins, ch->start_note, &note);
 
 	end_vc_vibrato(ch);
-	range = note_range(en, sample_info(en, s), note);
-	if (range > 0)
+	if (above_range(en, sample_info(en, s), note))
 		return 0;
 	/* A note from outside the song that named a sample leaves the channel without an
 	 * instrument, and so does an edit that removes it. The sample plays again then. */
@@ -1976,8 +1964,6 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 		start_voice(en, ch, s, 0);
 		ch->voice_ip = ch->ip;
 		ch->voice_ins = ch->ins;
-		if (range)
-			ch->v.on = 0;
 		mark_played(en, ch);
 	}
 	ch->has_sample = 1;
@@ -2742,7 +2728,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, range, n, note, smpnum, i;
+	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, n, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
 	/* most cells are blank */
@@ -2779,13 +2765,12 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		else if (!c->instr || instrument_of(en, c->instr))
 			unplayed = 1; /* and else has no note there, unless the number doesn't exist */
 	}
-	/* nor has it one that the sample's relative note takes out of the range. A slide
+	/* nor has it one that the sample's relative note takes above the range. A slide
 	 * goes by the sample that the channel has. */
 	if (xm && given && given <= notes_end(en)) {
 		si = porta && ch->has_sample ? ch->si
 			: sample_info(en, map_note(en, c->instr ? c->instr : ch->ins, given - 1, &note));
-		range = note_range(en, si, given - 1);
-		if (range > 0 || (range && porta))
+		if (above_range(en, si, given - 1))
 			unplayed = 1;
 	}
 	if (unplayed)
