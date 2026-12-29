@@ -3727,6 +3727,8 @@ static void slide_vc(struct bass_engine *en, struct bass_chan *ch, int tick, int
  * slides and vibrates already, volume and pan slides from tick 0 on. */
 static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, int tick, int first)
 {
+	int i;
+
 	ch->arp_ofs = 0;
 	ch->wait_tick = en->ticks;
 	/* its tremolo or tremor of the row before still counts as this tick's */
@@ -3736,6 +3738,10 @@ static void before_delayed_cell(struct bass_engine *en, struct bass_chan *ch, in
 		ch->vib_ofs = 0;
 	if (is_xm(en))
 		slide_vc(en, ch, tick, tick || !first);
+	/* a later S00 repeats an S3M's SDx even if its cell never plays */
+	for (i = 0; is_s3m(en) && i < ch->cell.ncmd; i++)
+		if (ch->cell.cmd[i][0] == BC_SPECIAL && ch->cell.cmd[i][1])
+			ch->mem_s = ch->cell.cmd[i][1];
 }
 
 /* An IT's voice that has faded out is gone, unless a Qxy plays the sample again on this very
