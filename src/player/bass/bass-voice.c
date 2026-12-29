@@ -2705,7 +2705,7 @@ static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n,
 			ch->pan = ch->si->pan;
 			ch->surround = 0;
 		}
-	} else if (is_mtm(en) || (is_xm(en) && !ch->failed)) {
+	} else if (is_mtm(en) || is_xm(en)) {
 		ch->pan = ch->chpan = 128;
 	}
 }
@@ -2858,7 +2858,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			const struct bass_instrument *named = instrument_of(en, ch->ins);
 
 			no_sample(en, ch, c->instr != 0, smpnum);
-			if (!xm && n >= notes_end(en))
+			/* an XM's Rxy, E9x or delay plays it once there's a sample */
+			if (xm || n >= notes_end(en))
 				ch->last_note = ch->start_note = n;
 			if (past) {
 				/* the next note without a number starts at this volume,
