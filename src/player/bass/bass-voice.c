@@ -2312,12 +2312,10 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		y = ch->mem_r & 15;
 		if (ch->retrig >= y) {
 			ch->retrig = 0;
-			if ((ch->mem_r >> 4) & 7) {
-				retrig_volume(ch, ch->mem_r >> 4);
-				volume_set(ch);
-			}
+			/* it sets the volume with an x of 0 or 8 too */
+			retrig_volume(ch, ch->mem_r >> 4);
+			volume_set(ch);
 			retrigger(en, ch);
-			ch->vol_set = 1;
 			for (k = 0; k < c->ncmd; k++)
 				if (c->cmd[k][0] == BC_VOLUME) {
 					ch->vol = MIN(c->cmd[k][1], 64);
