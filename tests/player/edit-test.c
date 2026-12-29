@@ -6131,6 +6131,18 @@ static uint32_t other_record(const struct tabby_song *a, const struct tabby_song
 			u.tune = y.samples[map[i] - 1].tune;
 			u.relnote = y.samples[map[i] - 1].relnote;
 		}
+		/* Several of an XM's low tunings have the same C5 speed in whole Hz. A slot that has it
+		 * already keeps its own. */
+		if (!(x.flags & TABBY_BF_NOT_XM) && s->tuning == TABBY_TUNING_XM) {
+			const struct tabby_bass_sample *const v = &y.samples[map[i] - 1];
+			const int at = 128 * v->relnote + v->tune - 128;
+
+			if (at != 128 * u.relnote + u.tune - 128 && tabby_xm_c5speed(at) == s->c5speed) {
+				*retuned = 1;
+				u.tune = v->tune;
+				u.relnote = v->relnote;
+			}
+		}
 		/* BASS leaves out the high half of an MTM's finetune byte, which its C5 speed doesn't show */
 		if (s->tuning == TABBY_TUNING_MOD && s->mod_finetune > 15 && t->tuning == TABBY_TUNING_HZ) {
 			u.tune = y.samples[map[i] - 1].tune;

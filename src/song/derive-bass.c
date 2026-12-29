@@ -1973,8 +1973,9 @@ static void nearest_tuning(const struct tabby_song_sample *s, int to, struct tab
 			}
 	if (to == TABBY_SONG_FORMAT_XM && tabby_xm_c5speed(first - (first & 7)) == s->c5speed)
 		n = first - (first & 7);
-	n = n < -96 * 128 ? -96 * 128 : n > 96 * 128 ? 96 * 128 : n;
-	o->relnote = (n + 64 + 128 * 128) / 128 - 128;
+	/* the relative note and finetune are signed bytes */
+	n = n < -129 * 128 ? -129 * 128 : n > 128 * 128 - 1 ? 128 * 128 - 1 : n;
+	o->relnote = imin((n + 64 + 128 * 128) / 128 - 128, 127);
 	n -= o->relnote * 128;
 	o->tune = to == TABBY_SONG_FORMAT_XM ? (int32_t)((uint8_t)(n & 0xF8) ^ 0x80u)
 		: mod_tune((n + 72) / 16 - 4, mtm);

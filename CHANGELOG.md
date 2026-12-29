@@ -77,6 +77,8 @@ play as before.
 
 - Sending an unchanged pattern, loop, or setting again could change what the BASS rules play.
 - A MOD's or MTM's sample could change its pitch under the BASS rules when it moved to another slot.
+- Under the BASS rules, an edited sample in an XM whose C5 speed is more than eight octaves from 8363 Hz
+  played at the wrong pitch.
 - Creating a player for a song with a row at speed 0 practically never returned.
 - A player's state saved while a note louder than 1020 played was refused when it was loaded.
 - Pitches and levels that the importers and edits work out no longer depend on the C library's
