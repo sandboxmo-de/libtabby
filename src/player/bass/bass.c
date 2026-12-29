@@ -403,7 +403,7 @@ static void row_globals(struct bass_player *bp, int tick_)
 		for (i = 0; i < cell->ncmd; i++) {
 			const int cmd = cell->cmd[i][0];
 			int p = cell->cmd[i][1];
-			if (delayed && cmd != BC_GLOBALVOL && cmd != BC_TEMPO)
+			if (delayed && cmd != BC_TEMPO)
 				continue;
 			switch (cmd) {
 			case BC_SPEED:
@@ -442,11 +442,6 @@ static void row_globals(struct bass_player *bp, int tick_)
 				} else if (p == 0x20 && !(bp->en.b & BASS_B_T20_IGNORED) && !delayed && !bp->rep) {
 					bp->en.tempo = 32;
 				}
-				break;
-			case BC_GLOBALVOL:
-				/* an XM's and IT's act in their channel's turn (run_command) */
-				if (!tick && s3m && !bp->rep)
-					bp->en.gvol = MIN(p, 64);
 				break;
 			case BC_JUMP:
 				/* 1.x ignores a Bxx on the last order unless the song loops */
@@ -977,31 +972,14 @@ static uint64_t global_volume_acts(const struct bass_player *bp)
 	return acts;
 }
 
-/* S3M: a Vxx has the volume of every channel worked out again, which ends a tremolo's
- * held one and opens a closed tremor. It does so in its channel's turn. A channel to
- * its right keeps what the row before left it. before is 1 ahead of the channels'
- * turns, and 0 after them. */
-static void volume_acts(struct bass_player *bp, int before)
-{
-	int c, i, first = 64, last = -1;
-
-	for (c = 0; c < bp->bs->channels && c < 64; c++)
-		for (i = 0; i < bp->ch[c].cell.ncmd; i++)
-			if (bp->ch[c].cell.cmd[i][0] == BC_GLOBALVOL && !is_live(bp, c)) {
-				first = MIN(first, c);
-				last = c;
-			}
-	for (c = before ? first + 1 : 0; before ? c < 64 : c <= last; c++)
-		if (!before || !bp->ch[c].trem_before)
-			bp->ch[c].trem_ofs = bp->ch[c].trem_set = 0;
-}
-
-/* IT: a Vxx or Wxy did the same in its channel's turn. A tremolo or tremor that acts on this
- * tick keeps its volume, and to the right of that channel so does one of the tick before.
- * 1.x keeps it past the end of an MO3's track too (see end_tick_offsets). */
+/* IT and S3M: a Vxx or Wxy has the volume of every channel worked out again in its channel's
+ * turn. That ends a tremolo's held one and opens a closed tremor. A tremolo or tremor that
+ * acts on this tick keeps its volume, and to the right of that channel so does one of the
+ * tick before. In an IT, 1.x keeps it past the end of an MO3's track too (see
+ * end_tick_offsets). */
 static void volumes_worked_out(struct bass_player *bp)
 {
-	const int x1 = (bp->en.b & BASS_B_EFFECTS_1X) != 0;
+	const int x1 = is_it(&bp->en) && (bp->en.b & BASS_B_EFFECTS_1X);
 	int c;
 
 	for (c = 0; c < 64; c++) {
@@ -1016,7 +994,7 @@ static void volumes_worked_out(struct bass_player *bp)
 
 static void run_tick(struct bass_player *bp)
 {
-	int c, p, r, vol, on = 0;
+	int c, p, r, on = 0;
 	const int nchan = MAX(MIN(bp->bs->channels, 64), bp->live_channels), fresh = bp->fresh;
 
 	bp->fresh = 0;
@@ -1094,9 +1072,6 @@ static void run_tick(struct bass_player *bp)
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps)
 		switch_lowpass(bp);
 	bp->en.gvol_acts = is_xm(&bp->en) ? global_volume_acts(bp) : 0;
-	vol = is_s3m(&bp->en) && !bp->tick && !bp->rep;
-	if (vol)
-		volume_acts(bp, 1);
 	bp->en.volumes_until = -1;
 	bp->en.ticks++;
 	for (c = 0; c < nchan; c++) {
@@ -1109,8 +1084,6 @@ static void run_tick(struct bass_player *bp)
 		else
 			bass_channel_tick(&bp->en, &bp->ch[c], bp->tick, bp->rep == 0);
 	}
-	if (vol)
-		volume_acts(bp, 0);
 	if (bp->en.volumes_until >= 0)
 		volumes_worked_out(bp);
 	for (c = 0; c < bp->chan_top; c++)

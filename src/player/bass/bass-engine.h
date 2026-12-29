@@ -142,7 +142,7 @@ struct bass_chan {
 	int panbr_on;           /* the held panbrello offset applies until the next note */
 	int ppan;               /* pitch-pan offset, worked out by the note-start passes that set the pan, */
 	int ppan_note;          /* and the note it's from */
-	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_w, mem_t, mem_p,
+	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_t, mem_p,
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_r,
 		mem_xp, mem_y;
 	int no_note;            /* a note cut or off since the last note */
@@ -254,9 +254,9 @@ struct bass_engine {
 	const uint8_t (*zxx_macro)[2];  /* 128 */
 	int speed, tempo, gvol;
 	uint64_t gvol_acts;     /* XM: the channels whose Gxx or Hxy acts on this tick */
-	int mem_w;              /* IT: the last Wxy's parameter; XM: the last Hxy's */
+	int mem_w;              /* the last Wxy's parameter, or Hxy's in an XM */
 	unsigned ticks;         /* counts the ticks played */
-	int volumes_until;      /* IT: the last channel whose Vxx or Wxy had the volumes worked out on
+	int volumes_until;      /* IT, S3M: the last channel whose Vxx or Wxy had the volumes worked out on
 	                         * this tick, -1 for none */
 	int reps;               /* repetitions of the row (SEx) */
 	int shift, multiplier;  /* the gain */

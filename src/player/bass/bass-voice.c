@@ -2141,13 +2141,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	}
 	case BC_GLOBALSLIDE: {
-		/* an IT remembers one for all channels */
-		int *mem = it ? &en->mem_w : &ch->mem_w, d;
-		if (reads && p)
-			*mem = p;
-		d = global_slide(en, *mem, tick, -15);
-		if (it)
-			en->volumes_until = ch->num;
+		int d;
+		/* one for all channels, and each with a value has its own back on every tick */
+		if (p)
+			en->mem_w = p;
+		d = global_slide(en, en->mem_w, tick, -15);
+		en->volumes_until = ch->num;
 		if (!en->live)
 			en->gvol = CLAMP(en->gvol + d, 0, 128);
 		break;
@@ -2245,15 +2244,13 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	case BC_BREAK:
 		break; /* global, see row_globals() */
 	case BC_GLOBALVOL:
-		/* an XM's and IT's act in their channel's turn, the others' in
-		 * row_globals() */
 		if (xm && !tick && first && !en->live)
 			en->gvol = MIN(p, 64);
 		/* once in the row, not again when it repeats */
-		if (it && !tick && !ch->again) {
+		if (!ft && !tick && !ch->again) {
 			en->volumes_until = ch->num;
 			if (!en->live)
-				en->gvol = MIN(p, 128);
+				en->gvol = MIN(p, it ? 128 : 64);
 		}
 		break;
 	case BC_RETRIG: {
