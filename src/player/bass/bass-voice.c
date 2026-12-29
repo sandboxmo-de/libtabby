@@ -1781,7 +1781,10 @@ static void porta_to(const struct bass_engine *en, struct bass_chan *ch, int spe
 		/* glissando slides a position of its own */
 		if (ch->period != ch->target) {
 			ch->gliss_pos = slide_step(ch, ch->gliss_pos, speed);
-			ch->period = nearest_note(en, ch, ch->gliss_pos);
+			/* an XM's ends on the target itself, which another sample's tuning can
+			 * have put between two notes */
+			ch->period = is_xm(en) && ch->gliss_pos == ch->target ? ch->target
+				: nearest_note(en, ch, ch->gliss_pos);
 		}
 		return;
 	}
