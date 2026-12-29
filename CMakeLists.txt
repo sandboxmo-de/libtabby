@@ -448,9 +448,30 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		set_target_properties(tabby-edit-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-edit-test PRIVATE src)
 		target_link_libraries(tabby-edit-test PRIVATE tabby)
+		# a file or two for each rule of the BASS player's that only the player tests' songs show
+		foreach(f held-i0a-3-0-g held-r48-4-2-note s00-2-num-alone s00-4-note-alone scutg-cut-2g-1
+				scutg-note-l-noteg vw-down vw-wv-ff-10)
+			list(APPEND TABBY_EDIT_S3M_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-s3m-${f}.s3m)
+		endforeach()
+		set(TABBY_RULE_FILES ${TABBY_EDIT_S3M_FILES})
+		foreach(f first-none-num-c-bare miss9-20-twice prepan-840-num range-25-gxx range-28-num
+				rwave-43-1-two rwave-77-6)
+			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-${f}.mod)
+		endforeach()
+		foreach(f miss9-01-noloop miss9-20-twice rwave-43-1-two rwave-77-6)
+			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mtm-${f}.mtm)
+		endforeach()
+		foreach(f ami--110-ft56 ami-sweep-100 arp-l-48-84-f0 arp2-n91-11 fail-first-num7u-d fail-offset-p8-u
+				first-none-num-c-bare gh-i0d-w0f-left-0 gh3-v8-04-g-12 ghn-notenum-40-40-01 gliss-31-a-300
+				gliss-off-b hold-7a4-r12-bare-0 left2-gliss-30-300-arr-note left2-trem-21-13-num-2
+				low-ff-10-vib miss-missfirst-5-40-7-100 miss9-20-twice mk-note97n-97-notenum
+				prepan-off-c4-numa range--60-gxx range-200-bare rwave-77-6 vcs-64-104-x-300
+				vcs-f3-500-x-300)
+			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-${f}.xm)
+		endforeach()
 		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
-				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_VECTORS})
+				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_S3M_FILES} ${TABBY_EDIT_VECTORS})
 		endforeach()
 		file(GLOB TABBY_ADD_CHANNEL_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-*-add-*)
 		# the same songs with sample points borrowed from the test (tests/lend.h)
@@ -483,6 +504,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		file(GLOB TABBY_RESEND_PART ${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-load-used-*.it
 			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-z-m*-orders-0-25?-0.mo3)
 		list(APPEND TABBY_RESEND_FILES ${TABBY_RESEND_PART})
+		list(APPEND TABBY_RESEND_FILES ${TABBY_RULE_FILES})
 		add_test(NAME edit-resend COMMAND tabby-edit-test resend ${TABBY_RESEND_FILES})
 		add_test(NAME edit-resend-borrow COMMAND tabby-edit-test resend ${TABBY_RESEND_FILES})
 		set_tests_properties(edit-resend-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)

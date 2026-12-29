@@ -490,18 +490,32 @@ HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
 # MO3s with three samples, for the case that leaves one in the bank
 PAST_BANK_FILES = tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s-it.mo3 \
 	tests/player/mo3-rules/p-mo3-v3-it-gap-tremor18-g1-15-io-it.mo3
+# a file or two for each rule of the BASS player's that only the player tests' songs show
+EDIT_S3M_FILES = $(patsubst %,tests/player/vectors/p-s3m-%.s3m,held-i0a-3-0-g held-r48-4-2-note s00-2-num-alone s00-4-note-alone scutg-cut-2g-1 \
+	scutg-note-l-noteg vw-down vw-wv-ff-10)
+RULE_FILES = $(EDIT_S3M_FILES) \
+	$(patsubst %,tests/player/vectors/p-mod-%.mod,first-none-num-c-bare miss9-20-twice prepan-840-num range-25-gxx \
+		range-28-num rwave-43-1-two rwave-77-6) \
+	$(patsubst %,tests/player/vectors/p-mtm-%.mtm,miss9-01-noloop miss9-20-twice rwave-43-1-two rwave-77-6) \
+	$(patsubst %,tests/player/vectors/p-xm-%.xm,ami--110-ft56 ami-sweep-100 arp-l-48-84-f0 arp2-n91-11 fail-first-num7u-d \
+		fail-offset-p8-u first-none-num-c-bare gh-i0d-w0f-left-0 gh3-v8-04-g-12 \
+		ghn-notenum-40-40-01 gliss-31-a-300 gliss-off-b hold-7a4-r12-bare-0 \
+		left2-gliss-30-300-arr-note left2-trem-21-13-num-2 low-ff-10-vib \
+		miss-missfirst-5-40-7-100 miss9-20-twice mk-note97n-97-notenum \
+		prepan-off-c4-numa range--60-gxx range-200-bare rwave-77-6 vcs-64-104-x-300 \
+		vcs-f3-500-x-300)
 # These compare a player after a reset seek with a new one, so they go without the songs with random
 # waveforms: BASS's random numbers go on after a reset.
 EDIT_RESET_CASES = form-back settings
 EDIT_RESET_FILES = $(filter-out tests/player/vectors/p-mod-rwave-% tests/player/vectors/p-mtm-rwave-% \
-	tests/player/vectors/p-xm-rwave-%,$(PLAYER_FILES)) $(EDIT_VECTORS)
+	tests/player/vectors/p-xm-rwave-%,$(PLAYER_FILES)) $(EDIT_S3M_FILES) $(EDIT_VECTORS)
 EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go oom fuzz threads
 # the formats whose samples can be louder than IT's loudest, MDLs, and a few MODs and MTMs for BASS
 VOLUME_FILES = $(sort $(wildcard tests/song/vectors/mod/m01-t-*.mod) $(wildcard tests/song/vectors/mtm/t02-*.mtm) \
 	$(foreach f,far mdl psm,$(wildcard tests/song/vectors/$(f)/*.$(f)) $(wildcard tests/song/given/$(f)/*.$(f))))
 # what an import gives, sent back in edits
 RESEND_FILES = $(sort $(foreach f,it xm s3m mod mtm mo3,$(wildcard tests/song/vectors/$(f)/*.$(f)))) \
-	$(wildcard tests/player/it-rules/p-it-load-used-*.it tests/player/vectors/p-mo3-z-m*-orders-0-25?-0.mo3)
+	$(wildcard tests/player/it-rules/p-it-load-used-*.it tests/player/vectors/p-mo3-z-m*-orders-0-25?-0.mo3) $(RULE_FILES)
 # without the ones with SA1, which the IT form of an S3M's cell has no place for
 S3M_PAN_FILES = $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m) \
 	$(filter-out %-v169-sa1-none.s3m %-v169-sa1-note.s3m %-v169-sa1-v.s3m %-v169-sa1-x.s3m,$(wildcard tests/player/vectors/p-s3m-sur169-v169-*.s3m))
@@ -509,7 +523,7 @@ $(TESTDIR)/edit-test: tests/player/edit-test.c tests/lend.h $(HEADERS) libtabby.
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
 check-edit: $(TESTDIR)/edit-test
-	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_S3M_FILES) $(EDIT_VECTORS) || exit 1; done
 	for c in $(EDIT_RESET_CASES); do $(TESTDIR)/edit-test $$c $(EDIT_RESET_FILES) || exit 1; done
 	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
@@ -534,7 +548,7 @@ $(TESTDIR)/edit-test-asan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADE
 		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
 check-edit-asan: $(TESTDIR)/edit-test-asan
-	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+	for c in $(EDIT_CASES); do $(TESTDIR)/edit-test-asan $$c $(PLAYER_FILES) $(EDIT_S3M_FILES) $(EDIT_VECTORS) || exit 1; done
 	for c in $(EDIT_RESET_CASES); do $(TESTDIR)/edit-test-asan $$c $(EDIT_RESET_FILES) || exit 1; done
 	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
