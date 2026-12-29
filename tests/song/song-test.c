@@ -596,7 +596,11 @@ static int section_match(const char *dump, const char *section, const char *patt
 struct vector {
 	char name[128];
 	char sha[65];
+	const char *path;        /* a file named on the command line, which has no hash */
 };
+
+static char **named_files;
+static int named_count;
 
 static int load_manifest(const char *dir, struct vector **out)
 {
@@ -606,6 +610,16 @@ static int load_manifest(const char *dir, struct vector **out)
 	char *p, *rest;
 	int n = 0, cap = 0;
 
+	if (named_count) {
+		*out = (struct vector *)calloc((size_t)named_count, sizeof(**out));
+		for (n = 0; *out && n < named_count; n++) {
+			const char *slash = strrchr(named_files[n], '/');
+
+			(*out)[n].path = named_files[n];
+			snprintf((*out)[n].name, sizeof((*out)[n].name), "%s", slash ? slash + 1 : named_files[n]);
+		}
+		return n;
+	}
 	snprintf(path, sizeof(path), "%s/MANIFEST", dir);
 	m = read_file(path, &size);
 	if (!m) {
@@ -619,6 +633,7 @@ static int load_manifest(const char *dir, struct vector **out)
 			cap = cap ? cap * 2 : 64;
 			*out = (struct vector *)realloc(*out, sizeof(**out) * cap);
 		}
+		(*out)[n].path = NULL;
 		if (sscanf(p, "%127s %64s", (*out)[n].name, (*out)[n].sha) == 2)
 			n++;
 	}
@@ -640,6 +655,8 @@ static unsigned char *load_vector(const char *dir, const struct vector *v, size_
 	unsigned char *d;
 
 	snprintf(path, sizeof(path), "%s/%s.%s", dir, v->name, vector_extension(dir));
+	if (v->path)
+		snprintf(path, sizeof(path), "%s", v->path);
 	d = read_file(path, size);
 	if (!d) {
 		printf("FAIL can't read %s\n", path);
@@ -647,7 +664,7 @@ static unsigned char *load_vector(const char *dir, const struct vector *v, size_
 		return NULL;
 	}
 	sha256_of(d, *size, h);
-	if (strcmp(h, v->sha) != 0) {
+	if (!v->path && strcmp(h, v->sha) != 0) {
 		printf("FAIL %s: hash differs from the manifest\n", v->name);
 		failures++;
 	}
@@ -1585,8 +1602,13 @@ int main(int argc, char **argv)
 	const char *c;
 
 	if (argc < 2) {
-		printf("usage: song-test CASE [VECTOR-DIR]\n");
+		printf("usage: song-test CASE [VECTOR-DIR]\n"
+			"       song-test oom|fuzz|fuzz-short|borrow|borrow-edit|borrow-fuzz FILE FILE...\n");
 		return 2;
+	}
+	if (argc > 3) {
+		named_files = argv + 2;
+		named_count = argc - 2;
 	}
 	c = argv[1];
 	if (strcmp(c, "reader") == 0)

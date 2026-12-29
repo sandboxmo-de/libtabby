@@ -260,6 +260,13 @@ check-song-oom: $(TESTDIR)/song-test
 check-song-fuzz: $(TESTDIR)/song-test
 	for v in $(filter-out $(SONG_FUZZ_LONG),$(SONG_VECTORS)); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
 	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz-short tests/song/vectors/$$v || exit 1; done
+	$(TESTDIR)/song-test fuzz-short $(S3M_FUZZ_FILES)
+
+# The player tests' S3Ms, for the import cases. The slow ones get every file whose name ends in
+# 1, and the kinds that have few.
+S3M_IMPORT_FILES = $(sort $(wildcard tests/player/vectors/p-s3m-*.s3m))
+S3M_FUZZ_FILES = $(sort $(wildcard tests/player/vectors/p-s3m-*1.s3m) \
+	$(foreach k,add break cut- pan s9i special volume,$(wildcard tests/player/vectors/p-s3m-$(k)*.s3m)))
 
 # Imports that borrow their sample points from the host, and edits of them. The points are
 # in pages that can only be read, with none beside them. Then both players and the edits
@@ -267,6 +274,8 @@ check-song-fuzz: $(TESTDIR)/song-test
 check-song-borrow: $(TESTDIR)/song-test
 	for c in $(BORROW_CASES); do for v in $(SONG_VECTORS); do \
 		$(TESTDIR)/song-test $$c tests/song/vectors/$$v || exit 1; done; done
+	for c in borrow borrow-edit; do $(TESTDIR)/song-test $$c $(S3M_IMPORT_FILES) || exit 1; done
+	$(TESTDIR)/song-test borrow-fuzz $(S3M_FUZZ_FILES)
 
 check-player-borrow: $(TESTDIR)/player-test $(TESTDIR)/it-player-test $(TESTDIR)/edit-test
 	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test renders tests/player/vectors tests/player/renders.txt
@@ -279,13 +288,14 @@ check-player-borrow: $(TESTDIR)/player-test $(TESTDIR)/it-player-test $(TESTDIR)
 	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test reference tests/player/edit-renders.txt $(EDIT_VECTORS)
 	for c in forms seeks states; do TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
 	for c in same samples voices moves previews oom fuzz; do \
-		TABBY_TEST_BORROW=1 $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(EDIT_VECTORS) || exit 1; done
+		TABBY_TEST_BORROW=1 $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(S3M_FUZZ_FILES) $(EDIT_VECTORS) || exit 1; done
 
 # Every cut length up to 4000 bytes and 300 damaged copies of each file. Takes a few minutes,
 # so it isn't part of check.
 check-song-fuzz-long: $(TESTDIR)/song-test
 	for v in $(SONG_FUZZ_LONG); do $(TESTDIR)/song-test fuzz tests/song/vectors/$$v || exit 1; done
 	for v in $(SONG_GIVEN); do $(TESTDIR)/song-test fuzz tests/song/given/$$v || exit 1; done
+	$(TESTDIR)/song-test fuzz $(S3M_FUZZ_FILES)
 
 # Every song case under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check: the
 # fuzz case alone takes a minute or two this way.
@@ -301,6 +311,7 @@ check-song-asan: $(TESTDIR)/song-test-asan
 		$(TESTDIR)/song-test-asan $$c tests/song/vectors/$$v || exit 1; done; done
 	for v in $(SONG_GIVEN); do for c in vectors oom fuzz $(BORROW_CASES); do \
 		$(TESTDIR)/song-test-asan $$c tests/song/given/$$v || exit 1; done; done
+	for c in oom fuzz-short $(BORROW_CASES); do $(TESTDIR)/song-test-asan $$c $(S3M_FUZZ_FILES) || exit 1; done
 
 # Regenerates the song model's code page tables and vectors and compares them with the
 # committed ones. Needs Python 3, so it isn't part of check.
