@@ -14,6 +14,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "edit-internal.h"
 
 #define GRID 64
@@ -901,7 +902,7 @@ static int stored_note(const struct job *j, uint16_t note, uint16_t *out)
 		if (note < 22 || note > TABBY_NOTE_LAST)
 			return 0;
 		*out = note >= 37 && note <= 96 ? periods[note - 37]
-			: (uint16_t)floor(13696.0 / pow(2.0, (note - 1) / 12.0) + 0.5);
+			: (uint16_t)floor(13696.0 / sb_f64_exp2((note - 1) / 12.0) + 0.5);
 		return 1;
 	case TABBY_SONG_FORMAT_MTM:
 	case TABBY_SONG_FORMAT_669:

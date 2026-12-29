@@ -9,6 +9,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "edit-internal.h"
 
 #define MAX_SAMPLES 65535u
@@ -304,7 +305,7 @@ static int tidy_tuning(const struct tabby_song_sample *was, struct tabby_song_sa
 	case TABBY_TUNING_HZ:
 		return 0;
 	case TABBY_TUNING_XM:
-		s->c5speed = (uint32_t)trunc(8363.0 * pow(2.0, (double)(s->relative_note * 128 + s->finetune) / 1536.0));
+		s->c5speed = (uint32_t)trunc(8363.0 * sb_f64_exp2((double)(s->relative_note * 128 + s->finetune) / 1536.0));
 		return 0;
 	case TABBY_TUNING_MOD:
 		s->c5speed = tabby_mod_c5speed(s->mod_finetune, s->mod_alt);

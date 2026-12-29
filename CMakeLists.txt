@@ -123,7 +123,8 @@ if(TABBY_SONG)
 		src/song/derive-it.c src/song/edit.c src/song/edit-it-cell.c src/song/edit-samples.c src/song/edit-instruments.c src/song/edit-settings.c)
 endif()
 
-# The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
+# The song code's and BASS player's logarithms and powers, and the player's sin, come from samebits'
+# f64 module, so that they're the same on every system (samebits 1.0.0,
 # github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to libtabby.
 # SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
 tabby_path_setting(SAMEBITS_DIR PATH "samebits' source folder (1.0.0); empty means a samebits folder next to libtabby")
@@ -135,15 +136,17 @@ if(TABBY_SONG AND TABBY_PLAYER)
 		src/player/it/it-edit.c src/player/it/it-preview.c src/player/it/it-snapshot.c
 		src/player/bass/bass-preview.c src/player/bass/bass-snapshot.c
 		src/player/preview.c)
+endif()
+if(TABBY_SONG)
 	if(GEOM_DIR AND NOT SAMEBITS_DIR)
-		message(FATAL_ERROR "tabby: the player needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR")
+		message(FATAL_ERROR "tabby: songs need samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR")
 	endif()
 	set(TABBY_SAMEBITS_DIR "${SAMEBITS_DIR}")
 	if(NOT TABBY_SAMEBITS_DIR AND EXISTS "${PROJECT_SOURCE_DIR}/../samebits")
 		get_filename_component(TABBY_SAMEBITS_DIR "${PROJECT_SOURCE_DIR}/../samebits" ABSOLUTE)
 	endif()
 	if(NOT EXISTS "${TABBY_SAMEBITS_DIR}/include/samebits/f64.h")
-		message(FATAL_ERROR "tabby: the player needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby")
+		message(FATAL_ERROR "tabby: songs need samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby")
 	endif()
 	file(STRINGS "${TABBY_SAMEBITS_DIR}/include/samebits/f64.h" TABBY_SAMEBITS_REVISION REGEX "^#define SB_F64_REVISION 2$")
 	if(NOT TABBY_SAMEBITS_REVISION)
@@ -174,7 +177,7 @@ target_include_directories(tabby PUBLIC
 target_include_directories(tabby PRIVATE ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(tabby PRIVATE
 	"TABBY_USER_CONFIG=\"${PROJECT_BINARY_DIR}/tabby-cmake-config.h\"")
-if(TABBY_SONG AND TABBY_PLAYER)
+if(TABBY_SONG)
 	target_include_directories(tabby PRIVATE ${TABBY_SAMEBITS_DIR}/include)
 endif()
 # A player's events go on the effects pool's event ring; without the pool

@@ -17,6 +17,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 struct xm_header {
@@ -583,7 +584,7 @@ static uint32_t read_sample_headers(struct xm *x, uint32_t n0, uint32_t m, int32
 		s->raw_pan = (uint8_t)(b & 0xFF);
 		s->relative_note = (int8_t)(uint8_t)(tabby_rd_byte(rd) & 0xFF);
 		s->tuning = TABBY_TUNING_XM;
-		s->c5speed = (uint32_t)trunc(8363.0 * pow(2.0,
+		s->c5speed = (uint32_t)trunc(8363.0 * sb_f64_exp2(
 			(double)(s->relative_note * 128 + s->finetune) / 1536.0));
 		b = tabby_rd_byte(rd);
 		x->adpcm[n] = b == 0xAD && !(s->flags & (TABBY_SAMPLE_16BIT | TABBY_SAMPLE_STEREO));

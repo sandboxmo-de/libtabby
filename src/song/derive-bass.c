@@ -14,13 +14,14 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 int tabby_bass_level(int m)
 {
 	if (m < 52)
 		return m - 52;
-	return (int)trunc(log((double)(m - 51)) * (double)6.4516129f);
+	return (int)trunc(sb_f64_log((double)(m - 51)) * (double)6.4516129f);
 }
 
 int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
@@ -34,10 +35,10 @@ int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
 		a = 2215.979582805273;
 		b = 0.00011957431543704412;
 	} else {
-		a = (double)(float)(1536.0 / log(2.0));
+		a = (double)(float)(1536.0 / sb_f64_log(2.0));
 		b = (double)(float)(1.0 / 8363.0);
 	}
-	y = a * log((double)c5speed * b) - 1408.0;
+	y = a * sb_f64_log((double)c5speed * b) - 1408.0;
 	y = y >= 0 ? y + 0.55 : y - 0.55;
 	return (int32_t)trunc(y);
 }
@@ -1242,7 +1243,7 @@ static int mod_bass_note(uint32_t period)
 {
 	if (period == 0)
 		return 0;
-	return (int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1;
+	return (int)trunc(12.0 * sb_f64_log2(6848.0 / (double)period) + 0.5) + 1;
 }
 
 /* A MOD or MTM cell as the player reads it */
@@ -1946,7 +1947,7 @@ static int32_t mod_tune(int finetune, int mtm)
 static void nearest_tuning(const struct tabby_song_sample *s, int to, struct tabby_bass_sample *o)
 {
 	/* in 1/128 semitones above 8363 Hz */
-	const double steps = 1536.0 * log2((double)(s->c5speed ? s->c5speed : 8363) / 8363.0);
+	const double steps = 1536.0 * sb_f64_log2((double)(s->c5speed ? s->c5speed : 8363) / 8363.0);
 	int n = (int)floor(steps + 0.5);
 
 	n = n < -96 * 128 ? -96 * 128 : n > 96 * 128 ? 96 * 128 : n;

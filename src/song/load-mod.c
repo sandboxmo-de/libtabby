@@ -12,9 +12,9 @@
  * either way: it decides whether the file is a MOD at all, and it reads the
  * sample headers and data. */
 
-#include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 struct mod {
@@ -157,9 +157,9 @@ static const uint32_t finetune_hz[16] = {
 uint32_t tabby_mod_c5speed(uint8_t fine, int alt)
 {
 	if (alt == TABBY_FINETUNE_MTM)
-		return (uint32_t)(8363.0 * pow(2.0, 16.0 * (double)(int8_t)fine / 1536.0));
+		return (uint32_t)(8363.0 * sb_f64_exp2(16.0 * (double)(int8_t)fine / 1536.0));
 	if (alt)
-		return (uint32_t)(8363.0 * pow(2.0, -(double)(int8_t)(uint8_t)((fine * 8) & 0xFF) / 1536.0));
+		return (uint32_t)(8363.0 * sb_f64_exp2(-(double)(int8_t)(uint8_t)((fine * 8) & 0xFF) / 1536.0));
 	return finetune_hz[fine & 15];
 }
 

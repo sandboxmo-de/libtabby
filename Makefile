@@ -10,17 +10,18 @@ CFLAGS ?= -O2
 # A project header that sets the build masks (see include/tabby/config.h).
 TABBY_CONFIG ?=
 
-# The BASS player's ln, sin and powers of two come from samebits' f64 module (samebits 1.0.0,
+# The song code's and BASS player's logarithms and powers, and the player's sin, come from samebits'
+# f64 module, so that they're the same on every system (samebits 1.0.0,
 # github.com/sandboxmo-de/samebits), found through SAMEBITS_DIR or a samebits folder next to this one.
 # SB_F64_REVISION names the module's results, bit for bit, so another revision is refused.
 ifeq ($(SAMEBITS_DIR),)
 ifneq ($(GEOM_DIR),)
-$(error libtabby's player needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR)
+$(error libtabby needs samebits, not geom: set SAMEBITS_DIR to samebits 1.0.0's folder instead of GEOM_DIR)
 endif
 endif
 SAMEBITS_DIR ?= $(firstword $(wildcard ../samebits))
 ifeq ($(SAMEBITS_DIR),)
-$(error libtabby's player needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby)
+$(error libtabby needs samebits 1.0.0: set SAMEBITS_DIR, or put samebits next to libtabby)
 endif
 ifeq ($(shell grep -c '^.define SB_F64_REVISION 2$$' $(SAMEBITS_DIR)/include/samebits/f64.h 2>/dev/null),1)
 else
@@ -51,6 +52,8 @@ SRCS = src/version.c ports/wii/ax.c ports/wii/ax-coefs.c $(DECODE_SRCS) $(SFX_SR
 	$(PLAYER_SRCS)
 SAMEBITS_OBJS = src/player/samebits-f64_exp.o src/player/samebits-f64_trig.o
 OBJS = $(SRCS:.c=.o) $(SAMEBITS_OBJS)
+# the song files that work out a pitch or a level
+SAMEBITS_SONG_OBJS = $(foreach f,derive-bass derive-it edit-it-cell edit-samples load-mo3 load-mod load-psm load-ult load-xm,src/song/$(f).o)
 HEADERS = include/tabby/config.h include/tabby/version.h include/tabby/ax.h \
 	include/tabby/decode.h include/tabby/sfx.h include/tabby/stream.h include/tabby/asset.h \
 	include/tabby/song.h include/tabby/edit.h include/tabby/player.h include/tabby/preview.h src/decode/decode-internal.h src/sfx/sfx-internal.h \
@@ -80,7 +83,8 @@ src/player/player.o src/player/preview.o src/player/it/it-preview.o src/player/i
 src/player/it/it-control.o src/player/it/it-voice.o src/player/it/it-mix.o src/player/it/it-player.o src/player/it/it-state.o src/player/it/it-edit.o: TABBY_CFLAGS += -Isrc
 src/player/it/it-voice.o src/player/it/it-mix.o: src/player/it/it_tables.h
 src/player/it/it-mix.o: src/player/it/it-interp.h
-src/player/bass/bass-voice.o: TABBY_CFLAGS += $(SAMEBITS_CFLAGS)
+src/player/bass/bass-voice.o $(SAMEBITS_SONG_OBJS): TABBY_CFLAGS += $(SAMEBITS_CFLAGS)
+$(SAMEBITS_SONG_OBJS): build/samebits-config
 src/player/bass/bass-voice.o: src/player/bass/bass_tables.h build/samebits-config
 src/player/bass/bass.o: src/player/bass/bass_tables.h
 
@@ -303,8 +307,8 @@ check-song-fuzz-long: $(TESTDIR)/song-test
 SAN_CFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined
 $(TESTDIR)/song-test-asan: tests/song/song-test.c tests/lend.h $(SONG_SRCS) $(DECODE_SRCS) $(DUMP_SRCS) $(DUMP_HEADERS) \
 		$(HEADERS) | $(TESTDIR)
-	$(CC) $(TABBY_CFLAGS) -Isrc -Isrc/song -Itools/dump $(SAN_CFLAGS) -o $@ tests/song/song-test.c \
-		$(SONG_SRCS) $(DECODE_SRCS) src/version.c $(DUMP_SRCS) -lm
+	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -Isrc/song -Itools/dump $(SAN_CFLAGS) -o $@ tests/song/song-test.c \
+		$(SONG_SRCS) $(DECODE_SRCS) src/version.c $(DUMP_SRCS) $(SAMEBITS_SRCS) -lm
 
 check-song-asan: $(TESTDIR)/song-test-asan
 	for c in $(SONG_CASES) oom fuzz $(BORROW_CASES); do $(TESTDIR)/song-test-asan $$c tests/song/vectors/it || exit 1; done

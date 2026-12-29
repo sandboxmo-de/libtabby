@@ -39,8 +39,9 @@ Read them before opening anything outside this repository.
 
 ## Building
 
-The players need samebits 1.0.0 or later (MIT, github.com/sandboxmo-de/samebits; 1.0.2 is the newest one
-tested) for the BASS player's ln, sin and powers of two, which come out the same on every platform.
+The song code and the players need samebits 1.0.0 or later (MIT, github.com/sandboxmo-de/samebits; 1.0.2
+is the newest one tested) for their logarithms, powers and sines, which come out the same on every platform.
+A CMake build with `TABBY_SONG` on and `TABBY_PLAYER` off needs it too.
 Put it in a `samebits` folder next to
 libtabby, or point `SAMEBITS_DIR` at it (`make SAMEBITS_DIR=...`, `cmake -DSAMEBITS_DIR=...`). Two of its
 source files are compiled into the library.

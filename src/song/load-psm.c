@@ -9,9 +9,9 @@
  * longer names and other scales. PSM16 is the older format, with a fixed
  * header and offsets. */
 
-#include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 #define CHANNELS 64
@@ -612,7 +612,7 @@ static int read_sample_16(struct tabby_import *imp, uint32_t n, uint64_t at)
 		s->flags |= TABBY_SAMPLE_LOOP;
 	s->raw_volume = h[61] < 64 ? h[61] : 64;
 	s->volume = (uint16_t)(4 * s->raw_volume);
-	s->c5speed = (uint32_t)(word_in(h + 62) * pow(2.0, ((h[60] ^ 8) - 0x78) / 192.0));
+	s->c5speed = (uint32_t)(word_in(h + 62) * sb_f64_exp2(((h[60] ^ 8) - 0x78) / 192.0));
 	if (flags & 0x08)
 		f.encoding = TABBY_SR_UNSIGNED;
 	else if ((flags & 0x10) || !(flags & 0x7F))

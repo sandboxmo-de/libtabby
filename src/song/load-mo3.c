@@ -12,6 +12,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 #include "../decode/decode-internal.h"
 
@@ -546,7 +547,7 @@ static void song_values(struct mo3 *m)
 	if (type != TABBY_SONG_FORMAT_XM && (m->flags & 0x200))
 		st->flags |= TABBY_SONG_INSTRUMENTS;
 
-	mv = sv < 0 ? sv + 52.0 : trunc(exp(sv * 3.1 / 20.0)) + 51.0;
+	mv = sv < 0 ? sv + 52.0 : trunc(sb_f64_exp(sv * 3.1 / 20.0)) + 51.0;
 	st->mixing_volume = (uint8_t)(mv < 0 ? 0 : mv > 128 ? 128 : mv);
 	st->raw_mixing_volume = (uint8_t)h[21];
 	st->restart = (uint8_t)m->restart;
@@ -763,7 +764,7 @@ static void instrument_form(struct mo3 *m, const uint8_t *r, struct tabby_song_i
 static uint32_t c5_linear(uint32_t word)
 {
 	const int32_t s = (int32_t)(uint32_t)(word + 1408u);
-	const double x = 8363.0 * pow(2.0, (double)s / 1536.0) + 0.5;
+	const double x = 8363.0 * sb_f64_exp2((double)s / 1536.0) + 0.5;
 
 	if (!(x < 4294967296.0))
 		return 4294967295u;
@@ -789,7 +790,7 @@ static void sample_header(struct mo3 *m, struct tabby_song_sample *s, const uint
 
 		if (m->type != TABBY_SONG_FORMAT_MTM)
 			f = (int8_t)(uint8_t)((f - 128) & 0xFF);
-		s->c5speed = (uint32_t)(8363.0 * pow(2.0, ((double)transpose * 128 + f) / 1536.0));
+		s->c5speed = (uint32_t)(8363.0 * sb_f64_exp2(((double)transpose * 128 + f) / 1536.0));
 	}
 	s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 	s->raw_volume = (uint8_t)vol;

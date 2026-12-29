@@ -14,6 +14,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "samebits/f64.h"
 #include "song-internal.h"
 
 static int imin(int a, int b)
@@ -477,7 +478,7 @@ uint16_t tabby_mod_it_note(uint32_t period)
 
 	if (period < 14)
 		return TABBY_NOTE_NONE;
-	n = 12.0 * log2(13696.0 / (double)period);
+	n = 12.0 * sb_f64_log2(13696.0 / (double)period);
 	n = n >= 0 ? floor(n + 0.5) : ceil(n - 0.5);
 	return (uint16_t)((int)n + 1);
 }
