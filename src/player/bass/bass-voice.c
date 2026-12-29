@@ -2200,7 +2200,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	}
 	case BC_ARPEGGIO: {
-		int k, x, y;
+		int k, x, y, plays_step;
 		/* every tick of the row but tick 0 ramps short, J00 too. In an IT the
 		 * tick 0 of a repeat does as well. */
 		if ((tick || (it && !first)) && !ch->no_sample)
@@ -2224,9 +2224,14 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		/* the ticks below 0 of an S6x play the first step */
 		if (tick < 0)
 			k = 0;
+		plays_step = k != 0;
 		k = (k == 0) ? 0 : (k == 1) ? x : y;
 		if (fl & BASS_FMT_LINEAR) {
 			ch->arp_ofs = -64 * k;
+			/* An XM's x and y go no higher than about C-8, so from a note above that
+			 * they go down. */
+			if (xm && plays_step)
+				ch->arp_ofs = MAX(ch->arp_ofs, (k ? 3076 : 3120) - ch->period);
 		} else {
 			ch->arp_ofs = (int)((double)ch->period * arp_factor(en, k)) - ch->period;
 			/* 2.0's factor for an octave is a little under a half */
