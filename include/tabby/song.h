@@ -697,7 +697,7 @@ int tabby_song_bank_ownership(const tabby_song_bank *b, uint32_t n);
  * there. An edit that comes in between can also stop one, by taking the sample out for
  * example. Under the BASS rules neither has the short fade of a note cut, whose points are
  * gone.
- * TABBY_LET_GO_STOP stops them now, as a note cut does.
+ * TABBY_LET_GO_STOP stops them now, as TABBY_DATA_STOP_VOICES in tabby/edit.h does.
  *
  * To change points in place, prepare first, so running out of memory shows before they
  * change: begin an edit, stage the sample's new waveform, prepare, let go with KEEP, change

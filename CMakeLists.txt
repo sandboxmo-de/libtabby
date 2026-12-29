@@ -430,6 +430,12 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_EDIT_VECTORS)
 		add_test(NAME it-player-reference COMMAND tabby-it-player-test reference
 			${PROJECT_SOURCE_DIR}/tests/player/edit-renders.txt ${TABBY_EDIT_VECTORS})
+		file(GLOB TABBY_IT_STOP_FILES ${PROJECT_SOURCE_DIR}/tests/player/it-stop/*.it)
+		add_test(NAME it-player-stops COMMAND tabby-it-player-test stops
+			${PROJECT_SOURCE_DIR}/tests/player/it-stop-renders.txt ${TABBY_IT_STOP_FILES})
+		add_test(NAME it-player-stops-borrow COMMAND tabby-it-player-test stops
+			${PROJECT_SOURCE_DIR}/tests/player/it-stop-renders.txt ${TABBY_IT_STOP_FILES})
+		set_tests_properties(it-player-stops-borrow PROPERTIES ENVIRONMENT TABBY_TEST_BORROW=1)
 		foreach(c forms seeks durations speed-0 events mute rebind empty-envelope gaussian options states edits oom fuzz fuzz-states
 				tracker-mute mute-tail mute-mark voice-limit past-count restored-pan tracker-compat pitch-range idle tracker-key rebind-numbers snapshot-units key-midi)
 			add_test(NAME it-player-${c} COMMAND tabby-it-player-test ${c} ${TABBY_PLAYER_FILES}

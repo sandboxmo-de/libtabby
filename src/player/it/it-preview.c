@@ -390,7 +390,7 @@ static void leave(tabby_preview *v, const struct tabby_song_change *change)
 
 	for (s = 0; s < v->count; s++)
 		if (v->slots[s].state == PREVIEW_PLAYING)
-			it_voice_leave(&po->en, &po->v[s], change, 0);
+			it_voice_leave(&po->en, &po->v[s], change);
 }
 
 static void follow_samples(tabby_preview *v, const struct tabby_bank_change *c)
@@ -455,7 +455,7 @@ static void let_go(tabby_preview *v, const struct tabby_let_go *g)
 
 	for (s = 0; g->stop && s < v->count; s++)
 		if (v->slots[s].state == PREVIEW_PLAYING)
-			it_voice_let_go(&po->en, &po->v[s], g, 0);
+			it_voice_let_go(&po->en, &po->v[s], g);
 }
 
 static size_t render(tabby_preview *v, void *out, size_t frames, int format)

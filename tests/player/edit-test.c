@@ -2598,15 +2598,18 @@ static unsigned long instrument_moves(int n, char **files)
 						for (s = 0; s < c; s++)
 							from[s] = s ? s : c;
 						break;
+					/* Under the IT rules an empty slot in front would silence notes without a number: the
+					 * last number in the channel's cells names it then (SPEC-edit 7.4). It goes to the
+					 * end there. */
 					case 1:
 						for (s = 0; s <= c; s++)
-							from[s] = s;
+							from[s] = k ? s : s < c ? s + 1 : 0;
 						c++;
 						break;
 					case 2:
 						c--;
 						for (s = 0; s < c; s++)
-							from[s] = s + 2;
+							from[s] = s + (k ? 2 : 1);
 						break;
 					default:
 						for (s = 0; s < c; s++)
@@ -2678,6 +2681,10 @@ static void instrument_numbers(int ruleset, const char *r)
 		grid[16 * 64].note = 70;
 		grid[24 * 64].instrument = 1;
 		grid[32 * 64].note = 68;
+		/* under the IT rules a note without a number needs an instrument at the channel's last number,
+		 * which the move leaves empty */
+		if (ruleset == TABBY_SONG_RULES_IT)
+			grid[8 * 64].instrument = grid[16 * 64].instrument = grid[32 * 64].instrument = 1;
 		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "script");
 		p[j] = player_on(&song[j], ruleset, 0, NULL);
 	}

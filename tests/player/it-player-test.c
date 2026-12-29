@@ -324,6 +324,207 @@ static void reference(const char *list, int n, char **files)
 }
 
 /* ------------------------------------------------------------------------ */
+/* Edits that stop notes (SPEC-edit 7.4) */
+
+/* What slot n of the bank has now goes into slot at, with a stop for the notes there. sixteen makes
+ * 8-bit points 16-bit ones, and frames cuts them. */
+static void stage_sample(tabby_edit *e, const tabby_song_bank *bank, uint32_t n, uint32_t at, uint32_t frames, int sixteen)
+{
+	const struct tabby_song_sample *s = tabby_song_bank_sample(bank, n);
+	const int was16 = s && (s->flags & TABBY_SAMPLE_16BIT), stereo = s && (s->flags & TABBY_SAMPLE_STEREO);
+	struct tabby_song_sample *t = tabby_edit_sample(e, at);
+	uint32_t k;
+	void *d;
+
+	if (!s || !s->data) {
+		tabby_edit_sample_data(e, at, 0, TABBY_DATA_STOP_VOICES);
+		return;
+	}
+	if (n != at)
+		*t = *s;
+	if (frames > s->length)
+		frames = s->length;
+	d = tabby_edit_sample_data(e, at, frames, (was16 || sixteen ? TABBY_DATA_16BIT : 0) | (stereo ? TABBY_DATA_STEREO : 0)
+		| TABBY_DATA_STOP_VOICES);
+	if (!sixteen || was16)
+		memcpy(d, s->data, (size_t)frames << (!!was16 + !!stereo));
+	else
+		for (k = 0; k < frames << !!stereo; k++)
+			((int16_t *)d)[k] = (int16_t)(((const int8_t *)s->data)[k] * 256);
+}
+
+/* Empties a slot */
+static void clear_sample(tabby_edit *e, uint32_t n)
+{
+	struct tabby_song_sample *s = tabby_edit_sample(e, n);
+
+	s->volume = 256;
+	s->global_volume = 64;
+	s->flags = 0;
+	tabby_edit_sample_data(e, n, 0, 0);
+}
+
+static uint8_t other(uint32_t n)
+{
+	return (uint8_t)(n == 1 ? 2 : n == 2 ? 1 : n);
+}
+
+/* Swaps the samples' numbers 1 and 2: in the note maps, or without instruments in the cells */
+static void swap_numbers(tabby_edit *e, const struct tabby_song *song)
+{
+	uint32_t n, k;
+
+	if (tabby_edit_settings(e)->flags & TABBY_SONG_INSTRUMENTS) {
+		for (n = 1; n <= tabby_song_instruments_count(song->instruments); n++) {
+			struct tabby_song_instrument *I = tabby_edit_instrument(e, n);
+
+			for (k = 0; k < 120; k++)
+				I->sample_map[k] = other(I->sample_map[k]);
+		}
+		return;
+	}
+	for (n = 0; n < tabby_song_sequence_pattern_slots(song->sequence); n++) {
+		const int32_t rows = tabby_song_pattern_rows(song->sequence, n);
+		struct tabby_song_cell *c = rows > 0 ? tabby_edit_pattern(e, n, 0, TABBY_FORM_SOURCE) : NULL;
+
+		for (k = 0; c && k < 64 * (uint32_t)rows; k++)
+			c[k].instrument = other(c[k].instrument);
+	}
+}
+
+/* Clears the samples instrument 1 has in its map, and with keep only the ones no other one has */
+static void clear_map(tabby_edit *e, const struct tabby_song *song, int keep)
+{
+	const uint32_t samples = tabby_song_bank_count(song->bank), count = tabby_song_instruments_count(song->instruments);
+	uint32_t s, n, k;
+
+	for (s = 1; s <= samples; s++) {
+		int used = 0, elsewhere = 0;
+
+		for (n = 1; n <= count; n++) {
+			const struct tabby_song_instrument *I = tabby_song_instruments_get(song->instruments, n);
+
+			for (k = 0; I && k < 120; k++)
+				if (I->sample_map[k] == s)
+					*(n == 1 ? &used : &elsewhere) = 1;
+		}
+		if (used && !(keep && elsewhere))
+			clear_sample(e, s);
+	}
+}
+
+static int stop_edit(const struct tabby_song *song, const char *what)
+{
+	const uint32_t samples = tabby_song_bank_count(song->bank);
+	const uint32_t count = song->instruments ? tabby_song_instruments_count(song->instruments) : 0;
+	uint32_t from[100], n;
+	tabby_edit *e = NULL;
+
+	if (!strcmp(what, "none"))
+		return TABBY_SONG_OK;
+	if (samples > 98 || count > 98 || tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return -1;
+	if (!strncmp(what, "rewrite-", 8)) {
+		stage_sample(e, song->bank, (uint32_t)(what[8] - '0'), (uint32_t)(what[8] - '0'), UINT32_MAX, 0);
+	} else if (!strcmp(what, "cut-1")) {
+		struct tabby_song_sample *s = tabby_edit_sample(e, 1);
+
+		stage_sample(e, song->bank, 1, 1, 512, 0);
+		if (s->loop_end > 512)
+			s->loop_end = 512;
+	} else if (!strcmp(what, "convert-1")) {
+		stage_sample(e, song->bank, 1, 1, UINT32_MAX, 1);
+	} else if (!strcmp(what, "clear-1")) {
+		clear_sample(e, 1);
+	} else if (!strcmp(what, "exchange-1-2") || !strcmp(what, "swap-1-2")) {
+		stage_sample(e, song->bank, 2, 1, UINT32_MAX, 0);
+		stage_sample(e, song->bank, 1, 2, UINT32_MAX, 0);
+		if (what[0] == 's')
+			swap_numbers(e, song);
+	} else if (!strcmp(what, "insert-1")) {
+		for (n = 0; n <= samples; n++)
+			from[n] = n;
+		tabby_edit_map_samples(e, from, samples + 1, 1);
+	} else if (!strcmp(what, "wipe-ins-1")) {
+		tabby_edit_instrument_remove(e, 1);
+	} else if (!strcmp(what, "delete-ins-1") || !strcmp(what, "delete-ins-1-keep")) {
+		clear_map(e, song, what[12] != 0);
+		tabby_edit_instrument_remove(e, 1);
+	} else if (!strcmp(what, "exchange-ins-1-2") || !strcmp(what, "swap-ins-1-2")) {
+		for (n = 0; n < count || n < 2; n++)
+			from[n] = n == 0 ? (count > 1 ? 2 : 0) : n == 1 ? 1 : n + 1;
+		tabby_edit_map_instruments(e, from, n, what[0] == 's');
+	} else if (!strcmp(what, "copy-ins-2-1")) {
+		*tabby_edit_instrument(e, 1) = *tabby_song_instruments_get(song->instruments, 2);
+	} else if (!strcmp(what, "insert-ins-1")) {
+		for (n = 0; n <= count; n++)
+			from[n] = n;
+		tabby_edit_map_instruments(e, from, count + 1, 1);
+	} else {
+		tabby_edit_end(e);
+		return -1;
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+static void stops(const char *list, int n, char **files)
+{
+	size_t size = 0;
+	char *text = read_file(list, &size), *line, *next;
+	int i, lines = 0;
+
+	for (line = text; line && line < text + size; line = next) {
+		char name[80], what[40], want[128], got[128], hex[65];
+		struct tabby_player_options po;
+		struct tabby_song song;
+		struct sha256 h;
+		int16_t buf[512 * 2];
+		tabby_player *p = NULL;
+		size_t done = 0, k;
+
+		next = memchr(line, '\n', size - (size_t)(line - text));
+		if (!next)
+			break;
+		*next++ = 0;
+		if (*line == '#')
+			continue;
+		lines++;
+		if (sscanf(line, "%79s %39s %127s", name, what, want) != 3) {
+			CHECK(0, "%s: line %d", list, lines);
+			continue;
+		}
+		for (i = 0; i < n && strcmp(base_name(files[i]), name) != 0; i++)
+			;
+		CHECK(i < n, "no file for %s", name);
+		if (i == n || import(files[i], &song, 0) != TABBY_SONG_OK)
+			continue;
+		defaults(&po);
+		po.seed = 1;
+		po.loops = 0;
+		po.ignore_backward_jumps = 1;
+		CHECK(tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK, "%s: no player", name);
+		sha256_init(&h);
+		do {
+			if (done == 51200)
+				CHECK(stop_edit(&song, what) == TABBY_SONG_OK, "%s: %s", name, what);
+			k = p ? tabby_player_render(p, buf, 512, TABBY_PLAYER_S16) : 0;
+			sha256_update(&h, buf, k * 4);
+			done += k;
+		} while (k == 512);
+		sha256_hex(&h, hex);
+		snprintf(got, sizeof(got), "%s:%lu", hex, (unsigned long)done);
+		/* An envelope that an edit switches off goes off for the notes that play (SPEC-edit 8.1). The
+		 * tracker's copy leaves it on for them, which this file hears. */
+		if (strcmp(name, "stop-carry-i.it") || strcmp(what, "copy-ins-2-1"))
+			CHECK(!strcmp(got, want), "%s, %s: %s, the reference gives %s", name, what, got, want);
+		tabby_player_destroy(p);
+		tabby_song_release(&song);
+	}
+	CHECK(lines >= n && lines, "%d files, and %d lines in %s", n, lines, list);
+	free(text);
+}
+
+/* ------------------------------------------------------------------------ */
 /* Output forms */
 
 /* The same song in all four forms, stereo and mono */
@@ -3589,6 +3790,8 @@ int main(int argc, char **argv)
 		renders(argv[2], argc - 3, argv + 3);
 	} else if (argc >= 4 && !strcmp(argv[1], "reference")) {
 		reference(argv[2], argc - 3, argv + 3);
+	} else if (argc >= 4 && !strcmp(argv[1], "stops")) {
+		stops(argv[2], argc - 3, argv + 3);
 	} else if (argc >= 4 && !strcmp(argv[1], "write")) {
 		FILE *f = fopen(argv[2], "w");
 

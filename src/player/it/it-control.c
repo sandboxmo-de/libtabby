@@ -209,10 +209,16 @@ uint32_t it_compat(const struct it_engine *en, uint32_t song)
 	return en->tracker_compat ? song | set : song;
 }
 
+/* The note a channel has before its first one */
+static int first_note(const struct it_engine *en)
+{
+	return compat(en, TABBY_COMPAT_IT_INITIAL_NOTE_MEMORY) ? 1 : 0;
+}
+
 void it_voice_init(const struct it_engine *en, struct it_voice *v)
 {
 	memset(v, 0, sizeof(*v));
-	v->note = v->pnote = compat(en, TABBY_COMPAT_IT_INITIAL_NOTE_MEMORY) ? 1 : 0;
+	v->note = v->pnote = first_note(en);
 	v->cutoff = 127;
 	v->vol = 256;
 	v->pan = 128;
@@ -821,21 +827,42 @@ void it_voice_silence(struct it_engine *en, struct it_voice *v, int muted)
 	v->flags &= ~IT_F_BACKWARDS;
 }
 
-void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change, int muted)
+/* Ends the note of a voice an edit stops (SPEC-edit 7.4). The channel has no note, instrument or
+ * sample then, as at the song's start, and keeps everything else. Its last value doesn't decay. */
+static void stop_voice(const struct it_engine *en, struct it_voice *v)
+{
+	int k;
+
+	for (k = 0; k < 2; k++)
+		v->cur[k] = v->tgt[k] = v->step[k] = v->tail[k] = 0;
+	v->rampn = 0;
+	v->smp = v->ins = 0;
+	v->has_data = 0;
+	v->note = v->pnote = first_note(en);
+	v->pins = 0;
+	v->pos = v->inc = 0;
+	v->plen = v->loop_start = v->loop_end = 0;
+	v->freq = 0;
+	v->fade = 0;
+	v->flags = (v->flags & ~IT_F_BACKWARDS) | IT_F_KEYOFF | IT_F_NOTEFADE;
+}
+
+void it_voice_leave(const struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change)
 {
 	const struct tabby_bank_change *c = change->bank;
 
-	if (c && plays_on(en, v, c->bank) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
-		it_voice_silence(en, v, muted);
-	else if (change->set && v->has_data && v->plen && en->recs[v->ins_rec].insset == change->set->insset
-	    && tabby_instrument_gone(change->set, v->ins))
-		it_voice_silence(en, v, muted);
+	/* a voice whose note has ended still has its sample and instrument */
+	if ((c && v->smp && en->recs[v->smp_rec].bank == c->bank && tabby_sample_stops(c, v->smp))
+	    || (c && plays_on(en, v, c->bank) && !tabby_voice_goes_on(c, v->smp, v->pos >> 32, (v->flags & IT_F_KEYOFF) != 0))
+	    || (change->set && v->ins && en->recs[v->ins_rec].insset == change->set->insset
+		&& tabby_instrument_gone(change->set, v->ins)))
+		stop_voice(en, v);
 }
 
-void it_voice_let_go(struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g, int muted)
+void it_voice_let_go(const struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g)
 {
-	if (plays_on(en, v, g->bank) && (!g->n || v->smp == g->n))
-		it_voice_silence(en, v, muted);
+	if (v->smp && en->recs[v->smp_rec].bank == g->bank && (!g->n || v->smp == g->n))
+		stop_voice(en, v);
 }
 
 /* The loop a sounding voice should be in: the sustain loop until it's released, then the

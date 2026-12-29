@@ -223,7 +223,9 @@ struct tabby_song_sample *tabby_edit_sample(tabby_edit *e, uint32_t n);
  *
  * A voice on the sample carries on at the same frame of the new data, with the loop the
  * record has then, or stops when it's past the end and has no loop. With
- * TABBY_DATA_STOP_VOICES they all stop. A voice stops as at a note cut. A sample with
+ * TABBY_DATA_STOP_VOICES they all stop. Under the BASS rules a voice stops as at a note cut.
+ * Under the IT rules it's silent at once, and the channel has no note, instrument or sample
+ * until a cell brings a number, also when its note had already ended. A sample with
  * TABBY_SAMPLE_ADLIB plays its registers and has no waveform. */
 enum { TABBY_DATA_16BIT = 0x1, TABBY_DATA_STEREO = 0x2, TABBY_DATA_STOP_VOICES = 0x4 };
 void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_t flags);
@@ -271,7 +273,7 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
  * next check. */
 struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n);
 
-/* Takes an instrument out, and leaves its number empty. Its voices stop. */
+/* Takes an instrument out, and leaves its number empty. Its voices stop, as they do for a sample. */
 int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n);
 
 /* Moves instruments, as tabby_edit_map_samples does samples: the same rules hold for from,

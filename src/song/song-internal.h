@@ -307,6 +307,10 @@ static inline int tabby_instrument_gone(const struct tabby_set_change *c, uint32
  * record good. */
 enum { TABBY_EDITED_MAP = 1, TABBY_EDITED_FADEOUT = 2, TABBY_EDITED_FIELDS = 4, TABBY_EDITED_ENVELOPE = 8 };
 
+/* Whether the edit stops the notes on what was sample n: it had a waveform, and that has gone
+ * or is to stop them. */
+int tabby_sample_stops(const struct tabby_bank_change *c, uint32_t n);
+
 /* What becomes of a voice that played frame of what was sample n: 1 when it goes on. It stops when
  * the sample or its waveform has gone, or is replaced by one that's shorter and has no
  * loop for it, or when the host asked for that. released: past its sustain loop. */

@@ -631,19 +631,30 @@ int tabby_edit_bank_build(tabby_edit *e)
 	return error;
 }
 
+int tabby_sample_stops(const struct tabby_bank_change *c, uint32_t n)
+{
+	const uint32_t to = tabby_new_number(c, n);
+	const struct tabby_song_sample *s;
+
+	if (n < 1 || n > c->was.count || (!c->was.samples[n - 1].data && c->was.samples[n - 1].ownership != TABBY_POINTS_LET_GO))
+		return 0;
+	if (to < 1 || to > c->now.count)
+		return 1;
+	s = &c->now.samples[to - 1];
+	return (!s->data && s->ownership != TABBY_POINTS_LET_GO) || (c->what[to - 1] & TABBY_EDIT_STOP);
+}
+
 int tabby_voice_goes_on(const struct tabby_bank_change *c, uint32_t n, int64_t frame, int released)
 {
 	const struct tabby_song_sample *s;
-	int what;
 
+	if (tabby_sample_stops(c, n))
+		return 0;
 	n = tabby_new_number(c, n);
 	if (n < 1 || n > c->now.count)
 		return 0;
 	s = &c->now.samples[n - 1];
-	what = c->what[n - 1];
-	if ((!s->data && s->ownership != TABBY_POINTS_LET_GO) || (what & TABBY_EDIT_STOP))
-		return 0;
-	if (!(what & (TABBY_EDIT_DATA | TABBY_EDIT_LOOPS)) || frame < (int64_t)s->length)
+	if (!(c->what[n - 1] & (TABBY_EDIT_DATA | TABBY_EDIT_LOOPS)) || frame < (int64_t)s->length)
 		return 1;
 	return (s->flags & TABBY_SAMPLE_LOOP) || ((s->flags & TABBY_SAMPLE_SUSTAIN) && !released);
 }

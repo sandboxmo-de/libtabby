@@ -286,6 +286,7 @@ check-player-borrow: $(TESTDIR)/player-test $(TESTDIR)/it-player-test $(TESTDIR)
 	TABBY_TEST_BORROW=1 $(TESTDIR)/player-test rebind $(PLAYER_FILES)
 	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
 	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test reference tests/player/edit-renders.txt $(EDIT_VECTORS)
+	TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test stops tests/player/it-stop-renders.txt $(wildcard tests/player/it-stop/*.it)
 	for c in forms seeks states; do TABBY_TEST_BORROW=1 $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
 	for c in same samples voices moves previews oom fuzz; do \
 		TABBY_TEST_BORROW=1 $(TESTDIR)/edit-test $$c $(PLAYER_FILES) $(S3M_FUZZ_FILES) $(EDIT_VECTORS) || exit 1; done
@@ -463,6 +464,7 @@ $(TESTDIR)/it-player-test: tests/player/it-player-test.c tests/lend.h tools/dump
 check-it-player: $(TESTDIR)/it-player-test
 	$(TESTDIR)/it-player-test renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
 	$(TESTDIR)/it-player-test reference tests/player/edit-renders.txt $(EDIT_VECTORS)
+	$(TESTDIR)/it-player-test stops tests/player/it-stop-renders.txt $(wildcard tests/player/it-stop/*.it)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test $$c $(PLAYER_FILES) || exit 1; done
 
 $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tests/lend.h tools/dump/sha256.c $(SRCS) $(HEADERS) | $(TESTDIR)
@@ -472,6 +474,7 @@ $(TESTDIR)/it-player-test-asan: tests/player/it-player-test.c tests/lend.h tools
 check-it-player-asan: $(TESTDIR)/it-player-test-asan
 	$(TESTDIR)/it-player-test-asan renders tests/player/it-renders.txt $(wildcard tests/player/vectors/*.it)
 	$(TESTDIR)/it-player-test-asan reference tests/player/edit-renders.txt $(EDIT_VECTORS)
+	$(TESTDIR)/it-player-test-asan stops tests/player/it-stop-renders.txt $(wildcard tests/player/it-stop/*.it)
 	for c in $(IT_PLAYER_CASES); do $(TESTDIR)/it-player-test-asan $$c $(PLAYER_FILES) || exit 1; done
 
 # Edits (tabby/edit.h) with both players playing: errors, positions, edits that change nothing,

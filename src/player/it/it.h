@@ -411,9 +411,9 @@ int it_free_voice(struct it_engine *en, const struct it_voice *ch);
 /* An edit of samples (SPEC-edit 7.2), for one voice: before the bank changes, stops one
  * that can't go on, with its last value left to decay unless the host mutes it; after,
  * takes over what changed */
-void it_voice_leave(struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change, int muted);
+void it_voice_leave(const struct it_engine *en, struct it_voice *v, const struct tabby_song_change *change);
 /* Stops a voice on one of the samples let go of */
-void it_voice_let_go(struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g, int muted);
+void it_voice_let_go(const struct it_engine *en, struct it_voice *v, const struct tabby_let_go *g);
 void it_voice_follow(const struct it_engine *en, struct it_voice *v, const struct tabby_bank_change *c);
 void it_voice_follow_instrument(struct it_engine *en, struct it_voice *v, const struct tabby_set_change *c);
 /* Ends a voice's note as TABBY_NOTE_* says; c is its channel, or -1 for a
