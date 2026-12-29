@@ -205,6 +205,8 @@ struct tabby_song_sequence {
 	/* MO3: 1 when an edit gave the song the other kind of pitch slides than the file's, which
 	 * its samples' tuning words are for */
 	uint8_t mo3_slides_turned;
+	/* MO3 made from an IT or S3M: 1 when its samples' tuning words are in Hz, and 0 when they're steps */
+	uint8_t mo3_words_hz;
 	/* S3M and MTM: the channels without a cell in the file, which an edit can add under the
 	 * BASS rules (SPEC-edit 8.2) */
 	uint64_t empty_channels;
@@ -640,6 +642,10 @@ uint32_t tabby_mod_bass_tag(const uint8_t *tag);
 /* The C5 speed of a MOD sample's finetune byte, by the usual rule or the alternative one */
 uint32_t tabby_mod_c5speed(uint8_t fine, int alt);
 /* And of an XM sample's relative note and finetune, in 128ths of a semitone together */
+/* The C5 speed of an MO3 sample's tuning word and transpose. words_hz is the sequence's
+ * mo3_words_hz. */
+uint32_t tabby_mo3_c5speed(int made_from, int words_hz, uint32_t word, int8_t transpose);
+
 uint32_t tabby_xm_c5speed(int steps);
 /* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
  * tag at 1080 and the song length byte at 950 */

@@ -3472,6 +3472,9 @@ static void loops_past_nodes(const char *path, int ruleset, const char *r)
 	tabby_song_release(&a);
 	tabby_song_release(&b);
 }
+	TAKEN(in->env[0].values[1] = 200, "value 200");
+	TAKEN(in->env[0].ticks[1] = 60, "another tick beside value 200");
+	TAKEN(in->env[0].values[1] = 201, "value 201");
 
 /* Random envelopes while the song plays */
 static void envelope_storm(const char *path, int ruleset)
@@ -5222,6 +5225,8 @@ static void settings_voices(int ruleset, const char *r)
 	struct tabby_player_options po;
 	struct tabby_song song, other;
 	tabby_player *p, *q, *fresh;
+			s->mo3_word = draw() % 2 ? s->c5speed : draw();
+			s->mo3_transpose = (int8_t)draw();
 	tabby_edit *e;
 	struct tabby_song_cell *c;
 	float had, got;
@@ -5936,7 +5941,7 @@ static int starts_alike(const struct tabby_song *a, const struct tabby_song *b, 
 }
 
 /* How a host sends a sample's record: the whole of it, or the values it has names for, with the C5
- * speed for the pitch. An MO3's own form of the tuning can only stay where it is. */
+ * speed for the pitch */
 enum { SEND_WHOLE, SEND_PLAIN, SEND_WAYS };
 
 /* Puts sample n of from into slot at. Lent points are lent again. */
@@ -5947,7 +5952,7 @@ static void send_sample(tabby_edit *e, const tabby_song_bank *from, uint32_t n, 
 	const uint32_t form = (s->flags & TABBY_SAMPLE_16BIT ? TABBY_DATA_16BIT : 0) | (s->flags & TABBY_SAMPLE_STEREO
 		? TABBY_DATA_STEREO : 0);
 
-	if (way == SEND_WHOLE && s->tuning != TABBY_TUNING_MO3) {
+	if (way == SEND_WHOLE) {
 		*t = *s;
 	} else {
 		t->flags = s->flags;
@@ -5997,7 +6002,7 @@ static uint32_t other_sample(const struct tabby_song *a, const struct tabby_song
 }
 
 /* The same in what BASS plays. *retuned gets whether it plays a sample at another pitch because an
- * MO3's form of its tuning couldn't go along. */
+ * MO3's form of its tuning wasn't sent along. */
 static uint32_t other_record(const struct tabby_song *a, const struct tabby_song *b, int ruleset, const uint32_t *map,
 	int *retuned)
 {
@@ -6031,8 +6036,7 @@ static uint32_t other_record(const struct tabby_song *a, const struct tabby_song
 			u.depth = y.samples[map[i] - 1].depth;
 			u.rate = y.samples[map[i] - 1].rate;
 		}
-		/* an MO3's form of the tuning can't go to another slot, and a MOD's volume byte past 64
-		 * only goes with the whole record */
+		/* an MO3's form of the tuning and a MOD's volume byte past 64 only go with the whole record */
 		if (s->tuning == TABBY_TUNING_MO3 && t->tuning != TABBY_TUNING_MO3) {
 			*retuned |= u.tune != y.samples[map[i] - 1].tune || u.relnote != y.samples[map[i] - 1].relnote;
 			u.tune = y.samples[map[i] - 1].tune;
@@ -6182,6 +6186,7 @@ static void resend_song(const char *path, const struct tabby_song *a, struct tab
 	send_settings(e, a);
 	error = tabby_edit_apply(e, NULL, NULL, NULL);
 	CHECK(error == TABBY_SONG_OK, "%s %s: the song %s, %s, gave %d", path, r, what, how, error);
+		CHECK(!retuned || way != SEND_WHOLE, "%s %s: another pitch after %s", path, r, what[step]);
 	if (error != TABBY_SONG_OK)
 		return;
 	CHECK(restore(b->sequence, a->sequence) == TABBY_SONG_OK, "%s: restore", path);
@@ -6190,7 +6195,57 @@ static void resend_song(const char *path, const struct tabby_song *a, struct tab
 	CHECK(retuned || starts_alike(a, b, ruleset), "%s %s: the song %s, %s", path, r, what, how);
 }
 
-/* What an import gives can be sent back in an edit, anywhere in the song */
+/* An MO3 sample's record in a new slot, and what becomes of the form of its tuning */
+static void copy_own_tuning(const char *path, struct tabby_song *b, const char *r)
+{
+	const struct tabby_song_sample was = tabby_song_bank_count(b->bank) ? *tabby_song_bank_sample(b->bank, 1)
+		: (struct tabby_song_sample){ 0 };
+	const uint32_t to = tabby_song_bank_count(b->bank) + 1;
+	const struct tabby_song_sample *now;
+	struct tabby_song_sample *t;
+	tabby_edit *e;
+	int k;
+
+	if (was.tuning != TABBY_TUNING_MO3)
+		return;
+	/* as it is, with a C5 speed that the word doesn't give, and from an MO3 of another kind */
+	for (k = 0; k < 3; k++) {
+		tabby_edit_begin(&e, b->sequence);
+		t = tabby_edit_sample(e, to + (uint32_t)k);
+		*t = was;
+		if (k == 1)
+			t->c5speed = was.c5speed / 2 + 1000;
+		if (k == 2)
+			t->made_from = was.made_from == TABBY_SONG_FORMAT_XM ? TABBY_SONG_FORMAT_IT : TABBY_SONG_FORMAT_XM;
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s %s: an MO3's record %d in a new slot", path, r, k);
+		now = tabby_song_bank_sample(b->bank, to + (uint32_t)k);
+		CHECK(now->c5speed == (k == 1 ? was.c5speed / 2 + 1000 : was.c5speed) && now->tuning == (k ? TABBY_TUNING_HZ : TABBY_TUNING_MO3)
+			&& (k || (now->mo3_word == was.mo3_word && now->mo3_transpose == was.mo3_transpose)),
+			"%s %s: record %d: form %d, %u Hz", path, r, k, now->tuning, (unsigned)now->c5speed);
+	}
+	/* and the slots go again */
+	tabby_edit_begin(&e, b->sequence);
+	{
+		static uint32_t from[SLOTS];
+		uint32_t n;
+
+		for (n = 0; n < to - 1; n++)
+			from[n] = n + 1;
+		tabby_edit_map_samples(e, from, to - 1, 0);
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s %s: without the copies", path, r);
+}
+
+/* What an import gives can be sent back in an edit, anywhere in the song. Three things can't be
+ * the same by rule:
+ * - The form that an MO3 stores its tunings in goes with the whole record. A sample sent to another
+ *   slot with only the C5 speed can have another pitch under the BASS rules, and there the sound
+ *   isn't compared.
+ * - An IT's pattern can have bytes on a channel whose cells show nothing, which BASS counts and a
+ *   cell can't say. Such a song is only sent over itself, not rebuilt.
+ * - After a key off in instrument mode, BASS 1.8 can take sample 1, or one of the next instrument's, for
+ *   the playing one, so a slot in front of the samples changes what it plays. The files given here
+ *   don't have that. */
 static void resend(int n, char **files)
 {
 	unsigned long songs = 0;
@@ -6273,6 +6328,7 @@ static void volumes(int n, char **files)
 	int i, k, m;
 
 	for (i = 0; i < n && bad < 20; i++)
+	CHECK(!retuned || way != SEND_WHOLE, "%s %s: another pitch in the song %s", path, r, what);
 		for (k = 0; k < RULES; k++) {
 			struct tabby_song a, b, it[2];
 			tabby_player *p = open_song(files[i], rules[k].ruleset, 0, &a);

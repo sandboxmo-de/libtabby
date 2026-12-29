@@ -219,7 +219,12 @@ int tabby_edit_restart_rewrite(tabby_edit *e);
  * For the tuning, change c5speed, or tuning with the fields of that form: relative_note and
  * finetune, or mod_finetune and mod_alt. The other form follows. A copy of a sample should have
  * them all, as a copy of the whole record does, since the C5 speed alone doesn't always say what
- * BASS plays. An MO3's own form can only stay where the file has it.
+ * BASS plays.
+ *
+ * The form an MO3 stores a tuning in, TABBY_TUNING_MO3 with mo3_word and mo3_transpose, goes along
+ * with such a copy to any number of the song. What the word means depends on the MO3, so where it
+ * doesn't give the record's C5 speed, or in a song of another format, the C5 speed counts and
+ * tuning becomes TABBY_TUNING_HZ. The BASS rules can then play another pitch.
  *
  * The default volume and pan can be anything an import gives, in a song of any format: 0 to
  * 4080 for the volume, and 0 to 508 or UINT32_MAX for the pan.
@@ -255,7 +260,7 @@ void *tabby_edit_sample_data(tabby_edit *e, uint32_t n, uint32_t frames, uint32_
 int tabby_edit_sample_borrow(tabby_edit *e, uint32_t n, const void *points, uint32_t frames, uint32_t flags);
 
 /* Moves samples: from[i] is the number of the one that goes into slot i + 1, or 0 for an
- * empty slot, and count is the bank's new count. Inserting, deleting, swapping and
+ * empty slot, and count is the bank's new count. Inserting, deleting, swapping, and
  * copying are all this one call. A number given twice makes a copy; one left out is gone.
  *
  * With fix_references, the instruments' sample maps, and the cells of a song in sample
@@ -266,7 +271,10 @@ int tabby_edit_sample_borrow(tabby_edit *e, uint32_t n, const void *points, uint
  *
  * Voices follow their sample to its new number, and stop when it's gone. The call comes
  * once in an edit, before any other that uses sample numbers, which then takes the new
- * ones. In a sample-mode song that includes patterns, with fix_references. */
+ * ones. In a sample-mode song that includes patterns, with fix_references.
+ *
+ * Under BASS 1.8's rules a move can be heard after a key off in an IT with instruments: 1.8 can take
+ * sample 1, or one of the next instrument's, for the playing one, whatever has that number. */
 int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, int fix_references);
 
 /* An instrument's record to change, valid until prepare. A number the set has no

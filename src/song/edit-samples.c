@@ -295,12 +295,25 @@ static uint8_t raw_pan(const struct tabby_song_sample *s)
 	return (uint8_t)pan;
 }
 
-/* The tuning's three forms. A C5 speed changed by itself makes it the Hz form; in the
- * others the C5 speed follows, as the importers work it out. */
-static int tidy_tuning(const struct tabby_song_sample *was, struct tabby_song_sample *s)
+/* Whether an MO3's form of the tuning means the record's C5 speed in the edited song too. The
+ * word's meaning goes by what an MO3 was made from, and by its version and slides. */
+static int mo3_form_fits(const tabby_song_sequence *q, const struct tabby_song_sample *s,
+	const struct tabby_song_sample *in)
+{
+	return q->profile.format == TABBY_SONG_FORMAT_MO3 && s->origin == TABBY_SONG_FORMAT_MO3
+		&& in->origin == TABBY_SONG_FORMAT_MO3 && in->made_from == q->profile.made_from && s->made_from == in->made_from
+		&& tabby_mo3_c5speed(in->made_from, q->mo3_words_hz, in->mo3_word, in->mo3_transpose) == in->c5speed;
+}
+
+/* The tuning's four forms. A C5 speed changed by itself makes it the Hz form, and so does an
+ * MO3's form that means something else in this song; in the other two the C5 speed follows, as
+ * the importers work it out. */
+static int tidy_tuning(const tabby_song_sequence *q, const struct tabby_song_sample *was, struct tabby_song_sample *s,
+	const struct tabby_song_sample *in)
 {
 	const int form = s->tuning != was->tuning || s->relative_note != was->relative_note || s->finetune != was->finetune
-		|| s->mod_finetune != was->mod_finetune || s->mod_alt != was->mod_alt;
+		|| s->mod_finetune != was->mod_finetune || s->mod_alt != was->mod_alt
+		|| (s->tuning == TABBY_TUNING_MO3 && (in->mo3_word != was->mo3_word || in->mo3_transpose != was->mo3_transpose));
 
 	if (!form) {
 		if (s->c5speed != was->c5speed)
@@ -316,15 +329,22 @@ static int tidy_tuning(const struct tabby_song_sample *was, struct tabby_song_sa
 	case TABBY_TUNING_MOD:
 		s->c5speed = tabby_mod_c5speed(s->mod_finetune, s->mod_alt);
 		return 0;
+	case TABBY_TUNING_MO3:
+		if (mo3_form_fits(q, s, in)) {
+			s->mo3_word = in->mo3_word;
+			s->mo3_transpose = in->mo3_transpose;
+		} else {
+			s->tuning = TABBY_TUNING_HZ;
+		}
+		return 0;
 	default:
-		/* only an MO3 file's own word */
-		return was->tuning == TABBY_TUNING_MO3 ? 0 : -1;
+		return -1;
 	}
 }
 
 /* The record a staged one becomes: the fields an edit can change, checked and with the
  * stored forms of the changed ones to match. data and format come later. */
-static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *out)
+static int tidy(const tabby_song_sequence *q, const struct tabby_staged_sample *st, struct tabby_song_sample *out)
 {
 	const struct tabby_song_sample *was = &st->was, *in = &st->rec;
 	struct tabby_song_sample s = *was;
@@ -353,7 +373,7 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 
 	if ((s.volume != was->volume && s.volume > VOLUME_MAX)
 	    || (s.pan != was->pan && s.pan > PAN_MAX && s.pan != UINT32_MAX) || s.mod_alt > TABBY_FINETUNE_MTM
-	    || !tabby_edit_text_ok(s.name) || !tabby_edit_text_ok(s.filename) || tidy_tuning(was, &s) < 0)
+	    || !tabby_edit_text_ok(s.name) || !tabby_edit_text_ok(s.filename) || tidy_tuning(q, was, &s, in) < 0)
 		return TABBY_SONG_ERR_ARGUMENT;
 	/* An empty slot has the model's default byte, which isn't the default volume's in a FAR or
 	 * PSM, so there the first waveform sets it too. An MDL's sample without a volume in the
@@ -384,7 +404,9 @@ static int same_values(const struct tabby_song_sample *a, const struct tabby_son
 {
 	return a->flags == b->flags && a->tuning == b->tuning && a->c5speed == b->c5speed
 		&& a->relative_note == b->relative_note && a->finetune == b->finetune && a->mod_finetune == b->mod_finetune
-		&& a->mod_alt == b->mod_alt && a->raw_volume == b->raw_volume && a->volume == b->volume && a->global_volume == b->global_volume && a->pan == b->pan
+		&& a->mod_alt == b->mod_alt && a->mo3_word == b->mo3_word && a->mo3_transpose == b->mo3_transpose
+		&& a->raw_volume == b->raw_volume && a->volume == b->volume
+		&& a->global_volume == b->global_volume && a->pan == b->pan
 		&& a->vib_type == b->vib_type && a->vib_rate == b->vib_rate && a->vib_depth == b->vib_depth
 		&& a->vib_speed == b->vib_speed && !memcmp(a->adlib, b->adlib, sizeof(a->adlib));
 }
@@ -519,7 +541,7 @@ static int apply_staged(tabby_edit *e, struct tabby_bank_build *bb, const struct
 	const int had = from != 0;
 	uint8_t none = 0, *const kept = had && !(bb->what[i] & TABBY_EDIT_DATA) ? &bb->kept[from - 1] : &none;
 	struct tabby_song_sample s;
-	int error = tidy(st, &s), adlib, what = 0;
+	int error = tidy(e->q, st, &s), adlib, what = 0;
 
 	if (error != TABBY_SONG_OK)
 		return error;

@@ -799,6 +799,17 @@ static uint32_t c5_linear(uint32_t word)
 	return (uint32_t)x;
 }
 
+uint32_t tabby_mo3_c5speed(int made_from, int words_hz, uint32_t word, int8_t transpose)
+{
+	int f = (int8_t)(uint8_t)(word & 0xFF);
+
+	if (made_from == TABBY_SONG_FORMAT_IT || made_from == TABBY_SONG_FORMAT_S3M)
+		return words_hz ? word : c5_linear(word);
+	if (made_from != TABBY_SONG_FORMAT_MTM)
+		f = (int8_t)(uint8_t)((f - 128) & 0xFF);
+	return (uint32_t)(8363.0 * sb_f64_exp2(((double)transpose * 128 + f) / 1536.0));
+}
+
 static void sample_header(struct mo3 *m, struct tabby_song_sample *s, const uint8_t *r)
 {
 	const uint32_t word = le32(r);
@@ -811,15 +822,7 @@ static void sample_header(struct mo3 *m, struct tabby_song_sample *s, const uint
 	s->tuning = TABBY_TUNING_MO3;
 	s->mo3_word = word;
 	s->mo3_transpose = transpose;
-	if (m->type == TABBY_SONG_FORMAT_IT || m->type == TABBY_SONG_FORMAT_S3M) {
-		s->c5speed = (m->version == 5 || !(m->flags & 1)) ? word : c5_linear(word);
-	} else {
-		int f = (int8_t)(uint8_t)(word & 0xFF);
-
-		if (m->type != TABBY_SONG_FORMAT_MTM)
-			f = (int8_t)(uint8_t)((f - 128) & 0xFF);
-		s->c5speed = (uint32_t)(8363.0 * sb_f64_exp2(((double)transpose * 128 + f) / 1536.0));
-	}
+	s->c5speed = tabby_mo3_c5speed(m->type, m->imp->q->mo3_words_hz, word, transpose);
 	s->volume = (uint16_t)((vol > 64 ? 64 : vol) * 4);
 	s->raw_volume = (uint8_t)vol;
 	if (pan <= 256) {
@@ -1734,6 +1737,7 @@ static int music(struct mo3 *m)
 		return TABBY_IMPORT_NOMEM;
 	memcpy(q->facts, m->h, MO3_HEADER);
 	q->facts_len = MO3_HEADER;
+	q->mo3_words_hz = m->version == 5 || !(m->flags & 1);
 	song_values(m);
 
 	/* 4: orders */
