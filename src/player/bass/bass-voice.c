@@ -2453,8 +2453,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			}
 			break;
 		case 3: if (!tick) ch->glissando = x; break;
-		case 4: if (!tick) ch->vib_wave = pick_wave(en, x); break;
-		case 7: if (!tick) ch->trem_wave = pick_wave(en, x); break;
+		case 4: if (!tick || (x & 3) == 3) ch->vib_wave = pick_wave(en, x); break;
+		case 7: if (!tick || (x & 3) == 3) ch->trem_wave = pick_wave(en, x); break;
 		case 8:
 			if (!tick && ft) {
 				ch->pan = ch->chpan = 16 * x;
