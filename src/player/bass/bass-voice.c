@@ -150,7 +150,8 @@ static int note_period(const struct bass_engine *en, int n, const struct bass_ch
 	const uint32_t t = is_xm(en) && !ch->si ? 0 : tune_word(ch);
 	const uint32_t fl = en->flags;
 
-	if (n < 0)
+	/* an XM with linear slides goes on below its lowest note (period_freq) */
+	if (n < 0 && !(is_xm(en) && (fl & BASS_FMT_LINEAR)))
 		n = 0;
 	if (fl & BASS_FMT_LINEAR)
 		return (145 - n) * 64 - ((int32_t)t >> 1);
@@ -191,8 +192,10 @@ static int period_freq(const struct bass_engine *en, int period, uint32_t tune)
 			freq = (int)(en->lin_table[x % 768] >> (sh & 31));
 		} else {
 			x = 9216 - period;
+			/* Past the lowest pitch the count is an unsigned one below 0. The note
+			 * stands still there, and further down it's back at the top. */
 			if (x < 0)
-				return 0;
+				return (int)((en->lin_table[(uint32_t)x % 768] >> 8) >> ((12 - (uint32_t)x / 768) & 31));
 			sh = 12 - x / 768;
 			freq = (sh >= 0) ? (int)((en->lin_table[x % 768] >> 8) >> MIN(sh, 31))
 				: (int)((en->lin_table[x % 768] >> 8) << MIN(-sh, 8));
@@ -680,10 +683,13 @@ static int play_note_number(const struct bass_engine *en, const struct bass_chan
 	return n;
 }
 
-/* Whether an XM's note n is above the notes there are, with the relative note of sample si */
-static int above_range(const struct bass_engine *en, const struct bass_sample_info *si, int n)
+/* Whether an XM's note n with the relative note of sample si is no note: above 119, and below 1
+ * beside a slide to note */
+static int out_of_range(const struct bass_engine *en, const struct bass_sample_info *si, int n, int porta)
 {
-	return is_xm(en) && si && n >= 0 && n + 1 + si->relnote > 119;
+	const int sum = is_xm(en) && si && n >= 0 ? n + 1 + si->relnote : 1;
+
+	return sum > 119 || (porta && sum < 1);
 }
 
 /* An XM envelope after an edit. It goes on from the tick it had come to. One that
@@ -1925,7 +1931,7 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 	int note, s = map_note(en, ch->ins, ch->start_note, &note);
 
 	end_vc_vibrato(ch);
-	if (above_range(en, sample_info(en, s), note))
+	if (out_of_range(en, sample_info(en, s), note, 0))
 		return 0;
 	/* A note from outside the song that named a sample leaves the channel without an
 	 * instrument, and so does an edit that removes it. The sample plays again then. */
@@ -2768,12 +2774,12 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		else if (!c->instr || instrument_of(en, c->instr))
 			unplayed = 1; /* and else has no note there, unless the number doesn't exist */
 	}
-	/* nor has it one that the sample's relative note takes above the range. A slide
+	/* nor has it one that the sample's relative note takes out of the range. A slide
 	 * goes by the sample that the channel has. */
 	if (xm && given && given <= notes_end(en)) {
 		si = porta && ch->has_sample ? ch->si
 			: sample_info(en, map_note(en, c->instr ? c->instr : ch->ins, given - 1, &note));
-		if (above_range(en, si, given - 1))
+		if (out_of_range(en, si, given - 1, porta))
 			unplayed = 1;
 	}
 	if (unplayed)
