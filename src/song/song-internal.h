@@ -289,6 +289,7 @@ struct tabby_set_change {
 	struct tabby_song_instruments was, now;
 	const uint32_t *moved;    /* as in tabby_bank_change */
 	int renumbered;
+	const uint8_t *origin;    /* TABBY_INSTRUMENT_* of each new record, or NULL with none */
 };
 static inline uint32_t tabby_new_instrument(const struct tabby_set_change *c, uint32_t n)
 {
@@ -641,11 +642,11 @@ void tabby_xm_autovib(const uint8_t raw[4], int vib[4]);
 uint32_t tabby_mod_bass_tag(const uint8_t *tag);
 /* The C5 speed of a MOD sample's finetune byte, by the usual rule or the alternative one */
 uint32_t tabby_mod_c5speed(uint8_t fine, int alt);
-/* And of an XM sample's relative note and finetune, in 128ths of a semitone together */
 /* The C5 speed of an MO3 sample's tuning word and transpose. words_hz is the sequence's
  * mo3_words_hz. */
 uint32_t tabby_mo3_c5speed(int made_from, int words_hz, uint32_t word, int8_t transpose);
 
+/* And of an XM sample's relative note and finetune, in 128ths of a semitone together */
 uint32_t tabby_xm_c5speed(int steps);
 /* SPEC-load-mod 7: 1 when BASS's walk succeeds, from the file length, the
  * tag at 1080 and the song length byte at 950 */

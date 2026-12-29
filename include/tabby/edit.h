@@ -288,11 +288,28 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
  * 0 once the count changes.
  *
  * Voices follow the envelopes at the next tick, each at the tick it has reached, and
- * the global volume, fadeout, pitch-pan separation, default pan, cutoff and resonance
- * with them. A pan or filter setting replaces what effects had set, and only when it was
- * itself changed. The rest counts from the next note, and the duplicate check from the
- * next check. */
+ * the global volume, fadeout, default pan, cutoff, and resonance with them. A pan or filter
+ * setting replaces what effects had set, and only when it was itself changed;
+ * tabby_edit_instrument_origin() has other ways. The pitch-pan separation and center count from
+ * the next note with TABBY_COMPAT_IT_PITCH_PAN_SEPARATION, and from the next tick without it. The
+ * rest counts from the next note, and the duplicate check from the next check. */
 struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n);
+
+/* How the instrument at n comes to have its record, for the notes that play it under the IT rules.
+ * A note takes some values from the instrument when it starts, and effects can change them:
+ * whether each envelope is on, the instrument's volume, the pan, the cutoff, and the resonance.
+ *
+ * TABBY_INSTRUMENT_CHANGED passes on those of them that the edit changed. It's what an edit without
+ * this call does. TABBY_INSTRUMENT_IN_PLACE is for a value the user set in the instrument itself:
+ * its notes get all of these values from the record again, whichever one was edited, and even
+ * when the record is as it was. TABBY_INSTRUMENT_FROM_ELSEWHERE is for a record that another
+ * instrument or a file had, and for drawn envelopes: the notes keep what they have of their own. An
+ * envelope that was off for a note then stays where it is, and one that was on goes on.
+ *
+ * What's read on every tick follows in all three, and the BASS rules make no difference between
+ * them. The number has to have an instrument, after a move or staged in this edit. */
+enum { TABBY_INSTRUMENT_CHANGED = 0, TABBY_INSTRUMENT_IN_PLACE = 1, TABBY_INSTRUMENT_FROM_ELSEWHERE = 2 };
+int tabby_edit_instrument_origin(tabby_edit *e, uint32_t n, int origin);
 
 /* Takes an instrument out, and leaves its number empty. Its voices stop, as they do for a sample. */
 int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n);

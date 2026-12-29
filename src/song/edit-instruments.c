@@ -99,6 +99,25 @@ struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n)
 	return &s->rec;
 }
 
+int tabby_edit_instrument_origin(tabby_edit *e, uint32_t n, int origin)
+{
+	struct tabby_staged_instrument *s;
+
+	if (!e)
+		return TABBY_SONG_ERR_ARGUMENT;
+	if (e->state != TABBY_EDIT_OPEN)
+		return TABBY_SONG_ERR_BUSY;
+	for (s = e->instruments; s && s->n != n; s = s->next)
+		;
+	if (origin < TABBY_INSTRUMENT_CHANGED || origin > TABBY_INSTRUMENT_FROM_ELSEWHERE || (s ? s->removed : !current(e, n)))
+		return tabby_edit_fail(e, TABBY_SONG_ERR_ARGUMENT);
+	s = stage(e, n);
+	if (!s)
+		return e->error;
+	s->origin = origin;
+	return TABBY_SONG_OK;
+}
+
 int tabby_edit_instrument_remove(tabby_edit *e, uint32_t n)
 {
 	struct tabby_staged_instrument *s;
@@ -394,7 +413,8 @@ int tabby_edit_set_build(tabby_edit *e)
 	if (count) {
 		sb->change.now.ins = (struct tabby_song_instrument **)tabby_song_mem_zalloc(&s->mem, sizeof(*s->ins) * count);
 		sb->mine = (uint8_t *)tabby_song_mem_zalloc(&e->mem, count);
-		if (!sb->change.now.ins || !sb->mine)
+		sb->change.origin = sb->origin = (uint8_t *)tabby_song_mem_zalloc(&e->mem, count);
+		if (!sb->change.now.ins || !sb->mine || !sb->origin)
 			return TABBY_SONG_ERR_NOMEM;
 	}
 	for (i = 0; i < count; i++) {
@@ -414,6 +434,7 @@ int tabby_edit_set_build(tabby_edit *e)
 			error = tidy(st, !in, s->format == TABBY_SONG_FORMAT_XM, &rec);
 			if (error != TABBY_SONG_OK)
 				return error;
+			sb->origin[i] = (uint8_t)st->origin;
 		}
 		if (renumbered)
 			rec.edited |= TABBY_EDITED_MAP;
@@ -470,6 +491,8 @@ void tabby_edit_set_drop(tabby_edit *e)
 		tabby_song_mem_free(m, t->mo3_records, (size_t)TABBY_MO3_INS_BYTES * t->count);
 	if (sb->mine)
 		tabby_song_mem_free(&e->mem, sb->mine, sb->change.now.count);
+	if (sb->origin)
+		tabby_song_mem_free(&e->mem, sb->origin, sb->change.now.count);
 	if (sb->kept)
 		tabby_song_mem_free(&e->mem, sb->kept, sb->change.was.count + 1u);
 	tabby_song_mem_free(&e->mem, sb, sizeof(*sb));
