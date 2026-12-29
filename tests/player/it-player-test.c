@@ -413,6 +413,61 @@ static void clear_map(tabby_edit *e, const struct tabby_song *song, int keep)
 	}
 }
 
+/* An edit in place of an instrument that only turns a switch over or sets a value: "env-..." and
+ * "set-..." in SPEC-edit 7.4's list */
+static void change_instrument(struct tabby_song_instrument *in, const char *what)
+{
+	static const struct {
+		const char *name;
+		uint32_t flags;
+	} switches[] = {
+		{ "env-vol", TABBY_INS_ENV_ON << 4 * TABBY_ENV_VOLUME },
+		{ "env-pan", TABBY_INS_ENV_ON << 4 * TABBY_ENV_PAN },
+		{ "env-pitch", TABBY_INS_ENV_ON << 4 * TABBY_ENV_PITCH },
+		{ "env-filter", TABBY_INS_FILTER },
+		{ "env-all", TABBY_INS_ENV_ON * 0x111u },
+		{ "env-loops", TABBY_INS_ENV_LOOP * 0x111u },
+		{ "env-sustains", TABBY_INS_ENV_SUSTAIN * 0x111u },
+		{ "env-carry", TABBY_INS_ENV_CARRY * 0x111u },
+	};
+	size_t i;
+
+	if (!in)
+		return;
+	for (i = 0; i < sizeof(switches) / sizeof(switches[0]); i++)
+		if (!strcmp(what, switches[i].name)) {
+			in->flags ^= switches[i].flags;
+			return;
+		}
+	if (!strcmp(what, "set-volume")) {
+		in->global_volume = 48;
+	} else if (!strcmp(what, "set-fadeout")) {
+		in->fadeout = 1024;
+	} else if (!strcmp(what, "set-pan")) {
+		in->pan = 40;
+		in->flags |= TABBY_INS_SET_PAN;
+	} else if (!strcmp(what, "set-no-pan")) {
+		in->flags &= ~TABBY_INS_SET_PAN;
+	} else if (!strcmp(what, "set-cutoff")) {
+		in->cutoff = 0x80 | 45;
+		in->resonance = 0;
+	} else if (!strcmp(what, "set-resonance")) {
+		in->cutoff = 0;
+		in->resonance = 0x80 | 100;
+	} else if (!strcmp(what, "set-filter")) {
+		in->cutoff = 0x80 | 60;
+		in->resonance = 0x80 | 90;
+	} else if (!strcmp(what, "set-open-filter")) {
+		in->cutoff = 0x80 | 127;
+		in->resonance = 0x80;
+	} else if (!strcmp(what, "set-no-filter")) {
+		in->cutoff = 0;
+		in->resonance = 0;
+	} else {
+		CHECK(!strcmp(what, "set-nothing"), "unknown edit %s", what);
+	}
+}
+
 static int stop_edit(const struct tabby_song *song, const char *what)
 {
 	const uint32_t samples = tabby_song_bank_count(song->bank);
@@ -456,6 +511,10 @@ static int stop_edit(const struct tabby_song *song, const char *what)
 		tabby_edit_map_instruments(e, from, n, what[0] == 's');
 	} else if (!strcmp(what, "copy-ins-2-1")) {
 		*tabby_edit_instrument(e, 1) = *tabby_song_instruments_get(song->instruments, 2);
+		tabby_edit_instrument_origin(e, 1, TABBY_INSTRUMENT_FROM_ELSEWHERE);
+	} else if (!strncmp(what, "env-", 4) || !strncmp(what, "set-", 4)) {
+		change_instrument(tabby_edit_instrument(e, 1), what);
+		tabby_edit_instrument_origin(e, 1, TABBY_INSTRUMENT_IN_PLACE);
 	} else if (!strcmp(what, "insert-ins-1")) {
 		for (n = 0; n <= count; n++)
 			from[n] = n;
@@ -513,10 +572,7 @@ static void stops(const char *list, int n, char **files)
 		} while (k == 512);
 		sha256_hex(&h, hex);
 		snprintf(got, sizeof(got), "%s:%lu", hex, (unsigned long)done);
-		/* An envelope that an edit switches off goes off for the notes that play (SPEC-edit 8.1). The
-		 * tracker's copy leaves it on for them, which this file hears. */
-		if (strcmp(name, "stop-carry-i.it") || strcmp(what, "copy-ins-2-1"))
-			CHECK(!strcmp(got, want), "%s, %s: %s, the reference gives %s", name, what, got, want);
+		CHECK(!strcmp(got, want), "%s, %s: %s, the reference gives %s", name, what, got, want);
 		tabby_player_destroy(p);
 		tabby_song_release(&song);
 	}
