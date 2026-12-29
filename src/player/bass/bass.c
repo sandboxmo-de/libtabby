@@ -955,10 +955,11 @@ static void speed_zero(struct bass_player *bp)
 	bp->tick_left = tick_frames(bp, tempo);
 }
 
-/* XM: whether a Gxx or Hxy acts on this tick, on any channel. A Gxx does on tick 0 of
- * the row's first play, and a Hxy on the others and all of a repeat's. */
-static int global_volume_acts(const struct bass_player *bp)
+/* XM: the channels whose Gxx or Hxy acts on this tick, a bit for each. A Gxx does on tick 0
+ * of the row's first play, and a Hxy on the others and all of a repeat's. */
+static uint64_t global_volume_acts(const struct bass_player *bp)
 {
+	uint64_t acts = 0;
 	int c, i;
 
 	for (c = 0; c < bp->bs->channels && c < 64; c++) {
@@ -970,10 +971,10 @@ static int global_volume_acts(const struct bass_player *bp)
 			const int cmd = ch->cell.cmd[i][0];
 
 			if ((cmd == BC_GLOBALVOL && !bp->tick && !bp->rep) || (cmd == BC_XMGLOBALSLIDE && (bp->tick || bp->rep)))
-				return 1;
+				acts |= (uint64_t)1 << c;
 		}
 	}
-	return 0;
+	return acts;
 }
 
 /* S3M: a Vxx has the volume of every channel worked out again, which ends a tremolo's
@@ -1092,13 +1093,17 @@ static void run_tick(struct bass_player *bp)
 	if (bp->ruleset == TABBY_SONG_RULES_BASS18 && is_mod(&bp->en) && bp->mode <= TABBY_MODE_PATTERN
 	    && bp->tick == bp->en.speed + bp->extra_ticks - 1 && bp->rep >= bp->en.reps)
 		switch_lowpass(bp);
-	bp->en.gvol_acts = is_xm(&bp->en) && global_volume_acts(bp);
+	bp->en.gvol_acts = is_xm(&bp->en) ? global_volume_acts(bp) : 0;
 	vol = is_s3m(&bp->en) && !bp->tick && !bp->rep;
 	if (vol)
 		volume_acts(bp, 1);
 	bp->en.volumes_until = -1;
 	bp->en.ticks++;
 	for (c = 0; c < nchan; c++) {
+		/* the channels to the left take the global volume from just before it changes */
+		if (bp->en.gvol_acts >> c & 1)
+			for (r = 0; r < c; r++)
+				bp->ch[r].gvol = bp->en.gvol;
 		if (is_live(bp, c))
 			bass_live_run(&bp->en, &bp->ch[c], &bp->live[c]);
 		else

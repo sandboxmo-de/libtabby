@@ -2153,10 +2153,10 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		break;
 	}
 	case BC_XMGLOBALSLIDE:
-		if (!tick && p)
-			ch->mem_h = p;
 		if (moving && !en->live) {
-			const int m = ch->mem_h;
+			const int m = p ? p : en->mem_w;
+
+			en->mem_w = m;
 			en->gvol += (m >> 4) ? (m >> 4) : -(m & 15);
 			en->gvol = CLAMP(en->gvol, 0, 64);
 		}
