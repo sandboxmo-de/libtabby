@@ -3282,9 +3282,9 @@ static void sample_row_cell(struct bass_engine *en, struct bass_chan *ch, const 
 	slides = e.porta && playing;
 
 	/* A note without a number ends a held volume too, but not on the row right after
-	 * the tremolo or tremor, unless a delay holds it back in an S3M. One that an IT's
-	 * Gxx slides to never does. */
-	if (c->instr || (note && (it ? !slides && !ch->trem_before : ch->delay || !ch->trem_before)))
+	 * the tremolo or tremor, unless a delay holds it back in an S3M. One that a Gxx slides
+	 * to never does. */
+	if (c->instr || (note && !slides && (!ch->trem_before || (!it && ch->delay))))
 		volume_set(ch);
 	number_and_tremor(en, ch, c, &e);
 	if (c->note == BASS_NOTE_OFF || c->note == BASS_NOTE_CUT) {

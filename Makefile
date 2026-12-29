@@ -337,7 +337,7 @@ XM_MOD_PLAYER_FILES = $(sort $(wildcard tests/player/vectors/p-mod-*.mod) $(wild
 	$(wildcard tests/player/vectors/p-xma-*.xm) $(wildcard tests/player/vectors/p-mo3-z-*.mo3))
 # p-s3m-add-volumes is only for the edit test
 S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
-	$(foreach k,add again cutnum cutnum2 numg numlast pansur r rows s00 s60 s9f s9i scutg sur169 sur26 tempo ticks time vibmiss vibnum volpan,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
+	$(foreach k,add again cutnum cutnum2 held numg numlast pansur r rows s00 s60 s9f s9i scutg sur169 sur26 tempo ticks time vibmiss vibnum volpan,$(wildcard tests/player/vectors/p-s3m-$(k)-*.s3m)) \
 	$(wildcard tests/player/vectors/p-mo3-s3m-*.mo3) $(wildcard tests/player/vectors/p-mo3s3m-*.mo3) \
 	$(wildcard tests/player/vectors/p-mo3s-off*-*.mo3)))
 # ITs, and MO3s made from ITs, for the rules that BASS plays them by, with retail's results in
