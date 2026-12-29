@@ -24,6 +24,40 @@ enum { KEEP_DATA = 1, KEEP_IT = 2, KEEP_BASS = 4, KEEP_ALL = 7 };
 /* ------------------------------------------------------------------------ */
 /* Staging */
 
+/* The loudest volume an import gives, a FAR's byte of 255 times 16 */
+#define VOLUME_MAX 4080
+
+/* The volume as the format the sample came from stores it, up to the most an import takes
+ * from its byte. BASS reads a MOD's byte as it is, and a slide down from one past 64 takes
+ * longer to be heard than under the IT rules, so an edited one stops there. */
+static uint8_t raw_volume(const struct tabby_song_sample *s)
+{
+	int v = s->volume / 4, most = 64;
+
+	switch (s->origin) {
+	case TABBY_SONG_FORMAT_FAR:
+		return (uint8_t)(s->volume / 16);
+	case TABBY_SONG_FORMAT_PSM:
+		v = s->volume ? (s->volume - 1) / 2 : 0;
+		most = 255;
+		break;
+	case TABBY_SONG_FORMAT_ULT:
+	case TABBY_SONG_FORMAT_MDL:
+		v = s->volume;
+		most = 255;
+		break;
+	case TABBY_SONG_FORMAT_IT:
+	case TABBY_SONG_FORMAT_S3M:
+	case TABBY_SONG_FORMAT_MTM:
+	case TABBY_SONG_FORMAT_STM:
+		most = 255;
+		break;
+	default:
+		break;
+	}
+	return (uint8_t)(v > most ? most : v);
+}
+
 /* The record of a slot the bank doesn't have yet: the defaults, in the format of
  * the bank's other samples */
 static void new_record(const tabby_edit *e, struct tabby_song_sample *s)
@@ -309,14 +343,16 @@ static int tidy(const struct tabby_staged_sample *st, struct tabby_song_sample *
 	memcpy(s.name, in->name, sizeof(s.name));
 	memcpy(s.filename, in->filename, sizeof(s.filename));
 
-	if ((s.volume != was->volume && s.volume > 256) || (s.global_volume != was->global_volume && s.global_volume > 64)
+	if ((s.volume != was->volume && s.volume > VOLUME_MAX) || (s.global_volume != was->global_volume && s.global_volume > 64)
 	    || (s.pan != was->pan && s.pan > 256) || (s.vib_type != was->vib_type && s.vib_type > TABBY_VIB_RANDOM)
 	    || !tabby_edit_text_ok(s.name) || !tabby_edit_text_ok(s.filename) || tidy_tuning(was, &s) < 0)
 		return TABBY_SONG_ERR_ARGUMENT;
-	if (s.volume != was->volume)
-		s.raw_volume = (uint8_t)(s.origin == TABBY_SONG_FORMAT_FAR ? s.volume / 16
-			: s.origin == TABBY_SONG_FORMAT_PSM ? (s.volume ? (s.volume - 1) / 2 : 0)
-			: s.origin != TABBY_SONG_FORMAT_ULT && s.origin != TABBY_SONG_FORMAT_MDL ? s.volume / 4 : s.volume > 255 ? 255 : s.volume);
+	/* An empty slot has the model's default byte, which isn't the default volume's in a FAR or
+	 * PSM, so there the first waveform sets it too. An MDL's sample without a volume in the
+	 * file keeps the default byte. */
+	if (s.volume != was->volume || (st->data_staged && st->frames && !was->data
+	    && (s.origin == TABBY_SONG_FORMAT_FAR || s.origin == TABBY_SONG_FORMAT_PSM)))
+		s.raw_volume = raw_volume(&s);
 	if (s.pan != was->pan || (s.flags ^ was->flags) & TABBY_SAMPLE_PAN)
 		s.raw_pan = raw_pan(&s);
 	if (strcmp(s.name, was->name) != 0)

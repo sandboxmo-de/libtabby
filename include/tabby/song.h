@@ -654,7 +654,10 @@ struct tabby_song_sample {
 	int16_t mo3_shared_index;
 	uint8_t mo3_xm;           /* MO3: XM origin for the edge records (the not-XM flag is clear) */
 	int made_from;            /* MO3: the format the file was made from; otherwise NONE */
-	uint16_t volume;          /* 0..1020, IT's scale times 4 */
+	/* IT's scale times 4, so 256 is IT's loudest. The importers keep a louder one the file
+	 * has: up to 4080 from FAR, 1020 from IT, S3M, MTM and STM, and 512 from PSM. The players
+	 * bring what they mix down to 256. */
+	uint16_t volume;
 	uint8_t raw_volume;
 	uint8_t global_volume;
 	uint32_t pan;

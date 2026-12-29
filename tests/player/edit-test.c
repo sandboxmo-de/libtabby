@@ -1516,7 +1516,7 @@ static void change_all(tabby_edit *e, const tabby_song_bank *bank, int round)
 			return;
 		switch ((n + (uint32_t)round) % 6) {
 		case 0:
-			s->volume = (uint16_t)(4 * (n * 7 % 65));
+			s->volume = (uint16_t)((n % 4 ? 4 : 60) * (n * 7 % 65));
 			break;
 		case 1:
 			s->global_volume = (uint8_t)(n * 11 % 65);
@@ -4388,7 +4388,7 @@ static void go_fail(struct go_side *s, const struct lender *l, struct counting *
 		for (n = 1; e && n <= l->count && n <= 40; n++)
 			tabby_edit_sample_borrow(e, n, other, 64, n & 1 ? TABBY_DATA_16BIT : TABBY_DATA_STEREO);
 		if (e && wrong)
-			tabby_edit_sample(e, 1)->volume = 2000;
+			tabby_edit_sample(e, 1)->volume = 5000;
 		if (e)
 			error = tabby_edit_prepare(e);
 		tabby_edit_end(e);
@@ -5125,7 +5125,7 @@ static void random_samples(tabby_edit *e, const tabby_song_bank *bank)
 			s->sustain_end = draw() % (s->length + 10);
 			s->flags = draw() & 0x7F;
 			s->global_volume = (uint8_t)(draw() % 66);
-			s->volume = (uint16_t)(draw() % 260);
+			s->volume = (uint16_t)(draw() % 2 ? draw() % 260 : draw() % 20 ? draw() % 4081 : 4081);
 			s->c5speed = draw() % 60000;
 			if (draw() % 20 == 0)
 				s->flags |= TABBY_SAMPLE_ADLIB;
@@ -5904,6 +5904,271 @@ static void fuzz(int n, char **files)
 	}
 	if (!bad)
 		printf("     %lu edits, %lu refused\n", edits, refused);
+}
+
+/* ------------------------------------------------------------------------ */
+/* Sample volumes past IT's 256, which FAR and PSM songs have */
+
+static const uint16_t loud[] = { 256, 257, 512, 1020, 3840, 4080 };
+#define LOUD (sizeof(loud) / sizeof(loud[0]))
+
+/* Two songs from the start of a new player each, for as long as the notes of a short song */
+static int starts_alike(const struct tabby_song *a, const struct tabby_song *b, int ruleset)
+{
+	tabby_player *p = player_on(a, ruleset, 0, NULL), *q = player_on(b, ruleset, 0, NULL);
+	int m, same = p && q;
+
+	for (m = 0; same && m < 60; m++)
+		same = same_call(p, q, 1024);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	return same;
+}
+
+/* Puts sample n of from into slot at, everything a host can read of it */
+static void send_sample(tabby_edit *e, const tabby_song_bank *from, uint32_t n, uint32_t at)
+{
+	const struct tabby_song_sample *s = tabby_song_bank_sample(from, n);
+	struct tabby_song_sample *t = tabby_edit_sample(e, at);
+
+	*t = *s;
+	if (s->data) {
+		const int bits16 = (s->flags & TABBY_SAMPLE_16BIT) != 0, stereo = (s->flags & TABBY_SAMPLE_STEREO) != 0;
+
+		memcpy(tabby_edit_sample_data(e, at, s->length, (bits16 ? TABBY_DATA_16BIT : 0) | (stereo ? TABBY_DATA_STEREO : 0)),
+			s->data, (size_t)s->length << (bits16 + stereo));
+	}
+}
+
+/* Whether sample n of a is sample n + off of b, in what an import sets and an edit can. One
+ * without a waveform only keeps its length and form as long as no edit sends it. */
+static int same_samples(const struct tabby_song *a, const struct tabby_song *b, uint32_t off)
+{
+	uint32_t n;
+
+	for (n = 1; n <= tabby_song_bank_count(a->bank); n++) {
+		const struct tabby_song_sample *s = tabby_song_bank_sample(a->bank, n), *t = tabby_song_bank_sample(b->bank, n + off);
+
+		if (!t || s->volume != t->volume || (s->data && s->raw_volume != t->raw_volume) || s->global_volume != t->global_volume
+		    || (s->data && (s->flags != t->flags || s->length != t->length)) || !s->data != !t->data || s->c5speed != t->c5speed || s->pan != t->pan
+		    || s->loop_start != t->loop_start || s->loop_end != t->loop_end || s->origin != t->origin
+		    || strcmp(s->name, t->name) != 0)
+			return 0;
+	}
+	return 1;
+}
+
+/* A slot goes in at the front, with every sample sent again to where it is now, and comes out
+ * again; then the last slot is a copy of the first. All the while the song is the import. */
+static void loud_slots(const char *path, const struct tabby_song *a, struct tabby_song *b, int ruleset, const char *r)
+{
+	static uint32_t from[256];
+	const uint32_t count = tabby_song_bank_count(b->bank);
+	tabby_edit *e;
+	uint32_t n;
+	int step;
+
+	for (step = 0; step < 3; step++) {
+		const uint32_t first = step == 0, now = count + (step != 1);
+
+		for (n = 0; n < now; n++)
+			from[n] = step == 0 ? n : step == 1 ? n + 2 : n < count ? n + 1 : 1;
+		CHECK(tabby_edit_begin(&e, b->sequence) == TABBY_SONG_OK, "%s", path);
+		tabby_edit_map_samples(e, from, now, 1);
+		for (n = 1; step == 0 && n <= count; n++)
+			send_sample(e, a->bank, n, n + 1);
+		if (step == 2)
+			send_sample(e, a->bank, 1, now);
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s %s: moving the slots, step %d", path, r, step);
+		CHECK(tabby_song_bank_count(b->bank) == now && same_samples(a, b, first), "%s %s: the samples after step %d", path, r,
+			step);
+		CHECK(starts_alike(a, b, ruleset), "%s %s: the song after step %d", path, r, step);
+	}
+	CHECK(tabby_song_bank_sample(b->bank, count + 1)->volume == tabby_song_bank_sample(a->bank, 1)->volume, "%s: the copy",
+		path);
+}
+
+/* The whole song built up again by edits, from one without samples whose patterns and orders
+ * are others */
+static void loud_resend(const char *path, const struct tabby_song *a, struct tabby_song *b, int ruleset, const char *r)
+{
+	const uint32_t count = tabby_song_bank_count(a->bank);
+	tabby_edit *e;
+	uint32_t n, p;
+
+	/* a pattern stored with 0 rows is something no edit makes */
+	for (p = 0; p < tabby_song_sequence_pattern_slots(a->sequence); p++)
+		if (tabby_song_pattern_rows(a->sequence, p) == 0)
+			return;
+	wreck(b->sequence);
+	tabby_edit_begin(&e, b->sequence);
+	tabby_edit_map_samples(e, NULL, 0, 0);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && !tabby_song_bank_count(b->bank), "%s: no samples", path);
+	tabby_edit_begin(&e, b->sequence);
+	for (n = 1; n <= count; n++)
+		send_sample(e, a->bank, n, n);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s %s: sending the samples", path, r);
+	CHECK(restore(b->sequence, a->sequence) == TABBY_SONG_OK, "%s: restore", path);
+	CHECK(tabby_song_bank_count(b->bank) == count && same_samples(a, b, 0), "%s %s: the samples sent", path, r);
+	CHECK(starts_alike(a, b, ruleset), "%s %s: the song sent as edits", path, r);
+}
+
+/* The byte the sample's format stores for a volume */
+static int stored_volume(int origin, int volume)
+{
+	const int v = origin == TABBY_SONG_FORMAT_FAR ? volume / 16 : origin == TABBY_SONG_FORMAT_PSM ? (volume - 1) / 2
+		: origin == TABBY_SONG_FORMAT_ULT || origin == TABBY_SONG_FORMAT_MDL ? volume : volume / 4;
+	const int most = origin == TABBY_SONG_FORMAT_MOD || origin == TABBY_SONG_FORMAT_XM || origin == TABBY_SONG_FORMAT_MO3
+		|| origin == TABBY_SONG_FORMAT_PSM16 || origin == TABBY_SONG_FORMAT_669 || origin == TABBY_SONG_FORMAT_OKT ? 64 : 255;
+
+	return v < most ? v : most;
+}
+
+/* A song of one note on a full-scale square wave, with nothing turned down */
+static void loud_song(struct tabby_song *song, int ruleset, const char *r)
+{
+	int16_t *d;
+	tabby_edit *e;
+	uint32_t f;
+
+	instrument_song(song, ruleset);
+	EDIT_SONG(song->sequence, (st->global_volume = 128, st->mixing_volume = 128, ch->volume = 64));
+	EDIT_INSTRUMENT(*song, 1, in->global_volume = 128);
+	tabby_edit_begin(&e, song->sequence);
+	d = (int16_t *)tabby_edit_sample_data(e, 1, RAMP, TABBY_DATA_16BIT);
+	for (f = 0; f < RAMP; f++)
+		d[f] = f / 50 % 2 ? 32767 : -32768;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the square wave", r);
+}
+
+static void set_volume(struct tabby_song *song, uint16_t volume, int want, const char *what)
+{
+	tabby_edit *e;
+	int err;
+
+	tabby_edit_begin(&e, song->sequence);
+	tabby_edit_sample(e, 1)->volume = volume;
+	err = tabby_edit_apply(e, NULL, NULL, NULL);
+	CHECK(err == want, "%s: volume %d gave %d", what, volume, err);
+}
+
+static void volumes(int n, char **files)
+{
+	static uint8_t state[1 << 20];
+	unsigned long songs = 0, past = 0;
+	size_t j;
+	int i, k, m;
+
+	for (i = 0; i < n && bad < 20; i++)
+		for (k = 0; k < RULES; k++) {
+			struct tabby_song a, b, it[2];
+			tabby_player *p = open_song(files[i], rules[k].ruleset, 0, &a);
+			uint32_t count, s, top = 0;
+
+			if (!p)
+				continue;
+			tabby_player_destroy(p);
+			count = tabby_song_bank_count(a.bank);
+			if (!count || count > 200) {
+				tabby_song_release(&a);
+				continue;
+			}
+			songs++;
+			import(files[i], rules[k].ruleset, NULL, &b);
+			/* a number past the bank would name one of its samples once a slot is added */
+			if (!names_missing(&a))
+				loud_slots(files[i], &a, &b, rules[k].ruleset, rules[k].name);
+			tabby_song_release(&b);
+			import(files[i], rules[k].ruleset, NULL, &b);
+			loud_resend(files[i], &a, &b, rules[k].ruleset, rules[k].name);
+			tabby_song_release(&b);
+			for (s = 1; s <= count; s++) {
+				const struct tabby_song_sample *t = tabby_song_bank_sample(a.bank, s);
+
+				past += t->volume > 256;
+				if (t->data && (!top || t->volume > tabby_song_bank_sample(a.bank, top)->volume))
+					top = s;
+			}
+			/* the loudest with a waveform, copied into an IT: a held note there is as loud as IT's loudest */
+			for (m = 0; m < 2 && top; m++) {
+				tabby_edit *e;
+
+				ramp_song(&it[m], rules[k].ruleset);
+				tabby_edit_begin(&e, it[m].sequence);
+				send_sample(e, a.bank, top, 1);
+				if (m && tabby_edit_sample(e, 1)->volume > 256)
+					tabby_edit_sample(e, 1)->volume = 256;
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: copying sample %u", files[i], (unsigned)top);
+			}
+			if (top) {
+				CHECK(tabby_song_bank_sample(it[0].bank, 1)->volume == tabby_song_bank_sample(a.bank, top)->volume
+					&& starts_alike(&it[0], &it[1], rules[k].ruleset), "%s %s: the copy in an IT", files[i], rules[k].name);
+				tabby_song_release(&it[0]);
+				tabby_song_release(&it[1]);
+			}
+			/* each volume edited into the song, against the same record without an edit */
+			for (j = 0; j < LOUD && top && !bad; j++) {
+				tabby_edit *e;
+				struct tabby_song_sample *t;
+
+				import(files[i], rules[k].ruleset, NULL, &b);
+				tabby_edit_begin(&e, b.sequence);
+				tabby_edit_sample(e, top)->volume = loud[j];
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: volume %d", files[i], loud[j]);
+				t = &a.bank->samples[top - 1];
+				if (t->volume != loud[j])
+					t->raw_volume = (uint8_t)stored_volume(t->origin, loud[j]);
+				t->volume = loud[j];
+				CHECK(same_samples(&a, &b, 0) && starts_alike(&a, &b, rules[k].ruleset), "%s %s: volume %d in the song", files[i],
+					rules[k].name, loud[j]);
+				tabby_song_release(&b);
+			}
+			tabby_song_release(&a);
+		}
+	/* a held note with everything at its loudest */
+	for (k = 0; k < RULES && !bad; k++)
+		for (j = 0; j < LOUD; j++) {
+			struct tabby_song song[2];
+			tabby_player *p[2], *late;
+			struct tabby_player_voice v[2];
+			size_t size;
+
+			for (m = 0; m < 2; m++) {
+				loud_song(&song[m], rules[k].ruleset, rules[k].name);
+				set_volume(&song[m], m ? 256 : loud[j], TABBY_SONG_OK, rules[k].name);
+				p[m] = player_on(&song[m], rules[k].ruleset, 0, NULL);
+			}
+			for (m = 0; m < 20; m++)
+				CHECK(same_call(p[0], p[1], 1024), "%s: volume %d isn't 256 in call %d", rules[k].name, loud[j], m);
+			for (m = 0; m < 2; m++)
+				CHECK(look(p[m], &v[m], 1) == 1, "%s: the held note", rules[k].name);
+			CHECK(v[0].volume == 64 && v[0].final_volume == v[1].final_volume && v[0].final_volume > 0 && v[0].final_volume <= 65535,
+				"%s: volume %d: %d, final %d", rules[k].name, loud[j], v[0].volume, v[0].final_volume);
+			/* a state holds the voice's volume */
+			if (!k) {
+				size = tabby_player_save_state(p[0], state, sizeof(state));
+				late = player_on(&song[0], rules[k].ruleset, 0, NULL);
+				CHECK(size && tabby_player_load_state(late, state, size) == TABBY_PLAYER_OK, "a state at volume %d", loud[j]);
+				for (m = 0; m < 20; m++)
+					CHECK(same_call(p[0], late, 1024), "after the state at volume %d", loud[j]);
+				tabby_player_destroy(late);
+			}
+			for (m = 0; m < 2; m++) {
+				tabby_player_destroy(p[m]);
+				tabby_song_release(&song[m]);
+			}
+		}
+	/* past what any import gives */
+	{
+		struct tabby_song song;
+
+		loud_song(&song, TABBY_SONG_RULES_IT, "it");
+		set_volume(&song, 4081, TABBY_SONG_ERR_ARGUMENT, "it");
+		set_volume(&song, 65535, TABBY_SONG_ERR_ARGUMENT, "it");
+		tabby_song_release(&song);
+	}
+	if (!bad)
+		printf("     %lu songs, %lu samples past 256\n", songs, past);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -8495,7 +8760,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "past-bank", past_bank }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "past-bank", past_bank }, { "volumes", volumes }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads },
 #endif

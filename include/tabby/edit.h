@@ -210,6 +210,7 @@ int tabby_edit_restart_rewrite(tabby_edit *e);
  * (raw_volume, raw_pan, the mo3_* fields and the rest an importer fills in), which
  * prepare brings along. Loops are fitted to the waveform as an import does it. For the
  * tuning, change c5speed, or tuning with the fields of that form; the other form follows.
+ * The default volume can be anything an import gives, 0 to 4080, in a song of any format.
  *
  * Voices follow a loop at once, and the global volume and vibrato at the next tick. The
  * default volume and pan and the tuning count from the next note. */

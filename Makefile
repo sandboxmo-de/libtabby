@@ -484,6 +484,9 @@ HIGH_NOTE_FILES = $(sort $(wildcard tests/song/vectors/mo3/o13-notes-*.mo3) \
 PAST_BANK_FILES = tests/player/mo3-rules/p-mo3-v3-it-gap-heldoff-off1-g-tremor-s-it.mo3 \
 	tests/player/mo3-rules/p-mo3-v3-it-gap-tremor18-g1-15-io-it.mo3
 EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go oom fuzz threads
+# the formats whose samples can be louder than IT's loudest, MDLs, and a few MODs and MTMs for BASS
+VOLUME_FILES = $(sort $(wildcard tests/song/vectors/mod/m01-t-*.mod) $(wildcard tests/song/vectors/mtm/t02-*.mtm) \
+	$(foreach f,far mdl psm,$(wildcard tests/song/vectors/$(f)/*.$(f)) $(wildcard tests/song/given/$(f)/*.$(f))))
 # without the ones with SA1, which the IT form of an S3M's cell has no place for
 S3M_PAN_FILES = $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m) \
 	$(filter-out %-v169-sa1-none.s3m %-v169-sa1-note.s3m %-v169-sa1-v.s3m %-v169-sa1-x.s3m,$(wildcard tests/player/vectors/p-s3m-sur169-v169-*.s3m))
@@ -495,6 +498,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test past-bank $(PAST_BANK_FILES)
+	$(TESTDIR)/edit-test volumes $(VOLUME_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 
@@ -516,6 +520,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan add-channel $(ADD_CHANNEL_FILES)
 	$(TESTDIR)/edit-test-asan high-notes $(HIGH_NOTE_FILES)
 	$(TESTDIR)/edit-test-asan past-bank $(PAST_BANK_FILES)
+	$(TESTDIR)/edit-test-asan volumes $(VOLUME_FILES)
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 
