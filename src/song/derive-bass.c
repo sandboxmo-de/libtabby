@@ -1237,12 +1237,16 @@ static int derive_mo3(const tabby_song_sequence *q, struct tabby_song_mem *mem, 
 /* ------------------------------------------------------------------------ */
 /* MOD (SPEC-load-mod 8) */
 
-/* BASS's note for a MOD period: 0 for none */
+/* BASS's note for a MOD period: 0 for none. A period above note 96 gives a key off
+ * when it comes to 97, and nothing past that. */
 static int mod_bass_note(uint32_t period)
 {
+	int n;
+
 	if (period == 0)
 		return 0;
-	return (int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1;
+	n = (int)trunc(12.0 * log2(6848.0 / (double)period) + 0.5) + 1;
+	return n < 97 ? n : n == 97 ? TABBY_BASS_NOTE_OFF : 0;
 }
 
 /* A MOD or MTM cell as the player reads it */

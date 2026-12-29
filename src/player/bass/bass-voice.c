@@ -680,6 +680,21 @@ static int play_note_number(const struct bass_engine *en, const struct bass_chan
 	return n;
 }
 
+/* Where an XM's note n lies with the relative note of sample si: 1 above the notes there are,
+ * -1 below them, else 0. Below them only linear slides have silent ones, and those end where
+ * BASS reads outside its tables. The rest plays the lowest note. */
+static int note_range(const struct bass_engine *en, const struct bass_sample_info *si, int n)
+{
+	int sum;
+
+	if (!is_xm(en) || n < 0 || !si)
+		return 0;
+	sum = n + 1 + si->relnote;
+	if (sum > 119)
+		return 1;
+	return sum < 1 && sum > -100 && (en->flags & BASS_FMT_LINEAR) ? -1 : 0;
+}
+
 /* An XM envelope after an edit. It goes on from the tick it had come to. One that
  * waits at its sustain point is at that node, however far pos has moved on. */
 static void xm_env_follow(struct env_state *e, const struct bass_env *was, const struct bass_env *env, int keyon)
@@ -1085,6 +1100,8 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	start_voice(en, ch, smpnum, offset);
 	ch->voice_ip = ch->ip;
 	ch->voice_ins = ch->ins;
+	if (note_range(en, si, n) < 0)
+		ch->v.on = 0;
 	mark_played(en, ch);
 	/* 1.x starts an IT's or S3M's tremor again with each note; 2.x keeps
 	 * counting across notes */
@@ -1912,9 +1929,12 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = instrument_of(en, ch->ins);
 	const int before = !ch->si && !ch->failed;
-	int note, s = map_note(en, ch->ins, ch->start_note, &note);
+	int note, range, s = map_note(en, ch->ins, ch->start_note, &note);
 
 	end_vc_vibrato(ch);
+	range = note_range(en, sample_info(en, s), note);
+	if (range > 0)
+		return 0;
 	/* A note from outside the song that named a sample leaves the channel without an
 	 * instrument, and so does an edit that removes it. The sample plays again then. */
 	if (!ch->ins) {
@@ -1953,6 +1973,8 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 		start_voice(en, ch, s, 0);
 		ch->voice_ip = ch->ip;
 		ch->voice_ins = ch->ins;
+		if (range)
+			ch->v.on = 0;
 		mark_played(en, ch);
 	}
 	ch->has_sample = 1;
@@ -2664,17 +2686,18 @@ static void mtm_move(struct bass_chan *ch, uint32_t offset)
 }
 
 /* An instrument number that starts no note resets the volume, and the pan where
- * the format has one. A MOD takes the sample the number names, an XM or MTM the
- * one that the channel's last note started. After a note that found nothing the
- * volume goes to 0, and before the first note it stays as it is. */
-static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n)
+ * the format has one. A MOD takes the sample the number names, unless the cell has a
+ * key off (off), and an XM or MTM the one that the channel's last note started. After a
+ * note that found nothing the volume goes to 0, and before the first note it stays as it
+ * is. */
+static void number_defaults(struct bass_engine *en, struct bass_chan *ch, int n, int off)
 {
 	const int started = ch->has_sample && !ch->failed;
 
 	volume_set(ch);
 	if (ch->failed)
 		ch->vol = 0;
-	if (is_mod(en)) {
+	if (is_mod(en) && !off) {
 		if (started)
 			instrument_defaults(en, ch, n, 1);
 	} else if (started) {
@@ -2715,7 +2738,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, n, note, smpnum, i;
+	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, range, n, note, smpnum, i;
 	uint32_t offset, tune = 0;
 
 	/* most cells are blank */
@@ -2751,6 +2774,15 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			given = 121; /* an XM slides to this one for all of them */
 		else if (!c->instr || instrument_of(en, c->instr))
 			unplayed = 1; /* and else has no note there, unless the number doesn't exist */
+	}
+	/* nor has it one that the sample's relative note takes out of the range. A slide
+	 * goes by the sample that the channel has. */
+	if (xm && given && given <= notes_end(en)) {
+		si = porta && ch->has_sample ? ch->si
+			: sample_info(en, map_note(en, c->instr ? c->instr : ch->ins, given - 1, &note));
+		range = note_range(en, si, given - 1);
+		if (range > 0 || (range && porta))
+			unplayed = 1;
 	}
 	if (unplayed)
 		given = 0;
@@ -2800,7 +2832,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 				if (en->live)
 					ch->id = en->live->id;
 				if (c->instr)
-					number_defaults(en, ch, n);
+					number_defaults(en, ch, n, 0);
 				if (xm && c->instr)
 					restart_instrument(en, ch);
 			} else if (xm) {
@@ -2808,7 +2840,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 				if (!ch->si)
 					set_target(ch, note_period(en, play_note_number(en, ch, note), ch));
 				if (c->instr) {
-					number_defaults(en, ch, n);
+					number_defaults(en, ch, n, 0);
 					restart_by_number(en, ch);
 				}
 			}
@@ -2892,14 +2924,14 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	} else if (c->note == BASS_NOTE_OFF) {
 		note_off(en, ch, c->instr != 0);
 		if (c->instr)
-			number_defaults(en, ch, -1);
+			number_defaults(en, ch, -1, 1);
 		/* a delayed key off starts an XM instrument again when it has a volume
 		 * envelope, so the key is down after all, and puts the volume and pan back
 		 * as a number does. Before the channel's first note it starts nothing. */
 		if (xm && late && has_vol_env(ch) && (ch->ins_started || ch->has_sample)) {
 			restart_instrument(en, ch);
 			if (!c->instr)
-				number_defaults(en, ch, -1);
+				number_defaults(en, ch, -1, 1);
 			ch->short_ramp = 1;
 			restart_vibrato(ch);
 			restart_tremolo(ch);
@@ -2909,7 +2941,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	} else if (c->note == BASS_NOTE_CUT) {
 		bass_voice_stop(en, ch, 1);
 	} else if (c->instr) {
-		number_defaults(en, ch, -1);
+		number_defaults(en, ch, -1, 0);
 		if (xm)
 			restart_by_number(en, ch);
 	} else if (late && unplayed && has_vol_env(ch) && ch->has_sample) {

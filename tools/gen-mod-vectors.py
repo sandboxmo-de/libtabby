@@ -178,9 +178,11 @@ def note_text(n):
 
 
 def bass_note(period):
+    """SPEC-load-mod 8.3: 97 is a key off (255), and there's no note above it"""
     if period == 0:
         return 0
-    return int(math.trunc(12 * math.log2(6848 / period) + 0.5)) + 1
+    n = int(math.trunc(12 * math.log2(6848 / period) + 0.5)) + 1
+    return n if n < 97 else 255 if n == 97 else 0
 
 
 def it_effect(e, q):
@@ -524,7 +526,7 @@ def cells_case(name, entries, **kw):
     case(name, f, both(pl + dl + bl))
 
 
-cells_case('m11-periods', [(p, 1, 0, 0) for p in (0, 1, 6, 7, 13, 14, 113, 428, 856, 907, 1712, 4095)])
+cells_case('m11-periods', [(p, 1, 0, 0) for p in (0, 1, 6, 7, 13, 14, 25, 26, 27, 28, 113, 428, 856, 907, 1712, 4095)])
 fx = [(0, 0x1F, 0, 0), (0, 0xF0, 0, 0)]
 for e in range(16):
     for q in (0, 0x0F, 0xF0, 0xFF):
