@@ -10,9 +10,9 @@
 #include <stdint.h>
 
 #define TABBY_VERSION_MAJOR 0
-#define TABBY_VERSION_MINOR 0
+#define TABBY_VERSION_MINOR 1
 #define TABBY_VERSION_PATCH 0
-#define TABBY_VERSION_STRING "0.0.0"
+#define TABBY_VERSION_STRING "0.1.0"
 
 /* major << 16 | minor << 8 | patch */
 #define TABBY_VERSION \

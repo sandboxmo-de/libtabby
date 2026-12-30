@@ -4,7 +4,7 @@ libtabby is still at 0.x, so any release can break a host's source or change its
 section says what did, and what a host has to do about it. The ABI isn't stable either: build
 the host against the headers of the libtabby it links.
 
-## Unreleased
+## 0.1.0 (2026-12-30)
 
 ### Breaking changes
 
