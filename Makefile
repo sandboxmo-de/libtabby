@@ -529,6 +529,10 @@ RESEND_FILES = $(sort $(foreach f,it xm s3m mod mtm mo3,$(wildcard tests/song/ve
 # without the ones with SA1, which the IT form of an S3M's cell has no place for
 S3M_PAN_FILES = $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m) \
 	$(filter-out %-v169-sa1-none.s3m %-v169-sa1-note.s3m %-v169-sa1-v.s3m %-v169-sa1-x.s3m,$(wildcard tests/player/vectors/p-s3m-sur169-v169-*.s3m))
+# S3Ms with volume bytes that ST3 doesn't have. The IT rules empty a cell with an SD0, so not those.
+S3M_VOLUME_FILES = $(sort $(foreach k,alone before cut,$(wildcard tests/player/case-rules/p-s3m-vol-*-$(k).s3m)) \
+	$(wildcard tests/player/case-rules/p-s3m-vol-none-*.s3m) \
+	$(filter-out %-5-0-0.s3m,$(wildcard tests/player/case-rules/p-s3m-gsd-on-n-*.s3m)))
 $(TESTDIR)/edit-test: tests/player/edit-test.c tests/lend.h $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
@@ -542,6 +546,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test resend $(RESEND_FILES)
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
+	$(TESTDIR)/edit-test s3m-volumes $(S3M_VOLUME_FILES)
 	$(TESTDIR)/edit-test mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 	$(TESTDIR)/edit-test missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
 	$(TESTDIR)/edit-test track-ends $(TRACK_END_FILES)
@@ -570,6 +575,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan resend $(RESEND_FILES)
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
+	$(TESTDIR)/edit-test-asan s3m-volumes $(S3M_VOLUME_FILES)
 	$(TESTDIR)/edit-test-asan mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 	$(TESTDIR)/edit-test-asan missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
 	$(TESTDIR)/edit-test-asan track-ends $(TRACK_END_FILES)

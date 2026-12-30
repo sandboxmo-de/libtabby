@@ -514,7 +514,11 @@ enum {
 	TABBY_CMD_IT_NOTE_SLIDE_DOWN = 0x11C,
 	/* S3M commands whose parameter means something other than IT's; every
 	 * other S3M command is stored as the IT letter */
-	TABBY_CMD_S3M_VOLUME = 0x120,       /* volume byte out of range, the byte as parameter */
+	/* A volume byte that ST3 doesn't have, the byte as parameter: 65..127 or 193..254. The IT
+	 * rules set volume 64, which is what the IT form has. BASS plays 65..124 and 193..212 as
+	 * the commands an IT's volume column has for the same bytes: 65..74 are A0..A9, then come
+	 * B, C, D, E, and F, 193..202 are G0..G9, and 203..212 are H. The others do nothing there. */
+	TABBY_CMD_S3M_VOLUME = 0x120,
 	TABBY_CMD_S3M_C,                    /* pattern break, row in BCD */
 	TABBY_CMD_S3M_V,                    /* set global volume, 0..64 */
 	TABBY_CMD_S3M_X,                    /* set pan, 0..128, 0xA4 surround */

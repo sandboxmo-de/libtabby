@@ -147,7 +147,8 @@ enum {
  * TABBY_CELL_SAME. An MO3's note above TABBY_NOTE_LAST reads as no note, so it stays
  * until the cell gets another one, even when the cell written is empty. BASS still
  * plays it, so that gives TABBY_CELL_DIFFERS. To delete such a note, clear it in the
- * grid. TABBY_CELL_DIFFERS is for a command the format has and BASS doesn't play, or
+ * grid. An S3M's TABBY_CMD_S3M_VOLUME reads as volume 64 and stays in the same way, with
+ * the same result, until the cell gets another volume. TABBY_CELL_DIFFERS is for a command the format has and BASS doesn't play, or
  * plays in its own way, such as XM's M. It's never given for a song BASS doesn't load.
  * After TABBY_CELL_NO_SOURCE the program can end the edit and stage the pattern in the
  * IT form in a new one.

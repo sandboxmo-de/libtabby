@@ -527,6 +527,14 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		# the IT form of an S3M's cell has no place for SA1
 		list(FILTER TABBY_S3M_PAN_FILES EXCLUDE REGEX "-v169-sa1-")
 		add_test(NAME edit-s3m-pans COMMAND tabby-edit-test s3m-pans ${TABBY_S3M_PAN_FILES})
+		file(GLOB TABBY_S3M_VOLUME_FILES ${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-vol-*-alone.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-vol-*-before.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-vol-*-cut.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-vol-none-*.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-gsd-on-n-*.s3m)
+		# the IT rules empty a cell with an SD0
+		list(FILTER TABBY_S3M_VOLUME_FILES EXCLUDE REGEX "-5-0-0")
+		add_test(NAME edit-s3m-volumes COMMAND tabby-edit-test s3m-volumes ${TABBY_S3M_VOLUME_FILES})
 		file(GLOB TABBY_MOD_PERIOD_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-range-*.mod)
 		add_test(NAME edit-mod-periods COMMAND tabby-edit-test mod-periods ${TABBY_MOD_PERIOD_FILES})
 		file(GLOB TABBY_TRACK_END_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-past-*.mo3

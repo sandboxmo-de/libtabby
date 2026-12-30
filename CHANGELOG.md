@@ -47,6 +47,12 @@ the host against the headers of the libtabby it links.
   the empty rows past the end of a channel's track without the volume column's vibrato.
 - S3M: on a row that SEx repeats, Qxy plays the sample again at the start of each repeat, also with a
   y of 0 and after a note cut.
+- S3M: the volume bytes 65 to 124 and 193 to 212 play as the commands of an IT's volume column, and 125 to
+  127 and 213 to 254 do nothing. 0.1.0 set the volume to 64 for all of them. A cell still has such a byte
+  as `TABBY_CMD_S3M_VOLUME`, and the IT rules and the IT form still have volume 64.
+  `tabby_edit_it_cell()` gives `TABBY_CELL_DIFFERS` when it keeps one.
+- S3M, and IT in sample mode: a number past the last sample leaves the channel's volume and pan alone.
+- IT: Mxx acts once in a row that SEx repeats, not on every repeat.
 
 ## 0.1.0 (2026-12-30)
 

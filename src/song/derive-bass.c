@@ -688,22 +688,26 @@ static void xm_cell(const struct tabby_song_cell *c, struct tabby_bass_cell *out
 /* S3M (SPEC-load-s3m 8) */
 
 /* A volume byte from 65 on that isn't a pan is the command that an IT's volume column has for
- * it, or none */
+ * it, or none. The rest can only come from an edit, and sets volume 64 as under the IT rules. */
 static void s3m_volume_byte(struct tabby_song_cell *out)
 {
-	static const uint16_t low[6] = { TABBY_CMD_IT_FINE_VOLUME_UP, TABBY_CMD_IT_FINE_VOLUME_DOWN,
+	static const uint16_t types[8] = { TABBY_CMD_IT_FINE_VOLUME_UP, TABBY_CMD_IT_FINE_VOLUME_DOWN,
 		TABBY_CMD_IT_VOLUME_SLIDE_UP, TABBY_CMD_IT_VOLUME_SLIDE_DOWN, TABBY_CMD_IT_PITCH_DOWN,
-		TABBY_CMD_IT_PITCH_UP };
-	const int v = out->param[0], n = v - (v < 193 ? 65 : 193);
+		TABBY_CMD_IT_PITCH_UP, TABBY_CMD_IT_TONE_PORTAMENTO, TABBY_CMD_IT_VIBRATO_DEPTH };
+	const int v = out->param[0];
+	/* the eight commands' values in a row, ten each */
+	const int n = v >= 65 && v <= 124 ? v - 65 : v >= 193 && v <= 212 ? v - 193 + 60 : -1;
 
-	out->type[0] = TABBY_CMD_NONE;
-	out->param[0] = (uint8_t)(n % 10);
-	if (v >= 65 && v < 125)
-		out->type[0] = low[n / 10];
-	else if (v >= 193 && v < 213)
-		out->type[0] = n < 10 ? TABBY_CMD_IT_TONE_PORTAMENTO : TABBY_CMD_IT_VIBRATO_DEPTH;
-	else
+	if (n >= 0) {
+		out->type[0] = types[n / 10];
+		out->param[0] = (uint8_t)(n % 10);
+	} else if ((v >= 125 && v <= 127) || (v >= 213 && v <= 254)) {
+		out->type[0] = TABBY_CMD_NONE;
 		out->param[0] = 0;
+	} else {
+		out->type[0] = TABBY_CMD_IT_VOLUME;
+		out->param[0] = 64;
+	}
 }
 
 /* A stored cell as BASS reads it, in IT's types (8.8). BASS
