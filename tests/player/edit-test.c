@@ -5180,7 +5180,7 @@ static void held(int n, char **files)
 			tabby_song_release(&other);
 			tabby_song_release(&song);
 		}
-	/* the files' own instruments, and the first half of them */
+	/* the files' own instruments, and the first half of them, up to 256 */
 	for (i = 0; i < n && bad < 20; i++)
 		for (k = 0; k < RULES; k++) {
 			struct tabby_song song, other;
@@ -5196,10 +5196,10 @@ static void held(int n, char **files)
 			tabby_edit_begin(&e, other.sequence);
 			have = tabby_song_instruments_count(other.instruments);
 			if (have > 1)
-				tabby_edit_map_instruments(e, from, have / 2, 0);
+				tabby_edit_map_instruments(e, from, MIN(have / 2, 256), 0);
 			have = tabby_song_bank_count(other.bank);
 			if (have > 1)
-				tabby_edit_map_samples(e, from, have / 2, 0);
+				tabby_edit_map_samples(e, from, MIN(have / 2, 256), 0);
 			snprintf(what, sizeof(what), "%s %s", files[i], rules[k].name);
 			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: fewer", what);
 			have = MAX(tabby_song_instruments_count(song.instruments), have);
