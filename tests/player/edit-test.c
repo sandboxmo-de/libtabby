@@ -9629,11 +9629,77 @@ static void mod_periods(int n, char **files)
 		printf("     %d songs with a high period, of %d\n", high, n * RULES);
 }
 
+/* An MO3 can store any 16-bit value in a pitch envelope. A low one takes the period to the
+ * largest int without linear slides, and the auto-vibrato multiplies that once more. The files
+ * are MO3s made from ITs with instruments and without linear slides. */
+static void long_periods(int n, char **files)
+{
+	int i, k, m;
+
+	for (i = 0; i < n; i++)
+		for (k = 1; k < RULES; k++) {
+			static float x[2 * 512];
+			struct tabby_song song;
+			struct tabby_song_sample *s;
+			struct tabby_note note;
+			struct tabby_player_voice v[8];
+			tabby_player *p = NULL;
+			tabby_edit *e;
+			uint8_t *env;
+			uint32_t id = 0, j;
+			int far = 0;
+
+			if (import(files[i], rules[k].ruleset, NULL, &song) != TABBY_SONG_OK || !song.instruments->mo3_records) {
+				CHECK(0, "%s: no MO3 instruments", files[i]);
+				tabby_song_release(&song);
+				continue;
+			}
+			CHECK(!(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_LINEAR), "%s: linear slides", files[i]);
+			/* on, with two nodes of the lowest value */
+			env = song.instruments->mo3_records + 4 + 480 + 2 * 106;
+			env[0] = 1;
+			env[1] = 2;
+			for (m = 0; m < 2; m++) {
+				env[6 + 4 * m] = (uint8_t)(100 * m);
+				env[7 + 4 * m] = 0;
+				env[8 + 4 * m] = 0;
+				env[9 + 4 * m] = 0x80;
+			}
+			tabby_edit_begin(&e, song.sequence);
+			for (j = 1; j <= tabby_song_bank_count(song.bank); j++)
+				if ((s = tabby_edit_sample(e, j)) != NULL) {
+					s->vib_type = TABBY_VIB_SINE;
+					s->vib_depth = 64;
+					s->vib_rate = 255;
+					s->vib_speed = 64;
+				}
+			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: edit", files[i]);
+			p = player_on(&song, rules[k].ruleset, -1, NULL);
+			CHECK(p != NULL, "%s: no player", files[i]);
+			if (p) {
+				tabby_player_stop(p);
+				memset(&note, 0, sizeof(note));
+				note.size = sizeof(note);
+				note.cell.note = 61;
+				note.cell.instrument = 1;
+				CHECK(tabby_player_note_on(p, &note, &id) == TABBY_PLAYER_OK && id, "%s %s: note", files[i], rules[k].name);
+				for (m = 0; m < 100; m++) {
+					tabby_player_render(p, x, 512, TABBY_PLAYER_FLOAT);
+					/* a period that long is less than 1 Hz */
+					far |= look(p, v, 8) == 1 && v[0].id == id && v[0].step == 0;
+				}
+				CHECK(far, "%s %s: no period that long", files[i], rules[k].name);
+			}
+			tabby_player_destroy(p);
+			tabby_song_release(&song);
+		}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

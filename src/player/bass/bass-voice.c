@@ -1644,7 +1644,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 			period += d;
 		} else {
 			const double f = (double)bits_float(en->pow_bits[MIN(abs(d), 768)]);
-			period = (int)((d > 0) ? period * f : period / f);
+			period = to_i32((d > 0) ? period * f : period / f);
 		}
 	}
 
