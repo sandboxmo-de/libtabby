@@ -165,11 +165,12 @@ size_t tabby_player_render(tabby_player *p, void *out, size_t frames, int format
  * keeps the loop count.
  *
  * TABBY_SEEK_CUT also takes an order that is the end marker or lies past the list, whatever the
- * row. The song then goes on as if it had just played its last row: from its first order,
- * or from the restart position where the format has one, with the speed, tempo, global volume,
- * and channel state it has. restarts counts it as it does the real end, and a song with no
- * repeat left ends. Under the IT rules that's a song that comes back to a row it has played
- * since the last seek to an order. A skip marker (+++) goes on to the next order. The error is then
+ * row. The song then goes on as it does after its end, with the speed, tempo, global volume,
+ * and channel state it has. Under the IT rules that's from its first order, whatever the restart
+ * position, since they have that as a jump on the song's last row, which isn't played here. Under
+ * the BASS rules it's from the restart position where the format has one. restarts counts it
+ * as it does the end of the list, and a song with no repeat left ends. Under the IT rules that's
+ * a song that comes back to a row it has played since the last seek to an order. A skip marker (+++) goes on to the next order. The error is then
  * for a list with nothing to play.
  *
  * Under the BASS rules the random numbers go on from where they were after a reset

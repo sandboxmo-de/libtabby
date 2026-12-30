@@ -887,12 +887,12 @@ static int list_ends_at(const struct it_player *ip, int order)
 	return order_entry(ip, o) == 255;
 }
 
-/* A cut seek to the end of the order list. The rows played so far still count, as they do
- * where the song comes to its end by itself, so a song without repeats ends here. */
+/* A cut seek to the end of the order list, which goes to the first order. A restart position
+ * is a jump on the song's last row, and that row isn't played. The rows played so far still
+ * count, as they do where the song comes to its end by itself, so a song without repeats ends
+ * here. */
 static int seek_end(struct it_player *ip)
 {
-	const struct tabby_itr_song *s = &ip->itr;
-	const int restart = (int)tabby_itr_restart_order(ip->q);
 	uint32_t o = 0;
 
 	while (order_entry(ip, o) == 254)
@@ -903,11 +903,7 @@ static int seek_end(struct it_player *ip)
 	cut_voices(ip);
 	ip->cur_row = 0;
 	ip->en.last_moved = -1;
-	/* the song's last row has a jump to the restart position, unless backward jumps are off */
-	if (s->jump_pattern >= 0 && !(ip->ignore_back && s->final_order >= restart))
-		go_to(ip, TABBY_MODE_SONG, (uint32_t)restart - 1, 0);
-	else
-		go_to(ip, TABBY_MODE_SONG, 255, 0);
+	go_to(ip, TABBY_MODE_SONG, 255, 0);
 	ip->delivered = 0;
 	ip->section_offset = 0;
 	ip->fade_left = 0;

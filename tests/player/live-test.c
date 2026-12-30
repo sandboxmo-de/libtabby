@@ -2816,7 +2816,7 @@ struct restarts {
 	double at;                 /* 0 for no other order */
 	int order;
 	double up[12];
-	int past;                  /* order is the end marker, which only a cut seek takes */
+	int past;                  /* order is the end marker, which only a cut seek takes. 2: under the IT rules only */
 };
 
 static const struct restarts restart_rows[] = {
@@ -2852,6 +2852,8 @@ static const struct restarts restart_rows[] = {
 	{ "top.it", -1, 0, 3.00, 0, { 2.40, 5.40, 7.80, 10.20 }, 0 },
 	{ "jump1.it", -1, 0, 1.00, 2, { 0 }, 0 },
 	{ "middle.it", -1, 0, 1.00, 2, { 1.00, 2.60, 4.20, 5.80 }, 1 },
+	{ "restart1.xm", -1, 0, 1.00, 3, { 1.00 }, 2 },
+	{ "restart1.mod", -1, 0, 1.00, 3, { 1.00 }, 2 },
 	{ "top.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 }, 0 },
 	{ "jump1.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 }, 0 },
 	{ "loopmid.it", 0, 0, 0, 0, { 1.47, 2.95, 4.42, 5.90 }, 0 },
@@ -3100,24 +3102,32 @@ static void end_with(struct tabby_song *song, uint32_t pattern)
 }
 
 /* A cut seek to the end of the order list, from the last frame of the song's last row, against
- * the song that goes on by itself */
+ * the song that goes on by itself. Under the IT rules the seek doesn't go to a restart
+ * position, so it's against the song without one. */
 static void restarts_end(const char *file, int ruleset, int order, int last, int from)
 {
 	static float x[2 * 960], y[2 * 960];
 	struct tabby_player_options po;
 	struct tabby_player_position a, b;
-	struct tabby_song song;
+	struct tabby_song song, plain;
 	struct tabby_event ev;
 	tabby_event_ring *ring = NULL;
 	tabby_player *p, *q;
 	uint64_t end = 0, left;
-	int i, loops, row;
+	int i, loops, row, calls = 400;
 
-	if (!file || import(file, ruleset, &song) != TABBY_SONG_OK || tabby_event_ring_create(&ring, 1024, NULL) != 0) {
+	if (!file || import(file, ruleset, &song) != TABBY_SONG_OK || import(file, ruleset, &plain) != TABBY_SONG_OK
+	    || tabby_event_ring_create(&ring, 1024, NULL) != 0) {
 		CHECK(0, "no import");
 		return;
 	}
 	end_with(&song, song.sequence->orders[last]);
+	end_with(&plain, plain.sequence->orders[last]);
+	if (ruleset == TABBY_SONG_RULES_IT)
+		plain.sequence->settings.restart = 0;
+	/* the next time the song's own end comes, it does go to the restart position */
+	if (ruleset == TABBY_SONG_RULES_IT && song.sequence->settings.restart)
+		calls = 240;
 	/* 2 is without a limit, and with backward jumps off */
 	for (loops = -1; loops < 3; loops++) {
 		options(&po, ruleset);
@@ -3126,7 +3136,7 @@ static void restarts_end(const char *file, int ruleset, int order, int last, int
 		po.ignore_backward_jumps = loops == 2;
 		po.events = ring;
 		po.row_events = 1;
-		p = player_on(&song, &po);
+		p = player_on(&plain, &po);
 		tabby_player_seek(p, from, 0, TABBY_SEEK_RESET);
 		/* the frame at which the song starts over, or ends */
 		for (i = 0, end = 0, row = -1; i < 2000 && !end; i++) {
@@ -3146,7 +3156,7 @@ static void restarts_end(const char *file, int ruleset, int order, int last, int
 		tabby_player_destroy(p);
 		po.events = NULL;
 		po.row_events = 0;
-		p = player_on(&song, &po);
+		p = player_on(&plain, &po);
 		q = player_on(&song, &po);
 		tabby_player_seek(p, from, 0, TABBY_SEEK_RESET);
 		tabby_player_seek(q, from, 0, TABBY_SEEK_RESET);
@@ -3163,7 +3173,7 @@ static void restarts_end(const char *file, int ruleset, int order, int last, int
 			ruleset, order);
 		tabby_player_position(q, &b);
 		CHECK(a.order == b.order && a.row == b.row && a.restarts == b.restarts, "%s, rules %d: the position goes ahead", file, ruleset);
-		for (i = 0; i < 400; i++) {
+		for (i = 0; i < calls; i++) {
 			const size_t got = tabby_player_render(p, x, 960, TABBY_PLAYER_FLOAT);
 
 			if (tabby_player_render(q, y, 960, TABBY_PLAYER_FLOAT) != got || memcmp(x, y, got * 8) != 0)
@@ -3173,7 +3183,7 @@ static void restarts_end(const char *file, int ruleset, int order, int last, int
 			if (a.order != b.order || a.row != b.row || a.restarts != b.restarts || a.tick != b.tick)
 				break;
 		}
-		CHECK(i == 400 && tabby_player_ended(p) == tabby_player_ended(q), "%s, rules %d, from order %d to %d, %d loops: differs at %d, "
+		CHECK(i == calls && tabby_player_ended(p) == tabby_player_ended(q), "%s, rules %d, from order %d to %d, %d loops: differs at %d, "
 			"order %d and %d, row %d and %d, restarts %u and %u", file, ruleset, from, order, loops, i, a.order, b.order, a.row, b.row,
 			(unsigned)a.restarts, (unsigned)b.restarts);
 		if (!loops && !from)
@@ -3183,6 +3193,7 @@ static void restarts_end(const char *file, int ruleset, int order, int last, int
 	}
 	tabby_event_ring_destroy(ring);
 	tabby_song_release(&song);
+	tabby_song_release(&plain);
 }
 
 /* A cut seek to a +++ plays the order after it */
@@ -3222,7 +3233,7 @@ static void restarts(int n, char **files)
 				return;
 			if (!restart_rows[i].past)
 				restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_KEEP);
-			if (restart_rows[i].at > 0)
+			if (restart_rows[i].at > 0 && (restart_rows[i].past < 2 || rules[k] == TABBY_SONG_RULES_IT))
 				restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_CUT);
 		}
 		restarts_calls(restarts_file("top.it", n, files), rules[k]);

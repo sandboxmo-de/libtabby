@@ -1858,7 +1858,8 @@ static void derive_orders(const tabby_song_sequence *q, uint8_t orders[256])
 	}
 }
 
-uint32_t tabby_itr_restart_order(const tabby_song_sequence *q)
+/* The restart order the rewrite runs with, 0 for no rewrite */
+static uint32_t rewrite_order(const tabby_song_sequence *q)
 {
 	const uint32_t R = q->settings.restart;
 
@@ -2065,7 +2066,7 @@ void tabby_itr_free_pattern(struct tabby_song_mem *mem, struct tabby_itr_pattern
 
 int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s)
 {
-	const uint32_t R = tabby_itr_restart_order(q);
+	const uint32_t R = rewrite_order(q);
 	uint32_t p;
 
 	itr_init(s, mem);
@@ -2097,7 +2098,7 @@ void tabby_itr_free_patterns(struct tabby_itr_song *s, const uint8_t own[30])
 int tabby_itr_update(const struct tabby_itr_song *old, const tabby_song_sequence *now, const uint8_t *changed,
 	struct tabby_song_mem *mem, struct tabby_itr_song *s, uint8_t made[30])
 {
-	const uint32_t R = tabby_itr_restart_order(now);
+	const uint32_t R = rewrite_order(now);
 	uint32_t p, last = 0;
 
 	itr_init(s, mem);
