@@ -2341,7 +2341,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				volume_set(ch);
 				retrigger(en, ch);
 			}
-		} else if (y && moving && !(tick % y) && ch->v.on) {
+		} else if (!tick ? !first : y && !(tick % y) && ch->v.on) {
+			/* S3M: when a row repeats, tick 0 plays the sample again whatever y is, and
+			 * also when the voice has stopped */
 			retrig_volume(ch, ch->mem_q >> 4);
 			volume_set(ch);
 			retrigger(en, ch);
