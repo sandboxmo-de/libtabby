@@ -1475,6 +1475,14 @@ static int no_pitch(const struct tabby_song_sample *s, int ruleset)
 		&& (s->made_from == TABBY_SONG_FORMAT_MOD || s->made_from == TABBY_SONG_FORMAT_MTM);
 }
 
+/* Whether C-5 is a note below 1 in an XM with Amiga slides. BASS finds its period in front of
+ * the table, so the C5 speed doesn't say how it sounds. */
+static int below_table(const struct tabby_song *song, const struct tabby_song_sample *s, int ruleset)
+{
+	return ruleset != TABBY_SONG_RULES_IT && song->bank->format == TABBY_SONG_FORMAT_XM
+		&& !(tabby_song_sequence_settings(song->sequence)->flags & TABBY_SONG_LINEAR) && 49 + s->relative_note < 1;
+}
+
 /* A song whose memory is counted */
 static int counted_song(const char *path, int ruleset, struct tabby_song *song)
 {
@@ -1930,7 +1938,8 @@ static void snapshot(int n, char **files)
 			    & TABBY_CHANNEL_MUTED || tabby_song_sequence_channel(song.sequence, channel)->volume != 64); channel++)
 				;
 			if (a && b && j <= tabby_song_bank_count(song.bank) && channel < 63
-			    && !no_pitch(tabby_song_bank_sample(song.bank, j), rules[k].ruleset)) {
+			    && !no_pitch(tabby_song_bank_sample(song.bank, j), rules[k].ruleset)
+			    && !below_table(&song, tabby_song_bank_sample(song.bank, j), rules[k].ruleset)) {
 				const double hz = song.bank->samples[j - 1].c5speed;
 				uint32_t f, points;
 				int w;
