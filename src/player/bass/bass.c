@@ -705,11 +705,12 @@ static int next_row(struct bass_player *bp)
 	if (o != bp->order || bp->pattern < 0) {
 		int f = find_order(bp, o);
 		if (f < 0) {
-			if (!bp->loops) {
+			/* only a seek comes here with the order locked, which keeps the song from ending */
+			if (!bp->loops && !bp->locked) {
 				bp->ended = 1;
 				return 0;
 			}
-			if (bp->loops > 0)
+			if (bp->loops > 0 && !bp->locked)
 				bp->loops--;
 			f = restart_order(bp);
 			if (f < 0) {
@@ -1540,8 +1541,29 @@ static void leave_tick(struct bass_player *bp, int cut)
 	bp->en.lowpass = 0;
 }
 
+/* A cut seek to the end of the order list. The next row is looked for past the list, as
+ * where the song comes to its end by itself. */
+static int seek_end(struct bass_player *bp)
+{
+	if (restart_order(bp) < 0)
+		return -1;
+	leave_tick(bp, 1);
+	bp->ended = 0;
+	set_mode(bp, TABBY_MODE_SONG);
+	bp->next_order = 256;
+	bp->next_row = 0;
+	bp->jump_pending = 8;
+	return 0;
+}
+
 int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 {
+	if (cut && order >= 0 && row >= 0 && (order >= bp->bs->norders || bp->bs->orders[order] >= 254)) {
+		order = find_order(bp, order);
+		row = 0;
+		if (order < 0)
+			return seek_end(bp);
+	}
 	if (!position_ok(bp, order, row))
 		return -1;
 	/* after the end, and with POSRESET to (0, 0), BASS does a full reset */

@@ -16,6 +16,10 @@ the host against the headers of the libtabby it links.
 - `filled` in an envelope counts in an edit: a changed one is refused above 2, or above 0 without exactly
   two nodes, where 0.1.0 ignored it.
 
+- `tabby_player_seek()` with `TABBY_SEEK_CUT` goes on from the start of the song for an order that is the
+  end marker or past the list, where 0.1.0 returned `TABBY_PLAYER_ERR_POSITION`. Under the BASS rules it
+  also goes on from a skip marker to the next order.
+
 ### New
 
 - `restarts` in the player's position says how often the song has gone on from its first order after its

@@ -721,6 +721,8 @@ struct tabby_itr_song {
 	int jump_pattern, copy_of, final_order;
 };
 
+/* The restart order the rewrite runs with, 0 for no rewrite */
+uint32_t tabby_itr_restart_order(const tabby_song_sequence *q);
 /* Derives the IT-rules form, restart rewrite included. 0 or
  * TABBY_SONG_ERR_NOMEM, with nothing left allocated on failure. */
 int tabby_itr_derive(const tabby_song_sequence *q, struct tabby_song_mem *mem, struct tabby_itr_song *s);

@@ -2816,45 +2816,47 @@ struct restarts {
 	double at;                 /* 0 for no other order */
 	int order;
 	double up[12];
+	int past;                  /* order is the end marker, which only a cut seek takes */
 };
 
 static const struct restarts restart_rows[] = {
-	{ "top.it", -1, 0, 0, 0, { 2.40, 4.80 } },
-	{ "one.it", -1, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 } },
-	{ "skips.it", -1, 0, 0, 0, { 1.60, 3.20, 4.80 } },
-	{ "middle.it", -1, 0, 0, 0, { 1.60, 3.20, 4.80 } },
-	{ "break.it", -1, 0, 0, 0, { 1.32, 2.45, 3.57, 4.70, 5.82 } },
-	{ "forward.it", -1, 0, 0, 0, { 1.07, 2.15, 3.22, 4.30, 5.37 } },
-	{ "pastend.it", -1, 0, 0, 0, { 1.32, 2.65, 3.97, 5.30 } },
-	{ "toend.it", -1, 0, 0, 0, { 1.32, 2.65, 3.97, 5.30 } },
-	{ "loops.it", -1, 0, 0, 0, { 2.40, 4.80 } },
-	{ "loopmid.it", -1, 0, 0, 0, { 2.27, 4.55 } },
-	{ "jump0.it", -1, 0, 0, 0, { 0 } },
-	{ "jump1.it", -1, 0, 0, 0, { 0 } },
-	{ "self.it", -1, 0, 0, 0, { 0 } },
-	{ "both.it", -1, 0, 0, 0, { 0 } },
-	{ "restart0.mod", -1, 0, 0, 0, { 7.68 } },
-	{ "restart127.mod", -1, 0, 0, 0, { 7.68 } },
-	{ "restart1.mod", -1, 0, 0, 0, { 0 } },
-	{ "restart1.xm", -1, 0, 0, 0, { 0 } },
-	{ "restart2.xm", -1, 0, 0, 0, { 0 } },
-	{ "restart9.xm", -1, 0, 0, 0, { 3.84, 7.68, 11.52 } },
-	{ "top.it", -1, 1, 0, 0, { 1.60, 4.00 } },
-	{ "top.it", -1, 2, 0, 0, { 0.80, 3.20, 5.60, 8.00, 10.40 } },
-	{ "middle.it", -1, 1, 0, 0, { 0.80, 2.40, 4.00, 5.60 } },
-	{ "jump0.it", -1, 1, 0, 0, { 0 } },
-	{ "jump1.it", -1, 1, 0, 0, { 0 } },
-	{ "jump1.it", -1, 2, 0, 0, { 0 } },
-	{ "restart1.mod", -1, 2, 0, 0, { 0 } },
-	{ "restart1.xm", -1, 2, 0, 0, { 0 } },
-	{ "top.it", -1, 0, 1.00, 2, { 1.80, 4.20, 6.60, 9.00, 11.40 } },
-	{ "top.it", -1, 0, 3.00, 0, { 2.40, 5.40, 7.80, 10.20 } },
-	{ "jump1.it", -1, 0, 1.00, 2, { 0 } },
-	{ "top.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 } },
-	{ "jump1.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 } },
-	{ "loopmid.it", 0, 0, 0, 0, { 1.47, 2.95, 4.42, 5.90 } },
-	{ "forward.it", 0, 0, 0, 0, { 0.27, 0.55, 0.82, 1.10, 1.37 } },
-	{ "top.it", 1, 0, 1.00, 2, { 0.80, 1.80, 4.20, 6.60, 9.00 } },
+	{ "top.it", -1, 0, 0, 0, { 2.40, 4.80 }, 0 },
+	{ "one.it", -1, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 }, 0 },
+	{ "skips.it", -1, 0, 0, 0, { 1.60, 3.20, 4.80 }, 0 },
+	{ "middle.it", -1, 0, 0, 0, { 1.60, 3.20, 4.80 }, 0 },
+	{ "break.it", -1, 0, 0, 0, { 1.32, 2.45, 3.57, 4.70, 5.82 }, 0 },
+	{ "forward.it", -1, 0, 0, 0, { 1.07, 2.15, 3.22, 4.30, 5.37 }, 0 },
+	{ "pastend.it", -1, 0, 0, 0, { 1.32, 2.65, 3.97, 5.30 }, 0 },
+	{ "toend.it", -1, 0, 0, 0, { 1.32, 2.65, 3.97, 5.30 }, 0 },
+	{ "loops.it", -1, 0, 0, 0, { 2.40, 4.80 }, 0 },
+	{ "loopmid.it", -1, 0, 0, 0, { 2.27, 4.55 }, 0 },
+	{ "jump0.it", -1, 0, 0, 0, { 0 }, 0 },
+	{ "jump1.it", -1, 0, 0, 0, { 0 }, 0 },
+	{ "self.it", -1, 0, 0, 0, { 0 }, 0 },
+	{ "both.it", -1, 0, 0, 0, { 0 }, 0 },
+	{ "restart0.mod", -1, 0, 0, 0, { 7.68 }, 0 },
+	{ "restart127.mod", -1, 0, 0, 0, { 7.68 }, 0 },
+	{ "restart1.mod", -1, 0, 0, 0, { 0 }, 0 },
+	{ "restart1.xm", -1, 0, 0, 0, { 0 }, 0 },
+	{ "restart2.xm", -1, 0, 0, 0, { 0 }, 0 },
+	{ "restart9.xm", -1, 0, 0, 0, { 3.84, 7.68, 11.52 }, 0 },
+	{ "top.it", -1, 1, 0, 0, { 1.60, 4.00 }, 0 },
+	{ "top.it", -1, 2, 0, 0, { 0.80, 3.20, 5.60, 8.00, 10.40 }, 0 },
+	{ "middle.it", -1, 1, 0, 0, { 0.80, 2.40, 4.00, 5.60 }, 0 },
+	{ "jump0.it", -1, 1, 0, 0, { 0 }, 0 },
+	{ "jump1.it", -1, 1, 0, 0, { 0 }, 0 },
+	{ "jump1.it", -1, 2, 0, 0, { 0 }, 0 },
+	{ "restart1.mod", -1, 2, 0, 0, { 0 }, 0 },
+	{ "restart1.xm", -1, 2, 0, 0, { 0 }, 0 },
+	{ "top.it", -1, 0, 1.00, 2, { 1.80, 4.20, 6.60, 9.00, 11.40 }, 0 },
+	{ "top.it", -1, 0, 3.00, 0, { 2.40, 5.40, 7.80, 10.20 }, 0 },
+	{ "jump1.it", -1, 0, 1.00, 2, { 0 }, 0 },
+	{ "middle.it", -1, 0, 1.00, 2, { 1.00, 2.60, 4.20, 5.80 }, 1 },
+	{ "top.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 }, 0 },
+	{ "jump1.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 }, 0 },
+	{ "loopmid.it", 0, 0, 0, 0, { 1.47, 2.95, 4.42, 5.90 }, 0 },
+	{ "forward.it", 0, 0, 0, 0, { 0.27, 0.55, 0.82, 1.10, 1.37 }, 0 },
+	{ "top.it", 1, 0, 1.00, 2, { 0.80, 1.80, 4.20, 6.60, 9.00 }, 0 },
 };
 
 static const char *restarts_file(const char *name, int n, char **files)
@@ -3010,6 +3012,27 @@ static void restarts_calls(const char *file, int ruleset)
 	tabby_player_seek(p, 1, 0, TABBY_SEEK_KEEP);
 	play_on(p, 0.5);
 	CHECK(restarts_of(p) == 1, "after the end: %u", (unsigned)restarts_of(p));
+	/* past the end from there: the song has ended, and does so again. With the order locked it
+	 * goes on, and stays at its first order. */
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+	po.loops = 0;
+	tabby_player_set_options(p, &po);
+	play_on(p, 3.0);
+	CHECK(tabby_player_ended(p) && tabby_player_seek(p, 3, 0, TABBY_SEEK_CUT) == TABBY_PLAYER_OK, "rules %d: over", ruleset);
+	play_on(p, 0.1);
+	CHECK(tabby_player_ended(p) && restarts_of(p) == 0, "rules %d: no second end, or %u", ruleset, (unsigned)restarts_of(p));
+	tabby_player_seek(p, 1, 0, TABBY_SEEK_CUT);
+	tabby_player_lock_order(p, 1);
+	play_on(p, 0.1);
+	tabby_player_seek(p, 3, 0, TABBY_SEEK_CUT);
+	play_on(p, 1.0);
+	{
+		struct tabby_player_position pos;
+
+		tabby_player_position(p, &pos);
+		CHECK(!tabby_player_ended(p) && pos.order == 0 && pos.restarts == 1, "rules %d: locked, order %d, %u", ruleset, pos.order,
+			(unsigned)pos.restarts);
+	}
 	tabby_player_destroy(p);
 	tabby_song_release(&song);
 }
@@ -3045,6 +3068,146 @@ static void restarts_f00(const char *file, int ruleset)
 	tabby_song_release(&song);
 }
 
+/* What the cells of a song's last pattern can set for its next pass: silence, the tempo, the
+ * speed, the global volume, and a channel's volume */
+static void end_with(struct tabby_song *song, uint32_t pattern)
+{
+	const int format = tabby_song_sequence_profile(song->sequence)->format;
+	const int32_t rows = tabby_song_pattern_rows(song->sequence, pattern);
+	const int it = format == TABBY_SONG_FORMAT_IT, xm = format == TABBY_SONG_FORMAT_XM;
+	const int first = it ? TABBY_CMD_IT_A : xm ? TABBY_CMD_XM_FX : TABBY_CMD_MOD_FX;
+	struct tabby_song_cell *c;
+	tabby_edit *e;
+	int k;
+
+	tabby_edit_begin(&e, song->sequence);
+	c = tabby_edit_pattern(e, pattern, 0, TABBY_FORM_SOURCE);
+	for (k = 0; c && k < 4; k++) {
+		struct tabby_song_cell *const at = &c[(size_t)(rows - 6 + k) * 64];
+
+		/* IT: M20, T90, A03, V50. XM and MOD: C00, F90, F03, and G20 in an XM. */
+		static const uint8_t its[4][2] = { { 'M' - 'A', 0x20 }, { 'T' - 'A', 0x90 }, { 0, 3 }, { 'V' - 'A', 0x50 } };
+		static const uint8_t others[4][2] = { { 12, 0 }, { 15, 0x90 }, { 15, 3 }, { 16, 0x20 } };
+
+		if (!it && !xm && k == 3)
+			break;
+		at->type[1] = (uint16_t)(first + (it ? its : others)[k][0]);
+		at->param[1] = (it ? its : others)[k][1];
+		if (it && !k)
+			at->note = TABBY_NOTE_CUT;
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "the cells before the end");
+}
+
+/* A cut seek to the end of the order list, from the last frame of the song's last row, against
+ * the song that goes on by itself */
+static void restarts_end(const char *file, int ruleset, int order, int last, int from)
+{
+	static float x[2 * 960], y[2 * 960];
+	struct tabby_player_options po;
+	struct tabby_player_position a, b;
+	struct tabby_song song;
+	struct tabby_event ev;
+	tabby_event_ring *ring = NULL;
+	tabby_player *p, *q;
+	uint64_t end = 0, left;
+	int i, loops, row;
+
+	if (!file || import(file, ruleset, &song) != TABBY_SONG_OK || tabby_event_ring_create(&ring, 1024, NULL) != 0) {
+		CHECK(0, "no import");
+		return;
+	}
+	end_with(&song, song.sequence->orders[last]);
+	/* 2 is without a limit, and with backward jumps off */
+	for (loops = -1; loops < 3; loops++) {
+		options(&po, ruleset);
+		po.rate = RESTARTS_RATE;
+		po.loops = loops < 2 ? loops : -1;
+		po.ignore_backward_jumps = loops == 2;
+		po.events = ring;
+		po.row_events = 1;
+		p = player_on(&song, &po);
+		tabby_player_seek(p, from, 0, TABBY_SEEK_RESET);
+		/* the frame at which the song starts over, or ends */
+		for (i = 0, end = 0, row = -1; i < 2000 && !end; i++) {
+			const size_t got = tabby_player_render(p, x, 960, TABBY_PLAYER_FLOAT);
+
+			while (tabby_event_ring_pop(ring, &ev) == 1) {
+				if (!end && (ev.type == TABBY_EVENT_SONG_END || (ev.type == TABBY_EVENT_SONG_ROW && row >= 0
+				    && ((int)ev.id != last || (int)ev.asset <= row))))
+					end = ev.bytes;
+				if (ev.type == TABBY_EVENT_SONG_ROW && (int)ev.id == last)
+					row = (int)ev.asset;
+			}
+			if (!got)
+				break;
+		}
+		CHECK(end > 0, "%s, rules %d: no end", file, ruleset);
+		tabby_player_destroy(p);
+		po.events = NULL;
+		po.row_events = 0;
+		p = player_on(&song, &po);
+		q = player_on(&song, &po);
+		tabby_player_seek(p, from, 0, TABBY_SEEK_RESET);
+		tabby_player_seek(q, from, 0, TABBY_SEEK_RESET);
+		for (left = end; left > 0; left -= (uint64_t)i) {
+			i = (int)(left < 960 ? left : 960);
+			tabby_player_render(p, x, (size_t)i, TABBY_PLAYER_FLOAT);
+			tabby_player_render(q, y, (size_t)i, TABBY_PLAYER_FLOAT);
+		}
+		for (i = 0; i < 4; i++)
+			if (i != TABBY_SEEK_CUT)
+				CHECK(tabby_player_seek(q, order, 0, i) < 0, "%s, rules %d: seek mode %d goes to order %d", file, ruleset, i, order);
+		tabby_player_position(q, &a);
+		CHECK(tabby_player_seek(q, order, 0, TABBY_SEEK_CUT) == TABBY_PLAYER_OK, "%s, rules %d: no seek to order %d", file,
+			ruleset, order);
+		tabby_player_position(q, &b);
+		CHECK(a.order == b.order && a.row == b.row && a.restarts == b.restarts, "%s, rules %d: the position goes ahead", file, ruleset);
+		for (i = 0; i < 400; i++) {
+			const size_t got = tabby_player_render(p, x, 960, TABBY_PLAYER_FLOAT);
+
+			if (tabby_player_render(q, y, 960, TABBY_PLAYER_FLOAT) != got || memcmp(x, y, got * 8) != 0)
+				break;
+			tabby_player_position(p, &a);
+			tabby_player_position(q, &b);
+			if (a.order != b.order || a.row != b.row || a.restarts != b.restarts || a.tick != b.tick)
+				break;
+		}
+		CHECK(i == 400 && tabby_player_ended(p) == tabby_player_ended(q), "%s, rules %d, from order %d to %d, %d loops: differs at %d, "
+			"order %d and %d, row %d and %d, restarts %u and %u", file, ruleset, from, order, loops, i, a.order, b.order, a.row, b.row,
+			(unsigned)a.restarts, (unsigned)b.restarts);
+		if (!loops && !from)
+			CHECK(tabby_player_ended(q), "%s, rules %d: doesn't end", file, ruleset);
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+	}
+	tabby_event_ring_destroy(ring);
+	tabby_song_release(&song);
+}
+
+/* A cut seek to a +++ plays the order after it */
+static void restarts_skip(const char *file, int ruleset)
+{
+	struct tabby_player_options po;
+	struct tabby_player_position pos;
+	struct tabby_song song;
+	tabby_player *p;
+
+	if (!file || import(file, ruleset, &song) != TABBY_SONG_OK)
+		return;
+	options(&po, ruleset);
+	po.rate = RESTARTS_RATE;
+	p = player_on(&song, &po);
+	play_on(p, 0.3);
+	CHECK(tabby_player_seek(p, 2, 9, TABBY_SEEK_CUT) == TABBY_PLAYER_OK, "%s, rules %d: no seek to +++", file, ruleset);
+	play_on(p, 0.001);
+	tabby_player_position(p, &pos);
+	CHECK(pos.order == 3 && pos.row == 0 && pos.restarts == 0, "%s, rules %d: +++ goes to order %d, row %d", file, ruleset,
+		pos.order, pos.row);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
 static void restarts(int n, char **files)
 {
 	static const int rules[] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
@@ -3057,11 +3220,24 @@ static void restarts(int n, char **files)
 
 			if (!file)
 				return;
-			restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_KEEP);
+			if (!restart_rows[i].past)
+				restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_KEEP);
 			if (restart_rows[i].at > 0)
 				restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_CUT);
 		}
 		restarts_calls(restarts_file("top.it", n, files), rules[k]);
+		restarts_end(restarts_file("top.it", n, files), rules[k], 3, 2, 0);
+		restarts_end(restarts_file("top.it", n, files), rules[k], 1000, 2, 0);
+		restarts_end(restarts_file("top.it", n, files), rules[k], 3, 2, 1);
+		restarts_end(restarts_file("middle.it", n, files), rules[k], 2, 1, 0);
+		restarts_end(restarts_file("skips.it", n, files), rules[k], 5, 3, 1);
+		restarts_end(restarts_file("restart0.mod", n, files), rules[k], 3, 2, 0);
+		restarts_end(restarts_file("restart127.mod", n, files), rules[k], 3, 2, 0);
+		restarts_end(restarts_file("restart1.mod", n, files), rules[k], 3, 2, 0);
+		restarts_end(restarts_file("restart1.xm", n, files), rules[k], 3, 2, 0);
+		restarts_end(restarts_file("restart2.xm", n, files), rules[k], 3, 2, 0);
+		restarts_end(restarts_file("restart9.xm", n, files), rules[k], 3, 2, 0);
+		restarts_skip(restarts_file("skips.it", n, files), rules[k]);
 		if (rules[k] != TABBY_SONG_RULES_IT)
 			restarts_f00(restarts_file("p-xm-f00.xm", n, files), rules[k]);
 	}

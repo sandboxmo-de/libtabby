@@ -848,8 +848,9 @@ static void song_values(struct it_player *ip)
 	ip->next_speed = 0;
 }
 
-/* The next tick starts a new row in a mode, at row where the walk picks it */
-static void enter(struct it_player *ip, int mode, uint32_t next_order, int row)
+/* The next tick starts a new row in a mode, at row where the walk picks it. The record keeps
+ * the rows played so far. */
+static void go_to(struct it_player *ip, int mode, uint32_t next_order, int row)
 {
 	ip->frames_left = 0;
 	ip->en.t.remain = 1;
@@ -862,17 +863,65 @@ static void enter(struct it_player *ip, int mode, uint32_t next_order, int row)
 	ip->queued = -1;
 	ip->jumped = 0;
 	it_update_steered(ip);
-	it_record_clear(&ip->rec);
 	ip->peak = 0;
 	ip->ended = 0;
 	ip->stopped = 0;
 }
 
+/* The same, and from here on rows that have played may play again */
+static void enter(struct it_player *ip, int mode, uint32_t next_order, int row)
+{
+	go_to(ip, mode, next_order, row);
+	it_record_clear(&ip->rec);
+}
+
+/* Whether the order list ends at an order, or after the +++ that come from there on */
+static int list_ends_at(const struct it_player *ip, int order)
+{
+	uint32_t o = (uint32_t)order;
+
+	if (order < 0)
+		return 0;
+	while (order_entry(ip, o) == 254)
+		o++;
+	return order_entry(ip, o) == 255;
+}
+
+/* A cut seek to the end of the order list. The rows played so far still count, as they do
+ * where the song comes to its end by itself, so a song without repeats ends here. */
+static int seek_end(struct it_player *ip)
+{
+	const struct tabby_itr_song *s = &ip->itr;
+	const int restart = (int)tabby_itr_restart_order(ip->q);
+	uint32_t o = 0;
+
+	while (order_entry(ip, o) == 254)
+		o++;
+	if (order_entry(ip, o) >= 240)
+		return TABBY_PLAYER_ERR_POSITION;
+	it_seek_midi_flush(ip);
+	cut_voices(ip);
+	ip->cur_row = 0;
+	ip->en.last_moved = -1;
+	/* the song's last row has a jump to the restart position, unless backward jumps are off */
+	if (s->jump_pattern >= 0 && !(ip->ignore_back && s->final_order >= restart))
+		go_to(ip, TABBY_MODE_SONG, (uint32_t)restart - 1, 0);
+	else
+		go_to(ip, TABBY_MODE_SONG, 255, 0);
+	ip->delivered = 0;
+	ip->section_offset = 0;
+	ip->fade_left = 0;
+	return TABBY_PLAYER_OK;
+}
+
 /* keep and cut (seek 4.11) */
 int it_player_seek_jump(struct it_player *ip, int order, int row, int cut)
 {
-	const int skip = validate(ip, order, &row);
+	int skip;
 
+	if (cut && row >= 0 && list_ends_at(ip, order))
+		return seek_end(ip);
+	skip = validate(ip, order, &row);
 	if (skip < 0)
 		return skip;
 	if (cut) {
