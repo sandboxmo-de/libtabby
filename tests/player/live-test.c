@@ -1309,7 +1309,8 @@ static void preview(int n, char **files)
 					tabby_player_stop(b);
 				else if (how == 2)
 					tabby_player_render(b, x, 4096, TABBY_PLAYER_FLOAT);
-				else if (how == 3)
+				/* a song at speed 0 has no end to wait for */
+				else if (how == 3 && song.sequence->settings.speed)
 					while (tabby_player_render(b, x, 4096, TABBY_PLAYER_FLOAT) == 4096)
 						;
 				tabby_player_set_live(b, TABBY_LIVE_GLOBAL_VOLUME, 3);
@@ -2084,7 +2085,9 @@ static void format_past_count(const char *file, int k, const struct tabby_song_c
 	if (import(file, r, &song) != TABBY_SONG_OK)
 		return;
 	past.instrument = (uint16_t)(tabby_song_bank_count(song.bank) + 1);
-	if (past.instrument <= 235 && !(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS)
+	/* a song at speed 0 never gets to row 2 */
+	if (past.instrument <= 235 && song.sequence->settings.speed
+	    && !(tabby_song_sequence_settings(song.sequence)->flags & TABBY_SONG_INSTRUMENTS)
 	    && only_cells(&song, cell, 0, &past, 2) == TABBY_SONG_OK
 	    && (p = player_on(&song, &po)) != NULL) {
 		do {
