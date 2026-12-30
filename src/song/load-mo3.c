@@ -444,6 +444,7 @@ static int read_tracks(struct mo3 *m, struct mr *r)
 		const uint32_t rows = o + 2 <= m->rows_len ? le16(m->rows + o) : 0;
 
 		q->patterns[p].rows = (rows >= 1 && rows <= 1024) ? (int32_t)rows : -1;
+		q->patterns[p].file_rows = (uint16_t)(q->patterns[p].rows > 0 ? q->patterns[p].rows : 0);
 		q->patterns[p].width = q->patterns[p].rows >= 0 ? width : 0;
 	}
 

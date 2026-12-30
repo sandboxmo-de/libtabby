@@ -10066,12 +10066,182 @@ static uint64_t hash_with(const char *file, const struct tabby_song *cells, int 
 	return h;
 }
 
+/* How many channels of pattern p in a end at another row than those of b, or without b, at
+ * another row than their last filled cell. The channel to skip isn't counted. */
+static int ends_moved(const struct tabby_song *a, uint32_t p, const struct tabby_song *b, uint32_t skip)
+{
+	const int32_t rows = tabby_song_pattern_rows(a->sequence, p);
+	struct tabby_song_cell cell;
+	int32_t r, last;
+	uint32_t ch;
+	int n = 0;
+
+	for (ch = 0; ch < 64; ch++) {
+		for (r = 0, last = -1; r < rows; r++) {
+			tabby_song_cell_get(a->sequence, p, (uint32_t)r, ch, &cell);
+			if (!tabby_song_cell_empty(&cell))
+				last = r;
+		}
+		for (r = 0; r < rows && ch != skip; r++)
+			if (tabby_mo3_track_ended(a->sequence, p, (uint32_t)r, ch)
+			    != (b ? tabby_mo3_track_ended(b->sequence, p, (uint32_t)r, ch) : r > last)) {
+				n++;
+				break;
+			}
+	}
+	return n;
+}
+
+/* Stages pattern p of a with the rows and cells that pattern 0 of b has, in a form, or with
+ * more or fewer rows than that */
+static void stage_from(tabby_edit *e, uint32_t p, const struct tabby_song *b, int form, int more)
+{
+	const uint32_t rows = (uint32_t)tabby_song_pattern_rows(b->sequence, 0), now = (uint32_t)((int)rows + more);
+	struct tabby_song_cell *const grid = tabby_edit_pattern(e, p, now, form);
+	struct tabby_itr_pattern pat;
+	uint32_t r, ch;
+
+	if (!grid || (form == TABBY_FORM_IT && tabby_itr_derive_pattern(b->sequence, 0, &b->sequence->mem, &pat) != TABBY_SONG_OK))
+		return;
+	for (r = 0; r < now; r++)
+		for (ch = 0; ch < 64; ch++) {
+			struct tabby_song_cell *const to = &grid[(size_t)r * 64 + ch];
+
+			memset(to, 0, sizeof(*to));
+			if (r < rows && form == TABBY_FORM_SOURCE)
+				tabby_song_cell_get(b->sequence, 0, r, ch, to);
+			else if (r < rows && ch < pat.width)
+				tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + ch], to);
+		}
+	if (form == TABBY_FORM_IT)
+		tabby_itr_free_pattern(&b->sequence->mem, &pat);
+}
+
+/* Swaps the instrument of a cell of pattern 0, which is another one after one call and the
+ * file's after two */
+static void turn_cell(struct tabby_song *a, int form, uint32_t row, uint32_t ch)
+{
+	tabby_edit *e;
+	struct tabby_song_cell *grid;
+
+	tabby_edit_begin(&e, a->sequence);
+	grid = tabby_edit_pattern(e, 0, 0, form);
+	if (grid)
+		grid[(size_t)row * 64 + ch].instrument ^= 3;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "a cell's instrument");
+}
+
+/* The ways back to the cells of the file: each gives its ends back too, in the song and in a
+ * player that has played on through the edits */
+static void ends_back(const char *file, int *moved)
+{
+	static const char *const ways[] = { "an undo", "an undo in the IT form", "undone, the last row first", "undone, the last row last",
+		"typed again", "typed again in the IT form", "to the IT form and back", "changed and undone in the IT form",
+		"longer", "shorter", "removed", "a copy" };
+	struct tabby_song a, b;
+	tabby_player *p, *q;
+	tabby_edit *e;
+	int way;
+
+	for (way = 0; way < (int)(sizeof(ways) / sizeof(ways[0])); way++) {
+		const int it = way == 1 || way == 5 || way == 7 ? TABBY_FORM_IT : TABBY_FORM_SOURCE;
+		int32_t rows, r;
+		uint32_t last = 0, slots, copy = 0;
+		struct tabby_song_cell c;
+
+		p = open_song(file, TABBY_SONG_RULES_BASS18, 0, &a);
+		if (!p)
+			return;
+		q = open_song(file, TABBY_SONG_RULES_BASS18, 0, &b);
+		rows = tabby_song_pattern_rows(a.sequence, 0);
+		for (r = 0; r < rows; r++) {
+			tabby_song_cell_get(a.sequence, 0, (uint32_t)r, 0, &c);
+			if (!tabby_song_cell_empty(&c))
+				last = (uint32_t)r;
+		}
+		if (rows < 4)
+			goto next;
+		switch (way) {
+		case 0: case 1: case 4: case 5:
+			turn_cell(&a, it, (uint32_t)rows - 1, 0);
+			CHECK(ends_moved(&a, 0, &b, 0) == 0, "%s, %s: the edit moves other channels' ends", file, ways[way]);
+			CHECK(!tabby_mo3_track_ended(a.sequence, 0, (uint32_t)rows - 1, 0), "%s, %s: the edited cell is past the end", file, ways[way]);
+			*moved += ends_moved(&a, 0, &b, 64) != 0;
+			if (way < 2)
+				turn_cell(&a, it, (uint32_t)rows - 1, 0);
+			break;
+		case 2: case 3:
+			turn_cell(&a, it, last, 0);
+			turn_cell(&a, it, last ? 0 : 1, 0);
+			turn_cell(&a, it, way == 2 ? last : last ? 0 : 1, 0);
+			CHECK(ends_moved(&a, 0, &b, 0) == 0, "%s, %s: other channels' ends", file, ways[way]);
+			turn_cell(&a, it, way == 3 ? last : last ? 0 : 1, 0);
+			break;
+		case 6: case 7:
+			tabby_edit_begin(&e, a.sequence);
+			stage_from(e, 0, &b, TABBY_FORM_IT, 0);
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(ends_moved(&a, 0, &b, 64) == 0, "%s, %s: other ends in the IT form", file, ways[way]);
+			if (way == 7) {
+				turn_cell(&a, it, last, 0);
+				turn_cell(&a, it, last, 0);
+				CHECK(ends_moved(&a, 0, &b, 64) == 0, "%s, %s: other ends", file, ways[way]);
+			}
+			break;
+		case 8: case 9:
+			tabby_edit_begin(&e, a.sequence);
+			stage_from(e, 0, &b, TABBY_FORM_SOURCE, way == 8 ? 3 : -2);
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(ends_moved(&a, 0, NULL, 64) == 0, "%s, %s: ends that aren't at the last filled cells", file, ways[way]);
+			break;
+		case 10:
+			tabby_edit_begin(&e, a.sequence);
+			tabby_edit_pattern_remove(e, 0);
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			break;
+		default:
+			slots = tabby_song_sequence_pattern_slots(a.sequence);
+			copy = slots;
+			tabby_edit_begin(&e, a.sequence);
+			stage_from(e, copy, &b, TABBY_FORM_SOURCE, 0);
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			CHECK(tabby_song_pattern_rows(a.sequence, copy) == rows && ends_moved(&a, copy, NULL, 64) == 0,
+				"%s, %s: ends that aren't at the last filled cells", file, ways[way]);
+			break;
+		}
+		if (way > 3) {
+			tabby_edit_begin(&e, a.sequence);
+			if (way == 6)
+				tabby_edit_pattern_remove(e, 0);
+			stage_from(e, 0, &b, it, 0);
+			CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s, %s: the cells", file, ways[way]);
+		}
+		CHECK(ends_moved(&a, 0, &b, 64) == 0, "%s, %s: %d ends stay moved", file, ways[way], ends_moved(&a, 0, &b, 64));
+		if (it == TABBY_FORM_SOURCE) {
+			tabby_player *const other = player_on(&a, TABBY_SONG_RULES_BASS18, 0, NULL);
+
+			CHECK(other && same_rest(other, q), "%s, %s: a new player sounds different", file, ways[way]);
+			tabby_player_destroy(other);
+			tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+			tabby_player_seek(q, 0, 0, TABBY_SEEK_RESET);
+			CHECK(same_rest(p, q), "%s, %s: the player that was there sounds different", file, ways[way]);
+		}
+next:
+		tabby_player_destroy(p);
+		tabby_player_destroy(q);
+		tabby_song_release(&a);
+		tabby_song_release(&b);
+	}
+}
+
 /* MO3s of one kind that differ in their cells alone: one that an edit gives the other's cells
  * plays like the other, wherever the tracks end in the two files. */
 static void track_ends(int n, char **files)
 {
-	int i, j, k, form, pairs = 0;
+	int i, j, k, form, pairs = 0, moved = 0;
 
+	for (i = 0; i < n; i++)
+		ends_back(files[i], &moved);
 	for (i = 0; i < n; i++)
 		for (j = i - 2; j <= i + 2; j++)
 			for (k = 1; k < RULES; k++) {
@@ -10122,7 +10292,8 @@ static void track_ends(int n, char **files)
 			tabby_song_release(&a);
 			tabby_song_release(&b);
 		}
-	printf("     %d pairs\n", pairs);
+	printf("     %d pairs, %d edits that move an end\n", pairs, moved);
+	CHECK(moved > 0, "no edit moves an end");
 	CHECK(pairs > 0, "no pairs");
 }
 

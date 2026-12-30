@@ -608,38 +608,62 @@ static int same_pattern(const tabby_song_sequence *q, const struct tabby_staged_
 	return 1;
 }
 
-/* An MO3's channels whose tracks end at their last filled cell from now on: the ones whose
- * cells the edit changes. A track's end counts under the BASS rules, and an MO3 with the same
- * cells has it there. */
+/* An MO3's channels whose tracks end at their last filled cell: the ones that don't have the
+ * cells of the file's track, compared in the staged form. A track's end counts under the BASS
+ * rules. A channel with the file's cells ends where the file's track does, which can be at
+ * another row, however its cells came to be the file's. A pattern of another length than the
+ * file's has no channel of the file's. */
 static int find_own_ends(tabby_edit *e, struct tabby_staged_pattern *s)
 {
 	const tabby_song_sequence *q = e->q;
-	const struct tabby_song_pattern *was = s->pattern < q->pattern_slots ? &q->patterns[s->pattern] : NULL;
+	const uint32_t p = s->pattern;
+	const size_t size = sizeof(*q->patterns) * q->pattern_slots;
 	struct tabby_itr_pattern pat;
-	const int convert = was && was->rows >= 0 && s->form != was->form;
+	tabby_song_sequence *file;
 	uint32_t r, c;
+	int err = TABBY_SONG_OK;
 
 	s->own_ends = ~(uint64_t)0;
-	if (!was || was->rows < 0)
+	if (p >= q->pattern_slots || q->patterns[p].file_rows != s->rows)
 		return TABBY_SONG_OK;
-	if (convert && tabby_itr_derive_pattern(q, s->pattern, &e->mem, &pat) != TABBY_SONG_OK)
+	/* the song as if no edit had touched the pattern */
+	file = (tabby_song_sequence *)tabby_song_mem_alloc(&e->mem, sizeof(*file));
+	if (!file)
 		return TABBY_SONG_ERR_NOMEM;
-	s->own_ends = was->own_ends;
-	for (c = 0; c < GRID; c++)
-		for (r = 0; r < s->rows && !((s->own_ends >> c) & 1); r++) {
-			struct tabby_song_cell cell;
+	*file = *q;
+	file->patterns = (struct tabby_song_pattern *)tabby_song_mem_alloc(&e->mem, size);
+	if (!file->patterns) {
+		tabby_song_mem_free(&e->mem, file, sizeof(*file));
+		return TABBY_SONG_ERR_NOMEM;
+	}
+	memcpy(file->patterns, q->patterns, size);
+	memset(&file->patterns[p], 0, sizeof(file->patterns[p]));
+	file->patterns[p].rows = (int32_t)s->rows;
+	file->patterns[p].form = TABBY_FORM_SOURCE;
 
-			memset(&cell, 0, sizeof(cell));
-			if (convert && r < (uint32_t)pat.rows && c < pat.width)
-				tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], &cell);
-			else if (!convert && r < (uint32_t)was->rows)
-				tabby_song_cell_get(q, s->pattern, r, c, &cell);
-			if (memcmp(&cell, &s->grid[(size_t)r * GRID + c], sizeof(cell)) != 0)
-				s->own_ends |= (uint64_t)1 << c;
-		}
-	if (convert)
-		tabby_itr_free_pattern(&e->mem, &pat);
-	return TABBY_SONG_OK;
+	memset(&pat, 0, sizeof(pat));
+	if (s->form == TABBY_FORM_IT)
+		err = tabby_itr_derive_pattern(file, p, &e->mem, &pat);
+	if (err == TABBY_SONG_OK) {
+		s->own_ends = 0;
+		for (c = 0; c < GRID; c++)
+			for (r = 0; r < s->rows && !((s->own_ends >> c) & 1); r++) {
+				struct tabby_song_cell cell;
+
+				memset(&cell, 0, sizeof(cell));
+				if (s->form != TABBY_FORM_IT)
+					tabby_song_cell_get(file, p, r, c, &cell);
+				else if (r < (uint32_t)pat.rows && c < pat.width)
+					tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], &cell);
+				if (memcmp(&cell, &s->grid[(size_t)r * GRID + c], sizeof(cell)) != 0)
+					s->own_ends |= (uint64_t)1 << c;
+			}
+		if (s->form == TABBY_FORM_IT)
+			tabby_itr_free_pattern(&e->mem, &pat);
+	}
+	tabby_song_mem_free(&e->mem, file->patterns, size);
+	tabby_song_mem_free(&e->mem, file, sizeof(*file));
+	return err;
 }
 
 /* Checks one staged pattern and makes the cells the sequence gets */
