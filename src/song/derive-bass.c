@@ -687,15 +687,32 @@ static void xm_cell(const struct tabby_song_cell *c, struct tabby_bass_cell *out
 /* ------------------------------------------------------------------------ */
 /* S3M (SPEC-load-s3m 8) */
 
+/* A volume byte from 65 on that isn't a pan is the command that an IT's volume column has for
+ * it, or none */
+static void s3m_volume_byte(struct tabby_song_cell *out)
+{
+	static const uint16_t low[6] = { TABBY_CMD_IT_FINE_VOLUME_UP, TABBY_CMD_IT_FINE_VOLUME_DOWN,
+		TABBY_CMD_IT_VOLUME_SLIDE_UP, TABBY_CMD_IT_VOLUME_SLIDE_DOWN, TABBY_CMD_IT_PITCH_DOWN,
+		TABBY_CMD_IT_PITCH_UP };
+	const int v = out->param[0], n = v - (v < 193 ? 65 : 193);
+
+	out->type[0] = TABBY_CMD_NONE;
+	out->param[0] = (uint8_t)(n % 10);
+	if (v >= 65 && v < 125)
+		out->type[0] = low[n / 10];
+	else if (v >= 193 && v < 213)
+		out->type[0] = n < 10 ? TABBY_CMD_IT_TONE_PORTAMENTO : TABBY_CMD_IT_VIBRATO_DEPTH;
+	else
+		out->param[0] = 0;
+}
+
 /* A stored cell as BASS reads it, in IT's types (8.8). BASS
  * takes the file's own parameters: C stays in BCD and V on 0..64, which the
  * player decodes. X keeps its S3M type, since its scale isn't IT's. */
 static void s3m_types(struct tabby_song_cell *out)
 {
-	if (out->type[0] == TABBY_CMD_S3M_VOLUME) {
-		out->type[0] = TABBY_CMD_IT_VOLUME;
-		out->param[0] = 64;
-	}
+	if (out->type[0] == TABBY_CMD_S3M_VOLUME)
+		s3m_volume_byte(out);
 	if (out->type[1] == TABBY_CMD_S3M_C) {
 		out->type[1] = TABBY_CMD_IT_LETTER('C');
 	} else if (out->type[1] == TABBY_CMD_S3M_V) {

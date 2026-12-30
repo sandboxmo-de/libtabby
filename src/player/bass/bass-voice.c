@@ -1145,6 +1145,9 @@ static void instrument_defaults(struct bass_engine *en, struct bass_chan *ch, in
 	const struct bass_sample_info *si;
 
 	smpnum = map_note(en, ch->ins, (n >= 0) ? n : ch->last_note, &note);
+	/* in an S3M, and in an IT's sample mode, a number past the last sample changes neither */
+	if (!is_ft(en) && !it_ins_mode(en) && smpnum > en->nsamples)
+		return;
 	si = sample_info(en, smpnum);
 	if (!si)
 		si = ch->si;
@@ -2068,9 +2071,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	/* the tick for the vibrato and tremolo, and for slides: when a row repeats, its
 	 * tick 0 is one of them, but for the slides of an IT */
 	const int swinging = tick ? tick : !first, moving = it ? tick : swinging;
-	/* An IT's parameters are remembered on every tick. Beside a volume column that
+	/* An S3M's or IT's parameters are remembered on every tick. Beside a volume column that
 	 * shares a memory with the effect, each has its own back. */
-	const int reads = !tick || it;
+	const int reads = !tick || !ft;
 	/* and in an XM, MOD or MTM the commands that slide, and the tremolo, only store theirs
 	 * when they act, which at speed 1 is never unless the row repeats */
 	const int stores = ft ? swinging : reads;
@@ -2131,8 +2134,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				ch->mem_g = p;
 		}
 		end_vc_vibrato(ch);
-		/* an IT's repeated row has it wait on tick 0 while an SDx holds the note back */
-		if (moving && !(it && ch->gxx_waits)) {
+		/* it waits on tick 0 while an SDx holds the note back */
+		if (moving && !ch->gxx_waits) {
 			porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
 		}
 		break;
@@ -2409,7 +2412,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		ch->trem_tick = en->ticks;
 		break;
 	case BC_CHANVOL:
-		if (!tick) {
+		/* an IT's acts once in the row, not again when SEx repeats it */
+		if (!tick && !(it && ch->again)) {
 			/* an IT's cells have none above 64, but an MO3's track can */
 			ch->chvol = it ? p : MIN(p, 64);
 			volume_set(ch);
@@ -3092,7 +3096,8 @@ static void look_at_effects(struct bass_engine *en, struct bass_chan *ch, const 
 	for (i = 0; i < c->ncmd; i++) {
 		const int cmd = c->cmd[i][0], p = c->cmd[i][1];
 
-		if (cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL)
+		/* the volume column's in an S3M's cell that an SDx held back leaves the note to start */
+		if ((cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL) && (it || !ch->delay))
 			e->porta = 1;
 		if (cmd == BC_OFFSET) {
 			if (p)
@@ -3741,7 +3746,7 @@ static void channel_row(struct bass_engine *en, struct bass_chan *ch, const stru
 	/* 2.0.0.18 and 1.x read Gxx with an instrument and no note as if the
 	 * cell held the channel's current note, the last one that started, so
 	 * the slide turns back toward it. In an IT that takes a note that sounds. */
-	if ((en->b & BASS_B_GXX_INS_NOTE) && ((is_it(en) && ch->v.on) || is_s3m(en)) && c->instr
+	if ((en->b & BASS_B_GXX_INS_NOTE) && ((is_it(en) && ch->v.on) || (is_s3m(en) && !ch->delay)) && c->instr
 	    && !c->note && !ch->no_note) {
 		for (i = 0; i < c->ncmd; i++) {
 			if (c->cmd[i][0] == BC_TONEPORTA) {
@@ -3806,6 +3811,21 @@ static void slide_vc(struct bass_engine *en, struct bass_chan *ch, int tick, int
 	}
 }
 
+/* The volume column of an S3M's cell on a tick that its SDx holds it back. Its slides and
+ * vibrato act already, but for a slide to note on tick 0. */
+static void s3m_waiting_vc(struct bass_engine *en, struct bass_chan *ch, int tick)
+{
+	int i;
+
+	ch->gxx_waits = !tick;
+	for (i = 0; i < ch->cell.ncmd; i++)
+		switch (ch->cell.cmd[i][0]) {
+		case BC_VCSLIDE: case BC_VCPORTADOWN: case BC_VCPORTAUP: case BC_TONEPORTA: case BC_VIBRATO:
+			run_command(en, ch, &ch->cell, ch->cell.cmd[i][0], ch->cell.cmd[i][1], tick < 0 ? tick : tick + 1, 1);
+			break;
+		}
+}
+
 /* A tick of a row before its delayed cell plays, or of one whose cell never
  * does. The channel is at its plain pitch: only what's heard
  * of the last row's vibrato and arpeggio goes, not the vibrato's place. An
@@ -3864,6 +3884,8 @@ static void channel_cell_tick(struct bass_engine *en, struct bass_chan *ch, int 
 		 * on any tick but 0. */
 		if ((ch->delay >= en->speed && tick != ch->delay) || (first && tick < ch->delay)) {
 			before_delayed_cell(en, ch, tick, first);
+			if (is_s3m(en))
+				s3m_waiting_vc(en, ch, tick);
 			if (!is_it(en) || first)
 				return;
 			/* the volume column of an IT's repeated row acts all the same */
