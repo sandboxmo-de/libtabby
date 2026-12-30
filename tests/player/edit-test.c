@@ -5272,7 +5272,7 @@ static void random_settings(tabby_edit *e)
 	if (draw() % 3 == 0) {
 		s->speed = (uint8_t)(draw() % 20 ? 1 + draw() % 9 : 0);
 		s->tempo = (uint8_t)(draw() % 20 ? 31 + draw() % 225 : draw() % 31);
-		s->global_volume = (uint16_t)(draw() % (draw() % 8 ? 129 : 512));
+		s->global_volume = (uint16_t)(draw() % (draw() % 8 ? 129 : 511));
 	}
 	if (draw() % 3 == 0) {
 		s->mixing_volume = (uint8_t)(draw() % 256);
@@ -5296,7 +5296,7 @@ static float loudest(tabby_player *p, size_t frames)
 	float top = 0;
 	size_t i;
 
-	tabby_player_render(p, x, frames, TABBY_PLAYER_FLOAT);
+	frames = tabby_player_render(p, x, frames, TABBY_PLAYER_FLOAT);
 	for (i = 0; i < 2 * frames; i++)
 		top = x[i] > top ? x[i] : -x[i] > top ? -x[i] : top;
 	return top;
