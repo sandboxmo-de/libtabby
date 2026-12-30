@@ -397,6 +397,8 @@ S3M_PLAYER_FILES = $(filter-out %/p-s3m-add-volumes.s3m,$(sort \
 IT_RULE_FILES = $(sort $(wildcard tests/player/it-rules/*.it) $(wildcard tests/player/it-rules/*.mo3))
 # MO3s made from ITs, S3Ms, XMs and MODs, in the forms of versions 3 and 5
 MO3_RULE_FILES = $(sort $(wildcard tests/player/mo3-rules/*.mo3))
+# modules of the other formats that only this check plays, for rules with many cases
+CASE_RULE_FILES = $(sort $(wildcard tests/player/case-rules/*))
 # MO3s with the note values 120 to 255 in their tracks, with retail BASS's results in
 # note-value-renders.txt
 NOTE_VALUE_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-nv*-*.mo3))
@@ -441,6 +443,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test rules tests/player/s3m-renders.txt $(S3M_PLAYER_FILES)
 	$(TESTDIR)/player-test rules tests/player/it-rules-renders.txt $(IT_RULE_FILES)
 	$(TESTDIR)/player-test rules tests/player/mo3-rules-renders.txt $(MO3_RULE_FILES)
+	$(TESTDIR)/player-test rules tests/player/case-rules-renders.txt $(CASE_RULE_FILES)
 	$(TESTDIR)/player-test rules tests/player/note-value-renders.txt $(NOTE_VALUE_FILES)
 	$(TESTDIR)/player-test oom tests/player/vectors
 	$(TESTDIR)/player-test options tests/player/vectors
@@ -644,6 +647,7 @@ check-player-asan: $(TESTDIR)/player-test-asan
 	$(TESTDIR)/player-test-asan renders tests/player/vectors tests/player/renders.txt
 	$(TESTDIR)/player-test-asan rules tests/player/it-rules-renders.txt $(IT_RULE_FILES)
 	$(TESTDIR)/player-test-asan rules tests/player/mo3-rules-renders.txt $(MO3_RULE_FILES)
+	$(TESTDIR)/player-test-asan rules tests/player/case-rules-renders.txt $(CASE_RULE_FILES)
 	$(TESTDIR)/player-test-asan rules tests/player/note-value-renders.txt $(NOTE_VALUE_FILES)
 	$(TESTDIR)/player-test-asan oom tests/player/vectors
 	$(TESTDIR)/player-test-asan options tests/player/vectors

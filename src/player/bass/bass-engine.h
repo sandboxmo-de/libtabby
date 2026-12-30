@@ -154,7 +154,8 @@ struct bass_chan {
 	int off_plain;          /* the last key off had no number, or a Qxy took the place of a note cut:
 	                         * 1.x starts the sample of a Gxx's note again */
 	int slid_smp;           /* the sample that 1.x compares the sample of a Gxx's note with: the one
-	                         * that plays, or with old effects that of a key off's number */
+	                         * that plays, or with old effects that of a key off's number. In a MOD
+	                         * the one a 3xx or 5xx compares with, which an E9x changes. */
 	int ignored;            /* a number that a key off or note cut kept from
 	                         * doing anything. The next note without one takes it. */
 	int no_sample;          /* IT: the row's cell had an instrument without a sample for its note */

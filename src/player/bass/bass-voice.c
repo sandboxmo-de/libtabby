@@ -139,9 +139,10 @@ static float bits_float(uint32_t u)
 }
 
 /* The tuning the channel's note has: an E5x's, else its sample's */
-static uint32_t tune_word(const struct bass_chan *ch)
+static uint32_t tune_word(const struct bass_engine *en, const struct bass_chan *ch)
 {
-	return ch->e5_on ? ch->e5_tune : ch->si ? ch->si->tune : 8363;
+	/* a MOD's channel has finetune 0 until a sample with data has played */
+	return ch->e5_on ? ch->e5_tune : ch->si ? ch->si->tune : is_mod(en) ? 8 * 16 : 8363;
 }
 
 /* The period of an XM's note with Amiga slides that BASS looks for in front of its table, h half
@@ -174,7 +175,7 @@ static int period_below_table(const struct bass_engine *en, int h, int shift)
 static int note_period(const struct bass_engine *en, int n, const struct bass_chan *ch)
 {
 	/* an XM channel that has started nothing has tune word 0 */
-	const uint32_t t = is_xm(en) && !ch->si ? 0 : tune_word(ch);
+	const uint32_t t = is_xm(en) && !ch->si ? 0 : tune_word(en, ch);
 	const uint32_t fl = en->flags;
 
 	/* an XM goes on below its lowest note */
@@ -1661,7 +1662,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	}
 	if (it && period < 1 && !(en->flags & BASS_FMT_LINEAR) && goes_on_past_top(en, ch))
 		period = 1;
-	ch->freq = period_freq(en, period, ch->si ? tune_word(ch) : 0);
+	ch->freq = period_freq(en, period, ch->si ? tune_word(en, ch) : 0);
 	if (!(en->flags & BASS_FMT_LINEAR) && (en->flags & BASS_FMT_NOTXM) && period < 1
 	    && !(en->flags & BASS_FMT_MODPLUG) && !(ch->from_zero && ch->new_note)) {
 		bass_voice_stop(en, ch, ch->from_zero || is_s3m(en) || it);
@@ -1764,16 +1765,19 @@ static int global_slide(const struct bass_engine *en, int param, int tick, int f
 }
 
 /* The period nearest to this one that a note has. Of two as near it's the
- * lower note's. */
+ * lower note's. BASS looks from note 0 up until a note is no nearer than the one
+ * before. In a MOD that's as far as two neighbors with the same period, near the top. */
 static int nearest_note(const struct bass_engine *en, const struct bass_chan *ch, int period)
 {
 	int n, best = note_period(en, 0, ch);
 
-	for (n = 1; n < 120; n++) {
+	for (n = 1; n < 120 || is_mod(en); n++) {
 		const int p = note_period(en, n, ch);
 
 		if (abs(p - period) < abs(best - period))
 			best = p;
+		else if (is_mod(en))
+			break;
 	}
 	return best;
 }
@@ -2017,6 +2021,28 @@ static int retrigger(struct bass_engine *en, struct bass_chan *ch)
 	fade_ahead(en, ch);
 	start_voice(en, ch, ch->smpnum, 0);
 	return 1;
+}
+
+/* In a MOD or MTM, an E9x makes the number that the channel named last its sample, and one that
+ * starts the sounding sample again does so too. A MOD's next slide to a note of another number
+ * then starts that one. Before the first note the channel gets the sample in silence, at period 0. */
+static void take_named_sample(const struct bass_engine *en, struct bass_chan *ch)
+{
+	const struct bass_sample_info *si = sample_info(en, ch->ins);
+
+	if (!si || is_xm(en) || !is_ft(en))
+		return;
+	if (ch->has_sample) {
+		if (is_mod(en))
+			ch->slid_smp = ch->ins;
+		return;
+	}
+	if (!ch->failed)
+		ch->period = ch->gliss_pos = 0;
+	ch->has_sample = ch->failed = 1;
+	ch->smpnum = ch->slid_smp = ch->ins;
+	if (is_mtm(en) || sample_plays(en, ch->ins))
+		ch->si = si;
 }
 
 /* S9F turns a voice that plays forward. One at the very start of its sample, which is where a note beside
@@ -2488,7 +2514,10 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		case 9:
 			/* an E90 acts once, however often the row repeats */
 			if (x ? (moving && !(tick % x)) : (!tick && first)) {
-				if (!retrigger(en, ch))
+				const int again = retrigger(en, ch);
+
+				take_named_sample(en, ch);
+				if (!again)
 					break;
 				if (ft) {
 					restart_vibrato(ch);
@@ -2680,7 +2709,8 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 
 /* An XM, MOD or MTM channel whose note start finds nothing to play goes silent.
  * In a MOD or MTM it has the sample all the same when there is one, empty or
- * not, and the slides after it take that into account. */
+ * not, and the slides after it take that into account. A MOD's empty one leaves
+ * the tuning as it was. */
 static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_instr, int smpnum)
 {
 	const struct bass_sample_info *si = is_xm(en) ? NULL : sample_info(en, smpnum);
@@ -2688,8 +2718,8 @@ static void no_sample(struct bass_engine *en, struct bass_chan *ch, int with_ins
 	bass_voice_stop(en, ch, 1);
 	ch->has_sample = si != NULL;
 	ch->failed = 1;
-	ch->smpnum = si ? smpnum : 0;
-	if (si) {
+	ch->smpnum = ch->slid_smp = si ? smpnum : 0;
+	if (si && !(is_mod(en) && !sample_plays(en, smpnum))) {
 		ch->si = si;
 		ch->e5_on = 0;
 	}
@@ -2850,7 +2880,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 
 		smpnum = map_note(en, ch->ins, n, &note);
 		/* a MOD's slide to a note of another sample starts that sample */
-		other = mod && porta && ch->has_sample && ch->ins && smpnum != ch->smpnum;
+		other = mod && porta && ch->has_sample && ch->ins && smpnum != ch->slid_smp;
 		if (porta && !other && (ch->has_sample || xm)) {
 			/* a slide's target. In an XM a slide never starts a note. */
 			if (ch->has_sample) {
@@ -2891,6 +2921,9 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			if (mtm && has_offset && !past && ch->v.on)
 				mtm_move(ch, offset);
 			no_sample(en, ch, c->instr != 0, smpnum);
+			/* in a MOD only a slide of its own goes on */
+			if (mod && !porta)
+				ch->slide_dir = 0;
 			/* an XM's Rxy, E9x or delay plays it once there's a sample */
 			if (xm || n >= notes_end(en))
 				ch->last_note = ch->start_note = n;
