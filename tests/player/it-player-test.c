@@ -3269,6 +3269,9 @@ static void idle(int n, char **files)
 		/* a slow song's row takes a while */
 		for (k = 0; k < 60 && ip->mode != TABBY_MODE_IDLE; k++)
 			tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
+		/* a row at speed 0 has 2^32 ticks */
+		if (!ip->en.t.speed)
+			tabby_player_stop(p);
 		tabby_player_render(p, buf, 44100, TABBY_PLAYER_S16);
 		/* a song at tempo 0 ends in its first tick instead */
 		CHECK(!idle_first && (ip->mode == TABBY_MODE_IDLE || (!ip->en.tempo && tabby_player_ended(p))),
