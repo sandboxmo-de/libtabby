@@ -5570,6 +5570,30 @@ static void settings_previews(int ruleset, const char *r)
 	tabby_song_release(&song);
 }
 
+/* 510, an S3M's 255 times 2, is the loudest global volume an edit takes. A refused edit leaves the
+ * one before. */
+static void loudest_global(const char *path)
+{
+	static const uint16_t tried[] = { 510, 511, 512, 65535 };
+	struct tabby_song song;
+	tabby_edit *e;
+	size_t i;
+
+	if (import(path, TABBY_SONG_RULES_IT, NULL, &song) != TABBY_SONG_OK)
+		return;
+	for (i = 0; i < sizeof(tried) / sizeof(tried[0]); i++) {
+		int error;
+
+		tabby_edit_begin(&e, song.sequence);
+		tabby_edit_settings(e)->global_volume = tried[i];
+		error = tabby_edit_apply(e, NULL, NULL, NULL);
+		CHECK(error == (i ? TABBY_SONG_ERR_ARGUMENT : TABBY_SONG_OK), "%s: global volume %d gave %d", path, tried[i], error);
+		CHECK(tabby_song_sequence_settings(song.sequence)->global_volume == 510, "%s: global volume %d after %d", path,
+			tabby_song_sequence_settings(song.sequence)->global_volume, tried[i]);
+	}
+	tabby_song_release(&song);
+}
+
 /* The header's fields, only for what changed */
 static void raw_header(const char *path)
 {
@@ -5789,7 +5813,7 @@ static void settings(int n, char **files)
 		settings_previews(rules[k].ruleset, rules[k].name);
 	}
 	for (i = 0; i < n; i++)
-		raw_header(files[i]);
+		raw_header(files[i]), loudest_global(files[i]);
 	bass_settings(n, files);
 	for (i = 0; i < n && bad < 20; i++)
 		for (k = 0; k < RULES; k++) {
