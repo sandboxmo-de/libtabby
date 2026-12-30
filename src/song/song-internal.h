@@ -816,7 +816,7 @@ struct tabby_bass_cell {
 	uint8_t count;
 	uint16_t cmd[4];
 	uint8_t param[4];
-	uint8_t past_track;     /* an MO3 made from an S3M or IT: the channel's track has ended */
+	uint8_t past_track;     /* an MO3 made from an S3M, IT, or XM: the channel's track has ended */
 };
 
 struct tabby_bass_sample {

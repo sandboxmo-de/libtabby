@@ -2071,6 +2071,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	/* An IT's parameters are remembered on every tick. Beside a volume column that
 	 * shares a memory with the effect, each has its own back. */
 	const int reads = !tick || it;
+	/* and in an XM, MOD or MTM the commands that slide, and the tremolo, only store theirs
+	 * when they act, which at speed 1 is never unless the row repeats */
+	const int stores = ft ? swinging : reads;
 
 	switch (cmd) {
 	case BC_VOLUME:
@@ -2159,10 +2162,12 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	case BC_VIBRATOVOL:
 		ch->vc_vib = 0;
 		do_vibrato(en, ch, swinging, first);
+		if (reads && p)
+			ch->mem_a = p;
 		goto xm_volslide;
 	case BC_XMVOLSLIDE:
 	xm_volslide:
-		if (reads && p)
+		if (stores && p)
 			ch->mem_a = p;
 		if (tick || !first) {
 			const int m = ch->mem_a;
@@ -2175,7 +2180,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		}
 		break;
 	case BC_TREMOLO:
-		if (reads) {
+		if (stores) {
 			if (p >> 4) ch->trem_speed = 4 * (p >> 4);
 			if (p & 15) ch->trem_depth = p & 15;
 		}
@@ -2244,7 +2249,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	case BC_PORTADOWN: {
 		int *mem = (cmd == BC_PORTAUP) ? &ch->mem_1 : &ch->mem_2;
 		end_vc_vibrato(ch);
-		if (!tick && p)
+		if (stores && p)
 			*mem = p;
 		if (tick || !first)
 			ch->period += ((cmd == BC_PORTAUP) ? -4 : 4) * *mem;
@@ -2434,7 +2439,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 	case BC_XMPANSLIDE:
 	case BC_XMVCPANSLIDE:
-		if (cmd == BC_XMPANSLIDE && !tick && p)
+		if (cmd == BC_XMPANSLIDE && stores && p)
 			ch->mem_xp = p;
 		if (cmd == BC_XMPANSLIDE)
 			p = ch->mem_xp;
@@ -2863,8 +2868,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			restart_vibrato(ch);
 			restart_tremor(ch);
 		}
-		/* a note alone leaves an XM's Rxy count as it is */
-		if (xm)
+		/* a note alone leaves an XM's Rxy count as it is, and so does a key off */
+		if (xm && c->note != BASS_NOTE_OFF)
 			ch->retrig = 1;
 	}
 	/* a delay restarts the tremolo as a number does */
@@ -3960,8 +3965,9 @@ void bass_channel_tick(struct bass_engine *en, struct bass_chan *ch, int tick, i
 	cell_or_blank_tick(en, ch, tick, first);
 	if (ch->vc_vib) {
 		ch->vc_ofs = ch->vib_ofs;
-		/* 2.0 plays a blank cell at the plain pitch, and the next one has the offset back */
-		if (!(en->b & BASS_B_EFFECTS_1X) && blank_cell(&ch->cell))
+		/* 2.0 plays a blank cell at the plain pitch, and 1.x does past the end of an MO3's
+		 * track. The next cell that isn't blank has the offset back. */
+		if (en->b & BASS_B_EFFECTS_1X ? ch->cell.past_track : blank_cell(&ch->cell))
 			ch->vib_ofs = 0;
 	}
 	hear_level(en, ch);
