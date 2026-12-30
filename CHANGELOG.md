@@ -81,5 +81,8 @@ play as before.
   played at the wrong pitch.
 - Creating a player for a song with a row at speed 0 practically never returned.
 - A player's state saved while a note louder than 1020 played was refused when it was loaded.
+- Under BASS 1.8's rules, a key off or a cut with a Qxy on a note held through
+  `tabby_player_rebind()` could read past the old song's instruments, and what the next slide
+  played depended on what it found there.
 - Pitches and levels that the importers and edits work out no longer depend on the C library's
   math functions.

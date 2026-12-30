@@ -509,7 +509,7 @@ RULE_FILES = $(EDIT_S3M_FILES) \
 EDIT_RESET_CASES = form-back settings
 EDIT_RESET_FILES = $(filter-out tests/player/vectors/p-mod-rwave-% tests/player/vectors/p-mtm-rwave-% \
 	tests/player/vectors/p-xm-rwave-%,$(PLAYER_FILES)) $(EDIT_S3M_FILES) $(EDIT_VECTORS)
-EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go oom fuzz threads
+EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go held oom fuzz threads
 # the formats whose samples can be louder than IT's loudest, MDLs, and a few MODs and MTMs for BASS
 VOLUME_FILES = $(sort $(wildcard tests/song/vectors/mod/m01-t-*.mod) $(wildcard tests/song/vectors/mtm/t02-*.mtm) \
 	$(foreach f,far mdl psm,$(wildcard tests/song/vectors/$(f)/*.$(f)) $(wildcard tests/song/given/$(f)/*.$(f))))

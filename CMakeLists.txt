@@ -469,7 +469,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 				vcs-f3-500-x-300)
 			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-${f}.xm)
 		endforeach()
-		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go oom fuzz)
+		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go held oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_S3M_FILES} ${TABBY_EDIT_VECTORS})
 		endforeach()

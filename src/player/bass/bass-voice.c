@@ -3139,16 +3139,19 @@ static void key_on(struct bass_chan *ch)
 
 /* A key off without a number, or a note cut that a Qxy takes the place of. In instrument mode
  * 1.x finds the sample it then takes for the playing one in the next instrument's note n, or,
- * after the last instrument, takes sample 1 in a song with more than two. */
+ * after the last instrument, takes sample 1 in a song with more than two. A note from before a
+ * rebind has its instrument in other records, which en doesn't know, and finds none. */
 static void plain_off(const struct bass_engine *en, struct bass_chan *ch, int n)
 {
+	const size_t at = (uintptr_t)ch->voice_ip - (uintptr_t)en->instruments, size = sizeof(*ch->voice_ip);
+
 	ch->off_plain = 1;
 	ch->off_smp = 0;
 	if (!(en->b & BASS_B_EFFECTS_1X) || !it_ins_mode(en) || !ch->voice_ip)
 		return;
-	if (ch->voice_ip - en->instruments < en->ninstruments)
+	if (at < en->ninstruments * size)
 		ch->off_smp = ch->voice_ip[1].sample[n];
-	else if (en->nsamples > 2)
+	else if (at == en->ninstruments * size && en->nsamples > 2)
 		ch->off_smp = 1;
 }
 
