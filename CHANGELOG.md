@@ -19,6 +19,8 @@ the host against the headers of the libtabby it links.
 
 ### Playback under the BASS rules
 
+- On 1.8, an edited channel of an MO3 pattern ends at its last filled cell, as in an MO3 that has these
+  cells from the start. In 0.1.0 it kept the end it had in the file.
 - XM, MOD, and MTM: at speed 1, 1xx, 2xx, 5xx, 7xy, and Axy no longer remember their value unless the row
   repeats, and neither does an XM's Pxy.
 - MOD and MTM: slides, glissando, and E9x on a channel with nothing to play have changed. In a MOD,

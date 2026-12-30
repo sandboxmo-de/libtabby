@@ -27,6 +27,7 @@
  *   edit-test s3m-pans FILE...       the pans of an S3M's volume column, typed and in the IT form
  *   edit-test mod-periods FILE...    a MOD's periods above BASS's highest note, in the IT form
  *   edit-test missing-e9 FILE...     an MTM's E9x after a number without a sample, under the BASS rules
+ *   edit-test track-ends FILE...     MO3s that get each other's cells
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -9739,11 +9740,160 @@ static void missing_e9(int n, char **files)
 	CHECK(tested == n * 4, "%d of %d songs", tested, n * 4);
 }
 
+/* Whether two songs differ in nothing but their patterns' cells */
+static int same_but_cells(const struct tabby_song *a, const struct tabby_song *b)
+{
+	const tabby_song_sequence *qa = a->sequence, *qb = b->sequence;
+	struct tabby_song_settings sa = qa->settings, sb = qb->settings;
+	uint32_t i;
+
+	memset(sa.title, 0, sizeof(sa.title));
+	memset(sb.title, 0, sizeof(sb.title));
+	sa.identity = sb.identity = 0;
+	if (qa->pattern_slots != qb->pattern_slots || qa->order_length != qb->order_length
+	    || memcmp(qa->orders, qb->orders, sizeof(qa->orders)) != 0 || memcmp(&sa, &sb, sizeof(sa)) != 0
+	    || memcmp(qa->facts, qb->facts, sizeof(qa->facts)) != 0 || memcmp(qa->channels, qb->channels, sizeof(qa->channels)) != 0
+	    || tabby_song_bank_count(a->bank) != tabby_song_bank_count(b->bank) || qa->mo3_slides_turned != qb->mo3_slides_turned)
+		return 0;
+	for (i = 0; i < qa->pattern_slots; i++)
+		if (qa->patterns[i].rows != qb->patterns[i].rows)
+			return 0;
+	for (i = 1; i <= tabby_song_bank_count(a->bank); i++) {
+		const struct tabby_song_sample *x = tabby_song_bank_sample(a->bank, i), *y = tabby_song_bank_sample(b->bank, i);
+
+		if (!x != !y || (x && (x->length != y->length || x->c5speed != y->c5speed || x->volume != y->volume || x->pan != y->pan
+		    || x->mo3_word != y->mo3_word || x->global_volume != y->global_volume || x->vib_depth != y->vib_depth)))
+			return 0;
+	}
+	return a->instruments == b->instruments || (a->instruments && b->instruments && a->instruments->count == b->instruments->count
+		&& (!a->instruments->mo3_records || !memcmp(a->instruments->mo3_records, b->instruments->mo3_records,
+			(size_t)TABBY_SONG_MO3_INSTRUMENT_RECORD * a->instruments->count)));
+}
+
+/* Gives every pattern of a the cells that b's has */
+static int take_cells(struct tabby_song *a, const struct tabby_song *b, int form)
+{
+	tabby_edit *e;
+	uint32_t p, r, c;
+
+	if (tabby_edit_begin(&e, a->sequence) != TABBY_SONG_OK)
+		return -1;
+	for (p = 0; p < b->sequence->pattern_slots; p++) {
+		const int32_t rows = b->sequence->patterns[p].rows;
+		struct tabby_itr_pattern pat;
+		struct tabby_song_cell *grid;
+
+		if (rows <= 0)
+			continue;
+		grid = tabby_edit_pattern(e, p, (uint32_t)rows, form);
+		if (!grid || (form == TABBY_FORM_IT && tabby_itr_derive_pattern(b->sequence, p, &b->sequence->mem, &pat) != TABBY_SONG_OK))
+			break;
+		for (r = 0; r < (uint32_t)rows; r++)
+			for (c = 0; c < 64; c++) {
+				struct tabby_song_cell *const to = &grid[(size_t)r * 64 + c];
+
+				if (form == TABBY_FORM_SOURCE)
+					tabby_song_cell_get(b->sequence, p, r, c, to);
+				else if (c < pat.width)
+					tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], to);
+				else
+					memset(to, 0, sizeof(*to));
+			}
+		if (form == TABBY_FORM_IT)
+			tabby_itr_free_pattern(&b->sequence->mem, &pat);
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL);
+}
+
+static uint64_t hash_with(const char *file, const struct tabby_song *cells, int ruleset, int form)
+{
+	static float x[2 * 4410];
+	struct tabby_song song;
+	tabby_player *p = open_song(file, ruleset, 0, &song);
+	uint64_t h = 0;
+	int i;
+
+	if (!p)
+		return 0;
+	if (!cells || take_cells(&song, cells, form) == TABBY_SONG_OK) {
+		h = 0xCBF29CE484222325u;
+		for (i = 0; i < 80; i++) {
+			size_t n = tabby_player_render(p, x, 4410, TABBY_PLAYER_FLOAT) * 2 * sizeof(float), k;
+
+			for (k = 0; k < n; k++)
+				h = (h ^ ((const uint8_t *)x)[k]) * 0x100000001B3u;
+		}
+	}
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+	return h;
+}
+
+/* MO3s of one kind that differ in their cells alone: one that an edit gives the other's cells
+ * plays like the other, wherever the tracks end in the two files. */
+static void track_ends(int n, char **files)
+{
+	int i, j, k, form, pairs = 0;
+
+	for (i = 0; i < n; i++)
+		for (j = i - 2; j <= i + 2; j++)
+			for (k = 1; k < RULES; k++) {
+				struct tabby_song a, b;
+				uint64_t want;
+				int same;
+
+				if (j < 0 || j >= n || j == i || import(files[i], rules[k].ruleset, NULL, &a) != TABBY_SONG_OK)
+					continue;
+				if (import(files[j], rules[k].ruleset, NULL, &b) != TABBY_SONG_OK) {
+					tabby_song_release(&a);
+					continue;
+				}
+				same = same_but_cells(&a, &b);
+				want = same ? hash_with(files[j], NULL, rules[k].ruleset, 0) : 0;
+				for (form = 0; same && form < 2; form++) {
+					/* some cells of the source form have no IT form */
+					if (form && hash_with(files[j], &b, rules[k].ruleset, TABBY_FORM_IT) != want)
+						break;
+					CHECK(hash_with(files[i], &b, rules[k].ruleset, form ? TABBY_FORM_IT : TABBY_FORM_SOURCE) == want,
+						"%s with the cells of %s, %s, form %d", files[i], files[j], rules[k].name, form);
+					pairs++;
+				}
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+			}
+	for (i = 0; i < n; i++)
+		for (form = 0; form < 2; form++) {
+			struct tabby_song a, b;
+			tabby_edit *e;
+			struct tabby_song_cell *c;
+			uint32_t rows, r, ch;
+			int wrong = 0;
+
+			if (import(files[i], TABBY_SONG_RULES_BASS18, NULL, &a) != TABBY_SONG_OK)
+				continue;
+			import(files[i], TABBY_SONG_RULES_BASS18, NULL, &b);
+			rows = (uint32_t)MAX(a.sequence->patterns[0].rows, 0);
+			tabby_edit_begin(&e, a.sequence);
+			c = rows ? tabby_edit_pattern(e, 0, rows, form ? TABBY_FORM_IT : TABBY_FORM_SOURCE) : NULL;
+			if (c)
+				c[(size_t)(rows / 2) * 64 + 1].instrument ^= 3;
+			tabby_edit_apply(e, NULL, NULL, NULL);
+			for (r = 0; c && r < rows; r++)
+				for (ch = 0; ch < 64; ch++)
+					wrong += ch != 1 && tabby_mo3_track_ended(a.sequence, 0, r, ch) != tabby_mo3_track_ended(b.sequence, 0, r, ch);
+			CHECK(!wrong, "%s, form %d: an edit of channel 1 moves %d ends in others", files[i], form, wrong);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+	printf("     %d pairs\n", pairs);
+	CHECK(pairs > 0, "no pairs");
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

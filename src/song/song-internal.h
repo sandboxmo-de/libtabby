@@ -143,6 +143,8 @@ struct tabby_song_pattern {
 	uint8_t form;        /* TABBY_FORM_* */
 	uint8_t edited;      /* made by an edit: always a grid, even in an MO3 song */
 	uint64_t written;    /* IT: the channels with an instrument or effect byte in the file, even a 0 */
+	uint64_t own_ends;   /* MO3: the channels that end at their last filled cell, and not where the
+	                        file's track does, since an edit changed their cells */
 };
 
 /* MO3's tracks form (SPEC-song 7.5, SPEC-load-mo3 5.1), in one block:

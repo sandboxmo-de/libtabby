@@ -331,9 +331,16 @@ int tabby_mo3_track_ended(const tabby_song_sequence *q, uint32_t p, uint32_t row
 	const uint8_t *cmds;
 	unsigned declared, whole;
 
-	/* a pattern that an edit added has no tracks to end */
+	if (p < q->pattern_slots && ((q->patterns[p].own_ends >> ch) & 1)) {
+		const struct tabby_song_pattern *pat = &q->patterns[p];
+
+		for (; ch < pat->width && row < (uint32_t)pat->rows; row++)
+			if (!tabby_song_cell_empty(&pat->cells[(size_t)row * pat->width + ch]))
+				return 0;
+		return 1;
+	}
 	if (tn < 0)
-		return p < q->pattern_slots && !q->patterns[p].edited;
+		return 1;
 	return !track_entry(&q->tracks, tn, row, &cmds, &declared, &whole);
 }
 

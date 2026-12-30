@@ -516,6 +516,8 @@ RULE_FILES = $(EDIT_S3M_FILES) \
 EDIT_RESET_CASES = form-back settings
 EDIT_RESET_FILES = $(filter-out tests/player/vectors/p-mod-rwave-% tests/player/vectors/p-mtm-rwave-% \
 	tests/player/vectors/p-xm-rwave-%,$(PLAYER_FILES)) $(EDIT_S3M_FILES) $(EDIT_VECTORS)
+# MO3s made from XMs and ITs whose tracks end in different places
+TRACK_END_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-past-*.mo3 tests/player/mo3-rules/p-mo3-xm-vcv[23]-*.mo3))
 EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go held oom fuzz threads
 # the formats whose samples can be louder than IT's loudest, MDLs, and a few MODs and MTMs for BASS
 VOLUME_FILES = $(sort $(wildcard tests/song/vectors/mod/m01-t-*.mod) $(wildcard tests/song/vectors/mtm/t02-*.mtm) \
@@ -541,6 +543,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 	$(TESTDIR)/edit-test missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
+	$(TESTDIR)/edit-test track-ends $(TRACK_END_FILES)
 	$(TESTDIR)/edit-test long-periods tests/player/mo3-rules/p-mo3-mp-itia-hi-n-m1.mo3
 
 # The build that notices borrowed points the host changed, with every point borrowed
@@ -568,6 +571,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test-asan mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 	$(TESTDIR)/edit-test-asan missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
+	$(TESTDIR)/edit-test-asan track-ends $(TRACK_END_FILES)
 	$(TESTDIR)/edit-test-asan long-periods tests/player/mo3-rules/p-mo3-mp-itia-hi-n-m1.mo3
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)

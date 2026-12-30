@@ -28,6 +28,7 @@ struct tabby_staged_pattern {
 	/* built by prepare: the cells the sequence gets, no wider than needed */
 	uint32_t width;
 	struct tabby_song_cell *cells;
+	uint64_t own_ends;              /* struct tabby_song_pattern's */
 };
 
 struct tabby_staged_sample {

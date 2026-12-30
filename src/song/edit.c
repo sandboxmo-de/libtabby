@@ -608,6 +608,40 @@ static int same_pattern(const tabby_song_sequence *q, const struct tabby_staged_
 	return 1;
 }
 
+/* An MO3's channels whose tracks end at their last filled cell from now on: the ones whose
+ * cells the edit changes. A track's end counts under the BASS rules, and an MO3 with the same
+ * cells has it there. */
+static int find_own_ends(tabby_edit *e, struct tabby_staged_pattern *s)
+{
+	const tabby_song_sequence *q = e->q;
+	const struct tabby_song_pattern *was = s->pattern < q->pattern_slots ? &q->patterns[s->pattern] : NULL;
+	struct tabby_itr_pattern pat;
+	const int convert = was && was->rows >= 0 && s->form != was->form;
+	uint32_t r, c;
+
+	s->own_ends = ~(uint64_t)0;
+	if (!was || was->rows < 0)
+		return TABBY_SONG_OK;
+	if (convert && tabby_itr_derive_pattern(q, s->pattern, &e->mem, &pat) != TABBY_SONG_OK)
+		return TABBY_SONG_ERR_NOMEM;
+	s->own_ends = was->own_ends;
+	for (c = 0; c < GRID; c++)
+		for (r = 0; r < s->rows && !((s->own_ends >> c) & 1); r++) {
+			struct tabby_song_cell cell;
+
+			memset(&cell, 0, sizeof(cell));
+			if (convert && r < (uint32_t)pat.rows && c < pat.width)
+				tabby_itr_to_cell(&pat.cells[(size_t)r * pat.width + c], &cell);
+			else if (!convert && r < (uint32_t)was->rows)
+				tabby_song_cell_get(q, s->pattern, r, c, &cell);
+			if (memcmp(&cell, &s->grid[(size_t)r * GRID + c], sizeof(cell)) != 0)
+				s->own_ends |= (uint64_t)1 << c;
+		}
+	if (convert)
+		tabby_itr_free_pattern(&e->mem, &pat);
+	return TABBY_SONG_OK;
+}
+
 /* Checks one staged pattern and makes the cells the sequence gets */
 static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 {
@@ -632,6 +666,10 @@ static int build_pattern(tabby_edit *e, struct tabby_staged_pattern *s)
 	s->same = same_pattern(e->q, s);
 	if (s->same)
 		s->width = e->q->patterns[s->pattern].width;
+	else if (format == TABBY_SONG_FORMAT_MO3 && find_own_ends(e, s) != TABBY_SONG_OK) {
+		s->width = 0;
+		return TABBY_SONG_ERR_NOMEM;
+	}
 	if (!s->width)
 		return TABBY_SONG_OK;
 	s->cells = (struct tabby_song_cell *)tabby_song_mem_alloc(&e->q->mem, cell_bytes(s->rows, s->width));
@@ -672,8 +710,10 @@ static int build_table(tabby_edit *e)
 		p->width = s->width;
 		p->cells = s->cells;
 		p->form = (uint8_t)(s->removed ? TABBY_FORM_SOURCE : s->form);
-		if (!s->same)
+		if (!s->same) {
 			p->edited = 1;
+			p->own_ends = s->own_ends;
+		}
 	}
 	return TABBY_SONG_OK;
 }

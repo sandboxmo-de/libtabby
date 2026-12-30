@@ -528,6 +528,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME edit-s3m-pans COMMAND tabby-edit-test s3m-pans ${TABBY_S3M_PAN_FILES})
 		file(GLOB TABBY_MOD_PERIOD_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-range-*.mod)
 		add_test(NAME edit-mod-periods COMMAND tabby-edit-test mod-periods ${TABBY_MOD_PERIOD_FILES})
+		file(GLOB TABBY_TRACK_END_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-past-*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-vcv[23]-*.mo3)
+		list(SORT TABBY_TRACK_END_FILES)
+		add_test(NAME edit-track-ends COMMAND tabby-edit-test track-ends ${TABBY_TRACK_END_FILES})
 		add_test(NAME edit-missing-e9 COMMAND tabby-edit-test missing-e9
 			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-mtm-e9-3-e91.mtm)
 		add_executable(tabby-live-test tests/player/live-test.c)
