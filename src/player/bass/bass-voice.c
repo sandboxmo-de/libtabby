@@ -2134,8 +2134,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				ch->mem_g = p;
 		}
 		end_vc_vibrato(ch);
-		/* it waits on tick 0 while an SDx holds the note back */
-		if (moving && !ch->gxx_waits) {
+		/* an S3M's or IT's waits on tick 0 while an SDx holds the note back */
+		if (moving && (ft || !ch->gxx_waits)) {
 			porta_to(en, ch, 4 * ((fl & BASS_FMT_GXXSHARES) ? ch->mem_ef : ch->mem_g));
 		}
 		break;
@@ -3097,7 +3097,7 @@ static void look_at_effects(struct bass_engine *en, struct bass_chan *ch, const 
 		const int cmd = c->cmd[i][0], p = c->cmd[i][1];
 
 		/* the volume column's in an S3M's cell that an SDx held back leaves the note to start */
-		if ((cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL) && (it || !ch->delay))
+		if ((cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL) && !(is_s3m(en) && ch->delay))
 			e->porta = 1;
 		if (cmd == BC_OFFSET) {
 			if (p)
