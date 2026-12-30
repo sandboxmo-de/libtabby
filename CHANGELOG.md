@@ -84,5 +84,9 @@ play as before.
 - Under BASS 1.8's rules, a key off or a cut with a Qxy on a note held through
   `tabby_player_rebind()` could read past the old song's instruments, and what the next slide
   played depended on what it found there.
+- An XM envelope whose loop ends on the second of two nodes at the same tick could get a different value
+  there from one kind of processor to another.
+- Under the BASS rules, a very high pitch envelope in an MO3 together with a sample's auto-vibrato could
+  take a period past what an int holds.
 - Pitches and levels that the importers and edits work out no longer depend on the C library's
   math functions.
