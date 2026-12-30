@@ -43,7 +43,8 @@
  *   edit-test resend FILE...         the whole song sent back in edits, and its samples in other slots
  *   edit-test past-bank FILE...      an MO3's samples past the end of its bank
  *   edit-test fuzz FILE...           random edits while playing
- *   edit-test threads FILE...        edits on one thread, renders on two others (RT_THREADS) */
+ *   edit-test threads FILE...        edits on one thread, renders on two others (RT_THREADS)
+ *   edit-test let-go-threads FILE... points taken back and lent again beside two renders (RT_THREADS) */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -6908,6 +6909,177 @@ static void threads(int n, char **files)
 		printf(" %lu", pairs[m / 3][m % 3]);
 	printf("\n");
 }
+
+static void *read_file(const char *path, size_t *size)
+{
+	FILE *f = fopen(path, "rb");
+	static unsigned char at[1 << 24];
+	void *d;
+
+	if (!f)
+		return NULL;
+	*size = fread(at, 1, sizeof(at), f);
+	fclose(f);
+	d = malloc(*size + 1);
+	return d ? memcpy(d, at, *size) : NULL;
+}
+
+/* A player, and maybe a pool that follows it, for one thread */
+struct lt_side { tabby_player *p; tabby_preview *pool; };
+
+static void *lt_render(void *arg)
+{
+	struct lt_side *s = arg;
+	float buf[2 * 256];
+	int stop = 0;
+
+	while (!stop) {
+		pthread_rwlock_rdlock(&lock);
+		stop = quit;
+		if (tabby_player_render(s->p, buf, 256, TABBY_PLAYER_FLOAT) < 256)
+			tabby_player_seek(s->p, 0, 0, TABBY_SEEK_RESET);
+		if (s->pool)
+			tabby_preview_render(s->pool, buf, 256, TABBY_PLAYER_FLOAT);
+		pthread_rwlock_unlock(&lock);
+	}
+	return NULL;
+}
+
+static unsigned long lt_kept, lt_stopped, lt_lent, lt_edits, lt_changed;
+
+/* Lets go of these points wherever the bank has them; 1 if it had */
+static int lt_go(const tabby_song_sequence *q, const void *points, int how)
+{
+	tabby_song_bank *b = tabby_song_sequence_bank(q);
+	uint32_t i;
+	int had = 0;
+
+	pthread_rwlock_wrlock(&lock);
+	for (i = 1; i <= tabby_song_bank_count(b); i++)
+		if (tabby_song_bank_ownership(b, i) == TABBY_POINTS_BORROWED && tabby_song_bank_sample(b, i)->data == points) {
+			tabby_song_bank_let_go(b, i, how);
+			had = 1;
+		}
+	pthread_rwlock_unlock(&lock);
+	return had;
+}
+
+static void lt_note(struct lt_side *s, const tabby_song_sequence *q)
+{
+	struct tabby_note n;
+	uint32_t id, count = tabby_song_bank_count(tabby_song_sequence_bank(q));
+
+	memset(&n, 0, sizeof(n));
+	n.size = sizeof(n);
+	n.channel = TABBY_LANE_AUTO;
+	n.cell.note = (uint16_t)(TABBY_NOTE_FIRST + 40 + draw() % 40);
+	n.cell.instrument = (uint16_t)(1 + draw() % (count ? count : 1));
+	pthread_rwlock_wrlock(&lock);
+	tabby_preview_note_on(s->pool, &n, &id);
+	pthread_rwlock_unlock(&lock);
+}
+
+/* Lent sample points taken back, changed, and lent again on this thread, with random edits in
+ * between, while two others render: a player with a preview pool that follows it, and a second
+ * player on the same song */
+static void let_go_threads(int n, char **files)
+{
+	static const int sets[] = { TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18, TABBY_SONG_RULES_IT };
+	int i, m, k, songs = 0;
+
+	for (i = 0; i < n && !bad; i++) {
+		const int a = i % 3, b = i / 3 % 3;
+		struct tabby_song plain, song;
+		struct tabby_preview_options vo;
+		struct tabby_song_options so;
+		struct lender l;
+		struct lt_side s[2];
+		pthread_t t[2];
+		size_t size = 0;
+		void *d = read_file(files[i], &size);
+
+		tabby_song_options_default(&so);
+		so.ruleset = sets[a];
+		if (!d || tabby_song_import(d, size, &so, &plain) != TABBY_SONG_OK) {
+			free(d);
+			continue;
+		}
+		if (lender_make(&l, plain.bank) != 0)
+			abort();
+		tabby_song_release(&plain);
+		so.borrow = lender_borrow;
+		so.borrow_user = &l;
+		CHECK(tabby_song_import(d, size, &so, &song) == TABBY_SONG_OK, "%s: lent", files[i]);
+		free(d);
+		memset(s, 0, sizeof(s));
+		s[0].p = player_on(&song, sets[a], -1, NULL);
+		s[1].p = player_on(&song, sets[b], -1, NULL);
+		tabby_preview_options_default(&vo);
+		vo.ruleset = sets[a];
+		vo.voices = 8;
+		if (!s[0].p || !s[1].p || tabby_preview_create(&s[0].pool, &vo) != TABBY_PLAYER_OK || !l.count)
+			goto next;
+		tabby_preview_follow(s[0].pool, s[0].p);
+		songs++;
+		quit = 0;
+		for (k = 0; k < 2; k++)
+			pthread_create(&t[k], NULL, lt_render, &s[k]);
+		for (m = 0; m < 40; m++) {
+			struct lent_sample *p = &l.s[draw() % l.count];
+			const uint32_t have = tabby_song_bank_count(tabby_song_sequence_bank(song.sequence));
+			const uint32_t flags = (p->flags & TABBY_SAMPLE_16BIT ? TABBY_DATA_16BIT : 0)
+				| (p->flags & TABBY_SAMPLE_STEREO ? TABBY_DATA_STEREO : 0);
+			const int how = draw() % 2 ? TABBY_LET_GO_STOP : TABBY_LET_GO_KEEP;
+			tabby_edit *e;
+
+			lt_note(&s[0], song.sequence);
+			if (draw() % 4 == 0) {
+				if (random_edit(&e, song.sequence) == 0 && tabby_edit_apply(e, write_lock, unlock, NULL) == TABBY_SONG_OK)
+					lt_edits++;
+				tabby_preview_collect(s[0].pool);
+				continue;
+			}
+			if (!p->points)
+				continue;
+			if (draw() % 3 == 0) {
+				/* taken back and changed, and the sample stays silent */
+				if (lt_go(song.sequence, p->points, how))
+					how == TABBY_LET_GO_STOP ? lt_stopped++ : lt_kept++;
+				lender_change(&l, (uint32_t)(p - l.s) + 1), lt_changed++;
+				continue;
+			}
+			/* changed in place: prepare, let go, change, commit */
+			if (tabby_edit_begin(&e, song.sequence) != TABBY_SONG_OK)
+				abort();
+			tabby_edit_sample_borrow(e, 1 + draw() % (have ? have : 1), p->points, p->frames, flags);
+			if (tabby_edit_prepare(e) == TABBY_SONG_OK) {
+				if (lt_go(song.sequence, p->points, how))
+					how == TABBY_LET_GO_STOP ? lt_stopped++ : lt_kept++;
+				lender_change(&l, (uint32_t)(p - l.s) + 1), lt_changed++;
+				pthread_rwlock_wrlock(&lock);
+				tabby_edit_commit(e);
+				pthread_rwlock_unlock(&lock);
+				lt_lent++;
+			}
+			tabby_edit_end(e);
+		}
+		pthread_rwlock_wrlock(&lock);
+		quit = 1;
+		pthread_rwlock_unlock(&lock);
+		for (k = 0; k < 2; k++)
+			pthread_join(t[k], NULL);
+next:
+		tabby_preview_destroy(s[0].pool);
+		for (k = 0; k < 2; k++)
+			tabby_player_destroy(s[k].p);
+		tabby_song_release(&song);
+		lender_free(&l);
+	}
+	CHECK(songs && lt_kept && lt_stopped && lt_lent, "%d songs, %lu and %lu let go, %lu lent again", songs, lt_kept, lt_stopped,
+		lt_lent);
+	printf("     %d songs: %lu let go and kept, %lu stopped, %lu changed, %lu lent again, %lu random edits\n", songs, lt_kept,
+		lt_stopped, lt_changed, lt_lent, lt_edits);
+}
 #endif
 
 /* ------------------------------------------------------------------------ */
@@ -9464,7 +9636,7 @@ int main(int argc, char **argv)
 		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
-		{ "threads", threads },
+		{ "threads", threads }, { "let-go-threads", let_go_threads },
 #endif
 	};
 	size_t i;

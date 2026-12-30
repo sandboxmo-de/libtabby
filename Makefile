@@ -563,11 +563,20 @@ $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADE
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \
 		tests/player/edit-test.c $(SRCS) $(SAMEBITS_SRCS) -lm
 
-# Only a few files: making a player takes minutes on some of the others this way
+# The songs for the thread tests, each of which plays for a while. Making a player takes minutes on
+# some of the others with TSan. The large groups of XMs that go through one rule's values add
+# nothing for the threads, so only the ones in RULE_FILES are here. All of them run with
+#   make check-edit-tsan THREAD_FILES='$(ALL_THREAD_FILES)'
+# and check-live, check-live-tsan and check-live-tsan-long take the same.
+ALL_THREAD_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/player/vectors/*.xm) \
+	$(wildcard tests/song/vectors/mod/m02*.mod) $(wildcard tests/song/vectors/s3m/s1*.s3m)
+XM_VALUE_GROUPS = ami arp arp2 fail first gh gh3 ghn gliss hold left2 low miss miss9 mk prepan range rwave vcs
+THREAD_FILES = $(filter-out $(addsuffix -%,$(addprefix tests/player/vectors/p-xm-,$(XM_VALUE_GROUPS))),$(ALL_THREAD_FILES)) \
+	$(filter %.xm,$(RULE_FILES))
+LET_GO_THREAD_FILES = $(RULE_FILES) $(EDIT_VECTORS)
 check-edit-tsan: $(TESTDIR)/edit-test-tsan
-	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/edit-test-tsan threads $(wildcard tests/player/vectors/*.it) \
-		$(wildcard tests/player/vectors/*.xm) $(wildcard tests/song/vectors/mod/m02*.mod) \
-		$(wildcard tests/song/vectors/s3m/s1*.s3m)
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/edit-test-tsan threads $(THREAD_FILES)
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/edit-test-tsan let-go-threads $(LET_GO_THREAD_FILES)
 
 # Transport, recorded notes and the preview pool (tabby/player.h, tabby/preview.h) with every
 # player: the rows of each mode, a looped pattern against orders of it, rows played one by one
@@ -577,13 +586,9 @@ LIVE_CASES = transport loop rows states record notes note-fuzz preview beside po
 $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/live-test.c libtabby.a -lm
 
-# Fewer files for the threads: each plays for a while
-LIVE_THREAD_FILES = $(wildcard tests/player/vectors/*.it) $(wildcard tests/player/vectors/*.xm) \
-	$(wildcard tests/song/vectors/mod/m02*.mod) $(wildcard tests/song/vectors/s3m/s1*.s3m)
-
 check-live: $(TESTDIR)/live-test
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test $$c $(PLAYER_FILES) || exit 1; done
-	$(TESTDIR)/live-test threads $(LIVE_THREAD_FILES)
+	$(TESTDIR)/live-test threads $(THREAD_FILES)
 
 # Memory of a pool and what its render calls cost
 bench-live: $(TESTDIR)/live-test
@@ -605,10 +610,10 @@ $(TESTDIR)/live-test-tsan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTD
 # lock for as long as the system lets it, so the songs play about ten times as far. That takes
 # most of a day.
 check-live-tsan: $(TESTDIR)/live-test-tsan
-	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan turns $(LIVE_THREAD_FILES)
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan turns $(THREAD_FILES)
 
 check-live-tsan-long: $(TESTDIR)/live-test-tsan
-	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan threads $(LIVE_THREAD_FILES)
+	TSAN_OPTIONS=halt_on_error=1 $(TESTDIR)/live-test-tsan threads $(THREAD_FILES)
 
 # The player's checks under AddressSanitizer and UndefinedBehaviorSanitizer. Not part of check,
 # for the time it takes.
