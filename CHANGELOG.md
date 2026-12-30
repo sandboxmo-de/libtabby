@@ -4,6 +4,20 @@ libtabby is still at 0.x, so any release can break a host's source or change its
 section says what did, and what a host has to do about it. The ABI isn't stable either: build
 the host against the headers of the libtabby it links.
 
+## Unreleased
+
+### Playback under the BASS rules
+
+- XM, MOD, and MTM: at speed 1, 1xx, 2xx, 5xx, 7xy, and Axy no longer remember their value unless the row
+  repeats, and neither does an XM's Pxy.
+- MOD and MTM: slides, glissando, and E9x on a channel with nothing to play have changed. In a MOD,
+  E9x beside or after a number decides which sample a later slide to note starts, and a note
+  without a sample ends the slide.
+- XM: a number beside a key off leaves the count of Rxy alone. In an MO3 made from an XM, 1.8 plays
+  the empty rows past the end of a channel's track without the volume column's vibrato.
+- S3M: on a row that SEx repeats, Qxy plays the sample again at the start of each repeat, also with a
+  y of 0 and after a note cut.
+
 ## 0.1.0 (2026-12-30)
 
 ### Breaking changes

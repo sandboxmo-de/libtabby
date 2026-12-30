@@ -26,6 +26,7 @@
  *   edit-test ignored-notes FILE... an MO3's note values past the ordinary notes, kept through edits
  *   edit-test s3m-pans FILE...       the pans of an S3M's volume column, typed and in the IT form
  *   edit-test mod-periods FILE...    a MOD's periods above BASS's highest note, in the IT form
+ *   edit-test missing-e9 FILE...     an MTM's E9x after a number without a sample, under the BASS rules
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -9695,11 +9696,54 @@ static void long_periods(int n, char **files)
 		}
 }
 
+/* An E9x on an MTM's channel whose number names no sample of the file, in its cell or before it.
+ * BASS never comes back from that. Here the sample that sounds starts again. */
+static void missing_e9(int n, char **files)
+{
+	static float x[2 * 1024];
+	int i, k, before, tested = 0;
+
+	for (i = 0; i < n; i++)
+		for (k = 1; k < RULES; k++)
+			for (before = 0; before < 2; before++) {
+				struct tabby_song song;
+				struct tabby_player_voice v;
+				struct tabby_song_cell *c;
+				tabby_player *p = open_song(files[i], rules[k].ruleset, 0, &song);
+				tabby_edit *e;
+				int m, on, back = 0;
+				uint32_t last = 0;
+
+				if (!p)
+					continue;
+				tabby_edit_begin(&e, song.sequence);
+				c = tabby_edit_pattern(e, 0, 64, TABBY_FORM_SOURCE);
+				memset(c, 0, 64 * 64 * sizeof(*c));
+				c[0].note = TABBY_NOTE_FIRST + 48;
+				c[0].instrument = 1;
+				c[(before ? 1 : 2) * 64].instrument = 60;
+				c[2 * 64].type[1] = TABBY_CMD_MOD_FX + 14;
+				c[2 * 64].param[1] = 0x90;
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the cells", files[i]);
+				for (m = 0; m < 18; m++) {
+					tabby_player_render(p, x, 882, TABBY_PLAYER_FLOAT);
+					on = look(p, &v, 1) == 1;
+					back += on && v.position < last;
+					last = on ? v.position : 0;
+				}
+				CHECK(back == 1, "%s %s, %d: started again %d times", files[i], rules[k].name, before, back);
+				tested++;
+				tabby_player_destroy(p);
+				tabby_song_release(&song);
+			}
+	CHECK(tested == n * 4, "%d of %d songs", tested, n * 4);
+}
+
 int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

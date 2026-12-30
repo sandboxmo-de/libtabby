@@ -473,6 +473,12 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 				vcs-f3-500-x-300)
 			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-${f}.xm)
 		endforeach()
+		foreach(f p-mod-e9-3-e91.mod p-mod-e9-7-slid.mod p-mod-gliss-3-top1.mod p-mod-miss-5-a.mod
+				p-mtm-e9-3-e91.mtm p-mtm-smp3-746-old.mtm p-s3m-qrep-3-cutrow-q01.s3m p-s3m-qrep-q02.s3m
+				p-xm-smp-mem-X-s2.xm p-xm-smp2-cnt-offA-R2.xm p-xm-smp2-rep-G.xm)
+			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/case-rules/${f})
+		endforeach()
+		list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-vcv2-gap-e8.mo3)
 		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go held oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_S3M_FILES} ${TABBY_EDIT_VECTORS})
@@ -522,6 +528,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		add_test(NAME edit-s3m-pans COMMAND tabby-edit-test s3m-pans ${TABBY_S3M_PAN_FILES})
 		file(GLOB TABBY_MOD_PERIOD_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-range-*.mod)
 		add_test(NAME edit-mod-periods COMMAND tabby-edit-test mod-periods ${TABBY_MOD_PERIOD_FILES})
+		add_test(NAME edit-missing-e9 COMMAND tabby-edit-test missing-e9
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-mtm-e9-3-e91.mtm)
 		add_executable(tabby-live-test tests/player/live-test.c)
 		set_target_properties(tabby-live-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-live-test PRIVATE src)

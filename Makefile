@@ -506,7 +506,11 @@ RULE_FILES = $(EDIT_S3M_FILES) \
 		left2-gliss-30-300-arr-note left2-trem-21-13-num-2 low-ff-10-vib \
 		miss-missfirst-5-40-7-100 miss9-20-twice mk-note97n-97-notenum \
 		prepan-off-c4-numa range--60-gxx range-200-bare rwave-77-6 vcs-64-104-x-300 \
-		vcs-f3-500-x-300)
+		vcs-f3-500-x-300) \
+	$(addprefix tests/player/case-rules/,p-mod-e9-3-e91.mod p-mod-e9-7-slid.mod p-mod-gliss-3-top1.mod p-mod-miss-5-a.mod \
+		p-mtm-e9-3-e91.mtm p-mtm-smp3-746-old.mtm p-s3m-qrep-3-cutrow-q01.s3m p-s3m-qrep-q02.s3m \
+		p-xm-smp-mem-X-s2.xm p-xm-smp2-cnt-offA-R2.xm p-xm-smp2-rep-G.xm) \
+	tests/player/mo3-rules/p-mo3-xm-vcv2-gap-e8.mo3
 # These compare a player after a reset seek with a new one, so they go without the songs with random
 # waveforms: BASS's random numbers go on after a reset.
 EDIT_RESET_CASES = form-back settings
@@ -536,6 +540,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
+	$(TESTDIR)/edit-test missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
 	$(TESTDIR)/edit-test long-periods tests/player/mo3-rules/p-mo3-mp-itia-hi-n-m1.mo3
 
 # The build that notices borrowed points the host changed, with every point borrowed
@@ -562,6 +567,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test-asan mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
+	$(TESTDIR)/edit-test-asan missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
 	$(TESTDIR)/edit-test-asan long-periods tests/player/mo3-rules/p-mo3-mp-itia-hi-n-m1.mo3
 
 $(TESTDIR)/edit-test-tsan: tests/player/edit-test.c tests/lend.h $(SRCS) $(HEADERS) | $(TESTDIR)
