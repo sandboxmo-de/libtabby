@@ -1443,6 +1443,24 @@ static void state_point(const char *name, const struct tabby_player_options *po,
 	tabby_player_destroy(f);
 }
 
+/* The next file after i that isn't the same song under another name */
+static const char *another_song(int n, char **files, int i)
+{
+	size_t size = 0, size2 = 0;
+	void *a = read_file(files[i], &size), *b = NULL;
+	int j, same = 1;
+
+	for (j = 1; same && j < n; j++) {
+		free(b);
+		b = read_file(files[(i + j) % n], &size2);
+		same = a && b && size == size2 && !memcmp(a, b, size);
+	}
+	free(a);
+	free(b);
+	CHECK(!same, "%s: no other song to load its state", files[i]);
+	return files[(i + j - 1) % n];
+}
+
 static void states(int n, char **files)
 {
 	static const int points[] = { 0, 1, 40, 321, 700 };
@@ -1454,6 +1472,7 @@ static void states(int n, char **files)
 	for (i = 0; whole && i < n; i++) {
 		struct tabby_player_options po;
 		tabby_player *p;
+		const char *other;
 		size_t got;
 
 		defaults(&po);
@@ -1467,8 +1486,9 @@ static void states(int n, char **files)
 		if (got < calls * ST_CALL)
 			continue;
 		tested++;
+		other = another_song(n, files, i);
 		for (k = 0; k < sizeof(points) / sizeof(points[0]); k++)
-			state_point(files[i], &po, whole, points[k], files[(i + 1) % n]);
+			state_point(files[i], &po, whole, points[k], other);
 
 		/* saved during a seek's declick, and with the MIDI log on */
 		{
