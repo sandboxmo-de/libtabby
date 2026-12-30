@@ -59,6 +59,7 @@ struct tabby_staged_instrument {
 	uint32_t n;
 	int removed;
 	int origin;                     /* TABBY_INSTRUMENT_* */
+	int remade;                     /* rec started from the defaults, since the old one was taken out */
 	struct tabby_song_instrument was, rec;  /* as for samples */
 };
 

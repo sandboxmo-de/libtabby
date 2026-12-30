@@ -709,6 +709,7 @@ static void envelope(const uint8_t *e, int shift, int xm, struct tabby_song_inst
 	} else {
 		n = count < 2 ? 2 : count > 25 ? 25 : count;
 		env->nodes = (uint8_t)n;
+		env->filled = (uint8_t)(count < 2 ? 2 - count : 0);
 		env->loop_start = (uint8_t)(e[4] < n ? e[4] : n);
 		env->loop_end = (uint8_t)(e[5] < env->loop_start ? env->loop_start : e[5] > n ? n : e[5]);
 		env->sustain_start = (uint8_t)(e[2] < n ? e[2] : n);

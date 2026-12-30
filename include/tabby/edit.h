@@ -282,10 +282,18 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
  * layout, name_blank and the raw envelopes) belong to the importers and are ignored.
  * An envelope that changes can have 32 nodes, at ticks 0 to 65535 in any order. Its values go
  * up to 64, but an old IT file can have higher ones, so an edit takes them too. The fadeout goes
- * up to 64 * 65535, for the same reason. The loop's two node numbers are fitted to the
- * nodes when one of them or the node count changes, and so are the sustain's. Until then one
- * from a file can be past the last node. The slots past the nodes are the importer's too, and
- * 0 once the count changes.
+ * up to 64 * 65535, for the same reason.
+ *
+ * The node numbers of the loop and the sustain are taken as they are, as a file can have them:
+ * past the last node, or with the end before the start. A program that takes nodes out moves
+ * them itself where it wants them on a node. A slot past the nodes that one of the four names
+ * is taken too, with a tick from 0 to 65535. The others keep what they have, and are 0 once the
+ * node count changes.
+ *
+ * filled can be what a file gives: 0 to 2 with 2 nodes, or else 0. Set it to 0 to make the nodes
+ * that a file lacked real ones for the BASS rules. When the envelope changes and filled is left
+ * as it was, it becomes 0. To put in a record from elsewhere with the same filled as the old one,
+ * take the old one out first with tabby_edit_instrument_remove() in the same edit.
  *
  * Voices follow the envelopes at the next tick, each at the tick it has reached, and
  * the global volume, fadeout, default pan, cutoff, and resonance with them. A pan or filter

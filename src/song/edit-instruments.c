@@ -94,6 +94,7 @@ struct tabby_song_instrument *tabby_edit_instrument(tabby_edit *e, uint32_t n)
 		return NULL;
 	if (s->removed) {
 		s->removed = 0;
+		s->remade = 1;
 		tabby_song_instrument_defaults(&s->rec);
 	}
 	return &s->rec;
@@ -173,63 +174,52 @@ void tabby_edit_instruments_end(tabby_edit *e)
 /* ------------------------------------------------------------------------ */
 /* Prepare: the records */
 
+/* Whether a loop or sustain names slot k, which the IT rules then read past the last node too */
+static int named(const struct tabby_song_envelope *env, int k)
+{
+	return env->loop_start == k || env->loop_end == k || env->sustain_start == k || env->sustain_end == k;
+}
+
 static int same_envelope(const struct tabby_song_envelope *a, const struct tabby_song_envelope *b)
 {
 	int k;
 
-	if (a->nodes != b->nodes || a->loop_start != b->loop_start || a->loop_end != b->loop_end
+	if (a->nodes != b->nodes || a->filled != b->filled || a->loop_start != b->loop_start || a->loop_end != b->loop_end
 	    || a->sustain_start != b->sustain_start || a->sustain_end != b->sustain_end)
 		return 0;
-	for (k = 0; k < a->nodes && k < TABBY_ENV_NODES; k++)
-		if (a->ticks[k] != b->ticks[k] || a->values[k] != b->values[k])
+	for (k = 0; k < TABBY_ENV_NODES; k++)
+		if ((k < a->nodes && (a->ticks[k] != b->ticks[k] || a->values[k] != b->values[k]))
+		    || (k >= a->nodes && named(a, k) && a->ticks[k] != b->ticks[k]))
 			return 0;
 	return 1;
 }
 
-static uint8_t node_in(uint8_t n, uint8_t nodes)
-{
-	return !nodes ? 0 : n < nodes ? n : (uint8_t)(nodes - 1);
-}
-
-/* Fits a loop's or sustain's two node numbers. */
-static void fit_pair(uint8_t *start, uint8_t *end, uint8_t nodes)
-{
-	*start = node_in(*start, nodes);
-	*end = node_in(*end, nodes);
-	if (*end < *start)
-		*end = *start;
-}
-
-/* Checks a changed envelope. The ticks can come in any order, as they do in files, and an
- * old IT instrument has values above 64.
- * Files can also have a loop or sustain past the last node, which stays until one of its
- * numbers or the node count changes. */
-static int tidy_envelope(struct tabby_song_envelope *env, const struct tabby_song_envelope *was)
+/* Checks a changed envelope. The ticks can come in any order, and a loop or sustain can lie
+ * past the last node or end before it starts, as they do in files. An old IT instrument has
+ * values above 64. */
+static int envelope_ok(const struct tabby_song_envelope *env)
 {
 	int k;
 
-	if (env->nodes > TABBY_ENV_NODES)
-		return -1;
-	for (k = 0; k < env->nodes; k++)
-		if (env->ticks[k] < 0 || env->ticks[k] > 65535)
-			return -1;
-	if (env->nodes != was->nodes || env->loop_start != was->loop_start || env->loop_end != was->loop_end)
-		fit_pair(&env->loop_start, &env->loop_end, env->nodes);
-	if (env->nodes != was->nodes || env->sustain_start != was->sustain_start || env->sustain_end != was->sustain_end)
-		fit_pair(&env->sustain_start, &env->sustain_end, env->nodes);
-	return 0;
+	if (env->nodes > TABBY_ENV_NODES || env->filled > (env->nodes == 2 ? 2 : 0))
+		return 0;
+	for (k = 0; k < TABBY_ENV_NODES; k++)
+		if ((k < env->nodes || named(env, k)) && (env->ticks[k] < 0 || env->ticks[k] > 65535))
+			return 0;
+	return 1;
 }
 
-/* The slots past the last node, which the IT rules read for a loop that's there: as they were
- * while the count is the same, and 0 with another */
+/* The slots past the last node that no loop or sustain names: as they were while the count is
+ * the same, and 0 with another */
 static void set_unused_slots(struct tabby_song_envelope *env, const struct tabby_song_envelope *was)
 {
 	int k;
 
-	for (k = env->nodes; k < TABBY_ENV_NODES; k++) {
-		env->ticks[k] = env->nodes == was->nodes ? was->ticks[k] : 0;
-		env->values[k] = env->nodes == was->nodes ? was->values[k] : 0;
-	}
+	for (k = env->nodes; k < TABBY_ENV_NODES; k++)
+		if (!named(env, k)) {
+			env->ticks[k] = env->nodes == was->nodes ? was->ticks[k] : 0;
+			env->values[k] = env->nodes == was->nodes ? was->values[k] : 0;
+		}
 }
 
 /* Everything that's heard but the maps, the envelopes and the fadeout */
@@ -277,11 +267,12 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, str
 	if (memcmp(s.sample_map, was->sample_map, sizeof(s.sample_map)) != 0)
 		edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_MAP;
 	for (k = 0; k < 3; k++) {
-		s.env[k].filled = was->env[k].filled;
 		if (!same_envelope(&s.env[k], &was->env[k])) {
-			if (tidy_envelope(&s.env[k], &was->env[k]) != 0)
+			/* other nodes are all real, unless the host says otherwise */
+			if (s.env[k].filled == (st->remade ? 0 : was->env[k].filled))
+				s.env[k].filled = 0;
+			if (!envelope_ok(&s.env[k]))
 				return TABBY_SONG_ERR_ARGUMENT;
-			s.env[k].filled = 0;
 			edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_ENVELOPE << k;
 		}
 		set_unused_slots(&s.env[k], &was->env[k]);

@@ -10,6 +10,11 @@ the host against the headers of the libtabby it links.
 
 - `struct tabby_player_position` has a new field at its end, `restarts`, so programs have to be built
   again with the new header.
+- An edited envelope keeps the loop and sustain it's given, also past the last node or with the end before
+  the start. 0.1.0 fitted them to the nodes whenever one of the numbers or the node count changed. A
+  program that takes nodes out has to move them itself.
+- `filled` in an envelope counts in an edit: a changed one is refused above 2, or above 0 without exactly
+  two nodes, where 0.1.0 ignored it.
 
 ### New
 
@@ -17,8 +22,17 @@ the host against the headers of the libtabby it links.
   end, or how often a looped pattern has started again. It works under every rule set, and saved states
   have it.
 
+### Edits take what an import gives
+
+- Envelope loops and sustains past the last node, with the tick of the slot they name, so an instrument
+  that's copied to another slot sounds the same there.
+- An envelope's `filled`. At 0 the nodes that a file lacked are real ones for the BASS rules, which they
+  weren't while the rest of the envelope stayed as it was.
+
 ### Playback under the BASS rules
 
+- An edit of an instrument in an MO3 made from an IT leaves its envelopes with fewer than two nodes as short
+  as they are.
 - On 1.8, an edited channel of an MO3 pattern ends at its last filled cell, as in an MO3 that has these
   cells from the start. In 0.1.0 it kept the end it had in the file.
 - XM, MOD, and MTM: at speed 1, 1xx, 2xx, 5xx, 7xy, and Axy no longer remember their value unless the row

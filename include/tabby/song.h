@@ -720,11 +720,14 @@ void tabby_song_bank_let_go(tabby_song_bank *b, uint32_t n, int how);
 
 struct tabby_song_envelope {
 	uint8_t nodes;            /* 0..32 */
+	/* node numbers. A file can have them past the last node, or an end before its start. The
+	 * IT rules then use the tick in that slot, or 0 past the last slot. Under the BASS
+	 * rules a loop or sustain that ends there never runs. */
 	uint8_t loop_start, loop_end;
 	uint8_t sustain_start, sustain_end;
-	uint8_t filled;           /* IT: how many of the nodes the file doesn't have. One with fewer
-	                             than two is filled up to that, and the BASS rule sets leave
-	                             those out until an edit changes the envelope. */
+	uint8_t filled;           /* how many of the nodes the file doesn't have, the last ones. An IT
+	                             envelope with fewer than two is filled up to that, and the BASS
+	                             rule sets leave those out. 0 to 2 with 2 nodes, or else 0. */
 	int32_t ticks[TABBY_ENV_NODES];
 	uint8_t values[TABBY_ENV_NODES];
 };

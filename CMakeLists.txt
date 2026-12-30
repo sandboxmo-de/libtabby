@@ -478,7 +478,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 				p-xm-smp-mem-X-s2.xm p-xm-smp2-cnt-offA-R2.xm p-xm-smp2-rep-G.xm)
 			list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/case-rules/${f})
 		endforeach()
-		list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-vcv2-gap-e8.mo3)
+		list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-vcv2-gap-e8.mo3
+			${PROJECT_SOURCE_DIR}/tests/song/vectors/it/h23-old-layout.it)
 		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go held oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_S3M_FILES} ${TABBY_EDIT_VECTORS})
