@@ -299,7 +299,7 @@ struct it_player {
 	int32_t repeats;
 	uint32_t cur_order, cur_row, cur_pattern;
 	uint32_t next_order, next_row, break_row;
-	uint32_t wraps;
+	uint32_t wraps;            /* struct tabby_player_position's restarts */
 	int loop_running;
 	uint32_t step_from;        /* UINT32_MAX none */
 	/* playing only for the flow: the channels the current row's ticks look at,

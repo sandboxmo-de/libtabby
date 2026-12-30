@@ -1004,9 +1004,10 @@ void tabby_player_position(const tabby_player *p, struct tabby_player_position *
 		pos->frames = p->it->delivered;
 		pos->tick = p->it->start_count > 0 ? p->it->start_count - 1 : 0;
 		pos->section_offset = p->it->section_offset;
+		pos->restarts = p->it->wraps;
 		return;
 	}
-	bass_player_position(p->bass, &pos->order, &pos->row);
+	bass_player_position(p->bass, &pos->order, &pos->row, &pos->restarts);
 	pos->frames = bass_player_delivered(p->bass);
 }
 

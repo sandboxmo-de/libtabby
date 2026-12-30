@@ -11,6 +11,7 @@
  *   live-test loop FILE...        a pattern looped n times against n + 1 orders of it
  *   live-test rows FILE...        a pattern stepped a row at a time against the song
  *   live-test states FILE...      IT saved states in every mode
+ *   live-test restarts FILE...    how often songs and patterns have started over
  *   live-test record FILE...      a note recorded on a stopped player against a song that
  *                                 holds only that cell
  *   live-test notes FILE...       ids, new note actions and the ways to end a recorded note
@@ -2795,13 +2796,279 @@ static void bench(int n, char **files)
 	}
 }
 
+/* ------------------------------------------------------------------------ */
+/* How often playback has started over */
+
+/* A song of tests/player/restarts, played from an order or with a pattern that loops, and an
+ * order it goes to later. The seconds at which the count goes up were measured on the original
+ * engine, up to at most 1.5 ms. */
+#define RESTARTS_RATE 48000
+#define RESTARTS_STEP 48
+
+struct restarts {
+	const char *song;
+	int pattern, start;        /* pattern -1 plays the song from order start */
+	double at;                 /* 0 for no other order */
+	int order;
+	double up[12];
+};
+
+static const struct restarts restart_rows[] = {
+	{ "top.it", -1, 0, 0, 0, { 2.40, 4.80 } },
+	{ "one.it", -1, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 } },
+	{ "skips.it", -1, 0, 0, 0, { 1.60, 3.20, 4.80 } },
+	{ "middle.it", -1, 0, 0, 0, { 1.60, 3.20, 4.80 } },
+	{ "break.it", -1, 0, 0, 0, { 1.32, 2.45, 3.57, 4.70, 5.82 } },
+	{ "forward.it", -1, 0, 0, 0, { 1.07, 2.15, 3.22, 4.30, 5.37 } },
+	{ "pastend.it", -1, 0, 0, 0, { 1.32, 2.65, 3.97, 5.30 } },
+	{ "toend.it", -1, 0, 0, 0, { 1.32, 2.65, 3.97, 5.30 } },
+	{ "loops.it", -1, 0, 0, 0, { 2.40, 4.80 } },
+	{ "loopmid.it", -1, 0, 0, 0, { 2.27, 4.55 } },
+	{ "jump0.it", -1, 0, 0, 0, { 0 } },
+	{ "jump1.it", -1, 0, 0, 0, { 0 } },
+	{ "self.it", -1, 0, 0, 0, { 0 } },
+	{ "both.it", -1, 0, 0, 0, { 0 } },
+	{ "restart0.mod", -1, 0, 0, 0, { 7.68 } },
+	{ "restart127.mod", -1, 0, 0, 0, { 7.68 } },
+	{ "restart1.mod", -1, 0, 0, 0, { 0 } },
+	{ "restart1.xm", -1, 0, 0, 0, { 0 } },
+	{ "restart2.xm", -1, 0, 0, 0, { 0 } },
+	{ "restart9.xm", -1, 0, 0, 0, { 3.84, 7.68, 11.52 } },
+	{ "top.it", -1, 1, 0, 0, { 1.60, 4.00 } },
+	{ "top.it", -1, 2, 0, 0, { 0.80, 3.20, 5.60, 8.00, 10.40 } },
+	{ "middle.it", -1, 1, 0, 0, { 0.80, 2.40, 4.00, 5.60 } },
+	{ "jump0.it", -1, 1, 0, 0, { 0 } },
+	{ "jump1.it", -1, 1, 0, 0, { 0 } },
+	{ "jump1.it", -1, 2, 0, 0, { 0 } },
+	{ "restart1.mod", -1, 2, 0, 0, { 0 } },
+	{ "restart1.xm", -1, 2, 0, 0, { 0 } },
+	{ "top.it", -1, 0, 1.00, 2, { 1.80, 4.20, 6.60, 9.00, 11.40 } },
+	{ "top.it", -1, 0, 3.00, 0, { 2.40, 5.40, 7.80, 10.20 } },
+	{ "jump1.it", -1, 0, 1.00, 2, { 0 } },
+	{ "top.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 } },
+	{ "jump1.it", 0, 0, 0, 0, { 0.80, 1.60, 2.40, 3.20, 4.00 } },
+	{ "loopmid.it", 0, 0, 0, 0, { 1.47, 2.95, 4.42, 5.90 } },
+	{ "forward.it", 0, 0, 0, 0, { 0.27, 0.55, 0.82, 1.10, 1.37 } },
+	{ "top.it", 1, 0, 1.00, 2, { 0.80, 1.80, 4.20, 6.60, 9.00 } },
+};
+
+static const char *restarts_file(const char *name, int n, char **files)
+{
+	int i;
+
+	for (i = 0; i < n; i++) {
+		const size_t a = strlen(files[i]), b = strlen(name);
+
+		if (a > b && files[i][a - b - 1] == '/' && !strcmp(files[i] + a - b, name))
+			return files[i];
+	}
+	CHECK(0, "%s isn't among the files", name);
+	return NULL;
+}
+
+static uint32_t restarts_of(const tabby_player *p)
+{
+	struct tabby_player_position pos;
+
+	tabby_player_position(p, &pos);
+	return pos.restarts;
+}
+
+static void play_on(tabby_player *p, double seconds)
+{
+	static float x[2 * RESTARTS_STEP];
+	int i;
+
+	for (i = 0; i < (int)(seconds * 1000 + 0.5); i++)
+		tabby_player_render(p, x, RESTARTS_STEP, TABBY_PLAYER_FLOAT);
+}
+
+static void restarts_row(const struct restarts *t, const char *file, int ruleset, int mode)
+{
+	static float x[2 * RESTARTS_STEP];
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_player *p, *q;
+	int ms, end = 12000, seen = 0;
+	uint32_t was = 0;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK) {
+		CHECK(0, "%s: no import", file);
+		return;
+	}
+	options(&po, ruleset);
+	po.rate = RESTARTS_RATE;
+	po.loops = -1;
+	p = player_on(&song, &po);
+	q = player_on(&song, &po);
+	CHECK(p && q, "%s: no player", file);
+	if (t->pattern >= 0)
+		CHECK(tabby_player_loop_pattern(p, t->pattern, 0, TABBY_SEEK_RESET, -1) == TABBY_PLAYER_OK, "%s: the loop", file);
+	else
+		CHECK(tabby_player_seek(p, t->start, 0, TABBY_SEEK_RESET) == TABBY_PLAYER_OK, "%s: the start", file);
+	if (t->up[0] > 0) {
+		int i;
+
+		for (i = 0; i < 12 && t->up[i] > 0; i++)
+			end = (int)(t->up[i] * 1000) + 100;
+	}
+	for (ms = 0; ms < end; ms++) {
+		struct tabby_player_position pos;
+		uint8_t *state;
+		size_t size;
+
+		if (t->at > 0 && ms == (int)(t->at * 1000 + 0.5))
+			CHECK(tabby_player_seek(p, t->order, 0, mode) == TABBY_PLAYER_OK && restarts_of(p) == was,
+				"%s: going to order %d", file, t->order);
+		if (!(ms % 997) && (size = tabby_player_save_state(p, NULL, 0)) > 0) {
+			state = malloc(size);
+			tabby_player_save_state(p, state, size);
+			CHECK(tabby_player_load_state(q, state, size) == TABBY_PLAYER_OK && restarts_of(q) == was, "%s: its state", file);
+			free(state);
+			{ tabby_player *const swap = p; p = q; q = swap; }
+		}
+		tabby_player_render(p, x, RESTARTS_STEP, TABBY_PLAYER_FLOAT);
+		tabby_player_position(p, &pos);
+		if (pos.restarts == was)
+			continue;
+		CHECK(pos.restarts == was + 1 && seen < 12 && t->up[seen] > 0 && ms + 1 >= t->up[seen] * 1000 - 1
+			&& ms + 1 <= t->up[seen] * 1000 + 10, "%s, rules %d, order %d, pattern %d: %u at %d ms", file, ruleset, t->start,
+			t->pattern, (unsigned)pos.restarts, ms + 1);
+		CHECK(pos.row == (strstr(file, "break.it") ? 8 : 0) && pos.order == (pos.order < 0 ? -1 : strstr(file, "skips.it") ? 1 : 0),
+			"%s, rules %d: goes up at order %d, row %d", file, ruleset, pos.order, pos.row);
+		was = pos.restarts;
+		seen++;
+	}
+	CHECK(seen == 12 || !(t->up[seen] > 0), "%s, rules %d, order %d, pattern %d: went up %d times", file, ruleset, t->start,
+		t->pattern, seen);
+	tabby_player_destroy(p);
+	tabby_player_destroy(q);
+	tabby_song_release(&song);
+}
+
+/* What sets the count back, what keeps it, and what doesn't count */
+static void restarts_calls(const char *file, int ruleset)
+{
+	struct tabby_player_options po;
+	struct tabby_song song;
+	tabby_player *p;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK) {
+		CHECK(0, "%s: no import", file);
+		return;
+	}
+	options(&po, ruleset);
+	po.rate = RESTARTS_RATE;
+	po.loops = -1;
+	p = player_on(&song, &po);
+	CHECK(restarts_of(p) == 0, "a new player: %u", (unsigned)restarts_of(p));
+	play_on(p, 5.0);
+	CHECK(restarts_of(p) == 2, "after 5 s: %u", (unsigned)restarts_of(p));
+	tabby_player_set_next_order(p, 1);
+	play_on(p, 1.0);
+	CHECK(restarts_of(p) == 2, "with an order queued: %u", (unsigned)restarts_of(p));
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_CUT);
+	CHECK(restarts_of(p) == 2, "a cut seek to the start: %u", (unsigned)restarts_of(p));
+	play_on(p, 0.5);
+	CHECK(restarts_of(p) == 2, "playing on from there: %u", (unsigned)restarts_of(p));
+	tabby_player_seek(p, 2, 0, TABBY_SEEK_KEEP);
+	tabby_player_lock_order(p, 1);
+	play_on(p, 3.0);
+	CHECK(restarts_of(p) == 2, "with the order locked: %u", (unsigned)restarts_of(p));
+	tabby_player_lock_order(p, 0);
+	play_on(p, 1.0);
+	CHECK(restarts_of(p) == 3, "unlocked again: %u", (unsigned)restarts_of(p));
+	tabby_player_play_row(p, 0, 0);
+	play_on(p, 0.5);
+	CHECK(restarts_of(p) == 3, "a row alone: %u", (unsigned)restarts_of(p));
+	tabby_player_loop_pattern(p, 1, 0, TABBY_SEEK_KEEP, -1);
+	CHECK(restarts_of(p) == 0, "a pattern that loops: %u", (unsigned)restarts_of(p));
+	play_on(p, 1.0);
+	CHECK(restarts_of(p) == 1, "the pattern's second pass: %u", (unsigned)restarts_of(p));
+	tabby_player_set_next_order(p, 2);
+	play_on(p, 1.0);
+	CHECK(restarts_of(p) == 1, "an order queued behind the pattern: %u", (unsigned)restarts_of(p));
+	tabby_player_stop(p);
+	CHECK(restarts_of(p) == 0, "stopped: %u", (unsigned)restarts_of(p));
+	tabby_player_seek(p, 2, 0, TABBY_SEEK_RESET);
+	play_on(p, 1.0);
+	CHECK(restarts_of(p) == 1, "started at order 2: %u", (unsigned)restarts_of(p));
+	tabby_player_seek(p, 0, 0, TABBY_SEEK_RESET);
+	CHECK(restarts_of(p) == 0, "a reset: %u", (unsigned)restarts_of(p));
+	tabby_player_destroy(p);
+
+	/* the end of a song that doesn't loop any more isn't a new pass, and going on from there keeps the count */
+	po.loops = 1;
+	p = player_on(&song, &po);
+	play_on(p, 6.0);
+	CHECK(tabby_player_ended(p) && restarts_of(p) == 1, "ended: %u", (unsigned)restarts_of(p));
+	tabby_player_seek(p, 1, 0, TABBY_SEEK_KEEP);
+	play_on(p, 0.5);
+	CHECK(restarts_of(p) == 1, "after the end: %u", (unsigned)restarts_of(p));
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
+/* An XM whose F00 starts it again: each time counts, and nothing else does */
+static void restarts_f00(const char *file, int ruleset)
+{
+	struct tabby_player_options po;
+	struct tabby_song song;
+	struct tabby_event ev;
+	tabby_event_ring *ring = NULL;
+	tabby_player *p;
+	uint32_t wraps = 0;
+	int i;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK || tabby_event_ring_create(&ring, 256, NULL) != 0) {
+		CHECK(0, "%s: no import", file);
+		return;
+	}
+	options(&po, ruleset);
+	po.rate = RESTARTS_RATE;
+	po.loops = -1;
+	po.events = ring;
+	p = player_on(&song, &po);
+	for (i = 0; i < 200; i++) {
+		play_on(p, 0.05);
+		while (tabby_event_ring_pop(ring, &ev))
+			wraps += ev.type == TABBY_EVENT_SONG_WRAP;
+	}
+	CHECK(wraps > 1 && restarts_of(p) == wraps, "%s: %u, and %u wraps", file, (unsigned)restarts_of(p), (unsigned)wraps);
+	tabby_player_destroy(p);
+	tabby_event_ring_destroy(ring);
+	tabby_song_release(&song);
+}
+
+static void restarts(int n, char **files)
+{
+	static const int rules[] = { TABBY_SONG_RULES_IT, TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+	size_t i;
+	int k;
+
+	for (k = 0; k < 3; k++) {
+		for (i = 0; i < sizeof(restart_rows) / sizeof(restart_rows[0]); i++) {
+			const char *const file = restarts_file(restart_rows[i].song, n, files);
+
+			if (!file)
+				return;
+			restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_KEEP);
+			if (restart_rows[i].at > 0)
+				restarts_row(&restart_rows[i], file, rules[k], TABBY_SEEK_CUT);
+		}
+		restarts_calls(restarts_file("top.it", n, files), rules[k]);
+		if (rules[k] != TABBY_SONG_RULES_IT)
+			restarts_f00(restarts_file("p-xm-f00.xm", n, files), rules[k]);
+	}
+}
+
 int main(int argc, char **argv)
 {
 	static const struct {
 		const char *name;
 		void (*run)(int, char **);
 	} cases[] = {
-		{ "transport", transport }, { "loop", loop }, { "rows", rows }, { "states", states },
+		{ "transport", transport }, { "loop", loop }, { "rows", rows }, { "restarts", restarts }, { "states", states },
 		{ "record", record }, { "notes", notes }, { "note-fuzz", note_fuzz },
 		{ "preview", preview }, { "beside", beside }, { "pool", pool }, { "oom", oom },
 		{ "pool-fuzz", pool_fuzz }, { "snapshot", snapshot }, { "played", played },

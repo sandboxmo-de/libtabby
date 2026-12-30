@@ -117,12 +117,13 @@ struct bass_player {
 	/* the rows' start frames, for the reported position */
 	uint64_t delivered;
 	uint64_t seek_base;     /* delivered at the last seek */
-	struct { uint64_t frame; int order, row, pattern; } hist[4];
+	struct { uint64_t frame; int order, row, pattern; uint32_t restarts; } hist[4];
 	int nhist;
 	int peak;               /* the most voices at a tick since a seek or stop */
 
 	/* what the last tick did, for events and the play-through seek */
 	int row_started, wrapped;
+	uint32_t restarts;      /* struct tabby_player_position's, as of the last row started */
 
 	/* mute and solo as requested; a render call takes them over */
 	uint64_t mute_req, solo_req;
@@ -263,6 +264,15 @@ static int restart_order(const struct bass_player *bp)
 		return o;
 	o = find_order(bp, o);
 	return o < 0 ? find_order(bp, 0) : o;
+}
+
+/* Whether going on at restart_order() starts the whole song over: not with a restart
+ * position inside the song */
+static int restarts_whole(const struct bass_player *bp)
+{
+	const int o = bp->bs->restart;
+
+	return !o || (find_order(bp, o) < 0 && restart_order(bp) != o);
 }
 
 /* Whether a song with nothing to play from its start still looks for an order at the
@@ -526,6 +536,7 @@ static void record_row(struct bass_player *bp)
 	bp->hist[bp->nhist].order = bp->mode == TABBY_MODE_SONG ? bp->order : -1;
 	bp->hist[bp->nhist].row = bp->row;
 	bp->hist[bp->nhist].pattern = bp->pattern;
+	bp->hist[bp->nhist].restarts = bp->restarts;
 	bp->nhist++;
 	bp->row_started = 1;
 }
@@ -621,6 +632,7 @@ static int steer(struct bass_player *bp)
 		if (bp->passes > 0)
 			bp->passes--;
 		bp->wrapped = 1;
+		bp->restarts++;
 	} else if (bp->locked) {
 		if (order_playable(bp, bp->order))
 			bp->pattern = bp->bs->orders[bp->order];
@@ -705,6 +717,7 @@ static int next_row(struct bass_player *bp)
 				return 0;
 			}
 			bp->wrapped = 1;
+			bp->restarts += (uint32_t)restarts_whole(bp);
 			if (!at_break_row)
 				r = (o == bp->next_order) ? r : 0;
 		}
@@ -937,6 +950,7 @@ static void speed_zero(struct bass_player *bp)
 		start_pattern(bp, 0);
 		bp->passes = passes > 0 ? passes - 1 : passes;
 		bp->wrapped = 1;
+		bp->restarts++;
 	} else if (queued >= 0 || bp->locked) {
 		bass_player_play(bp, queued >= 0 ? queued : order, 0);
 	} else {
@@ -944,6 +958,7 @@ static void speed_zero(struct bass_player *bp)
 			nowhere(bp);
 		bp->loops = (loops > 0) ? loops - 1 : loops;
 		bp->wrapped = 1;
+		bp->restarts++;
 	}
 	bp->delivered = delivered;
 	bp->seek_base = base;
@@ -1458,6 +1473,7 @@ int bass_player_start(struct bass_player *bp, int order, int row)
 	if (e < 0)
 		return e;
 	bp->fresh = 1;
+	bp->restarts = 0;
 	bp->start_order = order;
 	bp->start_row = row;
 	take_gain(bp);
@@ -1485,6 +1501,16 @@ static void history_at(struct bass_player *bp, int order, int row, int pattern)
 	bp->hist[0].order = order;
 	bp->hist[0].row = row;
 	bp->hist[0].pattern = pattern;
+	bp->hist[0].restarts = bp->restarts;
+}
+
+static void restarts_from_0(struct bass_player *bp)
+{
+	int i;
+
+	bp->restarts = 0;
+	for (i = 0; i < bp->nhist; i++)
+		bp->hist[i].restarts = 0;
 }
 
 /* What keep and cut do, apart from where to */
@@ -1519,8 +1545,13 @@ int bass_player_seek(struct bass_player *bp, int order, int row, int cut)
 	if (!position_ok(bp, order, row))
 		return -1;
 	/* after the end, and with POSRESET to (0, 0), BASS does a full reset */
-	if (bp->ended || (cut && !order && !row))
-		return bass_player_start(bp, order, row);
+	if (bp->ended || (cut && !order && !row)) {
+		const uint32_t restarts = bp->restarts;
+		const int e = bass_player_start(bp, order, row);
+
+		bp->restarts = restarts;
+		return e;
+	}
 	leave_tick(bp, cut);
 	set_mode(bp, TABBY_MODE_SONG);
 	bp->next_order = order;
@@ -1543,6 +1574,7 @@ void bass_player_stop(struct bass_player *bp)
 	take_gain(bp);
 	bp->fresh = 0;
 	bp->locked = 0;
+	restarts_from_0(bp);
 	set_mode(bp, TABBY_MODE_IDLE);
 }
 
@@ -1587,6 +1619,7 @@ int bass_player_loop_pattern(struct bass_player *bp, int pattern, int row, int m
 	if (!pattern_ok(bp, pattern, row))
 		return -1;
 	wake(bp);
+	restarts_from_0(bp);
 	set_mode(bp, TABBY_MODE_PATTERN);
 	bp->passes = loops;
 	bp->pattern = pattern;
@@ -1914,10 +1947,11 @@ static int heard(const struct bass_player *bp)
 	return i;
 }
 
-void bass_player_position(const struct bass_player *bp, int *order, int *row)
+void bass_player_position(const struct bass_player *bp, int *order, int *row, uint32_t *restarts)
 {
 	const int i = heard(bp);
 
+	*restarts = i < 0 ? bp->restarts : bp->hist[i].restarts;
 	*order = i < 0 ? 0 : bp->hist[i].order;
 	*row = i < 0 ? 0 : bp->hist[i].row;
 }

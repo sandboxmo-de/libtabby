@@ -6,6 +6,17 @@ the host against the headers of the libtabby it links.
 
 ## Unreleased
 
+### Breaking changes
+
+- `struct tabby_player_position` has a new field at its end, `restarts`, so programs have to be built
+  again with the new header.
+
+### New
+
+- `restarts` in the player's position says how often the song has gone on from its first order after its
+  end, or how often a looped pattern has started again. It works under every rule set, and saved states
+  have it.
+
 ### Playback under the BASS rules
 
 - XM, MOD, and MTM: at speed 1, 1xx, 2xx, 5xx, 7xy, and Axy no longer remember their value unless the row

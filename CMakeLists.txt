@@ -542,6 +542,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			add_test(NAME live-${c} COMMAND tabby-live-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_LIVE_FILES})
 		endforeach()
+		file(GLOB TABBY_RESTART_FILES ${PROJECT_SOURCE_DIR}/tests/player/restarts/*)
+		list(SORT TABBY_RESTART_FILES)
+		add_test(NAME live-restarts COMMAND tabby-live-test restarts ${TABBY_RESTART_FILES}
+			${PROJECT_SOURCE_DIR}/tests/player/vectors/p-xm-f00.xm)
 		add_executable(tabby-play-args-test tests/player/play-args-test.c tools/tabby-play-args.c)
 		set_target_properties(tabby-play-args-test PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF)
 		target_include_directories(tabby-play-args-test PRIVATE src tools)

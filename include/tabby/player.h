@@ -290,7 +290,17 @@ struct tabby_player_position {
 	int tick;                  /* the tick within the row (IT rules; 0 for BASS) */
 	uint64_t section_offset;   /* IT rules: frames from the start of the song section a
 	                              play-through seek replayed to its target; 0 for BASS */
+	uint32_t restarts;         /* how often playback has started over, see below */
 };
+/* *restarts goes up by one when the song has come to the end of its order list, by itself or
+ * with a jump there, and goes on from its first order. It also does each time a pattern that
+ * loops starts again. The new number comes with the first row of the new pass. Jumps to an
+ * order of the list, pattern loops, and a restart position further into the song don't change it,
+ * nor does anything while the order is locked. An F00 that starts an XM or MTM again under the
+ * BASS rules counts like the end of the list.
+ *
+ * It's 0 for a new player, after TABBY_SEEK_RESET and a stop, and when a pattern starts to
+ * loop. Going to another order keeps it, and a saved state has it. */
 void tabby_player_position(const tabby_player *p, struct tabby_player_position *pos);
 
 /* ------------------------------------------------------------------------ */

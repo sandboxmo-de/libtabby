@@ -400,7 +400,7 @@ int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q);
 void bass_player_assets(const struct bass_player *bp, struct tabby_player_assets *a);
 
 /* the row of the last frame delivered */
-void bass_player_position(const struct bass_player *bp, int *order, int *row);
+void bass_player_position(const struct bass_player *bp, int *order, int *row, uint32_t *restarts);
 int bass_player_ended(const struct bass_player *bp);
 /* frames delivered since create or the last seek */
 uint64_t bass_player_delivered(const struct bass_player *bp);

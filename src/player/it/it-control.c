@@ -2538,6 +2538,7 @@ static int steer(struct it_player *ip, struct it_step *st, int entering)
 			if (ip->passes > 0)
 				ip->passes--;
 			st->wrapped = 1;
+			ip->wraps++;
 		}
 		ip->cur_pattern = it_own_pattern(ip, ip->loop_pattern);
 	} else if (ip->locked && !entering) {
@@ -2980,11 +2981,14 @@ static void live_tick(struct it_player *ip)
 static int new_row(struct it_player *ip, struct it_step *st)
 {
 	const int entering = ip->entering;
+	const uint32_t wraps = ip->wraps;
 
 	ip->repeats = 0;
 	ip->entering = 0;
-	if (ip->mode != TABBY_MODE_ROW && walk(ip, st, entering) < 0)
+	if (ip->mode != TABBY_MODE_ROW && walk(ip, st, entering) < 0) {
+		ip->wraps = wraps;
 		return -1;
+	}
 	ip->jumped = 0;
 	st->row_started = 1;
 	st->order = ip->mode == TABBY_MODE_SONG ? (int)ip->cur_order : -1;
@@ -2995,7 +2999,11 @@ static int new_row(struct it_player *ip, struct it_step *st)
 	ip->reported_order = st->order;
 	ip->reported_row = st->row;
 	ip->reported_pattern = ip->mode == TABBY_MODE_SONG ? (int)ip->cur_pattern : ip->loop_pattern;
-	return ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP ? -1 : 0;
+	if (ip->on_row && ip->on_row(ip, st) == IT_ROW_STOP) {
+		ip->wraps = wraps;      /* the song ends here and doesn't start over */
+		return -1;
+	}
+	return 0;
 }
 
 /* The end of a row while idle, or of a row played alone (control 6.5): the count

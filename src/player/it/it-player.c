@@ -918,6 +918,7 @@ void it_player_stop(struct it_player *ip)
 	ip->en.t.extra = 0;
 	ip->locked = 0;
 	ip->cur_row = 0;
+	ip->wraps = 0;
 	enter(ip, TABBY_MODE_IDLE, ip->cur_order, 0);
 }
 
@@ -975,6 +976,7 @@ int it_player_loop_pattern(struct it_player *ip, int pattern, int row, int mode,
 		cut_voices(ip);
 		ip->en.last_moved = -1;
 	}
+	ip->wraps = 0;
 	enter(ip, TABBY_MODE_PATTERN, ip->cur_order, row);
 	ip->loop_pattern = pattern;
 	ip->passes = loops;
