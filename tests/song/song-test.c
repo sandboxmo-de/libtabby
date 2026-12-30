@@ -253,6 +253,31 @@ static int case_tune(void)
 	return 0;
 }
 
+/* C5 speeds up to the largest one, in a sample that an XM song gets from elsewhere, play at
+ * the highest relative note with the highest finetune */
+static int case_top_speed(void)
+{
+	static const uint32_t speeds[] = { 13615000, 4290000000u, 4290700000u, 4294967294u, 4294967295u };
+	static const int rules[] = { TABBY_SONG_RULES_BASS20, TABBY_SONG_RULES_BASS18 };
+	struct tabby_bass_kind kind;
+	struct tabby_song_sample smp;
+	struct tabby_bass_sample out;
+	size_t i, k;
+
+	memset(&kind, 0, sizeof(kind));
+	kind.source = TABBY_SONG_FORMAT_XM;
+	for (k = 0; k < 2; k++)
+		for (i = 0; i < sizeof(speeds) / sizeof(speeds[0]); i++) {
+			memset(&smp, 0, sizeof(smp));
+			smp.origin = TABBY_SONG_FORMAT_IT;
+			smp.c5speed = speeds[i];
+			tabby_bass_sample_record(&kind, rules[k], &smp, &out);
+			/* the finetune with its top bit turned: 120 */
+			CHECK(out.relnote == 127 && out.tune == (120 ^ 0x80));
+		}
+	return 0;
+}
+
 static int case_macro_parse(void)
 {
 	CHECK(tabby_bass_hex_number("") == 0);
@@ -1621,6 +1646,8 @@ int main(int argc, char **argv)
 		case_sha256();
 	else if (strcmp(c, "tune") == 0)
 		case_tune();
+	else if (strcmp(c, "top_speed") == 0)
+		case_top_speed();
 	else if (strcmp(c, "macro_parse") == 0)
 		case_macro_parse();
 	else if (strcmp(c, "api") == 0)
