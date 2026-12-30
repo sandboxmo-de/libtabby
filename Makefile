@@ -245,7 +245,7 @@ $(TESTDIR)/song-test: tests/song/song-test.c tests/lend.h $(DUMP_SRCS) $(DUMP_HE
 	$(CC) $(TABBY_CFLAGS) -Isrc/song -Itools/dump $(CFLAGS) -o $@ tests/song/song-test.c $(DUMP_SRCS) \
 		libtabby.a -lm
 
-SONG_CASES = reader codepage compat_table sha256 tune top_speed macro_parse counting api vectors
+SONG_CASES = reader codepage compat_table sha256 tune top_speed loop_tick macro_parse counting api vectors
 BORROW_CASES = borrow borrow-edit borrow-fuzz
 SONG_VECTORS = it xm s3m mod mo3 669 mtm stm okt ult far mdl psm
 # Fuzzed in full by check-song-fuzz-long, and with fewer cuts and damaged copies by check

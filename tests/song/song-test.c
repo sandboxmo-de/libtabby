@@ -278,6 +278,30 @@ static int case_top_speed(void)
 	return 0;
 }
 
+/* An XM volume envelope whose loop ends on a node at the same tick as the one before: the
+ * slope of the node that goes in front of it has no length to divide by */
+static int case_loop_tick(void)
+{
+	static const uint8_t values[3][3] = { { 64, 10, 63 }, { 10, 64, 10 }, { 30, 30, 30 } };
+	static struct tabby_song_instrument in;
+	struct tabby_song_envelope *const env = &in.env[TABBY_ENV_VOLUME];
+	int i;
+
+	for (i = 0; i < 3; i++) {
+		memset(&in, 0, sizeof(in));
+		in.flags = TABBY_INS_ENV_ON | TABBY_INS_ENV_LOOP;
+		env->nodes = 3;
+		env->ticks[1] = env->ticks[2] = 20;
+		env->values[1] = values[i][0];
+		env->values[2] = values[i][1];
+		env->loop_end = 2;
+		tabby_xm_fix_envelopes(&in);
+		CHECK(env->nodes == 4 && env->ticks[2] == 19 && env->ticks[3] == 20);
+		CHECK(env->values[2] == values[i][2]);
+	}
+	return 0;
+}
+
 static int case_macro_parse(void)
 {
 	CHECK(tabby_bass_hex_number("") == 0);
@@ -1648,6 +1672,8 @@ int main(int argc, char **argv)
 		case_tune();
 	else if (strcmp(c, "top_speed") == 0)
 		case_top_speed();
+	else if (strcmp(c, "loop_tick") == 0)
+		case_loop_tick();
 	else if (strcmp(c, "macro_parse") == 0)
 		case_macro_parse();
 	else if (strcmp(c, "api") == 0)

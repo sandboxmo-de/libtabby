@@ -374,6 +374,7 @@ static uint8_t clamp_node(int v, int nodes)
 static void loop_fix(struct tabby_song_envelope *env, int sustain_on)
 {
 	const int e = env->loop_end;
+	int32_t step;
 	int i;
 	float a, b, c, v;
 
@@ -399,7 +400,9 @@ static void loop_fix(struct tabby_song_envelope *env, int sustain_on)
 	v = a * b;
 	v = v / c;
 	v = v >= 0 ? v + 0.5f : v - 0.5f;
-	env->values[e] = (uint8_t)(((int)v + env->values[e - 1]) & 0xFF);
+	/* Two nodes at one tick divide by 0. Infinity gives the nearest int then, and NaN 0. */
+	step = v >= 2147483648.0f ? INT32_MAX : v <= -2147483648.0f ? INT32_MIN : v == v ? (int32_t)v : 0;
+	env->values[e] = (uint8_t)(((uint32_t)step + env->values[e - 1]) & 0xFF);
 	if (sustain_on && env->sustain_start >= e) {
 		env->sustain_start++;
 		env->sustain_end++;
