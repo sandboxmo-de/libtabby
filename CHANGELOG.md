@@ -23,8 +23,6 @@ the host against the headers of the libtabby it links.
   `tabby_edit_it_cell()` gives `TABBY_CELL_DIFFERS` when it keeps one.
 - S3M, and IT in sample mode: a number past the last sample leaves the channel's volume and pan alone.
 - IT: Mxx acts once in a row that SEx repeats, not on every repeat, nor at the second tick 0 that S6x makes.
-- An edit that leaves an instrument's envelopes as they are no longer stops a sounding note's envelope that
-  the instrument doesn't have, which a note can keep from another instrument.
 - S3M, on 1.8: any volume byte of a channel that has nothing else in the song plays on the first channel
   that does, and takes the place of that channel's own, also when it does nothing. In 0.2.0 only the
   bytes from 0 to 64 did, and the undefined ones set the volume to 64.
