@@ -25,6 +25,7 @@
  *   edit-test high-notes FILE...    an MO3's notes above the IT form's highest one, kept through edits
  *   edit-test ignored-notes FILE... an MO3's note values past the ordinary notes, kept through edits
  *   edit-test unused-channels FILE...  notes typed into S3M channels that have only volume bytes
+ *   edit-test next-instruments FILE...  instruments and mixing volumes from a song with the same cells
  *   edit-test s3m-pans FILE...       the pans of an S3M's volume column, typed and in the IT form
  *   edit-test mod-periods FILE...    a MOD's periods above BASS's highest note, in the IT form
  *   edit-test missing-e9 FILE...     an MTM's E9x after a number without a sample, under the BASS rules
@@ -10097,6 +10098,128 @@ static void unused_channels(int n, char **files)
 		printf("     %d notes typed and taken out\n", edits);
 }
 
+/* The envelope of an XM as the file has it, in the form that edits take */
+static void raw_envelope(struct tabby_song_instrument *to, const struct tabby_song_instrument *from, int e)
+{
+	const struct tabby_song_xm_envelope *raw = &from->xm_env->env[e];
+	const uint32_t on = TABBY_INS_ENV_ON << (4 * e), sustain = TABBY_INS_ENV_SUSTAIN << (4 * e),
+		loop = TABBY_INS_ENV_LOOP << (4 * e);
+	struct tabby_song_envelope *env = &to->env[e];
+	int k;
+
+	to->flags = (to->flags & ~(on | sustain | loop)) | (raw->type & 1 ? on : 0) | (raw->type & 2 ? sustain : 0)
+		| (raw->type & 4 ? loop : 0);
+	memset(env, 0, sizeof(*env));
+	env->nodes = raw->count;
+	for (k = 0; k < 12; k++) {
+		env->ticks[k] = raw->ticks[k];
+		env->values[k] = (uint8_t)raw->values[k];
+	}
+	env->sustain_start = env->sustain_end = raw->sustain;
+	env->loop_start = raw->loop_start;
+	env->loop_end = raw->loop_end;
+}
+
+/* Gives a song the instruments and the mixing volume of another */
+static void take_instruments(const char *name, struct tabby_song *a, const struct tabby_song *b)
+{
+	const uint32_t count = tabby_song_instruments_count(b->instruments);
+	tabby_edit *e;
+	uint32_t n;
+	int k;
+
+	tabby_edit_begin(&e, a->sequence);
+	tabby_edit_settings(e)->mixing_volume = tabby_song_sequence_settings(b->sequence)->mixing_volume;
+	for (n = 1; n <= count; n++) {
+		const struct tabby_song_instrument *from = tabby_song_instruments_get(b->instruments, n);
+		struct tabby_song_instrument *in = from ? tabby_edit_instrument(e, n) : NULL;
+
+		if (!in)
+			continue;
+		if (from->xm_env) {
+			for (k = 0; k < 2; k++)
+				raw_envelope(in, from, k);
+			continue;
+		}
+		in->flags = from->flags;
+		memcpy(in->env, from->env, sizeof(in->env));
+		in->nna = from->nna;
+		in->dct = from->dct;
+		in->dca = from->dca;
+		in->cutoff = from->cutoff;
+		in->resonance = from->resonance;
+		in->fadeout = from->fadeout;
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the edit", name);
+}
+
+/* Whether two songs have the same orders and cells */
+static int same_cells(const struct tabby_song *a, const struct tabby_song *b)
+{
+	const uint32_t slots = tabby_song_sequence_pattern_slots(a->sequence);
+	uint32_t p, r, c;
+	int32_t rows;
+
+	if (slots != tabby_song_sequence_pattern_slots(b->sequence))
+		return 0;
+	for (p = 0; p < slots; p++) {
+		rows = tabby_song_pattern_rows(a->sequence, p);
+		if (rows != tabby_song_pattern_rows(b->sequence, p))
+			return 0;
+		for (r = 0; (int32_t)r < rows; r++)
+			for (c = 0; c < 64; c++) {
+				struct tabby_song_cell x, y;
+
+				memset(&x, 0, sizeof(x));
+				memset(&y, 0, sizeof(y));
+				tabby_song_cell_get(a->sequence, p, r, c, &x);
+				tabby_song_cell_get(b->sequence, p, r, c, &y);
+				if (memcmp(&x, &y, sizeof(x)) != 0)
+					return 0;
+			}
+	}
+	return 1;
+}
+
+/* Songs that have the same cells and differ in their instruments or their mixing volume, one after the
+ * other: each has to play as the next once it has what that one has, and as itself again after that */
+static void next_instruments(int n, char **files)
+{
+	int i, k, pairs = 0, heard = 0;
+
+	for (k = 1; k < RULES; k++)
+		for (i = 0; i + 1 < n && bad < 20; i++) {
+			const char *b_name = strrchr(files[i + 1], '/') + 1;
+			const int ruleset = rules[k].ruleset;
+			struct tabby_song a, b, was;
+			char name[1100];
+			snprintf(name, sizeof(name), "%s and %s, %s", files[i], b_name, rules[k].name);
+			if (import(files[i], ruleset, NULL, &a) || import(files[i], ruleset, NULL, &was)
+			    || import(files[i + 1], ruleset, NULL, &b)) {
+				CHECK(0, "%s: no song", name);
+				continue;
+			}
+			if (!same_cells(&a, &b)) {
+				tabby_song_release(&a);
+				tabby_song_release(&b);
+				tabby_song_release(&was);
+				continue;
+			}
+			heard += !same_songs(&a, &b, ruleset);
+			take_instruments(name, &a, &b);
+			CHECK(same_songs(&a, &b, ruleset), "%s: with the next one's instruments it isn't the next", name);
+			take_instruments(name, &a, &was);
+			CHECK(same_songs(&a, &was, ruleset), "%s: with its own instruments again it isn't the same", name);
+			pairs++;
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+			tabby_song_release(&was);
+		}
+	CHECK(bad || (pairs && heard * 3 > pairs), "%d pairs, %d that sound different", pairs, heard);
+	if (!bad)
+		printf("     %d pairs of songs, %d that sound different\n", pairs, heard);
+}
+
 /* Takes away a MOD's notes with periods from 14 to 27 and returns the last such period, or 0 */
 static int blank_high_periods(const char *name, tabby_song_sequence *q)
 {
@@ -10597,7 +10720,7 @@ int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "unused-channels", unused_channels }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "unused-channels", unused_channels }, { "next-instruments", next_instruments }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

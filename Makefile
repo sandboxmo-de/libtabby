@@ -536,6 +536,11 @@ S3M_VOLUME_FILES = $(sort $(foreach k,alone before cut,$(wildcard tests/player/c
 # A note that belongs to an instrument with other envelopes than it runs, and MO3s with C5 speeds of any size
 OTHER_ENVELOPE_FILES = $(sort $(wildcard tests/player/it-rules/p-it-offqb-*-none-1-2.it tests/player/it-rules/p-it-offqe-*-none-?-0-1.it))
 WILD_SPEED_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-s3m-c2s-*-fast.mo3))
+# Instruments and mixing volumes between songs with the same cells
+NEXT_INSTRUMENTS_FILES = $(foreach k,vol pan,$(sort $(wildcard tests/player/case-rules/p-xm-tick*-$(k).xm))) \
+	$(foreach k,f p,$(sort $(wildcard tests/player/it-rules/p-it-left2-filt-*-$(k).it))) \
+	$(foreach k,left-old left2-old,$(sort $(wildcard tests/player/it-rules/p-it-$(k)-*.it))) \
+	$(foreach k,1 8,$(sort $(wildcard tests/player/it-rules/p-it-plev-*-$(k)-n.it)))
 # S3Ms with channels that have nothing but volume bytes, before and after the ones with notes
 UNUSED_CHANNEL_FILES = $(sort $(wildcard tests/player/case-rules/p-s3m-unch-*-both-hold.s3m \
 	tests/player/case-rules/p-s3m-unch2-own-*-before.s3m tests/player/case-rules/p-s3m-unch2-two-*.s3m))
@@ -554,6 +559,7 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test s3m-volumes $(S3M_VOLUME_FILES)
 	$(TESTDIR)/edit-test unused-channels $(UNUSED_CHANNEL_FILES)
+	$(TESTDIR)/edit-test next-instruments $(NEXT_INSTRUMENTS_FILES)
 	for c in moves instruments; do $(TESTDIR)/edit-test $$c $(OTHER_ENVELOPE_FILES) || exit 1; done
 	$(TESTDIR)/edit-test settings $(WILD_SPEED_FILES)
 	$(TESTDIR)/edit-test mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
@@ -586,6 +592,7 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test-asan s3m-volumes $(S3M_VOLUME_FILES)
 	$(TESTDIR)/edit-test-asan unused-channels $(UNUSED_CHANNEL_FILES)
+	$(TESTDIR)/edit-test-asan next-instruments $(NEXT_INSTRUMENTS_FILES)
 	for c in moves instruments; do $(TESTDIR)/edit-test-asan $$c $(OTHER_ENVELOPE_FILES) || exit 1; done
 	$(TESTDIR)/edit-test-asan settings $(WILD_SPEED_FILES)
 	$(TESTDIR)/edit-test-asan mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
