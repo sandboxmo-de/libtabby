@@ -2955,6 +2955,61 @@ static void restarts_row(const struct restarts *t, const char *file, int ruleset
 	tabby_song_release(&song);
 }
 
+/* An F00 on the first row, which BASS never plays. A song or a pattern that comes back to it counts once each time it
+ * starts again, and not where it ends for want of a repeat. The second row sets the speed. */
+static void restarts_at_f00(const char *file, int ruleset, int speed, int pattern)
+{
+	struct tabby_player_options po;
+	struct tabby_song song;
+	struct tabby_song_cell *cells;
+	tabby_edit *e = NULL;
+	tabby_player *p;
+	float x[2];
+	uint32_t was = 0;
+	int i;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK || tabby_edit_begin(&e, song.sequence) != TABBY_SONG_OK) {
+		CHECK(0, "%s: no import or no edit", file);
+		return;
+	}
+	cells = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	cells[0].type[1] = cells[64].type[1] = TABBY_CMD_XM_FX + 15;
+	cells[0].param[1] = 0;
+	cells[64].param[1] = (uint8_t)speed;
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the edit", file);
+	options(&po, ruleset);
+	po.rate = 8000;
+	po.loops = 1;
+	p = player_on(&song, &po);
+	/* at the higher speeds the row ahead starts the pattern again before it ends, so there it has no repeat */
+	if (pattern)
+		tabby_player_loop_pattern(p, 0, 1, TABBY_SEEK_RESET, speed == 1);
+	else
+		tabby_player_seek(p, 0, 1, TABBY_SEEK_RESET);
+	play_on(p, 10.0);
+	CHECK(tabby_player_ended(p) && restarts_of(p) == 0, "%s, rules %d, speed %d: ended with %u", file, ruleset, speed,
+		(unsigned)restarts_of(p));
+	tabby_player_seek(p, 0, 1, TABBY_SEEK_KEEP);
+	play_on(p, 0.05);
+	CHECK(restarts_of(p) == 0, "%s, rules %d, speed %d: %u after the end", file, ruleset, speed, (unsigned)restarts_of(p));
+
+	po.loops = -1;
+	tabby_player_set_options(p, &po);
+	if (pattern)
+		tabby_player_loop_pattern(p, 0, 1, TABBY_SEEK_RESET, -1);
+	else
+		tabby_player_seek(p, 0, 1, TABBY_SEEK_RESET);
+	for (i = 0; i < 80000 && was < 20; i++) {
+		tabby_player_render(p, x, 1, TABBY_PLAYER_FLOAT);
+		CHECK(restarts_of(p) <= was + 1, "%s, rules %d, speed %d: from %u to %u", file, ruleset, speed, (unsigned)was,
+			(unsigned)restarts_of(p));
+		was = restarts_of(p);
+	}
+	CHECK(was == 20, "%s, rules %d, speed %d: starts again %u times", file, ruleset, speed, (unsigned)was);
+	tabby_player_destroy(p);
+	tabby_song_release(&song);
+}
+
 /* What sets the count back, what keeps it, and what doesn't count */
 static void restarts_calls(const char *file, int ruleset)
 {
@@ -3249,8 +3304,13 @@ static void restarts(int n, char **files)
 		restarts_end(restarts_file("restart2.xm", n, files), rules[k], 3, 2, 0);
 		restarts_end(restarts_file("restart9.xm", n, files), rules[k], 3, 2, 0);
 		restarts_skip(restarts_file("skips.it", n, files), rules[k]);
-		if (rules[k] != TABBY_SONG_RULES_IT)
+		if (rules[k] != TABBY_SONG_RULES_IT) {
+			int i;
+
 			restarts_f00(restarts_file("p-xm-f00.xm", n, files), rules[k]);
+			for (i = 0; i < 4; i++)
+				restarts_at_f00(restarts_file("p-xm-f00-first.xm", n, files), rules[k], i & 1 ? 3 : 1, i >> 1);
+		}
 	}
 }
 

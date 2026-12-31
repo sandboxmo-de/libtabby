@@ -643,7 +643,7 @@ $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR
 
 check-live: $(TESTDIR)/live-test
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test $$c $(PLAYER_FILES) || exit 1; done
-	$(TESTDIR)/live-test restarts $(wildcard tests/player/restarts/*) tests/player/vectors/p-xm-f00.xm
+	$(TESTDIR)/live-test restarts $(wildcard tests/player/restarts/*) tests/player/vectors/p-xm-f00.xm tests/player/vectors/p-xm-f00-first.xm
 	$(TESTDIR)/live-test threads $(THREAD_FILES)
 
 # Memory of a pool and what its render calls cost
@@ -656,7 +656,7 @@ $(TESTDIR)/live-test-asan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTD
 
 check-live-asan: $(TESTDIR)/live-test-asan
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test-asan $$c $(PLAYER_FILES) || exit 1; done
-	$(TESTDIR)/live-test-asan restarts $(wildcard tests/player/restarts/*) tests/player/vectors/p-xm-f00.xm
+	$(TESTDIR)/live-test-asan restarts $(wildcard tests/player/restarts/*) tests/player/vectors/p-xm-f00.xm tests/player/vectors/p-xm-f00-first.xm
 
 $(TESTDIR)/live-test-tsan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) $(SAMEBITS_CFLAGS) -Isrc -DRT_THREADS $(TSAN_CFLAGS) -Wno-unused-function -pthread -o $@ \

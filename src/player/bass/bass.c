@@ -1052,6 +1052,8 @@ static void run_tick(struct bass_player *bp)
 			if (bp->held)
 				take_row_settings(bp);
 			if (bp->mode <= TABBY_MODE_PATTERN) {
+				const uint32_t restarts = bp->restarts;
+
 				if (!next_row(bp)) {
 					if (!bp->ended)
 						silent_tick(bp);
@@ -1062,6 +1064,9 @@ static void run_tick(struct bass_player *bp)
 				 * with the row before, or after a silent tick when there's
 				 * none. */
 				if (f00_stops(bp) && row_stops(bp, bp->pattern, bp->row)) {
+					/* the pass that begins on this row isn't one: speed_zero() counts its own */
+					if (!bp->locked || bp->mode == TABBY_MODE_PATTERN)
+						bp->restarts = restarts;
 					if (bp->loops || bp->locked || bp->mode == TABBY_MODE_PATTERN) {
 						speed_zero(bp);
 					} else if (fresh) {
