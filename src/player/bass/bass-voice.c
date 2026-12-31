@@ -952,7 +952,6 @@ static void move_to_background(struct bass_engine *en, struct bass_chan *ch, int
 		b->front = 0;
 		en->bg_top = MAX(en->bg_top, i + 1);
 		b->ip = ch->voice_ip;
-		b->ip_ins = ch->voice_ip_ins;
 		/* the volume and pan the note had before this row's instrument
 		 * reset them; the last tick's tremolo or tremor stays in that
 		 * volume for good */
@@ -1061,7 +1060,6 @@ static void restart_tremor(struct bass_chan *ch);
 static void take_over_note(const struct bass_engine *en, struct bass_chan *ch)
 {
 	ch->voice_ip = ch->ip;
-	ch->voice_ip_ins = ch->ip_ins;
 	ch->voice_ins = ch->ins;
 	if (!is_xm(en))
 		ch->fade_ip = NULL;
@@ -1080,10 +1078,20 @@ static void mark_played(struct bass_engine *en, const struct bass_chan *ch)
  * another sample */
 enum { START_BY_NOTE, START_BY_NUMBER, START_BY_GXX };
 
-/* Whether the envelopes with carry go on: in a voice of the same instrument that plays */
-static int envelopes_carry(const struct bass_chan *ch)
+/* The number of an instrument in the song's cells: its place in the set, or was for one from
+ * before a rebind */
+static ptrdiff_t instrument_number(const struct bass_engine *en, const struct bass_instrument *ip, int was)
 {
-	return ch->v.on && ch->ip && ch->voice_ip && ch->voice_ip_ins == ch->ip_ins;
+	const size_t at = (uintptr_t)ip - (uintptr_t)en->instruments, size = sizeof(*ip);
+
+	return at <= en->ninstruments * size ? (ptrdiff_t)(at / size) : was;
+}
+
+/* Whether the envelopes with carry go on: in a voice of the same instrument that plays */
+static int envelopes_carry(const struct bass_engine *en, const struct bass_chan *ch)
+{
+	return ch->v.on && ch->ip && (ch->voice_ip == ch->ip || (en->rebound && ch->voice_ip
+		&& instrument_number(en, ch->voice_ip, ch->voice_was) == instrument_number(en, ch->ip, ch->ip_was)));
 }
 
 /* In an IT or S3M, starts the envelopes of a channel with an instrument. Those with carry can go on, and end once more. */
@@ -1110,7 +1118,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	int how)
 {
 	const int gxx_restart = how == START_BY_GXX;
-	const int carries = !is_xm(en) && envelopes_carry(ch);
+	const int carries = !is_xm(en) && envelopes_carry(en, ch);
 	int note, smpnum, past, i;
 	const struct bass_sample_info *si;
 	const struct bass_smp *s;
@@ -2110,7 +2118,6 @@ static void restart_tremolo(struct bass_chan *ch);
 static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = instrument_of(en, ch->ins);
-	const int named = ch->ins ? ch->ins : ch->ip_ins;
 	const int before = !ch->si && !ch->failed;
 	int note, s = map_note(en, ch->ins, ch->start_note, &note);
 
@@ -2132,12 +2139,10 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 		if (before)
 			return 0;
 		no_sample(en, ch, 0, s);
-		if (ip) {
+		if (ip)
 			ch->ip = ip;
-			ch->ip_ins = named;
-		} else {
+		else
 			ch->av_ip = NULL;
-		}
 		return 0;
 	}
 	fade_out(en, ch, ip && ip->mute);
@@ -2146,10 +2151,9 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 	/* an E5x tuned only the note */
 	ch->e5_on = 0;
 	/* another instrument doesn't play at the last envelope's level */
-	if (!ip != !ch->ip || (ip && named != ch->ip_ins))
+	if (ip != ch->ip && !(en->rebound && ip && ch->ip && instrument_number(en, ch->ip, ch->ip_was) == ch->ins))
 		ch->env_level = 64;
 	ch->ip = ip;
-	ch->ip_ins = named;
 	ch->smpnum = s;
 	ch->si = sample_info(en, s);
 	ch->sgv = ch->si->global_volume;
@@ -2161,7 +2165,6 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 	} else {
 		start_voice(en, ch, s, 0);
 		ch->voice_ip = ch->ip;
-		ch->voice_ip_ins = ch->ip_ins;
 		ch->voice_ins = ch->ins;
 		mark_played(en, ch);
 	}
@@ -3043,10 +3046,8 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 
 	if (c->instr) {
 		ch->ins = c->instr;
-		if (!xm) {
+		if (!xm)
 			ch->ip = instrument_of(en, ch->ins);
-			ch->ip_ins = ch->ins;
-		}
 		volume_set(ch);
 	}
 	/* A key off leaves the rest as it is, with a number or a delay too */
@@ -3139,7 +3140,6 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 					restart_by_number(en, ch);
 			} else if (xm) {
 				ch->ip = named;
-				ch->ip_ins = ch->ins;
 				if (c->instr)
 					restart_instrument(en, ch);
 			}
@@ -3156,7 +3156,6 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			/* the instrument comes into use, and starts again unless this is
 			 * a note without a number or a delay */
 			ch->ip = instrument_of(en, ch->ins);
-			ch->ip_ins = ch->ins;
 			if (c->instr || late || !given)
 				restart_instrument(en, ch);
 		}
@@ -3372,12 +3371,13 @@ static void key_on(struct bass_chan *ch)
  * after the last instrument, takes sample 1 in a song with more than two. */
 static void plain_off(const struct bass_engine *en, struct bass_chan *ch, int n)
 {
-	const int next = ch->voice_ip_ins + 1;
+	ptrdiff_t next;
 
 	ch->off_plain = 1;
 	ch->off_smp = 0;
 	if (!(en->b & BASS_B_EFFECTS_1X) || !it_ins_mode(en) || !ch->voice_ip)
 		return;
+	next = instrument_number(en, ch->voice_ip, ch->voice_was) + 1;
 	if (next <= en->ninstruments)
 		ch->off_smp = en->instruments[next].sample[n];
 	else if (next == en->ninstruments + 1 && en->nsamples > 2)
@@ -3662,12 +3662,10 @@ static void name_instrument(const struct bass_engine *en, struct bass_chan *ch, 
 {
 	ch->ins = ins;
 	ch->ignored = 0;
-	if (direct(en)) {
+	if (direct(en))
 		ch->ip = NULL;
-	} else if (ins <= en->ninstruments) {
+	else if (ins <= en->ninstruments)
 		ch->ip = &en->instruments[ins];
-		ch->ip_ins = ins;
-	}
 }
 
 /* In IT instrument mode, the end of a note with a volume envelope that has become one of an
@@ -3744,7 +3742,7 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 	instrument_defaults(en, ch, ch->start_note, 1);
 	hold_again(ch);
 	if (ch->ip)
-		restart_it_envelopes(ch, envelopes_carry(ch));
+		restart_it_envelopes(ch, envelopes_carry(en, ch));
 	take_over_note(en, ch);
 	ch->slid_smp = smpnum;
 	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->start_note);
@@ -3822,7 +3820,8 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 
 	num = c->instr ? c->instr : (shared || !slides) ? ch->ignored : 0;
 	/* by the instrument the channel has, which isn't the one of a number without a sample */
-	same = !num || (ch->ip && num <= en->ninstruments ? num == ch->ip_ins
+	same = !num || (ch->ip && num <= en->ninstruments ? &en->instruments[num] == ch->ip
+		|| (en->rebound && instrument_number(en, ch->ip, ch->ip_was) == num)
 		: num == ch->ins && (direct(en) || num > en->ninstruments));
 	drop_panbrello(en, ch, c, e.porta, !same);
 	if (num)
@@ -3896,7 +3895,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 			hold_again(ch);
 			ch->off_plain = plain;
 			if (!shared && ch->ip)
-				restart_it_envelopes(ch, envelopes_carry(ch));
+				restart_it_envelopes(ch, envelopes_carry(en, ch));
 			take_over_note(en, ch);
 		}
 		/* a sample that starts gets the full pass, one that plays on only the volume,
@@ -3910,7 +3909,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		instrument_defaults(en, ch, n, 0);
 		hold_again(ch);
 		if ((slides ? shared : old) && ch->ip)
-			restart_it_envelopes(ch, envelopes_carry(ch));
+			restart_it_envelopes(ch, envelopes_carry(en, ch));
 		take_over_note(en, ch);
 		note_pass(en, ch, si, 1, slides ? shared : old, ch->start_note);
 		/* another instrument's envelopes go on from where the last one's are, but an

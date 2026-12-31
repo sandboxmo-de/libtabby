@@ -2159,13 +2159,13 @@ static void free_old_records(struct bass_player *bp)
 		const int old_si = in_block(ch->si, r->samples, r->samples_bytes);
 		const int old_smp = in_block(ch->v.smp, r->smp, r->smp_bytes);
 		if (old_ip)
-			ch->ip = current_instrument(bp->bs, ch->ip_ins);
+			ch->ip = current_instrument(bp->bs, ch->ip_was);
 		if (in_block(ch->av_ip, r->instruments, r->instruments_bytes))
 			ch->av_ip = current_instrument(bp->bs, ch->av_ip - r->instruments);
 		if (in_block(ch->fade_ip, r->instruments, r->instruments_bytes))
 			ch->fade_ip = current_instrument(bp->bs, ch->fade_ip - r->instruments);
 		if (old_vip)
-			ch->voice_ip = current_instrument(bp->bs, ch->voice_ip_ins);
+			ch->voice_ip = current_instrument(bp->bs, ch->voice_was);
 		if (old_si) {
 			const ptrdiff_t n = ch->si - r->samples;
 
@@ -2189,6 +2189,27 @@ static void free_old_records(struct bass_player *bp)
 	memset(r, 0, sizeof(*r));
 }
 
+/* The channels keep their instruments through a rebind, with the numbers they have in the cells.
+ * In an IT that number waits for the next note, which takes the new record by it. */
+static void keep_instruments(struct bass_player *bp)
+{
+	const struct bass_song *bs = bp->bs;
+	int c;
+
+	bp->en.rebound = 1;
+	for (c = 0; c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = (c < 64) ? &bp->ch[c] : &bp->bg[c - 64];
+
+		if (in_block(ch->voice_ip, bs->instruments, bs->instruments_bytes))
+			ch->voice_was = (int)(ch->voice_ip - bs->instruments);
+		if (!in_block(ch->ip, bs->instruments, bs->instruments_bytes))
+			continue;
+		ch->ip_was = (int)(ch->ip - bs->instruments);
+		if (is_it(&bp->en) && !ch->ignored && ch->ins == ch->ip_was)
+			ch->ignored = ch->ins;
+	}
+}
+
 int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q)
 {
 	tabby_song_bank *bank = tabby_song_sequence_bank(q);
@@ -2209,6 +2230,7 @@ int bass_player_rebind(struct bass_player *bp, const tabby_song_sequence *q)
 	/* The records before the current ones go, then the current ones are
 	 * kept for the voices that resolved into them. */
 	free_old_records(bp);
+	keep_instruments(bp);
 	bp->rec_old.bank = bp->rec_bank;
 	bp->rec_old.ins = bp->rec_ins;
 	bp->rec_old.instruments = bs->instruments;
@@ -2654,7 +2676,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 			n = (int)new_instrument(edit->set, old.ins, from - old.instruments);
 			ch->ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
 			if (edit->set && edit->set->moved)
-				ch->ip_ins = n;
+				ch->ip_was = n;
 			/* an XM's envelopes go on in the next note, so they follow in silence too */
 			if ((ch->v.on || is_xm(&bp->en)) && ch->ip)
 				bass_voice_follow_instrument(&bp->en, ch, from);
@@ -2674,7 +2696,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes)) {
 			n = (int)new_instrument(edit->set, old.ins, ch->voice_ip - old.instruments);
 			if (edit->set && edit->set->moved)
-				ch->voice_ins = ch->voice_ip_ins = n;
+				ch->voice_ins = ch->voice_was = n;
 			ch->voice_ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
 		}
 	}
@@ -2722,9 +2744,9 @@ static void follow_instruments(struct bass_player *bp, const struct tabby_set_ch
 		struct bass_chan *ch = any_voice(bp, c);
 
 		if (in_block(ch->ip, before->instruments, before->instruments_bytes))
-			ch->ip_ins = (int)tabby_new_instrument(change, (uint32_t)ch->ip_ins);
+			ch->ip_was = (int)tabby_new_instrument(change, (uint32_t)ch->ip_was);
 		if (in_block(ch->voice_ip, before->instruments, before->instruments_bytes)) {
-			ch->voice_ip_ins = (int)tabby_new_instrument(change, (uint32_t)ch->voice_ip_ins);
+			ch->voice_was = (int)tabby_new_instrument(change, (uint32_t)ch->voice_was);
 			ch->voice_ins = (int)tabby_new_instrument(change, (uint32_t)ch->voice_ins);
 		}
 	}

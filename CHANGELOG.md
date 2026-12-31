@@ -57,6 +57,8 @@ the host against the headers of the libtabby it links.
 - After `tabby_player_rebind()`, a note in instrument mode whose envelope has carry goes on with the envelope when
   the note before had the same number. In 0.2.0 the envelope started again, so the note could jump in volume,
   pan, or pitch.
+- After a rebind, a note without a number plays the new instrument of the channel's number, with its envelopes. In
+  0.2.0 it took the new sample and the old instrument's envelopes.
 - After two rebinds, a channel whose note had ended before the first one still has its instrument. In 0.2.0 a later
   note without a number played the sample without the instrument's envelopes and volume.
 - On 1.8, a key off without a number, before a slide to note with Gxx sharing its memory, takes the sample from

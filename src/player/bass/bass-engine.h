@@ -108,11 +108,11 @@ struct bass_chan {
 	/* the note */
 	int ins;                /* instrument (sample in sample mode) number */
 	int smpnum;
+	int ip_was;             /* ip's number in the song's cells, while its record is from before a rebind */
 	const struct bass_instrument *ip;
 	const struct bass_instrument *voice_ip; /* the instrument the sounding note started with */
-	/* their numbers, which go by the song's cells: a rebind changes the records and not these */
-	int ip_ins, voice_ip_ins;
-	int voice_ins;          /* the number the note was started with, which can be past the last one */
+	int voice_ins;          /* its number, which a rebind leaves the same */
+	int voice_was;          /* voice_ip's, as ip_was */
 	const struct bass_sample_info *si;
 	int note;               /* the note as played, after the note map */
 	int last_note;          /* the note in the pattern */
@@ -297,6 +297,7 @@ struct bass_engine {
 	/* mono: frames mixed into the accumulator and not delivered yet (see
 	 * render_mono in bass.c) */
 	int pending;
+	int rebound;            /* channels can have an instrument from before a rebind */
 	uint64_t muted;         /* channels left out of the output */
 	/* 1.8's low-pass filter on the sum of the voices, which a MOD's E0x switches */
 	int lowpass;

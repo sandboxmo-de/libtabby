@@ -7773,6 +7773,7 @@ static void others_cells(tabby_song_sequence *q, int number, int cut, int then, 
 	struct tabby_song_settings *st;
 	struct tabby_song_cell *c;
 	tabby_edit *e;
+	int row;
 
 	tabby_edit_begin(&e, q);
 	c = tabby_edit_pattern(e, 0, 32, TABBY_FORM_IT);
@@ -7787,6 +7788,11 @@ static void others_cells(tabby_song_sequence *q, int number, int cut, int then, 
 		c[8 * 64] = make_cell(TABBY_NOTE_NONE, number, 0, 0, 0, 0);
 	if (late)
 		c[16 * 64 + 1] = make_cell(TABBY_NOTE_FIRST + 55, late, 0, 0, 0, 0);
+	/* both notes at one volume, whatever their samples have */
+	for (row = 0; (modes & 8) && row < 16; row += 8) {
+		c[row * 64].type[0] = TABBY_CMD_IT_VOLUME;
+		c[row * 64].param[0] = 40;
+	}
 	tabby_edit_orders(e, &order, 1, TABBY_FORM_IT, 0);
 	st = tabby_edit_settings(e);
 	st->speed = 3;
@@ -7876,6 +7882,20 @@ static void rebind_others(int n, char **files)
 								others_play(&song, NULL, so.ruleset, 0, 0, want, w);
 								others_play(&song, &other, so.ruleset, times, 0, have, v);
 								CHECK(!memcmp(want, have, sizeof(want)), "%s: a later note differs", what);
+							}
+							/* a note without a number is all of the new instrument, as when the song had it
+							 * from the start; what's left of the old one fades out in row 8 */
+							if (then == THEN_NOTE && !gone && !carry) {
+								tabby_song_sequence_bind(song.sequence, other.instruments, other.bank);
+								others_cells(song.sequence, number, 0, then, 0, modes | 8);
+								others_play(&song, NULL, so.ruleset, 0, 0, want, w);
+								tabby_song_release(&song);
+								tabby_song_create_empty(&so, &song);
+								others_assets(song.sequence, OTHERS_SAME, carry);
+								others_cells(song.sequence, number, 0, then, 0, modes | 8);
+								others_play(&song, &other, so.ruleset, 1, 0, have, v);
+								CHECK(!memcmp(want + 9 * row / sizeof(float), have + 9 * row / sizeof(float), 15 * row),
+									"%s: the note isn't all of the new instrument", what);
 							}
 							/* a channel whose note has ended keeps its instrument through both */
 							if (!changes) {
