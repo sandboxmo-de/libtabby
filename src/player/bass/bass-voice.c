@@ -321,6 +321,17 @@ static void xm_env_restart(struct env_state *e, const struct bass_env *env)
 	e->value = e->slope = 0;
 }
 
+/* The node after n is the one ahead. Past the last one that stays the one ahead, for an instrument with
+ * more nodes that a note without a number can bring in. */
+static void xm_env_next(struct env_state *e, const struct bass_env *env, int n)
+{
+	e->next = n + 1;
+	if (n + 1 >= env->nodes) {
+		e->next = n;
+		e->node = n + 1;
+	}
+}
+
 static void xm_env_land(struct env_state *e, const struct bass_env *env, int keyon)
 {
 	const int sustain = (env->flags & BASS_ENV_SUSTAIN) != 0;
@@ -331,22 +342,38 @@ static void xm_env_land(struct env_state *e, const struct bass_env *env, int key
 	    && !(sustain && !keyon && n == env->sus_start))
 		n = env->loop_start;
 	env_jump(e, env, n);
-	e->next = n + 1;
+	xm_env_next(e, env, n);
 	/* waiting at the sustain point: pos moves on past the node and doesn't
 	 * meet it again until a key off puts it back */
 	if (sustain && keyon && n == env->sus_start) {
 		e->slope = 0;
-		e->next = n;
+		e->next = e->node = n;
 	}
 }
 
-static int xm_env_tick(struct env_state *e, const struct bass_env *env, int keyon)
+static void xm_env_step(struct env_state *e, const struct bass_env *env, int keyon)
 {
 	e->pos++;
-	if (e->next < env->nodes && e->pos == env->x[e->next])
+	if (e->pos == env->x[e->next] && e->next < env->nodes)
 		xm_env_land(e, env, keyon);
 	else
 		e->value = wrap_add(e->value, e->slope);
+}
+
+/* The same for a volume or pan envelope, and its level. The slope of another instrument's nodes can lead
+ * out of the range, and back. */
+static int xm_env_tick(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	int level;
+
+	xm_env_step(e, env, keyon);
+	level = e->value >> 16;
+	return (unsigned)level > 64 ? (level < 0 ? 0 : 64) : level;
+}
+
+static int xm_env_pitch(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	xm_env_step(e, env, keyon);
 	return e->value >> 16;
 }
 
@@ -379,7 +406,7 @@ static void xm_env_seek(struct env_state *e, const struct bass_env *env, int p)
 		e->next = n;
 		return;
 	}
-	e->next = n + 1;
+	xm_env_next(e, env, n);
 	e->value = wrap_add(e->value, (int32_t)((uint32_t)e->slope * (uint32_t)(p - 1 - env->x[n])));
 }
 
@@ -1667,7 +1694,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		if (ch->env[2].filter)
 			filter_env = 2048;
 	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 2)) {
-		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : xm ? xm_env_tick(&ch->env[2], &ip->env[2], ch->keyon)
+		const int pe = ch->env_off[2] ? ch->env[2].value >> 16 : xm ? xm_env_pitch(&ch->env[2], &ip->env[2], ch->keyon)
 			: env_tick_it(&ch->env[2], &ip->env[2], ch->keyon, 0);
 		if (ch->env[2].filter) {
 			filter_env = pe;
@@ -2587,6 +2614,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				}
 				if (xm) {
 					restart_envelopes(ch);
+					/* the autovibrato of an instrument that has none counts at once */
+					if (!ch->ip || !ch->ip->vib_depth || !ch->ip->vib_rate)
+						ch->av_ip = ch->ip;
 					ch->restart_late = 1;
 				}
 			}

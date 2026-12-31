@@ -48,6 +48,8 @@ static void copy_envelope(const struct tabby_bass_envelope *in, struct bass_env 
 		out->x[i] = in->ticks[i];
 		out->y[i] = (int16_t)in->values[i];
 	}
+	for (i = out->nodes; i < 26; i++)
+		out->x[i] = 0;
 	out->first = 0;
 	while (out->first + 1 < out->nodes && out->x[out->first + 1] == out->x[0])
 		out->first++;

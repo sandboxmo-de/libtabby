@@ -60,13 +60,14 @@ struct bass_voice {
 	int fy_nan;             /* fy can be infinite or NaN: the filter was unstable at some point */
 };
 
-enum { XM_ENV_NEVER = 1 << 16 };       /* more than any envelope's nodes */
+enum { XM_ENV_NEVER = 25 };            /* past any envelope's last node, and in x[] still */
 
 struct env_state {
 	int pos;                /* where it is, as the nodes' places count */
-	int node;
-	int next;               /* XM: the node ahead, or the one it waits at. XM_ENV_NEVER before the
-	                         * envelope's first start: its value is 0, and a key off doesn't start it. */
+	int node;               /* the last it came to. XM: one more once it's past the last one of all */
+	int next;               /* XM: the node ahead, or the one it waits at, or the last one once it's past
+	                         * that. XM_ENV_NEVER before the envelope's first start: its value is 0, and a
+	                         * key off doesn't start it. */
 	int32_t value;          /* 16.16 */
 	int32_t slope;
 	int ended;

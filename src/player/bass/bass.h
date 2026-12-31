@@ -116,7 +116,7 @@ struct bass_env {
 	uint8_t nodes;
 	uint8_t sus_start, sus_end, loop_start, loop_end;
 	uint8_t first;          /* XM: the node it starts at, the last of those at the first one's place */
-	uint16_t x[25];
+	uint16_t x[26];         /* 0 for those past the last one */
 	int16_t y[25];
 	int32_t before;         /* XM: the place one tick before it, 0 without nodes */
 };
