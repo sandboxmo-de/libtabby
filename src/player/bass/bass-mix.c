@@ -276,6 +276,21 @@ static inline TABBY_ALWAYS_INLINE int32_t low_i32(double x, const int nan)
 	return (int32_t)(uint32_t)(int64_t)x;
 }
 
+/* 2.x: the low bits of the double that x and 1.5 * 2^52 add up to. That's x rounded to an integer while
+ * it's below 2^51, and what BASS makes of a larger one (SPEC-player-bass 6.13, D8). Infinity and NaN give
+ * 0. A filter only gets there when it grows without end (nan). */
+static inline TABBY_ALWAYS_INLINE int32_t low_bits(double x, const int nan)
+{
+	uint64_t bits;
+
+	if (!nan)
+		return low_i32(x, 0);
+	x += 6755399441055744.0;
+	memcpy(&bits, &x, sizeof(bits));
+	/* chosen without a branch, since this is for every frame */
+	return (int32_t)((uint32_t)bits & -(uint32_t)(x == x));
+}
+
 /* A filtered voice under 1.x: the IIR summed in double (y2's term before
  * y1's), the history rounded to single but the output from the double sum,
  * and the ramp's gains in double. nan is set when a value can be NaN. */
@@ -383,8 +398,8 @@ static inline TABBY_ALWAYS_INLINE void filter_run(struct bass_voice *v, int32_t 
 			h2[c] = highpass ? (float)h1[c] : h1[c];
 			h1[c] = highpass ? y[c] - x : y[c];
 		}
-		l = low_i32(y[0] * gl, nan);
-		r = mono ? 0 : surround && !turned ? (int32_t)-(uint32_t)l : low_i32(y[stereo] * gr, nan);
+		l = low_bits(y[0] * gl, nan);
+		r = mono ? 0 : surround && !turned ? (int32_t)-(uint32_t)l : low_bits(y[stereo] * gr, nan);
 		if (turned)
 			r = (int32_t)-(uint32_t)r;
 		acc_add(acc, k, mono, l, r);

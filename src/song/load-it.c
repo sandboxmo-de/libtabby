@@ -298,7 +298,9 @@ static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrumen
 		for (i = 0; i < count; i++) {
 			const uint8_t *node = raw + 6 + 3 * i;
 
-			env->values[i] = clamp_u8((int8_t)node[0] + adj, 0, 64);
+			/* BASS takes the sum as a byte without a sign (SPEC-player-bass 6.13, C14) */
+			env->values[i] = ruleset == TABBY_SONG_RULES_IT ? clamp_u8((int8_t)node[0] + adj, 0, 64)
+				: clamp_u8((uint8_t)(node[0] + adj), 0, 64);
 			env->ticks[i] = (int32_t)((uint32_t)node[1] | ((uint32_t)node[2] << 8));
 		}
 		env->ticks[0] = 0;

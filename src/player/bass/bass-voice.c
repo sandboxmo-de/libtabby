@@ -735,6 +735,7 @@ static void note_pass(struct bass_engine *en, struct bass_chan *ch, const struct
 	}
 }
 
+enum { NO_FILTER_ENV = -0x10000 };     /* below any envelope's value */
 static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_value);
 
 void bass_voice_follow(struct bass_engine *en, struct bass_chan *ch, int what, int was, int now, int stereo)
@@ -909,7 +910,7 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 	if (was->resonance != ip->resonance && (ip->resonance & 0x80))
 		ch->resonance = ip->resonance & 0x7F;
 	if (was->cutoff != ip->cutoff || was->resonance != ip->resonance)
-		filter_update(en, ch, -1);
+		filter_update(en, ch, NO_FILTER_ENV);
 }
 
 static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p);
@@ -1232,7 +1233,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	if ((en->b & BASS_B_EFFECTS_1X) && (is_it(en) || is_s3m(en)))
 		restart_tremor(ch);
 	if (ch->v.on && is_it(en) && !gxx_restart)
-		filter_update(en, ch, -1);
+		filter_update(en, ch, NO_FILTER_ENV);
 	return 1;
 }
 
@@ -1375,10 +1376,31 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 /* ------------------------------------------------------------------------ */
 /* the IT filter */
 
+/* 2.x: the cutoff's table at a place that isn't 0 to 127, where BASS reads on into what lies there. That's
+ * the resonance's table first, and then 0 (SPEC-player-bass 6.13, C13). */
+static float cutoff_outside(int place)
+{
+	return place >= 128 && place <= 255 ? (float)m_res_c1(place - 128) : 0.0f;
+}
+
+/* Whether the extended range has a number too small to hear there, and not 0 */
+static int nearly_0(int place)
+{
+	static const int16_t past[] = { 285, 288, 289, 290, 293, 311, 313, 316, 317, 335, 336, 343, 359, 370 };
+	int i;
+
+	if (place < 0)
+		return place >= -15 && place != -10 && place != -12;
+	for (i = 0; i < (int)(sizeof(past) / sizeof(past[0])); i++)
+		if (place == past[i])
+			return 1;
+	return place >= 257 && place <= 270;
+}
+
 /* The coefficients that v->fkey stands for, at the engine's rate */
 static void filter_coefficients(const struct bass_engine *en, struct bass_voice *v)
 {
-	const int ext = (v->fkey >> 1) & 1, resonance = (v->fkey >> 4) & 0xFF, cutoff = (int)(v->fkey >> 12);
+	const int ext = (v->fkey >> 1) & 1, resonance = (v->fkey >> 4) & 0xFF, cutoff = (int32_t)v->fkey >> 12;
 	const float rk = (float)en->rate * 0.0012169999536126852f;
 	float d, E;
 	double c, cd, g, B;
@@ -1401,7 +1423,9 @@ static void filter_coefficients(const struct bass_engine *en, struct bass_voice 
 		}
 	} else {
 		d = (float)m_res_c1(resonance);
-		if (ext) {
+		if (cutoff < 0 || cutoff > 127) {
+			c = cutoff_outside(cutoff);
+		} else if (ext) {
 			double cc = (double)rk * m_cut_c3(cutoff);
 			c = (float)((cc < 0.5) ? 0.5 : cc);
 		} else {
@@ -1411,7 +1435,9 @@ static void filter_coefficients(const struct bass_engine *en, struct bass_voice 
 	E = (float)(c * c);
 	cd = c * d;
 	if (ext) {
-		const float D = (float)((2.0 * d - (1.0 - 2.0 * d) / c) * c);
+		/* 0 makes this infinity times 0 */
+		const float D = c > 0 ? (float)((2.0 * d - (1.0 - 2.0 * d) / c) * c)
+			: nearly_0(cutoff) ? (float)(2.0 * d - 1.0) : (float)NAN;
 		g = 1.0 / (((double)E + D) + 1.0);
 		B = ((double)E + E) + D;
 	} else {
@@ -1460,9 +1486,11 @@ static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_
 	int cutoff = ch->cutoff;
 	uint32_t key;
 
-	if (env_value >= 0) {
+	if (env_value != NO_FILTER_ENV) {
+		if (en->b & BASS_B_FILTER_1X && env_value < 0)
+			return;
 		cutoff = cutoff * env_value / 2049;
-		if (cutoff == 127 && env_value >= 2048)
+		if (en->b & BASS_B_FILTER_1X && cutoff == 127)
 			cutoff = 126;
 	}
 	if (cutoff >= 127 && ch->resonance == 0) {
@@ -1636,7 +1664,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	const struct bass_instrument *ip = ch->ip;
 	const int xm = is_xm(en), it = is_it(en), waits = xm && !ch->ins_started;
 	uint32_t gvol = (uint32_t)en->gvol;
-	int vol, vv, pan, period, e, sep_surround = 0, filter_env = -1;
+	int vol, vv, pan, period, e, sep_surround = 0, filter_env = NO_FILTER_ENV;
 
 	if (!ch->v.on)
 		return;
@@ -1776,7 +1804,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 		return;
 	}
 	/* a note that has just ended fades out with the filter it had */
-	if (filter_env >= 0)
+	if (filter_env != NO_FILTER_ENV)
 		filter_update(en, ch, filter_env);
 
 	/* side volume targets and the step, with the ramp */
@@ -2834,7 +2862,7 @@ static void apply_zxx(struct bass_engine *en, struct bass_chan *ch, int p)
 	else
 		return;
 	if (ch->v.on)
-		filter_update(en, ch, -1);
+		filter_update(en, ch, NO_FILTER_ENV);
 }
 
 /* An XM, MOD or MTM channel whose note start finds nothing to play goes silent.
@@ -3772,7 +3800,9 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		return;
 
 	num = c->instr ? c->instr : (shared || !slides) ? ch->ignored : 0;
-	same = !num || num == ch->ins || (ch->ip && instrument_of(en, num) == ch->ip);
+	/* by the instrument the channel has, which isn't the one of a number without a sample */
+	same = !num || (ch->ip && num <= en->ninstruments ? instrument_of(en, num) == ch->ip
+		: num == ch->ins && (direct(en) || num > en->ninstruments));
 	drop_panbrello(en, ch, c, e.porta, !same);
 	if (num)
 		name_instrument(en, ch, num);
@@ -3783,7 +3813,8 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 	if (note && !c->instr && high_note_first(en, ch))
 		return;
 	smpnum = map_note(en, ch->ins, n, &mapped);
-	if (!smpnum)
+	/* nor does a note start anything while the only numbers so far had no sample */
+	if (!smpnum || (!ch->ip && !direct(en)))
 		return;
 	/* numbers go on doing nothing after a slide that starts nothing */
 	if (note && !slides)
