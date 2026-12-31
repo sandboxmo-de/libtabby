@@ -1018,8 +1018,10 @@ static void run_tick(struct bass_player *bp)
 		compute_gain(bp);
 	}
 	bp->chan_top = MAX(bp->chan_top, nchan);
-	for (c = 0; c < voice_count(bp); c++)
-		bass_tick_begin(voice_at(bp, c));
+	for (c = 0; c < bp->chan_top; c++)
+		bass_tick_begin(&bp->ch[c]);
+	for (c = 0; c < bp->en.bg_top; c++)
+		bass_tick_begin(&bp->bg[c]);
 
 	/* the next tick, or the next row */
 	bp->tick++;
@@ -1104,8 +1106,10 @@ static void run_tick(struct bass_player *bp)
 	for (c = 0; c < bp->chan_top; c++)
 		bass_period_limits(&bp->en, &bp->ch[c]);
 	bp->en.sounding = 0;
-	for (c = 0; c < voice_count(bp); c++)
-		bass_voice_tick(&bp->en, voice_at(bp, c));
+	for (c = 0; c < bp->chan_top; c++)
+		bass_voice_tick(&bp->en, &bp->ch[c]);
+	for (c = 0; c < bp->en.bg_top; c++)
+		bass_voice_tick(&bp->en, &bp->bg[c]);
 	bp->peak = MAX(bp->peak, bp->en.sounding);
 	while (bp->en.bg_top && !bp->bg[bp->en.bg_top - 1].v.on)
 		bp->en.bg_top--;
