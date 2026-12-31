@@ -3840,13 +3840,18 @@ static void loops_past_nodes(const char *path, int ruleset, const char *r)
 		if (!(((was.flags & loop) && loop_past) || ((was.flags & sustain) && sustain_past)))
 			continue;
 		past++;
-		/* a value there and back, with a slot past the nodes that isn't the host's to set */
+		/* A value there and back, with a slot past the nodes that isn't the host's to set. Those that no
+		 * loop or sustain names are 0 once the envelope has changed. */
 		TRY_INSTRUMENT(error, b.sequence, 1, (in->env[e].values[0] = 5, in->env[e].ticks[31] = 77, in->env[e].values[31] = 7));
 		want = was;
+		for (k = env->nodes; k < TABBY_ENV_NODES; k++)
+			if (k != env->loop_start && k != env->loop_end && k != env->sustain_start && k != env->sustain_end)
+				want.env[e].ticks[k] = want.env[e].values[k] = 0;
 		want.env[e].values[0] = 5;
 		CHECK(error == TABBY_SONG_OK && same_envelopes(b.instruments->ins[0], &want), "%s %s: a value gave %d", path, r, error);
 		TRY_INSTRUMENT(error, b.sequence, 1, in->env[e].values[0] = was.env[e].values[0]);
-		CHECK(error == TABBY_SONG_OK && same_envelopes(b.instruments->ins[0], &was), "%s %s: a value put back gave %d", path, r,
+		want.env[e].values[0] = was.env[e].values[0];
+		CHECK(error == TABBY_SONG_OK && same_envelopes(b.instruments->ins[0], &want), "%s %s: a value put back gave %d", path, r,
 			error);
 		/* BASS takes an XM's or MO3's envelope from the fields once it's edited */
 		if (!bass || it_file)
