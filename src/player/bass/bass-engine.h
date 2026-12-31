@@ -178,7 +178,8 @@ struct bass_chan {
 	                         * before rounding. A plain slide sets it when it arrives. */
 	/* XM: */
 	const struct bass_instrument *av_ip;    /* the instrument whose autovibrato runs */
-	const struct bass_instrument *fade_ip;  /* the one whose fadeout runs */
+	const struct bass_instrument *fade_ip;  /* The one whose fadeout runs. In an IT only when it isn't
+	                         * voice_ip's, and else NULL. */
 	int restart_late;       /* an E9x restarts it, and the fade level, after this tick */
 	/* XM: what the channel's level was last worked out with (hear_level): the global volume,
 	 * the fade, and the volume envelope's last value, 64 for none */

@@ -52,7 +52,25 @@ the host against the headers of the libtabby it links.
   as `TABBY_CMD_S3M_VOLUME`, and the IT rules and the IT form still have volume 64.
   `tabby_edit_it_cell()` gives `TABBY_CELL_DIFFERS` when it keeps one.
 - S3M, and IT in sample mode: a number past the last sample leaves the channel's volume and pan alone.
-- IT: Mxx acts once in a row that SEx repeats, not on every repeat.
+- IT: Mxx acts once in a row that SEx repeats, not on every repeat, nor at the second tick 0 that S6x makes.
+- An edit that leaves an instrument's envelopes as they are no longer stops a sounding note's envelope that
+  the instrument doesn't have, which a note can keep from another instrument.
+- On 1.8, a new player on an MO3 made from an S3M that an edit gave linear slides tunes its samples as 1.8
+  does. In 0.1.0 only a player that was there for the edit did.
+- S3M, on 1.8: any volume byte of a channel that has nothing else in the song plays on the first channel
+  that does, and takes the place of that channel's own, also when it does nothing. In 0.1.0 only the
+  bytes from 0 to 64 did, and the undefined ones set the volume to 64.
+- S3M, and IT without linear slides: a C5 speed is a signed number. A note whose period comes out as 0 or
+  negative sounds for one tick, where 0.1.0 played nothing, and a slide to one with a period of 0 leaves the
+  pitch alone. On 2.x, an IT with linear slides takes a C5 speed of 0x80000000 or more like one of 0.
+- IT with old effects: a second key off with a number, whose note a Qxy starts again, makes the note one of
+  that instrument, with its envelopes. The fade rate stays. When such a key off stops the note
+  beside a Qxy, the Qxy counts that tick.
+- MOD and MTM: a note that slides past the top pitch fades out on 2.x, and an E9x after it plays the
+  sample again for one tick.
+- XM: after an E9x or Rxy whose note is above the range, the next one plays C-0, unless the cell has a note.
+- MO3s made from S3Ms, on 1.8: past the end of a channel's track, a Vxx or Wxx leaves the volume of a tremolo or
+  tremor alone, as it already did in those made from ITs.
 
 ## 0.1.0 (2026-12-30)
 

@@ -991,11 +991,10 @@ static uint64_t global_volume_acts(const struct bass_player *bp)
 /* IT and S3M: a Vxx or Wxy has the volume of every channel worked out again in its channel's
  * turn. That ends a tremolo's held one and opens a closed tremor. A tremolo or tremor that
  * acts on this tick keeps its volume, and to the right of that channel so does one of the
- * tick before. In an IT, 1.x keeps it past the end of an MO3's track too (see
- * end_tick_offsets). */
+ * tick before. 1.x keeps it past the end of an MO3's track too (see end_tick_offsets). */
 static void volumes_worked_out(struct bass_player *bp)
 {
-	const int x1 = is_it(&bp->en) && (bp->en.b & BASS_B_EFFECTS_1X);
+	const int x1 = (bp->en.b & BASS_B_EFFECTS_1X) != 0;
 	int c;
 
 	for (c = 0; c < 64; c++) {
@@ -2086,7 +2085,7 @@ void bass_pitch_tables(struct bass_engine *en)
 	en->pow_bits = x1 ? bass_pow_bits_1x : bass_pow_bits;
 }
 
-/* what the behaviour flags fix outside the play loop: the pitch tables,
+/* what the behavior flags fix outside the play loop: the pitch tables,
  * the IT tunings with linear slides, the piece size and the gain */
 static void apply_flags(struct bass_player *bp)
 {
@@ -2100,12 +2099,12 @@ static void apply_flags(struct bass_player *bp)
 			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed,
 				ruleset);
 		}
-	} else if (bp->seq->profile.format == TABBY_SONG_FORMAT_MO3 && (bp->bs->flags & BASS_FMT_IT)
+	} else if (bp->seq->profile.format == TABBY_SONG_FORMAT_MO3 && (bp->bs->flags & BASS_FMT_NOTXM)
 		&& (bp->bs->flags & BASS_FMT_LINEAR)) {
 		struct tabby_bass_kind kind;
 		struct tabby_bass_sample info;
 
-		/* a version 5 file has C5 speeds here too */
+		/* a version 5 file has C5 speeds here too, and so has one that an edit gave linear slides */
 		bass_player_kind(bp, &kind);
 		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
 			tabby_bass_sample_record(&kind, ruleset, tabby_song_bank_sample(bp->bank, (uint32_t)i), &info);

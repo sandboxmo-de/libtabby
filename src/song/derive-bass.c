@@ -28,7 +28,8 @@ int32_t tabby_bass_it_tune(uint32_t c5speed, int ruleset)
 {
 	double a, b, y;
 
-	if (c5speed == 0)
+	/* 2.x takes the C5 speed for a signed number, and gives no tuning for one that isn't above 0 */
+	if (c5speed == 0 || (ruleset != TABBY_SONG_RULES_BASS18 && c5speed > 0x7FFFFFFFu))
 		return 0;
 	if (ruleset == TABBY_SONG_RULES_BASS18) {
 		/* BASS 1.8's own constants, just below 1536 / ln 2 and 1 / 8363 */
@@ -724,13 +725,32 @@ static void s3m_types(struct tabby_song_cell *out)
 	}
 }
 
-/* The same for the one at (p, r, c) */
-static void s3m_cell(const tabby_song_sequence *q, uint32_t p, uint32_t r, uint32_t c,
-	struct tabby_song_cell *out)
+/* The cell of an S3M that channel c plays at (p, r), in the types it's stored in. 1.x plays the
+ * volume column of the PCM channels that the song doesn't use on the first one that it does. Of
+ * those and that channel's own the last one with anything in it counts, even when it does nothing
+ * (8.8, 7). */
+static void s3m_cell(const struct tabby_bass_song *bs, const tabby_song_sequence *q, uint32_t p, uint32_t r,
+	uint32_t c, struct tabby_song_cell *out)
 {
+	struct tabby_song_cell other;
+	uint32_t k;
+
 	tabby_song_cell_get(q, p, r, c, out);
-	if (p < q->pattern_slots && q->patterns[p].form != TABBY_FORM_IT)
-		s3m_types(out);
+	if (bs->dropfx[c]) {
+		out->type[1] = TABBY_CMD_NONE;
+		out->param[1] = 0;
+	}
+	if (!bs->rule1x || (int)c != bs->first_used)
+		return;
+	for (k = 0; k < 32; k++) {
+		if (q->channels[k].setting >= 16 || (bs->used[k] && k != c))
+			continue;
+		tabby_song_cell_get(q, p, r, k, &other);
+		if (other.type[0] != TABBY_CMD_NONE) {
+			out->type[0] = other.type[0];
+			out->param[0] = other.param[0];
+		}
+	}
 }
 
 /* An S3M X: pan on 0..128, and ModPlug's surround value, which 1.x doesn't
@@ -1877,9 +1897,9 @@ static void it_form_row(const struct tabby_bass_song *bs, const tabby_song_seque
 	struct tabby_bass_cell out[64])
 {
 	const int s3m = bs->source == TABBY_SONG_FORMAT_S3M;
-	struct tabby_song_cell cell, other;
+	struct tabby_song_cell cell;
 	struct tabby_bass_kind kind;
-	uint32_t c, k;
+	uint32_t c;
 
 	kind.flags = bs->flags;
 	kind.source = bs->source;
@@ -1889,22 +1909,15 @@ static void it_form_row(const struct tabby_bass_song *bs, const tabby_song_seque
 	for (c = 0; c < bs->width; c++) {
 		if (s3m && !bs->used[c])
 			continue;
-		tabby_song_cell_get(q, p, r, c, &cell);
-		if (bs->dropfx[c]) {
-			cell.type[1] = TABBY_CMD_NONE;
-			cell.param[1] = 0;
-		}
-		/* 1.x's volumes from unused PCM channels, as in tabby_bass_row() */
-		if (s3m && bs->rule1x && (int)c == bs->first_used)
-			for (k = 0; k < 32; k++) {
-				if (q->channels[k].setting >= 16 || (bs->used[k] && k != c))
-					continue;
-				tabby_song_cell_get(q, p, r, k, &other);
-				if (other.type[0] == TABBY_CMD_IT_VOLUME) {
-					cell.type[0] = other.type[0];
-					cell.param[0] = other.param[0];
-				}
+		if (s3m) {
+			s3m_cell(bs, q, p, r, c, &cell);
+		} else {
+			tabby_song_cell_get(q, p, r, c, &cell);
+			if (bs->dropfx[c]) {
+				cell.type[1] = TABBY_CMD_NONE;
+				cell.param[1] = 0;
 			}
+		}
 		it_form_cell(&kind, &cell, bs->dropped[c], &out[c]);
 	}
 }
@@ -2161,28 +2174,8 @@ void tabby_bass_row(const struct tabby_bass_song *bs, const tabby_song_sequence 
 		for (c = 0; c < 32; c++) {
 			if (!bs->used[c])
 				continue;
-			s3m_cell(q, p, r, c, &cell);
-			if (bs->dropfx[c]) {
-				cell.type[1] = TABBY_CMD_NONE;
-				cell.param[1] = 0;
-			}
-			/* 1.x: set volumes from unused PCM channels land on the first
-			 * used channel, the last one found winning */
-			if (bs->rule1x && (int)c == bs->first_used) {
-				uint32_t k;
-
-				for (k = 0; k < 32; k++) {
-					struct tabby_song_cell other;
-
-					if (q->channels[k].setting >= 16 || (bs->used[k] && k != c))
-						continue;
-					s3m_cell(q, p, r, k, &other);
-					if (other.type[0] == TABBY_CMD_IT_VOLUME) {
-						cell.type[0] = other.type[0];
-						cell.param[0] = other.param[0];
-					}
-				}
-			}
+			s3m_cell(bs, q, p, r, c, &cell);
+			s3m_types(&cell);
 			s3m_bass_cell(&cell, bs->dropped[c], bs->rule1x, &out[c]);
 		}
 		break;
