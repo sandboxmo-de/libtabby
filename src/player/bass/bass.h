@@ -121,7 +121,6 @@ struct bass_env {
 	/* 0 past the last point, but an XM's volume envelope has what the file has there */
 	uint16_t x[BASS_ENV_SLOTS + 1];
 	int16_t y[BASS_ENV_SLOTS];
-	int32_t before;         /* XM: the place one tick before it, 0 without nodes */
 };
 
 enum {

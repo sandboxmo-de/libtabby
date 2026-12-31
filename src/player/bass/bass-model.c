@@ -53,7 +53,6 @@ static void copy_envelope(const struct tabby_bass_envelope *in, struct bass_env 
 	out->first = 0;
 	while (out->first + 1 < out->nodes && out->x[out->first + 1] == out->x[0])
 		out->first++;
-	out->before = out->nodes ? out->x[0] - 1 : 0;
 }
 
 void bass_copy_instrument(const struct tabby_bass_instrument *in, struct bass_instrument *out)

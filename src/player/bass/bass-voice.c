@@ -316,13 +316,6 @@ static void env_reset(struct env_state *e, const struct bass_env *env)
 /* XM envelopes (SPEC-player-bass 6.11). pos goes up by one on every tick, and
  * when it equals the place of the node ahead the envelope lands on that node.
  * Otherwise the slope is added to the 16.16 value. */
-static void xm_env_restart(struct env_state *e, const struct bass_env *env)
-{
-	/* the next tick lands on the first node */
-	e->pos = env->before;
-	e->next = e->node = env->first;
-	e->value = e->slope = 0;
-}
 
 /* The node after n is the one ahead. Past the last one that stays the one ahead, for an instrument with
  * more nodes that a note without a number can bring in. */
@@ -359,6 +352,16 @@ static void xm_env_land(struct env_state *e, const struct bass_env *env, int key
 		xm_env_hold(e, n);
 }
 
+/* A restart lands on the first node at once, in place of the envelope's next step: that one only brings
+ * pos and the value back to the node's */
+static void xm_env_restart(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	e->next = env->first;
+	xm_env_land(e, env, keyon);
+	e->pos--;
+	e->value = wrap_sub(e->value, e->slope);
+}
+
 /* The end of a hold. It lands on the point it held at, or on the one after it when that has the same place.
  * The instrument can be another one now, without a point of that number. What the file has in that slot
  * counts then, and the slope runs to the slot after it. */
@@ -381,7 +384,8 @@ static void xm_env_let_go(struct env_state *e, const struct bass_env *env)
 static void xm_env_step(struct env_state *e, const struct bass_env *env, int keyon)
 {
 	e->pos++;
-	if (e->pos == env->x[e->next] && e->next < env->nodes)
+	/* a step that a restart has taken stays at place 0, and lands on no other instrument's node there */
+	if (e->pos == env->x[e->next] && e->next < env->nodes && (e->pos || e->node == e->next))
 		xm_env_land(e, env, keyon);
 	else
 		e->value = wrap_add(e->value, e->slope);
@@ -404,7 +408,8 @@ static int xm_env_pan(struct env_state *e, const struct bass_env *env, int keyon
 
 static int xm_env_volume(struct env_state *e, const struct bass_env *env, int keyon)
 {
-	if (e->pos < -1 && !keyon)
+	/* below XM_ENV_HOLDS a restart has only just made it wait, and took this step */
+	if (e->pos < -1 && e->pos >= XM_ENV_HOLDS && !keyon)
 		xm_env_let_go(e, env);
 	else
 		xm_env_step(e, env, keyon);
@@ -422,8 +427,10 @@ static void xm_env_move_back(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->next;
 
-	if (n > 0 && n < env->nodes && e->pos > env->x[n])
+	if (n > 0 && n < env->nodes && e->pos > env->x[n]) {
 		e->pos = env->x[n] - 1;
+		e->node = n;
+	}
 }
 
 /* The next tick arrives at place p: for an Lxx, which moves the volume envelope only,
@@ -815,7 +822,7 @@ static void xm_env_follow(struct env_state *e, const struct bass_env *was, const
 		return;
 	/* one that was off hasn't run in this note */
 	if (!env->nodes || (env->flags & ~was->flags & BASS_ENV_ON)) {
-		xm_env_restart(e, env);
+		xm_env_restart(e, env, keyon);
 		return;
 	}
 	/* one that waits at a node of another instrument's that this one doesn't have waits on */
@@ -1292,7 +1299,7 @@ static void restart_envelopes(struct bass_chan *ch)
 	ch->fade_ip = ip;
 	for (i = 0; i < 3; i++)
 		if (ip->env[i].flags & BASS_ENV_ON)
-			xm_env_restart(&ch->env[i], &ip->env[i]);
+			xm_env_restart(&ch->env[i], &ip->env[i], 1);
 }
 
 /* XM: the autovibrato of the instrument in use, from its first step */

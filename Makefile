@@ -521,7 +521,8 @@ RUNNING_ENVELOPE_FILES = $(sort $(wildcard tests/player/it-rules/p-it-envsw-*.it
 	tests/player/case-rules/p-xm-swenv-*.xm tests/player/case-rules/p-xm-swvib-*.xm \
 	tests/player/mo3-rules/p-mo3-xm-swenv-*.mo3))
 ENVELOPE_SLOT_FILES = $(sort $(filter-out %zero-off2.xm %zero-off2.mo3,$(wildcard \
-	tests/player/case-rules/p-xm-koff3-sus-j?*-off2.xm tests/player/mo3-rules/p-mo3-xm-koff6-sus-j?*-off2.mo3)))
+	tests/player/case-rules/p-xm-koff3-sus-j?*-off2.xm tests/player/mo3-rules/p-mo3-xm-koff6-sus-j?*-off2.mo3 \
+	tests/player/case-rules/p-xm-eneg-*-x-[36]*[85].xm tests/player/mo3-rules/p-mo3-xm-eneg-*-x-[36]*[85].mo3)))
 MO3_TUNING_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3 tests/player/mo3-rules/p-mo3-mtm-dir-50-57-45-miss3-50?.mo3))
 # MO3s whose tracks end in different places, some past their last filled cells
 TRACK_END_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-past-*.mo3 tests/player/mo3-rules/p-mo3-xm-vcv[23]-*.mo3 \

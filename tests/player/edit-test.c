@@ -10400,16 +10400,50 @@ static void touch_instruments(const char *name, struct tabby_song *a, const stru
 	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the edit", name);
 }
 
+/* Whether an XM or MO3 with one envelope node at place 32767, once that's changed to where another file has it, is
+ * that file: BASS reads the places without a sign, up to 65535 */
+static void far_node(const char *path, int ruleset, const char *r)
+{
+	const char *const digits = strrchr(path, '-') + 1;
+	const int place = atoi(digits);
+	struct tabby_song a, b;
+	char from[1000];
+	int e, k, error, found = 0;
+
+	snprintf(from, sizeof(from), "%.*s32767%s", (int)(digits - path), path, strrchr(path, '.'));
+	if (import(path, ruleset, NULL, &b) || import(from, ruleset, NULL, &a)) {
+		CHECK(0, "%s: no song, or no %s", path, from);
+		return;
+	}
+	for (e = 0; e < 2; e++)
+		for (k = 0; k < a.instruments->ins[0]->env[e].nodes; k++) {
+			if (a.instruments->ins[0]->env[e].ticks[k] != 32767)
+				continue;
+			TRY_INSTRUMENT(error, a.sequence, 1, in->env[e].ticks[k] = place);
+			CHECK(error == TABBY_SONG_OK && a.instruments->ins[0]->env[e].ticks[k] == place, "%s, %s: the place gives %d", path, r,
+				error);
+			found++;
+		}
+	CHECK(found == 1 && same_songs(&a, &b, ruleset), "%s, %s: %d places changed, or it plays differently", path, r, found);
+	tabby_song_release(&a);
+	tabby_song_release(&b);
+}
+
 /* XMs, and MO3s made from them, whose volume envelopes have something in the slots after their last point.
  * BASS plays it when a hold ends on an instrument without a point of that number. An edit that leaves the
  * envelope alone keeps it. One that writes the envelope makes it zeros, so the song is then the same as one
  * with zeros in the file. Those have "zero" in their names where these have something else. */
 static void envelope_slots(int n, char **files)
 {
-	int i, k, heard = 0;
+	int i, k, heard = 0, slots = 0;
 
 	for (i = 0; i < n; i++)
 		for (k = 1; k < RULES && bad < 20; k++) {
+			if (strstr(files[i], "-eneg-")) {
+				far_node(files[i], rules[k].ruleset, rules[k].name);
+				continue;
+			}
+			slots++;
 			const int ruleset = rules[k].ruleset;
 			const char *const word = strstr(files[i], "-j");
 			struct tabby_song a, b, zero;
@@ -10445,7 +10479,7 @@ static void envelope_slots(int n, char **files)
 			tabby_song_release(&b);
 			tabby_song_release(&zero);
 		}
-	CHECK(bad || heard == 2 * n, "%d of %d songs with something to hear in the slots", heard, 2 * n);
+	CHECK(bad || heard == slots, "%d of %d songs with something to hear in the slots", heard, slots);
 }
 
 /* Takes away a MOD's notes with periods from 14 to 27 and returns the last such period, or 0 */
