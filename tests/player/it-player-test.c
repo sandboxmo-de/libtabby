@@ -1660,32 +1660,41 @@ static void edits(int n, char **files)
 			song.bank->count = keep;
 			CLOSE();
 
-			/* a sample no voice uses changes nothing now */
+			/* A sample that no voice plays or names changes nothing in the next frames. A tick
+			 * can start in them, so the voices count at both ends. */
 			OPEN();
-			for (keep = 0; keep < song.bank->count; keep++) {
-				const struct it_player *rp = tabby_player_it_of(ref);
+			{
+				static float a[2 * 64], b[2 * 64];
+				static uint8_t in_use[65536];
+				int end;
 
-				for (k = 0; k < IT_VOICES && rp->v[k].smp != keep + 1; k++)
+				memset(in_use, 0, sizeof(in_use));
+				for (end = 0; end < 2; end++) {
+					for (k = 0; k < IT_VOICES; k++) {
+						const struct it_voice *v = &tabby_player_it_of(ref)->v[k];
+
+						in_use[v->smp & 65535] = 1;
+						in_use[v->lastins & 65535] = 1;
+					}
+					if (!end)
+						tabby_player_render(ref, b, 64, TABBY_PLAYER_FLOAT);
+				}
+				for (keep = 0; keep < song.bank->count && in_use[(keep + 1) & 65535]; keep++)
 					;
-				if (k == IT_VOICES)
-					break;
-			}
-			if (keep < song.bank->count) {
-				static float a[2 * 512], b[2 * 512];
-
-				song.bank->samples[keep].volume = 1;
-				CHECK(LOAD() == TABBY_PLAYER_OK, "%s: an edited spare sample", files[i]);
-				tabby_player_render(p, a, 64, TABBY_PLAYER_FLOAT);
-				tabby_player_render(ref, b, 64, TABBY_PLAYER_FLOAT);
-				CHECK(!memcmp(a, b, 64 * 8), "%s: a spare sample changed the output", files[i]);
-				used[3]++;
+				if (keep < song.bank->count) {
+					song.bank->samples[keep].volume = 1;
+					CHECK(LOAD() == TABBY_PLAYER_OK, "%s: an edited spare sample", files[i]);
+					tabby_player_render(p, a, 64, TABBY_PLAYER_FLOAT);
+					CHECK(!memcmp(a, b, sizeof(a)), "%s: a spare sample changed the output", files[i]);
+					used[3]++;
+				}
 			}
 			CLOSE();
 		}
 		free(s);
 		tabby_player_destroy(ref);
 	}
-	CHECK(used[0] && used[1] && used[2], "edits not reached: %d %d %d", used[0], used[1], used[2]);
+	CHECK(used[0] && used[1] && used[2] && used[3], "edits not reached: %d %d %d %d", used[0], used[1], used[2], used[3]);
 }
 
 /* ------------------------------------------------------------------------ */

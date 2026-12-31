@@ -24,6 +24,7 @@
  *                                    without songs that use random numbers, which go on after a reset
  *   edit-test high-notes FILE...    an MO3's notes above the IT form's highest one, kept through edits
  *   edit-test ignored-notes FILE... an MO3's note values past the ordinary notes, kept through edits
+ *   edit-test unused-channels FILE...  notes typed into S3M channels that have only volume bytes
  *   edit-test s3m-pans FILE...       the pans of an S3M's volume column, typed and in the IT form
  *   edit-test mod-periods FILE...    a MOD's periods above BASS's highest note, in the IT form
  *   edit-test missing-e9 FILE...     an MTM's E9x after a number without a sample, under the BASS rules
@@ -6265,7 +6266,16 @@ static void bass_settings(int n, char **files)
 			mem.a = *tabby_song_libc_allocator();
 			mem.bytes = 0;
 			for (m = 0; m < 2 && a.sequence->profile.format == TABBY_SONG_FORMAT_MO3; m++) {
+				tabby_player *before = player_on(&b, ruleset, 0, NULL), *after;
+				int j;
+
 				EDIT_SONG(b.sequence, st->flags ^= TABBY_SONG_LINEAR);
+				after = player_on(&b, ruleset, 0, NULL);
+				for (j = 0; j < 8 && before && after && same_call(before, after, 4000); j++)
+					;
+				CHECK(j == 8 || !before || !after, "%s %s: with the other slides, a new player differs", r, rules[k].name);
+				tabby_player_destroy(before);
+				tabby_player_destroy(after);
 				if (tabby_bass_derive(b.sequence, ruleset, &mem, &bs) != 0)
 					break;
 				for (s = 1; s <= bs.sample_count && s <= b.bank->count && !m; s++) {
@@ -9915,6 +9925,178 @@ static void s3m_volume_bytes(int n, char **files)
 		printf("     %d volume bytes in %d songs\n", found, n * RULES);
 }
 
+/* An S3M's file with a note in one more cell of pattern 0, whose stored cells are written again at
+ * the end. Returns the new file's bytes. */
+static unsigned char *s3m_with_note(const char *path, uint32_t row, uint32_t channel, size_t *size)
+{
+	unsigned char cells[64][32][6], *d = NULL;
+	FILE *f = fopen(path, "rb");
+	size_t n, at, ptr, out;
+	uint32_t r = 0, c;
+
+	if (f) {
+		d = calloc(1, 65536 + 16384);
+		n = fread(d, 1, 65536, f);
+		fclose(f);
+	}
+	if (!d)
+		return NULL;
+	/* what byte, note, number, volume, command, and parameter */
+	memset(cells, 0, sizeof(cells));
+	ptr = 96 + (size_t)(d[32] | d[33] << 8) + 2 * (size_t)(d[34] | d[35] << 8);
+	for (at = 16 * (size_t)(d[ptr] | d[ptr + 1] << 8) + 2; r < 64; ) {
+		const unsigned what = d[at++];
+		unsigned char *cell = cells[r][what & 31];
+
+		if (!what) {
+			r++;
+			continue;
+		}
+		cell[0] |= what & 0xE0;
+		if (what & 0x20) {
+			cell[1] = d[at++];
+			cell[2] = d[at++];
+		}
+		if (what & 0x40)
+			cell[3] = d[at++];
+		if (what & 0x80) {
+			cell[4] = d[at++];
+			cell[5] = d[at++];
+		}
+	}
+	cells[row][channel][0] |= 0x20;
+	cells[row][channel][1] = 0x30;
+	cells[row][channel][2] = 1;
+	out = (n + 15) & ~(size_t)15;
+	d[ptr] = (unsigned char)(out >> 4);
+	d[ptr + 1] = (unsigned char)(out >> 12);
+	for (at = out + 2, r = 0; r < 64; r++) {
+		for (c = 0; c < 32; c++) {
+			const unsigned char *cell = cells[r][c];
+
+			if (!cell[0])
+				continue;
+			d[at++] = (unsigned char)(cell[0] | c);
+			if (cell[0] & 0x20) {
+				d[at++] = cell[1];
+				d[at++] = cell[2];
+			}
+			if (cell[0] & 0x40)
+				d[at++] = cell[3];
+			if (cell[0] & 0x80) {
+				d[at++] = cell[4];
+				d[at++] = cell[5];
+			}
+		}
+		d[at++] = 0;
+	}
+	d[out] = (unsigned char)(at - out);
+	d[out + 1] = (unsigned char)((at - out) >> 8);
+	*size = at;
+	return d;
+}
+
+/* Puts the note of s3m_with_note() into a cell, or takes it out */
+static void put_note(const char *name, tabby_song_sequence *q, uint32_t row, uint32_t channel, int in)
+{
+	struct tabby_song_cell *grid;
+	tabby_edit *e;
+
+	tabby_edit_begin(&e, q);
+	grid = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	if (grid) {
+		grid[row * 64 + channel].note = (uint16_t)(in ? 49 : TABBY_NOTE_NONE);
+		grid[row * 64 + channel].instrument = (uint8_t)in;
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK && grid, "%s: the note", name);
+}
+
+/* BASS 1.8 plays the volume bytes of an S3M's channels that have nothing else in the whole song on the
+ * first channel that has. A note typed into such a channel gives it its own bytes back, and can make it
+ * that first channel. Taking the note out turns this back. Either way the song plays as the file with
+ * those cells does, and so does a player that was running before the first of the bytes. */
+static void unused_channels(int n, char **files)
+{
+	int i, k, moved = 0, edits = 0;
+
+	for (k = 1; k < RULES; k++)
+		for (i = 0; i < n && bad < 20; i++) {
+			const int ruleset = rules[k].ruleset;
+			struct tabby_song a, clean;
+			uint32_t c, r, first;
+
+			if (import(files[i], ruleset, NULL, &a) || import(files[i], ruleset, NULL, &clean)) {
+				CHECK(0, "%s doesn't load", files[i]);
+				continue;
+			}
+			for (c = 0; c < 32; c++) {
+				struct tabby_song_cell cell;
+				int volumes = 0, others = 0;
+
+				first = 0;
+				for (r = 64; r-- > 0; ) {
+					tabby_song_cell_get(clean.sequence, 0, r, c, &cell);
+					others |= cell.note != TABBY_NOTE_NONE || cell.instrument || cell.type[1] != TABBY_CMD_NONE;
+					if (cell.type[0] != TABBY_CMD_NONE) {
+						volumes = 1;
+						first = r;
+					}
+				}
+				if (!volumes || others || tabby_song_sequence_channel(clean.sequence, c)->setting >= 16)
+					continue;
+				/* beside the first byte, and in a row that has none */
+				for (r = first; r <= first + 1; r++) {
+					struct tabby_song typed;
+					struct tabby_song_options so;
+					tabby_player *p, *q, *w;
+					char name[1100];
+					size_t size = 0;
+					unsigned char *d = s3m_with_note(files[i], r, c, &size);
+
+					snprintf(name, sizeof(name), "%s %s, channel %u, row %u", files[i], rules[k].name, (unsigned)c + 1,
+						(unsigned)r);
+					tabby_song_options_default(&so);
+					so.ruleset = ruleset;
+					memset(&typed, 0, sizeof(typed));
+					if (!d || lend_import(d, size, &so, &typed) != TABBY_SONG_OK) {
+						CHECK(0, "%s: no file with the note", name);
+						free(d);
+						continue;
+					}
+					p = player_on(&a, ruleset, 0, NULL);
+					q = player_on(&typed, ruleset, 0, NULL);
+					w = player_on(&clean, ruleset, 0, NULL);
+					/* 2.x's level goes by the number of channels, so only 1.8's players are alike before the edit */
+					CHECK(p && q && w && (ruleset != TABBY_SONG_RULES_BASS18 || same_call(p, q, 4000)), "%s: the start", name);
+					put_note(name, a.sequence, r, c, 1);
+					CHECK(ruleset != TABBY_SONG_RULES_BASS18 || (p && q && same_rest(p, q)), "%s: typed while it plays", name);
+					CHECK(same_songs(&a, &typed, ruleset), "%s: typed, it isn't the file with the note", name);
+					moved += !same_songs(&a, &clean, ruleset);
+					tabby_player_destroy(p);
+					p = player_on(&a, ruleset, 0, NULL);
+					CHECK(p && w && (ruleset != TABBY_SONG_RULES_BASS18 || same_call(p, w, 4000)), "%s: the start with the note", name);
+					put_note(name, a.sequence, r, c, 0);
+					CHECK(ruleset != TABBY_SONG_RULES_BASS18 || (p && w && same_rest(p, w)), "%s: taken out while it plays", name);
+					CHECK(same_songs(&a, &clean, ruleset), "%s: taken out, it isn't the file", name);
+					/* the same from a file that has the note */
+					put_note(name, typed.sequence, r, c, 0);
+					CHECK(same_songs(&typed, &clean, ruleset), "%s: taken out of the file with the note", name);
+					edits++;
+					tabby_player_destroy(p);
+					tabby_player_destroy(q);
+					tabby_player_destroy(w);
+					tabby_song_release(&typed);
+					free(d);
+				}
+			}
+			tabby_song_release(&a);
+			tabby_song_release(&clean);
+		}
+	CHECK(bad || (edits >= 2 * n && moved == edits), "%d edits, %d heard", edits, moved);
+	if (!bad)
+		printf("     %d notes typed and taken out\n", edits);
+}
+
 /* Takes away a MOD's notes with periods from 14 to 27 and returns the last such period, or 0 */
 static int blank_high_periods(const char *name, tabby_song_sequence *q)
 {
@@ -10415,7 +10597,7 @@ int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "unused-channels", unused_channels }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

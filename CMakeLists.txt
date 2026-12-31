@@ -535,6 +535,17 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		# the IT rules empty a cell with an SD0
 		list(FILTER TABBY_S3M_VOLUME_FILES EXCLUDE REGEX "-5-0-0")
 		add_test(NAME edit-s3m-volumes COMMAND tabby-edit-test s3m-volumes ${TABBY_S3M_VOLUME_FILES})
+		file(GLOB TABBY_UNUSED_CHANNEL_FILES ${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-unch-*-both-hold.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-unch2-own-*-before.s3m
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-unch2-two-*.s3m)
+		add_test(NAME edit-unused-channels COMMAND tabby-edit-test unused-channels ${TABBY_UNUSED_CHANNEL_FILES})
+		file(GLOB TABBY_OTHER_ENVELOPE_FILES ${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-offqb-*-none-1-2.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-offqe-*-none-?-0-1.it)
+		foreach(c moves instruments)
+			add_test(NAME edit-${c}-other-envelope COMMAND tabby-edit-test ${c} ${TABBY_OTHER_ENVELOPE_FILES})
+		endforeach()
+		file(GLOB TABBY_WILD_SPEED_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-s3m-c2s-*-fast.mo3)
+		add_test(NAME edit-settings-wild-speed COMMAND tabby-edit-test settings ${TABBY_WILD_SPEED_FILES})
 		file(GLOB TABBY_MOD_PERIOD_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mod-range-*.mod)
 		add_test(NAME edit-mod-periods COMMAND tabby-edit-test mod-periods ${TABBY_MOD_PERIOD_FILES})
 		file(GLOB TABBY_TRACK_END_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-past-*.mo3

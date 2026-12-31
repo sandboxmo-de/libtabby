@@ -533,6 +533,12 @@ S3M_PAN_FILES = $(wildcard tests/player/vectors/p-s3m-volpan-???.s3m) \
 S3M_VOLUME_FILES = $(sort $(foreach k,alone before cut,$(wildcard tests/player/case-rules/p-s3m-vol-*-$(k).s3m)) \
 	$(wildcard tests/player/case-rules/p-s3m-vol-none-*.s3m) \
 	$(filter-out %-5-0-0.s3m,$(wildcard tests/player/case-rules/p-s3m-gsd-on-n-*.s3m)))
+# A note that belongs to an instrument with other envelopes than it runs, and MO3s with C5 speeds of any size
+OTHER_ENVELOPE_FILES = $(sort $(wildcard tests/player/it-rules/p-it-offqb-*-none-1-2.it tests/player/it-rules/p-it-offqe-*-none-?-0-1.it))
+WILD_SPEED_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-s3m-c2s-*-fast.mo3))
+# S3Ms with channels that have nothing but volume bytes, before and after the ones with notes
+UNUSED_CHANNEL_FILES = $(sort $(wildcard tests/player/case-rules/p-s3m-unch-*-both-hold.s3m \
+	tests/player/case-rules/p-s3m-unch2-own-*-before.s3m tests/player/case-rules/p-s3m-unch2-two-*.s3m))
 $(TESTDIR)/edit-test: tests/player/edit-test.c tests/lend.h $(HEADERS) libtabby.a | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -DRT_THREADS $(CFLAGS) -pthread -o $@ tests/player/edit-test.c libtabby.a -lm
 
@@ -547,6 +553,9 @@ check-edit: $(TESTDIR)/edit-test
 	$(TESTDIR)/edit-test ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test s3m-volumes $(S3M_VOLUME_FILES)
+	$(TESTDIR)/edit-test unused-channels $(UNUSED_CHANNEL_FILES)
+	for c in moves instruments; do $(TESTDIR)/edit-test $$c $(OTHER_ENVELOPE_FILES) || exit 1; done
+	$(TESTDIR)/edit-test settings $(WILD_SPEED_FILES)
 	$(TESTDIR)/edit-test mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 	$(TESTDIR)/edit-test missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
 	$(TESTDIR)/edit-test track-ends $(TRACK_END_FILES)
@@ -576,6 +585,9 @@ check-edit-asan: $(TESTDIR)/edit-test-asan
 	$(TESTDIR)/edit-test-asan ignored-notes $(wildcard tests/song/vectors/mo3/o13-held-*.mo3) $(NOTE_VALUE_FILES)
 	$(TESTDIR)/edit-test-asan s3m-pans $(S3M_PAN_FILES)
 	$(TESTDIR)/edit-test-asan s3m-volumes $(S3M_VOLUME_FILES)
+	$(TESTDIR)/edit-test-asan unused-channels $(UNUSED_CHANNEL_FILES)
+	for c in moves instruments; do $(TESTDIR)/edit-test-asan $$c $(OTHER_ENVELOPE_FILES) || exit 1; done
+	$(TESTDIR)/edit-test-asan settings $(WILD_SPEED_FILES)
 	$(TESTDIR)/edit-test-asan mod-periods $(wildcard tests/player/vectors/p-mod-range-*.mod)
 	$(TESTDIR)/edit-test-asan missing-e9 tests/player/case-rules/p-mtm-e9-3-e91.mtm
 	$(TESTDIR)/edit-test-asan track-ends $(TRACK_END_FILES)
