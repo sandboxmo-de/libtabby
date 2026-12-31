@@ -524,6 +524,8 @@ ENVELOPE_SLOT_FILES = $(sort $(filter-out %zero-off2.xm %zero-off2.mo3,$(wildcar
 	tests/player/case-rules/p-xm-koff3-sus-j?*-off2.xm tests/player/mo3-rules/p-mo3-xm-koff6-sus-j?*-off2.mo3 \
 	tests/player/case-rules/p-xm-eneg-*-x-[36]*[85].xm tests/player/mo3-rules/p-mo3-xm-eneg-*-x-[36]*[85].mo3)))
 MO3_TUNING_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3 tests/player/mo3-rules/p-mo3-mtm-dir-50-57-45-miss3-50?.mo3))
+# ITs whose filter grows without end, or whose state isn't a number from its first frame on
+BROKEN_FILTER_FILES = $(addprefix tests/player/it-rules/p-it-swdeep-,d0-14-127-40.it d0-30-127-127.it d2-9-127-127-x.it d2-14-60-60-x.it)
 # MO3s whose tracks end in different places, some past their last filled cells
 TRACK_END_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-past-*.mo3 tests/player/mo3-rules/p-mo3-xm-vcv[23]-*.mo3 \
 	tests/player/vectors/p-mo3-s3m-*-notes-60.mo3))
@@ -644,6 +646,7 @@ $(TESTDIR)/live-test: tests/player/live-test.c $(HEADERS) libtabby.a | $(TESTDIR
 
 check-live: $(TESTDIR)/live-test
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test $$c $(PLAYER_FILES) || exit 1; done
+	$(TESTDIR)/live-test broken-filters $(BROKEN_FILTER_FILES)
 	$(TESTDIR)/live-test restarts $(wildcard tests/player/restarts/*) tests/player/vectors/p-xm-f00.xm tests/player/vectors/p-xm-f00-first.xm
 	$(TESTDIR)/live-test threads $(THREAD_FILES)
 
@@ -657,6 +660,7 @@ $(TESTDIR)/live-test-asan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTD
 
 check-live-asan: $(TESTDIR)/live-test-asan
 	for c in $(LIVE_CASES); do $(TESTDIR)/live-test-asan $$c $(PLAYER_FILES) || exit 1; done
+	$(TESTDIR)/live-test-asan broken-filters $(BROKEN_FILTER_FILES)
 	$(TESTDIR)/live-test-asan restarts $(wildcard tests/player/restarts/*) tests/player/vectors/p-xm-f00.xm tests/player/vectors/p-xm-f00-first.xm
 
 $(TESTDIR)/live-test-tsan: tests/player/live-test.c $(SRCS) $(HEADERS) | $(TESTDIR)

@@ -12,6 +12,8 @@
  *   live-test rows FILE...        a pattern stepped a row at a time against the song
  *   live-test states FILE...      IT saved states in every mode
  *   live-test restarts FILE...    how often songs and patterns have started over
+ *   live-test broken-filters FILE...
+ *                                 a filter that isn't stable any more beside another voice
  *   live-test record FILE...      a note recorded on a stopped player against a song that
  *                                 holds only that cell
  *   live-test notes FILE...       ids, new note actions and the ways to end a recorded note
@@ -3125,6 +3127,81 @@ static void restarts_f00(const char *file, int ruleset)
 	tabby_song_release(&song);
 }
 
+/* A copy of a song with only channel 0's cells, with a held note on channel 5 instead, or with both. A song's
+ * level goes by the channels with notes, so the one that's left out has a note at volume 0. */
+static int with_channels(const char *file, int ruleset, int first, int second, struct tabby_song *song)
+{
+	tabby_edit *e = NULL;
+	struct tabby_song_cell *c;
+	int32_t rows, i;
+	int k;
+
+	if (import(file, ruleset, song) != TABBY_SONG_OK || tabby_edit_begin(&e, song->sequence) != TABBY_SONG_OK)
+		return 0;
+	rows = tabby_song_pattern_rows(song->sequence, 0);
+	c = tabby_edit_pattern(e, 0, 0, TABBY_FORM_SOURCE);
+	for (i = 0; i < rows; i++)
+		for (k = 0; k < 64; k++)
+			if (k && c[64 * i + k].note)
+				return 0;
+			else if (!k && !first)
+				c[64 * i] = c[64 * i + 60];
+	c[5].note = 48;
+	c[5].instrument = 1;
+	if (!first)
+		c[0] = c[5];
+	if (!first || !second) {
+		c[first ? 5 : 0].type[0] = TABBY_CMD_IT_VOLUME;
+		c[first ? 5 : 0].param[0] = 0;
+	}
+	return tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK;
+}
+
+/* A filter that grows without end, or whose state isn't a number, beside another voice in the same mix: the
+ * sum is that of the two alone, so the other one is as it would be without it. */
+static void broken_filters(int n, char **files)
+{
+	enum { FRAMES = 1021 };
+	static int32_t x[3][2 * FRAMES];
+	int i, k, w, step;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < 4; k++) {
+			struct tabby_player_options po;
+			struct tabby_song song[3];
+			tabby_player *p[3];
+			int quiet = 0, loud = 0, wrong = 0;
+
+			options(&po, TABBY_SONG_RULES_BASS20);
+			po.channels = k & 1 ? 1 : 2;
+			po.ramping = k >> 1;
+			for (w = 0; w < 3; w++) {
+				CHECK(with_channels(files[i], TABBY_SONG_RULES_BASS20, w != 1, w != 0, &song[w]), "%s: the songs", files[i]);
+				p[w] = player_on(&song[w], &po);
+			}
+			for (step = 0; step < 60; step++) {
+				int j;
+
+				for (w = 0; w < 3; w++) {
+					memset(x[w], 0, sizeof(x[w]));
+					tabby_player_render(p[w], x[w], FRAMES, TABBY_PLAYER_S32);
+				}
+				for (j = 0; j < FRAMES * po.channels; j++) {
+					quiet += !x[0][j] && x[1][j];
+					loud += x[0][j] != 0;
+					/* this format wraps */
+					wrong += (uint32_t)x[2][j] != (uint32_t)x[0][j] + (uint32_t)x[1][j];
+				}
+			}
+			CHECK(!wrong && quiet > 5000 && loud > 100, "%s, %d channels, ramping %d: %d samples differ, %d beside silence, %d beside sound",
+				files[i], po.channels, po.ramping, wrong, quiet, loud);
+			for (w = 0; w < 3; w++) {
+				tabby_player_destroy(p[w]);
+				tabby_song_release(&song[w]);
+			}
+		}
+}
+
 /* What the cells of a song's last pattern can set for its next pass: silence, the tempo, the
  * speed, the global volume, and a channel's volume */
 static void end_with(struct tabby_song *song, uint32_t pattern)
@@ -3320,7 +3397,7 @@ int main(int argc, char **argv)
 		const char *name;
 		void (*run)(int, char **);
 	} cases[] = {
-		{ "transport", transport }, { "loop", loop }, { "rows", rows }, { "restarts", restarts }, { "states", states },
+		{ "transport", transport }, { "loop", loop }, { "rows", rows }, { "broken-filters", broken_filters }, { "restarts", restarts }, { "states", states },
 		{ "record", record }, { "notes", notes }, { "note-fuzz", note_fuzz },
 		{ "preview", preview }, { "beside", beside }, { "pool", pool }, { "oom", oom },
 		{ "pool-fuzz", pool_fuzz }, { "snapshot", snapshot }, { "played", played },

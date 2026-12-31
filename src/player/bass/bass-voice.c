@@ -1494,6 +1494,8 @@ static void filter_update(struct bass_engine *en, struct bass_chan *ch, int env_
 	uint32_t key;
 
 	if (env_value != NO_FILTER_ENV) {
+		/* An envelope under 1.x doesn't run on in another instrument's points, so this takes an MO3 whose
+		 * file has a point below 0 */
 		if (en->b & BASS_B_FILTER_1X && env_value < 0)
 			return;
 		cutoff = cutoff * env_value / 2049;
