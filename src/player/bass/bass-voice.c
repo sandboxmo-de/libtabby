@@ -773,6 +773,9 @@ static void xm_env_follow(struct env_state *e, const struct bass_env *was, const
 	const int sustain = (env->flags & BASS_ENV_SUSTAIN) && env->sus_start < env->nodes;
 	const int at = waits ? was->x[e->node] : e->pos + 1;
 
+	/* it can have come from another instrument, and runs on as it is */
+	if (same_env(was, env))
+		return;
 	/* one that was off hasn't run in this note */
 	if (!env->nodes || (env->flags & ~was->flags & BASS_ENV_ON)) {
 		xm_env_restart(e, env);
@@ -780,8 +783,7 @@ static void xm_env_follow(struct env_state *e, const struct bass_env *was, const
 	}
 	if (e->next == XM_ENV_NEVER)
 		return;
-	if (same_points(was, env) && !(waits && (was->flags != env->flags || was->sus_start != env->sus_start
-	    || was->loop_start != env->loop_start || was->loop_end != env->loop_end)))
+	if (same_points(was, env) && !waits)
 		return;
 	/* It waits on at a point that hasn't moved, or has moved back. A pan envelope that the
 	 * key off left waiting stays with its point wherever that goes. With the key down, a loop
