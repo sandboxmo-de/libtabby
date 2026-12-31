@@ -381,6 +381,13 @@ $(TESTDIR)/player-test: tests/player/player-test.c tests/lend.h tools/dump/sha25
 $(TESTDIR)/play-args-test: tests/player/play-args-test.c tools/tabby-play-args.c tools/tabby-play-args.h $(HEADERS) | $(TESTDIR)
 	$(CC) $(TABBY_CFLAGS) -Isrc -Itools $(CFLAGS) -o $@ tests/player/play-args-test.c tools/tabby-play-args.c
 
+# modules to rebind in at many places: ITs in instrument mode with carry, numbers alone, and key offs, some
+# of them in MO3s, and a few of the others
+REBIND_FILES = $(sort $(wildcard $(addprefix tests/player/it-rules/,p-it-r-car*-lc*.it p-it-r-gh-a-*.it p-it-r-it-number-*.it \
+	p-it-r2-c4-*.it p-it-r2-cw-pitch-*.it p-it-susoff-fn-off-q-*.it p-it-gap-next18-*q*.it p-it-offqe-*-0-1.it \
+	p-it-ppmap-*.it) $(addprefix tests/player/mo3-rules/,p-mo3-it-base-2-*.mo3 p-mo3-it-ppmap-*.mo3 p-mo3-past-it*.mo3 \
+	p-mo3-mtm-top-loop-1*.mo3 p-mo3-xm-vcv4-A*.mo3) $(addprefix tests/player/case-rules/,p-xm-offe9-*.xm p-mod-miss-2*.mod)))
+
 # The modules the player's behavior tests run over: its own synthetic modules and the loader
 # vectors (the play-through check, the slowest, skips the MOD and MO3 ones). The results in
 # the lists for the MTM, XM and MOD ones are retail BASS's.
@@ -454,6 +461,7 @@ check-player: $(TESTDIR)/player-test $(TESTDIR)/play-args-test
 	$(TESTDIR)/player-test events $(PLAYER_FILES)
 	$(TESTDIR)/player-test mute $(PLAYER_FILES)
 	$(TESTDIR)/player-test rebind $(PLAYER_FILES)
+	$(TESTDIR)/player-test rebind-points $(REBIND_FILES)
 	$(TESTDIR)/player-test max-rate $(PLAYER_FILES)
 
 # The IT-rules player: its own earlier renders, the output forms, seeks, events, mute, rebinding,
@@ -529,7 +537,7 @@ BROKEN_FILTER_FILES = $(addprefix tests/player/it-rules/p-it-swdeep-,d0-14-127-4
 # MO3s whose tracks end in different places, some past their last filled cells
 TRACK_END_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-past-*.mo3 tests/player/mo3-rules/p-mo3-xm-vcv[23]-*.mo3 \
 	tests/player/vectors/p-mo3-s3m-*-notes-60.mo3))
-EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go held oom fuzz threads
+EDIT_CASES = api position same fresh it-form slides it-cell it-cell-sound restart samples voices moves instruments envelopes tuning previews let-go held rebind-others oom fuzz threads
 # the formats whose samples can be louder than IT's loudest, MDLs, and a few MODs and MTMs for BASS
 VOLUME_FILES = $(sort $(wildcard tests/song/vectors/mod/m01-t-*.mod) $(wildcard tests/song/vectors/mtm/t02-*.mtm) \
 	$(foreach f,far mdl psm,$(wildcard tests/song/vectors/$(f)/*.$(f)) $(wildcard tests/song/given/$(f)/*.$(f))))

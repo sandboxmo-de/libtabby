@@ -421,6 +421,24 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		list(SORT TABBY_SILENT_XM_FILES)
 		add_test(NAME player-seeks COMMAND tabby-player-test seeks ${TABBY_PLAYER_FILES}
 			${TABBY_SILENT_XM_FILES})
+		file(GLOB TABBY_REBIND_FILES ${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-r-car*-lc*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-r-gh-a-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-r-it-number-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-r2-c4-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-r2-cw-pitch-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-susoff-fn-off-q-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-gap-next18-*q*.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-offqe-*-0-1.it
+			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-ppmap-*.it
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-it-base-2-*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-it-ppmap-*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-past-it*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-mtm-top-loop-1*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-vcv4-A*.mo3
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-xm-offe9-*.xm
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-mod-miss-2*.mod)
+		list(SORT TABBY_REBIND_FILES)
+		add_test(NAME player-rebind-points COMMAND tabby-player-test rebind-points ${TABBY_REBIND_FILES})
 		foreach(c events mute rebind max-rate mono fuzz)
 			add_test(NAME player-${c} COMMAND tabby-player-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES})
@@ -480,7 +498,7 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		endforeach()
 		list(APPEND TABBY_RULE_FILES ${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-vcv2-gap-e8.mo3
 			${PROJECT_SOURCE_DIR}/tests/song/vectors/it/h23-old-layout.it)
-		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go held oom fuzz)
+		foreach(c api position same fresh it-form slides it-cell it-cell-sound restart form-back samples voices moves instruments envelopes settings tuning previews let-go held rebind-others oom fuzz)
 			add_test(NAME edit-${c} COMMAND tabby-edit-test ${c} ${TABBY_PLAYER_FILES}
 				${TABBY_PLAYER_MORE_FILES} ${TABBY_EDIT_S3M_FILES} ${TABBY_EDIT_VECTORS})
 		endforeach()

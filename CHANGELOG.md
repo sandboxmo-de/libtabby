@@ -52,6 +52,25 @@ the host against the headers of the libtabby it links.
   resonance, that makes noise and then silence.
 - A number whose instrument has no sample is remembered, but the channel keeps the instrument it had.
 
+### Rebinding under the BASS rules
+
+- After `tabby_player_rebind()`, a note in instrument mode whose envelope has carry goes on with the envelope when
+  the note before had the same number. In 0.2.0 the envelope started again, so the note could jump in volume,
+  pan, or pitch.
+- After two rebinds, a channel whose note had ended before the first one still has its instrument. In 0.2.0 a later
+  note without a number played the sample without the instrument's envelopes and volume.
+- On 1.8, a key off without a number, before a slide to note with Gxx sharing its memory, takes the sample from
+  the next instrument for a note from before a rebind too, as it does without one. In 0.2.0 it took none, and the
+  slide could start its sample again where it should have gone on.
+
+### Known issues
+
+- Under the IT rules, a note that's held through a rebind to another instrument set and then an edit that moves the
+  instruments keeps its old number. It takes `tabby_player_rebind()`, `tabby_edit_map_instruments()` with
+  `fix_references`, and a channel whose last note is from before both. A later note without a number on that
+  channel then plays another instrument, the number alone starts the sample again, and a note with the number
+  starts an envelope with carry again. After that note the channel is right. 0.2.0 does the same.
+
 ## 0.2.0 (2026-12-31)
 
 ### Breaking changes

@@ -441,9 +441,18 @@ int tabby_player_solo(tabby_player *p, int channel, int on);
 /* Derives the player's instrument and sample records again from the
  * sequence's current bindings, after tabby_song_sequence_bind(). Notes that
  * start after it resolve into the new records; voices already playing keep
- * what they resolved until the next rebind. The sequence must be bound to
- * an instrument set and a bank (TABBY_PLAYER_ERR_ARGUMENT otherwise). On
- * any error the player keeps what it had. */
+ * what they resolved until the next rebind.
+ *
+ * The same number is the same instrument (or sample, in sample mode) before and
+ * after it. In an IT, a number alone on a note from before the rebind lets its
+ * sample play on and gives it the new record's volume, and a note without a number
+ * plays the new record of the channel's number. When the new records don't have
+ * the number, a cell with it leaves the old note alone in instrument mode; in
+ * sample mode a note ends it, and a number alone doesn't.
+ *
+ * The sequence must be bound to an instrument set and a bank
+ * (TABBY_PLAYER_ERR_ARGUMENT otherwise). On any error the player keeps what it
+ * had. */
 int tabby_player_rebind(tabby_player *p);
 
 #ifdef __cplusplus

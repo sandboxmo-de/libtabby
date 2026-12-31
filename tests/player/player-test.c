@@ -20,6 +20,7 @@
  *   player-test events FILE...      row, wrap and end events
  *   player-test mute FILE...        mute and solo keep the channels running
  *   player-test rebind FILE...      rebinding to equal assets changes nothing
+ *   player-test rebind-points FILE...  the same at many places in a song
  *   player-test math                samebits' ln, sin and exp2 against libtabby's pins
  *   player-test stopback DIR        the STOPBACK flag on the jump-back vectors
  *   player-test delay-repeat DIR    a delayed note under a pattern delay
@@ -949,6 +950,65 @@ static int rebind(int nfiles, char **files)
 	else
 		printf("ok   player rebind: %lu rebinds failed in turn\n", sweeps);
 	return bad != 0;
+}
+
+/* A song in two calls, with or without a rebind to a second import of the same file between them.
+ * A second one follows at once when nothing sounds. */
+static int rebind_at(const char *file, int ruleset, int frames, int place, int rebinds, int16_t *out)
+{
+	struct tabby_song song, other;
+	struct tabby_player_options po;
+	struct tabby_player_snapshot s;
+	tabby_player *p;
+	int ok;
+
+	if (import(file, ruleset, &song) != TABBY_SONG_OK)
+		return 0;
+	if (import(file, ruleset, &other) != TABBY_SONG_OK)
+		return 0;
+	tabby_player_options_default(&po);
+	po.ruleset = ruleset;
+	po.rate = 22050;
+	ok = tabby_player_create(&p, song.sequence, &po) == TABBY_PLAYER_OK;
+	memset(out, 0, sizeof(*out) * 2 * (size_t)frames);
+	if (ok) {
+		tabby_player_render(p, out, place, TABBY_PLAYER_S16);
+		if (rebinds) {
+			tabby_song_sequence_bind(song.sequence, other.instruments, other.bank);
+			ok = tabby_player_rebind(p) == TABBY_PLAYER_OK;
+			if (tabby_player_snapshot(p, &s, NULL, 0) == 0)
+				ok &= tabby_player_rebind(p) == TABBY_PLAYER_OK;
+		}
+		tabby_player_render(p, out + 2 * place, frames - place, TABBY_PLAYER_S16);
+		tabby_player_destroy(p);
+	}
+	tabby_song_release(&other);
+	tabby_song_release(&song);
+	return ok;
+}
+
+static int rebind_points(int nfiles, char **files)
+{
+	enum { FRAMES = 22050 * 5 / 2, STEP = 22050 / 5 + 7 };
+	static int16_t want[2 * FRAMES], have[2 * FRAMES];
+	int i, k, place, bad = 0, points = 0;
+
+	for (i = 0; i < nfiles; i++)
+		for (k = 0; k < 2; k++)
+			for (place = STEP; place < FRAMES; place += STEP, points++) {
+				if (!rebind_at(files[i], configs[k].ruleset, FRAMES, place, 0, want))
+					break;
+				if (!rebind_at(files[i], configs[k].ruleset, FRAMES, place, 1, have) || memcmp(want, have, sizeof(want))) {
+					fprintf(stderr, "FAIL rebind %s %s at %d changed the output\n", files[i], configs[k].name, place);
+					bad++;
+					break;
+				}
+			}
+	if (bad || !points)
+		fprintf(stderr, "FAIL rebind-points: %d\n", bad);
+	else
+		printf("ok   player rebind-points: %d places\n", points);
+	return bad || !points;
 }
 
 /* The sha256 of the values the player can ask samebits for, as little-endian
@@ -2826,6 +2886,8 @@ int main(int argc, char **argv)
 		return events(argc - 2, argv + 2);
 	if (argc >= 2 && !strcmp(argv[1], "mute"))
 		return mute(argc - 2, argv + 2);
+	if (argc >= 2 && !strcmp(argv[1], "rebind-points"))
+		return rebind_points(argc - 2, argv + 2);
 	if (argc >= 2 && !strcmp(argv[1], "rebind"))
 		return rebind(argc - 2, argv + 2);
 	if (argc >= 3 && !strcmp(argv[1], "hashes"))
@@ -2841,7 +2903,7 @@ int main(int argc, char **argv)
 	if (argc == 3 && !strcmp(argv[1], "formats"))
 		return formats(argv[2]);
 	fprintf(stderr, "usage: player-test renders|write DIR LIST | rules|write-rules LIST FILE... | oom|options|formats DIR | hashes SECONDS FILE...\n"
-		"       | seeks|events|mute|rebind|max-rate FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
+		"       | seeks|events|mute|rebind|rebind-points|max-rate FILE... | mono FILE... | fuzz FILE... | math | stopback DIR\n"
 		"       | delay-repeat DIR | gslide-delay DIR | tremor-note DIR | s3m-effects DIR | loud-ramps DIR | wild-filter DIR | xm-loop DIR | rates LIST DIR | left-loop DIR | note-cut DIR | blank-patterns DIR | import-rules DIR | posloop DIR | s6x-row DIR | restarts DIR | posloop-wav MODULE RULESET NAME CALL OUT\n");
 	return 2;
 }

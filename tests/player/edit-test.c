@@ -46,6 +46,8 @@
  *   edit-test let-go FILE...         borrowed points that the host takes back
  *   edit-test held FILE...           notes held through a rebind to other instruments, fewer ones too,
  *                                    and then key offs, cuts, and notes without a number
+ *   edit-test rebind-others          a rebind to one instrument fewer, one more, two swapped, or the same
+ *                                    ones, while a note sounds
  *   edit-test oom FILE...            every allocation of an edit failed in turn, two players on
  *                                    the song; a commit that allocates nothing
  *   edit-test resend FILE...         the whole song sent back in edits, and its samples in other slots
@@ -7725,6 +7727,186 @@ static struct tabby_song_cell make_cell(int note, int ins, unsigned t0, int p0, 
 	return c;
 }
 
+/* What a rebind gives a song of three instruments, or of three samples in sample mode */
+enum { OTHERS_SAME, OTHERS_FEWER, OTHERS_MORE, OTHERS_SWAPPED, OTHERS_KINDS };
+
+/* The cell on row 8 of the channel whose note sounds */
+enum { THEN_NOTHING, THEN_NOTE, THEN_NOTE_NUMBER, THEN_NUMBER, THEN_KINDS };
+
+/* Number n of the set has the sound and settings of number which */
+static void others_assets(tabby_song_sequence *q, int kind, int carry)
+{
+	const uint32_t count = kind == OTHERS_FEWER ? 2 : kind == OTHERS_MORE ? 4 : 3;
+	tabby_edit *e;
+	uint32_t n, f;
+
+	tabby_edit_begin(&e, q);
+	for (n = 1; n <= count; n++) {
+		const uint32_t which = kind == OTHERS_SWAPPED && n > 1 ? 5 - n : n;
+		struct tabby_song_sample *s = tabby_edit_sample(e, n);
+		struct tabby_song_instrument *in = tabby_edit_instrument(e, n);
+		int8_t *d = (int8_t *)tabby_edit_sample_data(e, n, 500 + 100 * which, 0);
+
+		s->flags = TABBY_SAMPLE_LOOP;
+		s->loop_end = 500 + 100 * which;
+		s->volume = (uint16_t)(256 - 40 * which);
+		s->global_volume = 64;
+		for (f = 0; f < 500 + 100 * which; f++)
+			d[f] = (int8_t)(f * (which + 1) % 120 - 60);
+		for (f = 0; f < 120; f++)
+			in->sample_map[f] = n;
+		in->nna = 0;
+		in->flags = TABBY_INS_ENV_ON | (carry ? TABBY_INS_ENV_CARRY : 0);
+		in->env[0].nodes = 2;
+		in->env[0].ticks[1] = (uint16_t)(200 + 10 * which);
+		in->env[0].values[0] = 64;
+		in->env[0].values[1] = (int8_t)(4 * which);
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "others: %u instruments", (unsigned)count);
+}
+
+/* A note on channel 1 in row 0 unless it's 0, cut in row 2 or not, then's cell in row 8, and a note on
+ * channel 2 in row 16 */
+static void others_cells(tabby_song_sequence *q, int number, int cut, int then, int late, int modes)
+{
+	const uint8_t order = 0;
+	struct tabby_song_settings *st;
+	struct tabby_song_cell *c;
+	tabby_edit *e;
+
+	tabby_edit_begin(&e, q);
+	c = tabby_edit_pattern(e, 0, 32, TABBY_FORM_IT);
+	memset(c, 0, 32 * 64 * sizeof(*c));
+	if (number)
+		c[0] = make_cell(TABBY_NOTE_FIRST + 60, number, 0, 0, 0, 0);
+	if (cut)
+		c[2 * 64] = make_cell(TABBY_NOTE_CUT, 0, 0, 0, 0, 0);
+	if (then == THEN_NOTE || then == THEN_NOTE_NUMBER)
+		c[8 * 64] = make_cell(TABBY_NOTE_FIRST + 64, then == THEN_NOTE ? 0 : number, 0, 0, 0, 0);
+	else if (then == THEN_NUMBER)
+		c[8 * 64] = make_cell(TABBY_NOTE_NONE, number, 0, 0, 0, 0);
+	if (late)
+		c[16 * 64 + 1] = make_cell(TABBY_NOTE_FIRST + 55, late, 0, 0, 0, 0);
+	tabby_edit_orders(e, &order, 1, TABBY_FORM_IT, 0);
+	st = tabby_edit_settings(e);
+	st->speed = 3;
+	st->flags &= ~(uint32_t)(TABBY_SONG_COMPAT_GXX | TABBY_SONG_OLD_EFFECTS | TABBY_SONG_INSTRUMENTS);
+	st->flags |= (modes & 1 ? TABBY_SONG_INSTRUMENTS : 0) | (modes & 2 ? TABBY_SONG_COMPAT_GXX : 0)
+		| (modes & 4 ? TABBY_SONG_OLD_EFFECTS : 0);
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "others: cells");
+}
+
+#define OTHERS_ROW 2646 /* 3 ticks at tempo 125 */
+
+/* Plays rows 0 to 24, with rebinds to other's assets, if any, in the middle of rows 4 to 4 + times - 1.
+ * With moves the instruments change places after that, and other is released first. */
+static void others_play(struct tabby_song *song, struct tabby_song *other, int ruleset, int times, int moves, float *out,
+	struct tabby_player_voice *v)
+{
+	struct tabby_player_snapshot s;
+	tabby_player *p = player_on(song, ruleset, 0, NULL);
+	int row;
+
+	memset(v, 0, 128 * sizeof(*v));
+	for (row = 0; p && row < 24; row++) {
+		tabby_player_render(p, out + 2 * OTHERS_ROW * row, OTHERS_ROW / 2, TABBY_PLAYER_FLOAT);
+		if (other && row >= 4 && row < 4 + times) {
+			tabby_song_sequence_bind(song->sequence, other->instruments, other->bank);
+			CHECK(tabby_player_rebind(p) == TABBY_PLAYER_OK, "others: rebind");
+		}
+		if (moves && row == 6) {
+			static const uint32_t from[3] = { 3, 1, 2 };
+			tabby_edit *e;
+
+			if (other)
+				tabby_song_release(other);
+			tabby_edit_begin(&e, song->sequence);
+			CHECK(tabby_edit_map_instruments(e, from, 3, 1) == TABBY_SONG_OK
+				&& tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "others: the move");
+		}
+		tabby_player_render(p, out + 2 * (OTHERS_ROW * row + OTHERS_ROW / 2), OTHERS_ROW - OTHERS_ROW / 2, TABBY_PLAYER_FLOAT);
+		if (row == 12)
+			tabby_player_snapshot(p, &s, v, 128);
+	}
+	CHECK(p != NULL, "others: no player");
+	tabby_player_destroy(p);
+}
+
+static void rebind_others(int n, char **files)
+{
+	enum { VALUES = 2 * 24 * OTHERS_ROW };
+	static float want[VALUES], have[VALUES];
+	static struct tabby_player_voice v[128], w[128];
+	const size_t row = 2 * OTHERS_ROW * sizeof(float);
+	int k, modes, carry, kind, then, times, number, ran = 0;
+
+	(void)n;
+	(void)files;
+	for (k = 0; k < RULES; k++)
+		for (modes = 0; modes < 8; modes++)
+			for (carry = 0; carry < 2; carry++)
+				for (kind = 0; kind < OTHERS_KINDS; kind++)
+					for (number = 2; number < 4; number++)
+						for (then = 0; then < THEN_KINDS && bad < 20; then++, ran++) {
+							const int gone = kind == OTHERS_FEWER && number == 3;
+							const int changes = gone || kind == OTHERS_SWAPPED;
+							struct tabby_song song, other;
+							struct tabby_song_options so;
+							char what[120];
+
+							snprintf(what, sizeof(what), "others: %s, modes %d, carry %d, kind %d, number %d, then %d",
+								rules[k].name, modes, carry, kind, number, then);
+							tabby_song_options_default(&so);
+							so.ruleset = rules[k].ruleset;
+							tabby_song_create_empty(&so, &song);
+							tabby_song_create_empty(&so, &other);
+							others_assets(song.sequence, OTHERS_SAME, carry);
+							others_assets(other.sequence, kind, carry);
+							others_cells(song.sequence, number, 0, then, 0, modes);
+							others_play(&song, NULL, so.ruleset, 0, 0, want, w);
+							others_play(&song, &other, so.ruleset, 1, 0, have, v);
+							/* the note goes on as it was, up to the next cell */
+							CHECK(!memcmp(want, have, 8 * row), "%s: the note changes", what);
+							if (then == THEN_NOTHING || !changes)
+								CHECK(!memcmp(want, have, sizeof(want)), "%s: the song changes", what);
+							/* a note that starts later is one of the new instrument, or none */
+							for (times = 1; times < 3; times++) {
+								tabby_song_sequence_bind(song.sequence, other.instruments, other.bank);
+								others_cells(song.sequence, 0, 0, THEN_NOTHING, number, modes);
+								others_play(&song, NULL, so.ruleset, 0, 0, want, w);
+								others_play(&song, &other, so.ruleset, times, 0, have, v);
+								CHECK(!memcmp(want, have, sizeof(want)), "%s: a later note differs", what);
+							}
+							/* a channel whose note has ended keeps its instrument through both */
+							if (!changes) {
+								tabby_song_sequence_bind(song.sequence, other.instruments, other.bank);
+								others_cells(song.sequence, number, 1, then, 0, modes);
+								others_play(&song, NULL, so.ruleset, 0, 0, want, w);
+								others_play(&song, &other, so.ruleset, 2, 0, have, v);
+								CHECK(!memcmp(want, have, sizeof(want)), "%s: silent through two rebinds", what);
+							}
+							tabby_song_release(&other);
+							tabby_song_release(&song);
+							if (kind != OTHERS_SAME || rules[k].ruleset == TABBY_SONG_RULES_IT)
+								continue;
+							/* Instruments that move after a rebind, with their numbers in the cells. Under the
+							 * IT rules a note from before the rebind keeps its old number then. */
+							for (times = 0; times < 2; times++) {
+								tabby_song_create_empty(&so, &song);
+								tabby_song_create_empty(&so, &other);
+								others_assets(song.sequence, OTHERS_SAME, carry);
+								others_assets(other.sequence, OTHERS_SAME, carry);
+								others_cells(song.sequence, number, 0, then, 0, modes);
+								if (!times)
+									tabby_song_release(&other);
+								others_play(&song, times ? &other : NULL, so.ruleset, times, 1, times ? have : want, v);
+								tabby_song_release(&song);
+							}
+							CHECK(!memcmp(want, have, sizeof(want)), "%s: a move after the rebind", what);
+						}
+	printf("     %d songs\n", ran);
+}
+
 /* Every source cell with one command, and pairs of them: all, or a few of each kind */
 static void source_cells(struct cell_song *s, int all)
 {
@@ -10983,7 +11165,7 @@ int main(int argc, char **argv)
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
 		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "unused-channels", unused_channels }, { "next-instruments", next_instruments }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "running-envelopes", running_envelopes }, { "envelope-slots", envelope_slots }, { "mo3-tunings", mo3_tunings }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
-		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
+		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "rebind-others", rebind_others }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },
 #endif

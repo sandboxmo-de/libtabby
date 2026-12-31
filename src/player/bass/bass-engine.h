@@ -110,7 +110,9 @@ struct bass_chan {
 	int smpnum;
 	const struct bass_instrument *ip;
 	const struct bass_instrument *voice_ip; /* the instrument the sounding note started with */
-	int voice_ins;          /* its number, which a rebind leaves the same */
+	/* their numbers, which go by the song's cells: a rebind changes the records and not these */
+	int ip_ins, voice_ip_ins;
+	int voice_ins;          /* the number the note was started with, which can be past the last one */
 	const struct bass_sample_info *si;
 	int note;               /* the note as played, after the note map */
 	int last_note;          /* the note in the pattern */

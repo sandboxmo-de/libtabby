@@ -2137,8 +2137,14 @@ void bass_player_set_amplify(struct bass_player *bp, int amp)
 	compute_gain(bp);
 }
 
-/* Frees the retired records. Voices still reading them stop first, and
- * channels let go of them, so nothing points into freed memory. */
+/* The current record of instrument n, or NULL */
+static const struct bass_instrument *current_instrument(const struct bass_song *bs, ptrdiff_t n)
+{
+	return n > 0 && n <= bs->ninstruments ? &bs->instruments[n] : NULL;
+}
+
+/* Frees the retired records. Voices still reading them stop first, and the
+ * channels go on with the current ones of the same numbers. */
 static void free_old_records(struct bass_player *bp)
 {
 	struct bass_records *r = &bp->rec_old;
@@ -2153,16 +2159,18 @@ static void free_old_records(struct bass_player *bp)
 		const int old_si = in_block(ch->si, r->samples, r->samples_bytes);
 		const int old_smp = in_block(ch->v.smp, r->smp, r->smp_bytes);
 		if (old_ip)
-			ch->ip = NULL;
+			ch->ip = current_instrument(bp->bs, ch->ip_ins);
 		if (in_block(ch->av_ip, r->instruments, r->instruments_bytes))
-			ch->av_ip = NULL;
+			ch->av_ip = current_instrument(bp->bs, ch->av_ip - r->instruments);
 		if (in_block(ch->fade_ip, r->instruments, r->instruments_bytes))
-			ch->fade_ip = NULL;
+			ch->fade_ip = current_instrument(bp->bs, ch->fade_ip - r->instruments);
 		if (old_vip)
-			ch->voice_ip = NULL;
+			ch->voice_ip = current_instrument(bp->bs, ch->voice_ip_ins);
 		if (old_si) {
-			ch->si = NULL;
-			ch->has_sample = 0;
+			const ptrdiff_t n = ch->si - r->samples;
+
+			ch->si = n <= bp->bs->nsamples ? &bp->bs->samples[n] : NULL;
+			ch->has_sample = ch->has_sample && ch->si;
 		}
 		if (old_smp || old_vip || old_si) {
 			ch->v.on = 0;
@@ -2645,6 +2653,8 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 
 			n = (int)new_instrument(edit->set, old.ins, from - old.instruments);
 			ch->ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
+			if (edit->set && edit->set->moved)
+				ch->ip_ins = n;
 			/* an XM's envelopes go on in the next note, so they follow in silence too */
 			if ((ch->v.on || is_xm(&bp->en)) && ch->ip)
 				bass_voice_follow_instrument(&bp->en, ch, from);
@@ -2664,7 +2674,7 @@ static void records_commit(struct bass_player *bp, int i, const struct tabby_son
 		if (in_block(ch->voice_ip, old.instruments, old.instruments_bytes)) {
 			n = (int)new_instrument(edit->set, old.ins, ch->voice_ip - old.instruments);
 			if (edit->set && edit->set->moved)
-				ch->voice_ins = n;
+				ch->voice_ins = ch->voice_ip_ins = n;
 			ch->voice_ip = n && n <= r->ninstruments ? &r->instruments[n] : NULL;
 		}
 	}
@@ -2704,8 +2714,20 @@ static void follow_samples(struct bass_player *bp, const struct tabby_bank_chang
 
 static void follow_instruments(struct bass_player *bp, const struct tabby_set_change *change)
 {
+	const struct bass_records *before = &bp->rec_old;
 	int c;
 
+	/* what still has its instrument in another set, from before a rebind, goes by the cells too */
+	for (c = 0; before->ins != change->insset && c < 64 + MAX_BG_VOICES; c++) {
+		struct bass_chan *ch = any_voice(bp, c);
+
+		if (in_block(ch->ip, before->instruments, before->instruments_bytes))
+			ch->ip_ins = (int)tabby_new_instrument(change, (uint32_t)ch->ip_ins);
+		if (in_block(ch->voice_ip, before->instruments, before->instruments_bytes)) {
+			ch->voice_ip_ins = (int)tabby_new_instrument(change, (uint32_t)ch->voice_ip_ins);
+			ch->voice_ins = (int)tabby_new_instrument(change, (uint32_t)ch->voice_ins);
+		}
+	}
 	for (c = 0; c < 64; c++) {
 		struct bass_chan *ch = &bp->ch[c];
 		struct bass_live *lv = &bp->live[c];
