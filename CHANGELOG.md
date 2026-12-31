@@ -8,6 +8,56 @@ the host against the headers of the libtabby it links.
 
 ### Breaking changes
 
+- The slots after an envelope's last node are 0 once an edit has changed the envelope or its switches, apart
+  from those that a loop or sustain names. 0.2.0 kept what the file had there while the node count stayed the same.
+
+### Playback under the BASS rules
+
+- `restarts` in the player's position no longer counts one too many in an XM or MTM, or an MO3 made from one,
+  whose first row has an F00.
+- XM, and MO3s made from XMs: an edit no longer starts a sounding note's volume or pan envelope again when the
+  note runs another instrument's envelope and its own instrument has one that's on but has no nodes.
+- S3M: the volume bytes 65 to 124 and 193 to 212 play as the commands of an IT's volume column, and 125 to
+  127 and 213 to 254 do nothing. 0.2.0 set the volume to 64 for all of them. A cell still has such a byte
+  as `TABBY_CMD_S3M_VOLUME`, and the IT rules and the IT form still have volume 64.
+  `tabby_edit_it_cell()` gives `TABBY_CELL_DIFFERS` when it keeps one.
+- S3M, and IT in sample mode: a number past the last sample leaves the channel's volume and pan alone.
+- IT: Mxx acts once in a row that SEx repeats, not on every repeat, nor at the second tick 0 that S6x makes.
+- An edit that leaves an instrument's envelopes as they are no longer stops a sounding note's envelope that
+  the instrument doesn't have, which a note can keep from another instrument.
+- S3M, on 1.8: any volume byte of a channel that has nothing else in the song plays on the first channel
+  that does, and takes the place of that channel's own, also when it does nothing. In 0.2.0 only the
+  bytes from 0 to 64 did, and the undefined ones set the volume to 64.
+- S3M, and IT without linear slides: a C5 speed is a signed number. A note whose period comes out as 0 or
+  negative sounds for one tick, where 0.2.0 played nothing, and a slide to one with a period of 0 leaves the
+  pitch alone. On 2.x, an IT with linear slides takes a C5 speed of 0x80000000 or more like one of 0.
+- IT with old effects: a second key off with a number, whose note a Qxy starts again, makes the note one of
+  that instrument, with its envelopes. The fade rate stays. When such a key off stops the note
+  beside a Qxy, the Qxy counts that tick.
+- MOD and MTM: a note that slides past the top pitch fades out on 2.x, and an E9x after it plays the
+  sample again for one tick.
+- XM: after an E9x or Rxy whose note is above the range, the next one plays C-0, unless the cell has a note.
+- MO3s made from S3Ms, on 1.8: past the end of a channel's track, a Vxx or Wxx leaves the volume of a tremolo or
+  tremor alone, as it already did in those made from ITs.
+- XM: a key off, or a note above the range, stays the channel's unused note until the next note that isn't a
+  slide, and an E9x or Rxy above the range leaves the sounding note alone while there is one.
+- XM envelopes: they start at their first point, whatever tick the file gives it. A key off works on the volume
+  envelope only, and ends a hold at the sustain point on the envelope's next step. A restart lands on the first
+  point at once. Lxx does nothing while no volume envelope is on.
+- XM: a note that runs an envelope on in another instrument's points keeps the number of the old envelope's last
+  point, and its level stays within 0 to 64. Point values above 64 count as 64. So do those of an IT, where a
+  value below the range counts as 64 too.
+- IT: only chunks of the nine DirectX effects give a song the level with plugins, and that level is lower on
+  1.8. Instruments in the old layout have their note actions and duplicate checks as BASS reads them. A filter
+  envelope with fewer than two points stays at its highest value.
+- IT, on 2.x: a filter envelope that runs on in another instrument's points can leave its range. With a
+  resonance, that makes noise and then silence.
+- A number whose instrument has no sample is remembered, but the channel keeps the instrument it had.
+
+## 0.2.0 (2026-12-31)
+
+### Breaking changes
+
 - `struct tabby_player_position` has a new field at its end, `restarts`, so programs have to be built
   again with the new header.
 - An edited envelope keeps the loop and sustain it's given, also past the last node or with the end before
@@ -15,8 +65,6 @@ the host against the headers of the libtabby it links.
   program that takes nodes out has to move them itself.
 - `filled` in an envelope counts in an edit: a changed one is refused above 2, or above 0 without exactly
   two nodes, where 0.1.0 ignored it.
-- The slots after an envelope's last node are 0 once an edit has changed the envelope or its switches, apart
-  from those that a loop or sustain names. 0.1.0 kept what the file had there while the node count stayed the same.
 - `tabby_player_seek()` with `TABBY_SEEK_CUT` goes on from the start of the song for an order that is the
   end marker or past the list, where 0.1.0 returned `TABBY_PLAYER_ERR_POSITION`. Under the BASS rules it
   also goes on from a skip marker to the next order.
@@ -55,30 +103,15 @@ the host against the headers of the libtabby it links.
   the empty rows past the end of a channel's track without the volume column's vibrato.
 - S3M: on a row that SEx repeats, Qxy plays the sample again at the start of each repeat, also with a
   y of 0 and after a note cut.
-- S3M: the volume bytes 65 to 124 and 193 to 212 play as the commands of an IT's volume column, and 125 to
-  127 and 213 to 254 do nothing. 0.1.0 set the volume to 64 for all of them. A cell still has such a byte
-  as `TABBY_CMD_S3M_VOLUME`, and the IT rules and the IT form still have volume 64.
-  `tabby_edit_it_cell()` gives `TABBY_CELL_DIFFERS` when it keeps one.
-- S3M, and IT in sample mode: a number past the last sample leaves the channel's volume and pan alone.
-- IT: Mxx acts once in a row that SEx repeats, not on every repeat, nor at the second tick 0 that S6x makes.
-- An edit that leaves an instrument's envelopes as they are no longer stops a sounding note's envelope that
-  the instrument doesn't have, which a note can keep from another instrument.
-- On 1.8, a new player on an MO3 made from an S3M that an edit gave linear slides tunes its samples as 1.8
-  does. In 0.1.0 only a player that was there for the edit did.
-- S3M, on 1.8: any volume byte of a channel that has nothing else in the song plays on the first channel
-  that does, and takes the place of that channel's own, also when it does nothing. In 0.1.0 only the
-  bytes from 0 to 64 did, and the undefined ones set the volume to 64.
-- S3M, and IT without linear slides: a C5 speed is a signed number. A note whose period comes out as 0 or
-  negative sounds for one tick, where 0.1.0 played nothing, and a slide to one with a period of 0 leaves the
-  pitch alone. On 2.x, an IT with linear slides takes a C5 speed of 0x80000000 or more like one of 0.
-- IT with old effects: a second key off with a number, whose note a Qxy starts again, makes the note one of
-  that instrument, with its envelopes. The fade rate stays. When such a key off stops the note
-  beside a Qxy, the Qxy counts that tick.
-- MOD and MTM: a note that slides past the top pitch fades out on 2.x, and an E9x after it plays the
-  sample again for one tick.
-- XM: after an E9x or Rxy whose note is above the range, the next one plays C-0, unless the cell has a note.
-- MO3s made from S3Ms, on 1.8: past the end of a channel's track, a Vxx or Wxx leaves the volume of a tremolo or
-  tremor alone, as it already did in those made from ITs.
+
+### Known issues
+
+- Under the BASS rules, `restarts` can be one too high in an XM or MTM, or an MO3 made from one, whose
+  first row has an F00. Playback isn't affected.
+- Under the BASS rules, in an MO3 made from an XM, an edit of any instrument can start a sounding note's
+  volume or pan envelope again, so that the note drops out. It takes an instrument whose envelope is on
+  but has no nodes, brought in by a note without a number while another instrument's envelope runs. 0.1.0
+  does the same.
 
 ## 0.1.0 (2026-12-30)
 
