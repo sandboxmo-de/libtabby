@@ -209,16 +209,16 @@ static int envelope_ok(const struct tabby_song_envelope *env)
 	return 1;
 }
 
-/* The slots past the last node that no loop or sustain names: as they were while the count is
- * the same, and 0 with another */
-static void set_unused_slots(struct tabby_song_envelope *env, const struct tabby_song_envelope *was)
+/* The slots past the last node that no loop or sustain names: as they were in an envelope that stays the
+ * same, and 0 in one that changes */
+static void set_unused_slots(struct tabby_song_envelope *env, const struct tabby_song_envelope *was, int changed)
 {
 	int k;
 
 	for (k = env->nodes; k < TABBY_ENV_NODES; k++)
 		if (!named(env, k)) {
-			env->ticks[k] = env->nodes == was->nodes ? was->ticks[k] : 0;
-			env->values[k] = env->nodes == was->nodes ? was->values[k] : 0;
+			env->ticks[k] = changed ? 0 : was->ticks[k];
+			env->values[k] = changed ? 0 : was->values[k];
 		}
 }
 
@@ -267,6 +267,8 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, str
 	if (memcmp(s.sample_map, was->sample_map, sizeof(s.sample_map)) != 0)
 		edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_MAP;
 	for (k = 0; k < 3; k++) {
+		const int changed = !same_envelope(&s.env[k], &was->env[k]) || ((s.flags ^ was->flags) & (0xFu << (4 * k)));
+
 		if (!same_envelope(&s.env[k], &was->env[k])) {
 			/* other nodes are all real, unless the host says otherwise */
 			if (s.env[k].filled == (st->remade ? 0 : was->env[k].filled))
@@ -275,7 +277,7 @@ static int tidy(const struct tabby_staged_instrument *st, int fresh, int xm, str
 				return TABBY_SONG_ERR_ARGUMENT;
 			edited |= TABBY_EDITED_FIELDS | TABBY_EDITED_ENVELOPE << k;
 		}
-		set_unused_slots(&s.env[k], &was->env[k]);
+		set_unused_slots(&s.env[k], &was->env[k], changed);
 		if ((s.flags ^ was->flags) & (0xFu << (4 * k)))
 			edited |= TABBY_EDITED_ENVELOPE << k;
 	}

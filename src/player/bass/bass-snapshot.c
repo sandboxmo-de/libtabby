@@ -54,7 +54,7 @@ void bass_voice_snapshot(const struct bass_engine *en, const struct bass_chan *c
 
 		if (!ip || !bass_env_on(en, ch, k) || ch->env_off[k])
 			out->envelope[k] = -1;
-		else if (is_xm(en) && bass_xm_env_waits(e, &ip->env[k]))
+		else if (is_xm(en) && bass_xm_env_waits(e))
 			out->envelope[k] = ip->env[k].x[e->node];
 		else
 			out->envelope[k] = MAX(e->pos, 0);

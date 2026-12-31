@@ -111,13 +111,16 @@ enum {
 	BC_SURROUND = 0xFF,     /* not BASS's number: S3M XA4 on 2.0, which S00 doesn't repeat */
 };
 
+#define BASS_ENV_SLOTS 25
+
 struct bass_env {
 	uint8_t flags;          /* BASS_ENV_* */
 	uint8_t nodes;
 	uint8_t sus_start, sus_end, loop_start, loop_end;
 	uint8_t first;          /* XM: the node it starts at, the last of those at the first one's place */
-	uint16_t x[26];         /* 0 for those past the last one */
-	int16_t y[25];
+	/* 0 past the last point, but an XM's volume envelope has what the file has there */
+	uint16_t x[BASS_ENV_SLOTS + 1];
+	int16_t y[BASS_ENV_SLOTS];
 	int32_t before;         /* XM: the place one tick before it, 0 without nodes */
 };
 

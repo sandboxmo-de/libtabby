@@ -32,6 +32,7 @@
  *   edit-test track-ends FILE...     MO3s that get each other's cells
  *   edit-test running-envelopes FILE...  notes that run an envelope with other switches than their
  *                                    instrument's, while instruments are added and taken out
+ *   edit-test envelope-slots FILE...  what a file has after the last point of an XM's volume envelope
  *   edit-test mo3-tunings FILE...    C5 speeds in MO3s with the other kind of slides, for a new player too
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
@@ -10366,6 +10367,82 @@ static void next_instruments(int n, char **files)
 		printf("     %d pairs of songs, %d that sound different\n", pairs, heard);
 }
 
+/* Changes something in every instrument that BASS's rules don't play, or the volume envelopes' first value.
+ * Their nodes are those of like, whose files have other slots after them. */
+static void touch_instruments(const char *name, struct tabby_song *a, const struct tabby_song *like)
+{
+	const uint32_t count = tabby_song_instruments_count(a->instruments);
+	tabby_edit *e;
+	uint32_t n;
+	int k;
+
+	tabby_edit_begin(&e, a->sequence);
+	for (n = 1; n <= count; n++) {
+		const struct tabby_song_instrument *from = like ? tabby_song_instruments_get(like->instruments, n) : NULL;
+		struct tabby_song_instrument *in = tabby_edit_instrument(e, n);
+
+		if (!like) {
+			in->midi_program = in->midi_program == 5 ? 6 : 5;
+			continue;
+		}
+		in->env[0].nodes = from->env[0].nodes;
+		for (k = 0; k < from->env[0].nodes; k++) {
+			in->env[0].ticks[k] = from->env[0].ticks[k];
+			in->env[0].values[k] = from->env[0].values[k];
+		}
+		in->env[0].values[0] ^= 1;
+	}
+	CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: the edit", name);
+}
+
+/* XMs, and MO3s made from them, whose volume envelopes have something in the slots after their last point.
+ * BASS plays it when a hold ends on an instrument without a point of that number. An edit that leaves the
+ * envelope alone keeps it. One that writes the envelope makes it zeros, so the song is then the same as one
+ * with zeros in the file. Those have "zero" in their names where these have something else. */
+static void envelope_slots(int n, char **files)
+{
+	int i, k, heard = 0;
+
+	for (i = 0; i < n; i++)
+		for (k = 1; k < RULES && bad < 20; k++) {
+			const int ruleset = rules[k].ruleset;
+			const char *const word = strstr(files[i], "-j");
+			struct tabby_song a, b, zero;
+			tabby_player *p, *q;
+			char name[1100], other[1000];
+			int step, same = 1;
+
+			snprintf(name, sizeof(name), "%s, %s", files[i], rules[k].name);
+			snprintf(other, sizeof(other), "%.*szero%s", (int)(word + 3 - files[i]), files[i], strchr(word + 1, '-'));
+			if (import(files[i], ruleset, NULL, &a) || import(files[i], ruleset, NULL, &b)
+			    || import(other, ruleset, NULL, &zero)) {
+				CHECK(0, "%s: no song, or no %s", name, other);
+				continue;
+			}
+			heard += !same_songs(&a, &zero, ruleset);
+			p = player_on(&a, ruleset, 0, NULL);
+			q = player_on(&b, ruleset, 0, NULL);
+			for (step = 0; p && q && step < 120; step++) {
+				static float x[2 * 997], y[2 * 997];
+				const size_t got = tabby_player_render(p, x, 997, TABBY_PLAYER_FLOAT);
+
+				same &= got == tabby_player_render(q, y, 997, TABBY_PLAYER_FLOAT) && !memcmp(x, y, 8 * got);
+				touch_instruments(name, &a, NULL);
+			}
+			CHECK(p && q && same, "%s: edits that leave the envelopes alone are heard", name);
+			tabby_player_destroy(p);
+			tabby_player_destroy(q);
+			CHECK(same_songs(&a, &b, ruleset), "%s: it isn't the same after them", name);
+			touch_instruments(name, &a, &zero);
+			touch_instruments(name, &zero, &zero);
+			CHECK(same_songs(&a, &zero, ruleset), "%s: an envelope that's written isn't the one with zeros after it", name);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+			tabby_song_release(&zero);
+		}
+	CHECK(bad || heard == 2 * n, "%d of %d songs with something to hear in the slots", heard, 2 * n);
+}
+
 /* Takes away a MOD's notes with periods from 14 to 27 and returns the last such period, or 0 */
 static int blank_high_periods(const char *name, tabby_song_sequence *q)
 {
@@ -10866,7 +10943,7 @@ int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "unused-channels", unused_channels }, { "next-instruments", next_instruments }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "running-envelopes", running_envelopes }, { "mo3-tunings", mo3_tunings }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "s3m-volumes", s3m_volume_bytes }, { "unused-channels", unused_channels }, { "next-instruments", next_instruments }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "running-envelopes", running_envelopes }, { "envelope-slots", envelope_slots }, { "mo3-tunings", mo3_tunings }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

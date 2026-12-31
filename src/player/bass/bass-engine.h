@@ -61,9 +61,11 @@ struct bass_voice {
 };
 
 enum { XM_ENV_NEVER = 25 };            /* past any envelope's last node, and in x[] still */
+#define XM_ENV_HOLDS (-0x40000000)     /* further below 0 than any song has ticks */
 
 struct env_state {
-	int pos;                /* where it is, as the nodes' places count */
+	int pos;                /* where it is, as the nodes' places count. XM: -1 before the first tick, and from
+	                         * XM_ENV_HOLDS up while it waits at its sustain point */
 	int node;               /* the last it came to. XM: one more once it's past the last one of all */
 	int next;               /* XM: the node ahead, or the one it waits at, or the last one once it's past
 	                         * that. XM_ENV_NEVER before the envelope's first start: its value is 0, and a
@@ -442,10 +444,10 @@ void bass_live_stop(struct bass_chan *ch, struct bass_live *lv);
 /* Ends a note that was let go before it started, a tick after the start so it's
  * heard at all. step does this; a channel that loses the cell needs it too. */
 void bass_live_let_go(struct bass_engine *en, struct bass_chan *ch, struct bass_live *lv);
-/* Whether an XM envelope waits at its sustain point, which pos has moved on from */
-static inline int bass_xm_env_waits(const struct env_state *e, const struct bass_env *env)
+/* Whether an XM envelope waits at its sustain point */
+static inline int bass_xm_env_waits(const struct env_state *e)
 {
-	return e->next == e->node && e->node < env->nodes && e->pos >= env->x[e->node];
+	return e->pos < -1;
 }
 
 /* Whether envelope k of a channel's instrument is on. In an IT that's as it was in the

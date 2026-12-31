@@ -258,15 +258,18 @@ static int32_t freq_step(int freq, unsigned rate)
 /* ------------------------------------------------------------------------ */
 /* envelopes */
 
+/* From point n to a later one after it, with BASS's 32-bit product, which wraps for a step of 32768 or more */
+static int32_t slope_between(const struct bass_env *env, int n)
+{
+	return (int32_t)((uint32_t)((int32_t)env->y[n + 1] - env->y[n]) << 16)
+		/ ((int32_t)env->x[n + 1] - env->x[n]);
+}
+
 static void env_slope(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->node;
-	if (n + 1 < env->nodes && env->x[n + 1] > env->x[n])
-		/* BASS's 32-bit product, which wraps for a step of 32768 or more */
-		e->slope = (int32_t)((uint32_t)((int32_t)env->y[n + 1] - env->y[n]) << 16)
-			/ ((int32_t)env->x[n + 1] - env->x[n]);
-	else
-		e->slope = 0;
+
+	e->slope = n + 1 < env->nodes && env->x[n + 1] > env->x[n] ? slope_between(env, n) : 0;
 }
 
 static void env_jump(struct env_state *e, const struct bass_env *env, int node)
@@ -332,6 +335,15 @@ static void xm_env_next(struct env_state *e, const struct bass_env *env, int n)
 	}
 }
 
+/* Waiting at node n, where only a restart, an Lxx, and for the volume envelope the key off end it. No node
+ * has a place that pos gets to. */
+static void xm_env_hold(struct env_state *e, int n)
+{
+	e->slope = 0;
+	e->next = e->node = n;
+	e->pos = XM_ENV_HOLDS;
+}
+
 static void xm_env_land(struct env_state *e, const struct bass_env *env, int keyon)
 {
 	const int sustain = (env->flags & BASS_ENV_SUSTAIN) != 0;
@@ -343,12 +355,27 @@ static void xm_env_land(struct env_state *e, const struct bass_env *env, int key
 		n = env->loop_start;
 	env_jump(e, env, n);
 	xm_env_next(e, env, n);
-	/* waiting at the sustain point: pos moves on past the node and doesn't
-	 * meet it again until a key off puts it back */
-	if (sustain && keyon && n == env->sus_start) {
-		e->slope = 0;
-		e->next = e->node = n;
+	if (sustain && keyon && n == env->sus_start && n + 1 < env->nodes)
+		xm_env_hold(e, n);
+}
+
+/* The end of a hold. It lands on the point it held at, or on the one after it when that has the same place.
+ * The instrument can be another one now, without a point of that number. What the file has in that slot
+ * counts then, and the slope runs to the slot after it. */
+static void xm_env_let_go(struct env_state *e, const struct bass_env *env)
+{
+	int n = e->next;
+
+	if (n + 1 < env->nodes && env->x[n + 1] == env->x[n])
+		e->next = ++n;
+	if (n < env->nodes) {
+		xm_env_land(e, env, 0);
+	} else {
+		env_jump(e, env, n);
+		xm_env_next(e, env, n);
 	}
+	if (e->next == n && n + 1 >= env->nodes && n + 1 < BASS_ENV_SLOTS && env->x[n + 1] > env->x[n])
+		e->slope = slope_between(env, n);
 }
 
 static void xm_env_step(struct env_state *e, const struct bass_env *env, int keyon)
@@ -360,15 +387,28 @@ static void xm_env_step(struct env_state *e, const struct bass_env *env, int key
 		e->value = wrap_add(e->value, e->slope);
 }
 
-/* The same for a volume or pan envelope, and its level. The slope of another instrument's nodes can lead
- * out of the range, and back. */
-static int xm_env_tick(struct env_state *e, const struct bass_env *env, int keyon)
+/* The value as a level. The slope of another instrument's nodes can lead out of the range, and back. */
+static int xm_env_level(const struct env_state *e)
 {
-	int level;
+	const int level = e->value >> 16;
 
-	xm_env_step(e, env, keyon);
-	level = e->value >> 16;
 	return (unsigned)level > 64 ? (level < 0 ? 0 : 64) : level;
+}
+
+/* A tick of the pan envelope, which no key off gets out of a hold, and of the volume envelope */
+static int xm_env_pan(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	xm_env_step(e, env, keyon);
+	return xm_env_level(e);
+}
+
+static int xm_env_volume(struct env_state *e, const struct bass_env *env, int keyon)
+{
+	if (e->pos < -1 && !keyon)
+		xm_env_let_go(e, env);
+	else
+		xm_env_step(e, env, keyon);
+	return xm_env_level(e);
 }
 
 static int xm_env_pitch(struct env_state *e, const struct bass_env *env, int keyon)
@@ -377,17 +417,13 @@ static int xm_env_pitch(struct env_state *e, const struct bass_env *env, int key
 	return e->value >> 16;
 }
 
-/* The key off, for an envelope that waits: the next tick lands on the sustain
- * point again and goes on from there, or on the node after it when that has the same place */
-static void xm_env_release(struct env_state *e, const struct bass_env *env)
+/* A note 97 for a volume envelope that has passed the node ahead: this tick lands on it */
+static void xm_env_move_back(struct env_state *e, const struct bass_env *env)
 {
 	const int n = e->next;
 
-	if (n < env->nodes && e->pos >= env->x[n]) {
+	if (n > 0 && n < env->nodes && e->pos > env->x[n])
 		e->pos = env->x[n] - 1;
-		if (n == e->node && n + 1 < env->nodes && env->x[n + 1] == env->x[n])
-			e->next = n + 1;
-	}
 }
 
 /* The next tick arrives at place p: for an Lxx, which moves the volume envelope only,
@@ -769,8 +805,8 @@ static int out_of_range(const struct bass_engine *en, const struct bass_sample_i
  * waits at its sustain point is at that node, however far pos has moved on. */
 static void xm_env_follow(struct env_state *e, const struct bass_env *was, const struct bass_env *env, int keyon)
 {
-	const int waits = bass_xm_env_waits(e, was);
-	const int sustain = (env->flags & BASS_ENV_SUSTAIN) && env->sus_start < env->nodes;
+	const int waits = bass_xm_env_waits(e);
+	const int sustain = (env->flags & BASS_ENV_SUSTAIN) && env->sus_start + 1 < env->nodes;
 	const int at = waits ? was->x[e->node] : e->pos + 1;
 
 	/* it can have come from another instrument, and runs on as it is */
@@ -781,7 +817,8 @@ static void xm_env_follow(struct env_state *e, const struct bass_env *was, const
 		xm_env_restart(e, env);
 		return;
 	}
-	if (e->next == XM_ENV_NEVER)
+	/* one that waits at a node of another instrument's that this one doesn't have waits on */
+	if (e->next == XM_ENV_NEVER || (waits && e->node >= was->nodes))
 		return;
 	if (same_points(was, env) && !waits)
 		return;
@@ -791,8 +828,7 @@ static void xm_env_follow(struct env_state *e, const struct bass_env *was, const
 	if (waits && sustain && (!keyon || (env->x[env->sus_start] <= at
 	    && !((env->flags & BASS_ENV_LOOP) && env->loop_end == env->sus_start)))) {
 		env_jump(e, env, env->sus_start);
-		e->next = e->node;
-		e->slope = 0;
+		xm_env_hold(e, env->sus_start);
 		return;
 	}
 	xm_env_seek(e, env, at);
@@ -1301,7 +1337,8 @@ static void restart_by_number(const struct bass_engine *en, struct bass_chan *ch
 	restart_instrument(en, ch);
 }
 
-static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr)
+/* A key off, by a note or by a Kxx */
+static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_instr, int by_note)
 {
 	/* every format without the IT flag: without a volume envelope and an
 	 * instrument number on the row the volume drops to 0 over a short ramp */
@@ -1310,12 +1347,8 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 		const int vol_env = has_vol_env(ch);
 
 		if (is_xm(en)) {
-			/* a pan envelope that waits stays where it is: BASS lets go of one
-			 * only when it's off */
-			if (vol_env)
-				xm_env_release(&ch->env[0], &ip->env[0]);
-			if (ip && !(ip->env[1].flags & BASS_ENV_ON))
-				xm_env_release(&ch->env[1], &ip->env[1]);
+			if (vol_env && by_note)
+				xm_env_move_back(&ch->env[0], &ip->env[0]);
 			if (with_instr && ch->keyon)
 				ch->fade = bass_full_fade(en);
 		}
@@ -1572,9 +1605,9 @@ void bass_voice_silent(struct bass_engine *en, struct bass_chan *ch)
 		if (ch->fading && ch->ins_started)
 			ch->heard_fade = ch->fade = MAX(ch->fade - fade_rate(en, ch), 0);
 		if ((ip->env[0].flags & BASS_ENV_ON) && ch->vol_env_started)
-			ch->env_level = xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon);
+			ch->env_level = xm_env_volume(&ch->env[0], &ip->env[0], ch->keyon);
 		if ((ip->env[1].flags & BASS_ENV_ON) && ch->ins_started)
-			xm_env_tick(&ch->env[1], &ip->env[1], ch->keyon);
+			xm_env_pan(&ch->env[1], &ip->env[1], ch->keyon);
 	}
 	xm_autovibrato(ch);
 	if (ch->restart_late)
@@ -1645,7 +1678,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	} else if (ip && ins_mode(en) && bass_env_on(en, ch, 0)) {
 		const int runs = !waits || ch->vol_env_started, ended = ch->env[0].ended;
 
-		e = runs ? (xm ? xm_env_tick(&ch->env[0], &ip->env[0], ch->keyon)
+		e = runs ? (xm ? xm_env_volume(&ch->env[0], &ip->env[0], ch->keyon)
 			: env_tick_it(&ch->env[0], &ip->env[0], ch->keyon, 1)) : 0;
 		vv = e * vv >> 6;
 		if (runs)
@@ -1670,7 +1703,7 @@ void bass_voice_update(struct bass_engine *en, struct bass_chan *ch)
 	pan = ch->pan;
 	if (ip && ins_mode(en) && bass_env_on(en, ch, 1) && ch->env_off[1] != ENV_NEVER_RAN) {
 		const int pe = waits ? 0 : ch->env_off[1] ? ch->env[1].value >> 16
-			: xm ? xm_env_tick(&ch->env[1], &ip->env[1], ch->keyon)
+			: xm ? xm_env_pan(&ch->env[1], &ip->env[1], ch->keyon)
 			: env_tick_it(&ch->env[1], &ip->env[1], ch->keyon, 0);
 		pan += ((128 - abs(pan - 128)) * (pe - 32)) >> 5;
 	}
@@ -2555,7 +2588,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		 * and does nothing before the first note. No Kxx acts when the row
 		 * repeats. */
 		if (tick == ch->keyoff_tick && (!xm || first) && (tick || (xm && ch->si)))
-			note_off(en, ch, 0);
+			note_off(en, ch, 0, 0);
 		break;
 	case BC_ENVPOS:
 		if (!tick && ch->ip) {
@@ -3100,7 +3133,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 		}
 		ch->gliss_pos = ch->period;
 	} else if (off) {
-		note_off(en, ch, c->instr != 0);
+		note_off(en, ch, c->instr != 0, 1);
 		if (c->instr)
 			number_defaults(en, ch, -1, 1);
 		/* a delayed key off starts an XM instrument again when it has a volume
@@ -3370,7 +3403,7 @@ static void it_sample_off(struct bass_engine *en, struct bass_chan *ch, const st
 			ch->ignored = c->instr;
 		else if (!(e->porta && ch->v.on))
 			ch->off_plain = ch->no_note = 1;
-		note_off(en, ch, 0);
+		note_off(en, ch, 0, 1);
 		return;
 	}
 	/* With old effects one with a number is a number alone, but while numbers do nothing it
@@ -3384,7 +3417,7 @@ static void it_sample_off(struct bass_engine *en, struct bass_chan *ch, const st
 		if (!e->retrigs)
 			stop_beside_retrig(en, ch, e);
 		else if (ch->keyon)
-			note_off(en, ch, 0);
+			note_off(en, ch, 0, 1);
 	} else {
 		if (c->instr != ch->ins && !(en->b & BASS_B_EFFECTS_1X))
 			ch->panbr_on = 0;
@@ -3627,7 +3660,7 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 			ch->no_note = ch->no_dup = 1;
 			plain_off(en, ch, 37);
 		}
-		note_off(en, ch, 0);
+		note_off(en, ch, 0, 1);
 		return;
 	}
 	/* With old effects one with a number is a number alone, but while numbers do nothing it
@@ -3643,7 +3676,7 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 			stop_beside_retrig(en, ch, e);
 		} else if (ch->keyon) {
 			ch->ignored = c->instr;
-			note_off(en, ch, 0);
+			note_off(en, ch, 0, 1);
 		} else {
 			save_for_instrument(en, ch, c->instr);
 			end_without_env(en, ch);
@@ -4232,7 +4265,7 @@ void bass_end_note(struct bass_engine *en, struct bass_chan *ch, int how)
 		if (ch->master >= 0)
 			bg_note_off(ch);
 		else
-			note_off(en, ch, 0);
+			note_off(en, ch, 0, 1);
 	} else if (how == TABBY_NOTE_FADE_OUT && ins_mode(en) && fade_rate(en, ch)) {
 		ch->fading = 1;
 	} else {

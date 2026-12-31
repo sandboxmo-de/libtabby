@@ -834,6 +834,7 @@ struct tabby_bass_envelope {
 	unsigned flags;         /* TABBY_BE_* */
 	int nodes;
 	int loop_start, loop_end, sustain_start, sustain_end;
+	int file_slots;         /* what the file has past the nodes counts too: an XM's volume envelope */
 	uint16_t ticks[25];
 	int32_t values[25];
 };

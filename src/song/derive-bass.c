@@ -963,15 +963,16 @@ static void bass_envelope(const uint8_t *e, struct tabby_bass_envelope *out)
 	}
 }
 
-/* What an XM's player changes about an envelope: it doesn't read the first point's place, and values
- * above 64 count as 64 (SPEC-player-bass 6.11) */
-static void xm_envelope(struct tabby_bass_envelope *be)
+/* What an XM's player makes of envelope e: it doesn't read the first point's place, and its values are 16
+ * bits without a sign, where those above 64 count as 64 (SPEC-player-bass 6.11) */
+static void xm_envelope(struct tabby_bass_envelope *be, int e)
 {
 	int k;
 
+	be->file_slots = e == TABBY_ENV_VOLUME;
 	be->ticks[0] = 0;
 	for (k = 0; k < 25; k++)
-		be->values[k] = imin(be->values[k], 64);
+		be->values[k] = imin((uint16_t)be->values[k], 64);
 }
 
 /* BASS's cell for one track entry (10.3), from its commands */
@@ -1117,7 +1118,7 @@ static void mo3_instrument(const uint8_t *r, uint32_t nsmp, int xm, struct tabby
 	for (k = 0; k < 3; k++)
 		bass_envelope(r + 4 + 480 + 106 * k, &o->env[k]);
 	for (k = 0; xm && k < TABBY_ENV_PITCH; k++)
-		xm_envelope(&o->env[k]);
+		xm_envelope(&o->env[k], k);
 	o->fade = mo3_le16(v + 4);
 	o->gvol = clamp_max(v[10], 128);
 	pan = mo3_le16(v + 11);
@@ -1167,7 +1168,7 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 		if (r && !(in->edited & TABBY_EDITED_ENVELOPE << k))
 			bass_envelope(r + 4 + 480 + 106 * k, &o->env[k]);
 		if (k < TABBY_ENV_PITCH)
-			xm_envelope(&o->env[k]);
+			xm_envelope(&o->env[k], k);
 		else
 			o->env[k].ticks[0] = 0;
 	}
@@ -1550,7 +1551,7 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 				be->nodes = 1;
 			/* XM has nothing to carry them with */
 			be->flags &= ~(unsigned)TABBY_BE_CARRY;
-			xm_envelope(be);
+			xm_envelope(be, e);
 			continue;
 		}
 		memset(&zero, 0, sizeof(zero));
@@ -1564,9 +1565,9 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 		be->loop_end = raw->loop_end;
 		for (k = 0; k < 12; k++) {
 			be->ticks[k] = raw->ticks[k];
-			be->values[k] = (int16_t)raw->values[k];
+			be->values[k] = raw->values[k];
 		}
-		xm_envelope(be);
+		xm_envelope(be, e);
 	}
 	o->vibtype = in->vib_type;
 	o->sweep = in->vib_sweep;

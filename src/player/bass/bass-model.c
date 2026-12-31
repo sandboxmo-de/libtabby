@@ -44,12 +44,12 @@ static void copy_envelope(const struct tabby_bass_envelope *in, struct bass_env 
 	out->sus_end = (uint8_t)in->sustain_end;
 	out->loop_start = (uint8_t)in->loop_start;
 	out->loop_end = (uint8_t)in->loop_end;
-	for (i = 0; i < 25; i++) {
+	memset(out->x, 0, sizeof(out->x));
+	memset(out->y, 0, sizeof(out->y));
+	for (i = 0; i < (in->file_slots ? BASS_ENV_SLOTS : out->nodes); i++) {
 		out->x[i] = in->ticks[i];
 		out->y[i] = (int16_t)in->values[i];
 	}
-	for (i = out->nodes; i < 26; i++)
-		out->x[i] = 0;
 	out->first = 0;
 	while (out->first + 1 < out->nodes && out->x[out->first + 1] == out->x[0])
 		out->first++;

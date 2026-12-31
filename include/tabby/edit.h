@@ -288,8 +288,9 @@ int tabby_edit_map_samples(tabby_edit *e, const uint32_t *from, uint32_t count, 
  * The node numbers of the loop and the sustain are taken as they are, as a file can have them:
  * past the last node, or with the end before the start. A program that takes nodes out moves
  * them itself where it wants them on a node. A slot past the nodes that one of the four names
- * is taken too, with a tick from 0 to 65535. The others keep what they have, and are 0 once the
- * node count changes.
+ * is taken too, with a tick from 0 to 65535. The others keep what the file has while the envelope
+ * and its switches stay the same, and are 0 once those change. Under the BASS rules they can be
+ * heard in an XM's volume envelope, when a key off ends a hold that began in another instrument.
  *
  * filled can be what a file gives: 0 to 2 with 2 nodes, or else 0. Set it to 0 to make the nodes
  * that a file lacked real ones for the BASS rules. When the envelope changes and filled is left

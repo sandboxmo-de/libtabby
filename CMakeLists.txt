@@ -568,6 +568,10 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-xm-swvib-*.xm
 			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-swenv-*.mo3)
 		add_test(NAME edit-running-envelopes COMMAND tabby-edit-test running-envelopes ${TABBY_RUNNING_ENVELOPE_FILES})
+		file(GLOB TABBY_ENVELOPE_SLOT_FILES ${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-xm-koff3-sus-j?*-off2.xm
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-koff6-sus-j?*-off2.mo3)
+		list(FILTER TABBY_ENVELOPE_SLOT_FILES EXCLUDE REGEX "zero-off2")
+		add_test(NAME edit-envelope-slots COMMAND tabby-edit-test envelope-slots ${TABBY_ENVELOPE_SLOT_FILES})
 		file(GLOB TABBY_MO3_TUNING_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*-notes-60.mo3
 			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-mtm-dir-50-57-45-miss3-50?.mo3)
 		add_test(NAME edit-mo3-tunings COMMAND tabby-edit-test mo3-tunings ${TABBY_MO3_TUNING_FILES})
