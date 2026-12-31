@@ -4,7 +4,7 @@ libtabby is still at 0.x, so any release can break a host's source or change its
 section says what did, and what a host has to do about it. The ABI isn't stable either: build
 the host against the headers of the libtabby it links.
 
-## Unreleased
+## 0.2.0 (2026-12-31)
 
 ### Breaking changes
 
@@ -53,6 +53,15 @@ the host against the headers of the libtabby it links.
   the empty rows past the end of a channel's track without the volume column's vibrato.
 - S3M: on a row that SEx repeats, Qxy plays the sample again at the start of each repeat, also with a
   y of 0 and after a note cut.
+
+### Known issues
+
+- Under the BASS rules, `restarts` can be one too high in an XM or MTM, or an MO3 made from one, whose
+  first row has an F00. Playback isn't affected.
+- Under the BASS rules, in an MO3 made from an XM, an edit of any instrument can start a sounding note's
+  volume or pan envelope again, so that the note drops out. It takes an instrument whose envelope is on
+  but has no nodes, brought in by a note without a number while another instrument's envelope runs. 0.1.0
+  does the same.
 
 ## 0.1.0 (2026-12-30)
 
