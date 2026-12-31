@@ -2648,48 +2648,88 @@ static void rebound(int ruleset, const char *r)
 	tabby_song_release(&next);
 }
 
+/* Takes the points from an MO3's volume and pan envelopes, as its records in memory have them, but not
+ * from the first instrument's. Returns how many of them are on. */
+static int without_points(const struct tabby_song *s)
+{
+	const uint32_t count = tabby_song_instruments_count(s->instruments);
+	uint32_t n;
+	int k, on = 0;
+
+	for (n = 2; n <= count; n++) {
+		uint8_t *rec = (uint8_t *)tabby_song_instruments_mo3_record(s->instruments, n);
+
+		/* the switches, the number of points, and the rest, 106 bytes for each envelope */
+		for (k = 0; rec && k < 2; k++) {
+			on += rec[4 + 480 + 106 * k] & 1;
+			rec[4 + 480 + 106 * k + 1] = 0;
+		}
+	}
+	return on;
+}
+
+/* Instruments that come and go at the end of the list, on every call, change nothing. Returns the
+ * number of edits. */
+static unsigned long end_of_list(const char *file, int ruleset, const char *r, int points)
+{
+	struct tabby_song a, b;
+	tabby_player *pa, *pb;
+	unsigned long edits = 0;
+	uint32_t count, s;
+	int m;
+
+	if (import(file, ruleset, NULL, &a) != TABBY_SONG_OK)
+		return 0;
+	if (import(file, ruleset, NULL, &b) != TABBY_SONG_OK || (!points && (!without_points(&a) || !without_points(&b)))) {
+		tabby_song_release(&a);
+		tabby_song_release(&b);
+		return 0;
+	}
+	pa = player_on(&a, ruleset, 0, NULL);
+	pb = player_on(&b, ruleset, 0, NULL);
+	count = tabby_song_instruments_count(b.instruments);
+	for (m = 0; m < 300 && count && count < 200; m++) {
+		uint32_t from[256];
+		tabby_edit *e;
+
+		if (!same_call(pa, pb, 700)) {
+			CHECK(0, "%s %s%s: an instrument at the end of the list changes call %d", file, r,
+				points ? "" : ", envelopes without points", m);
+			break;
+		}
+		for (s = 0; s < count; s++)
+			from[s] = s + 1;
+		from[count] = 1;
+		tabby_edit_begin(&e, b.sequence);
+		tabby_edit_map_instruments(e, from, count + !(m & 1), 1);
+		CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: edit %d", file, m);
+		edits++;
+	}
+	tabby_player_destroy(pa);
+	tabby_player_destroy(pb);
+	tabby_song_release(&a);
+	tabby_song_release(&b);
+	return edits;
+}
+
 /* A note can run an envelope with the switches of another instrument than its channel's: beside a
- * Gxx a number changes the instrument and leaves the envelopes running. Instruments that come and go
- * at the end of the list, on every call, change nothing about it. */
+ * Gxx a number changes the instrument and leaves the envelopes running. In an XM or an MO3 made from
+ * one, a note without a number does, also when the other instrument's envelope has no points. Edits
+ * that leave the instruments as they are change nothing about it. */
 static void running_envelopes(int n, char **files)
 {
-	unsigned long edits = 0;
-	int i, k, m;
+	unsigned long edits = 0, bare = 0;
+	int i, k;
 
 	for (i = 0; i < n; i++)
 		for (k = 0; k < RULES && bad < 20; k++) {
-			struct tabby_song a, b;
-			tabby_player *pa = open_song(files[i], rules[k].ruleset, 0, &a), *pb;
-			uint32_t count, s;
-
-			if (!pa)
-				continue;
-			pb = open_song(files[i], rules[k].ruleset, 0, &b);
-			count = tabby_song_instruments_count(b.instruments);
-			for (m = 0; m < 300 && count && count < 200; m++) {
-				uint32_t from[256];
-				tabby_edit *e;
-
-				if (!same_call(pa, pb, 700)) {
-					CHECK(0, "%s %s: an instrument at the end of the list changes call %d", files[i], rules[k].name, m);
-					break;
-				}
-				for (s = 0; s < count; s++)
-					from[s] = s + 1;
-				from[count] = 1;
-				tabby_edit_begin(&e, b.sequence);
-				tabby_edit_map_instruments(e, from, count + !(m & 1), 1);
-				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: edit %d", files[i], m);
-				edits++;
-			}
-			tabby_player_destroy(pa);
-			tabby_player_destroy(pb);
-			tabby_song_release(&a);
-			tabby_song_release(&b);
+			edits += end_of_list(files[i], rules[k].ruleset, rules[k].name, 1);
+			if (strstr(files[i], ".mo3"))
+				bare += end_of_list(files[i], rules[k].ruleset, rules[k].name, 0);
 		}
-	CHECK(bad || edits, "no instruments");
+	CHECK(bad || (edits && bare), "no instruments");
 	if (!bad)
-		printf("     %lu edits\n", edits);
+		printf("     %lu edits, and %lu with envelopes without points\n", edits, bare);
 }
 
 /* MO3s with the other kind of slides, and then with C5 speeds that 1.8 and 2.x round differently with

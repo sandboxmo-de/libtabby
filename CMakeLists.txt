@@ -565,7 +565,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 		file(GLOB TABBY_RUNNING_ENVELOPE_FILES ${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-envsw-*.it
 			${PROJECT_SOURCE_DIR}/tests/player/it-rules/p-it-gap-stopqe-*-ioc.it
 			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-xm-swenv-*.xm
-			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-xm-swvib-*.xm)
+			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-xm-swvib-*.xm
+			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-xm-swenv-*.mo3)
 		add_test(NAME edit-running-envelopes COMMAND tabby-edit-test running-envelopes ${TABBY_RUNNING_ENVELOPE_FILES})
 		file(GLOB TABBY_MO3_TUNING_FILES ${PROJECT_SOURCE_DIR}/tests/player/vectors/p-mo3-s3m-*-notes-60.mo3
 			${PROJECT_SOURCE_DIR}/tests/player/mo3-rules/p-mo3-mtm-dir-50-57-45-miss3-50?.mo3)

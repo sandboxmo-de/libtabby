@@ -516,9 +516,10 @@ RULE_FILES = $(EDIT_S3M_FILES) \
 EDIT_RESET_CASES = form-back settings
 EDIT_RESET_FILES = $(filter-out tests/player/vectors/p-mod-rwave-% tests/player/vectors/p-mtm-rwave-% \
 	tests/player/vectors/p-xm-rwave-%,$(PLAYER_FILES)) $(EDIT_S3M_FILES) $(EDIT_VECTORS)
-# ITs in which a note goes on with an envelope whose switches aren't its instrument's
+# Songs in which a note goes on with an envelope that isn't its instrument's
 RUNNING_ENVELOPE_FILES = $(sort $(wildcard tests/player/it-rules/p-it-envsw-*.it tests/player/it-rules/p-it-gap-stopqe-*-ioc.it \
-	tests/player/case-rules/p-xm-swenv-*.xm tests/player/case-rules/p-xm-swvib-*.xm))
+	tests/player/case-rules/p-xm-swenv-*.xm tests/player/case-rules/p-xm-swvib-*.xm \
+	tests/player/mo3-rules/p-mo3-xm-swenv-*.mo3))
 MO3_TUNING_FILES = $(sort $(wildcard tests/player/vectors/p-mo3-s3m-*-notes-60.mo3 tests/player/mo3-rules/p-mo3-mtm-dir-50-57-45-miss3-50?.mo3))
 # MO3s whose tracks end in different places, some past their last filled cells
 TRACK_END_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-past-*.mo3 tests/player/mo3-rules/p-mo3-xm-vcv[23]-*.mo3 \
