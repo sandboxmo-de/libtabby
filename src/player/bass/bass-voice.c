@@ -277,16 +277,11 @@ static void env_jump(struct env_state *e, const struct bass_env *env, int node)
 	env_slope(e, env);
 }
 
-/* An envelope with fewer than two points is off for a note that starts with it */
+/* An envelope with fewer than two points is off for a note that starts with it, apart from a filter
+ * envelope, which stays at the highest value */
 static int env_is_on(const struct bass_env *env)
 {
-	return (env->flags & BASS_ENV_ON) && env->nodes >= 2;
-}
-
-/* But a filter envelope like that stays at the highest value */
-static int env_at_top(const struct bass_env *env)
-{
-	return (env->flags & BASS_ENV_ON) && (env->flags & BASS_ENV_FILTER) && env->nodes < 2;
+	return (env->flags & BASS_ENV_ON) && (env->nodes >= 2 || (env->flags & BASS_ENV_TOP));
 }
 
 static void env_switches(struct env_state *e, const struct bass_env *env)
@@ -299,7 +294,7 @@ static void env_switches(struct env_state *e, const struct bass_env *env)
 /* The instrument that an IT's envelope starts with, or that an edit gives it */
 static void env_take(struct env_state *e, const struct bass_env *env)
 {
-	e->on = env_is_on(env) || env_at_top(env);
+	e->on = env_is_on(env);
 	env_switches(e, env);
 	e->sus_end = env->sus_end < env->nodes ? env->x[env->sus_end] : 0;
 	e->loop_end = env->loop_end < env->nodes ? env->x[env->loop_end] : 0;
@@ -320,13 +315,9 @@ static void env_reset(struct env_state *e, const struct bass_env *env)
  * Otherwise the slope is added to the 16.16 value. */
 static void xm_env_restart(struct env_state *e, const struct bass_env *env)
 {
-	int n = 0;
-
-	/* the next tick lands on node 0, or on the last one that has its place */
-	while (n + 1 < env->nodes && env->x[n + 1] == env->x[0])
-		n++;
-	e->pos = env->nodes ? env->x[0] - 1 : 0;
-	e->next = e->node = n;
+	/* the next tick lands on the first node */
+	e->pos = env->before;
+	e->next = e->node = env->first;
 	e->value = e->slope = 0;
 }
 
@@ -363,10 +354,12 @@ static int xm_env_tick(struct env_state *e, const struct bass_env *env, int keyo
  * point again and goes on from there, or on the node after it when that has the same place */
 static void xm_env_release(struct env_state *e, const struct bass_env *env)
 {
-	if (e->next < env->nodes && e->pos >= env->x[e->next]) {
-		e->pos = env->x[e->next] - 1;
-		if (e->next == e->node && e->next + 1 < env->nodes && env->x[e->next + 1] == env->x[e->next])
-			e->next++;
+	const int n = e->next;
+
+	if (n < env->nodes && e->pos >= env->x[n]) {
+		e->pos = env->x[n] - 1;
+		if (n == e->node && n + 1 < env->nodes && env->x[n + 1] == env->x[n])
+			e->next = n + 1;
 	}
 }
 
@@ -817,8 +810,8 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 		/* one that S7x switched stays so */
 		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_ON)
 			ch->env_off[k] = 0;
-		if (env_at_top(&was->env[k]) != env_at_top(&ip->env[k]))
-			ch->env_off[k] = env_at_top(&ip->env[k]) ? ENV_NEVER_RAN : 0;
+		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_TOP)
+			ch->env_off[k] = (ip->env[k].flags & BASS_ENV_TOP) ? ENV_NEVER_RAN : 0;
 		env_take(e, &ip->env[k]);
 		if (same_points(&was->env[k], &ip->env[k]))
 			continue;
@@ -1018,20 +1011,23 @@ static int envelopes_carry(const struct bass_chan *ch)
 	return ch->v.on && ch->ip && ch->voice_ip == ch->ip;
 }
 
-/* In an IT or S3M, starts the envelopes. Those with carry can go on, and end once more. */
+/* In an IT or S3M, starts the envelopes of a channel with an instrument. Those with carry can go on, and end once more. */
 static void restart_it_envelopes(struct bass_chan *ch, int carries)
 {
+	const struct bass_instrument *const ip = ch->ip;
 	int i;
 
-	for (i = 0; ch->ip && i < 3; i++) {
-		ch->env_starts[i] = !carries || !(ch->ip->env[i].flags & BASS_ENV_CARRY);
+	for (i = 0; i < 3; i++) {
+		ch->env_starts[i] = !carries || !(ip->env[i].flags & BASS_ENV_CARRY);
 		if (ch->env_starts[i]) {
-			env_reset(&ch->env[i], &ch->ip->env[i]);
-			ch->env_off[i] = env_at_top(&ch->ip->env[i]) ? ENV_NEVER_RAN : 0;
+			env_reset(&ch->env[i], &ip->env[i]);
+			ch->env_off[i] = 0;
 		} else {
 			ch->env[i].ended = 0;
 		}
 	}
+	if ((ip->env[TABBY_ENV_PITCH].flags & BASS_ENV_TOP) && ch->env_starts[TABBY_ENV_PITCH])
+		ch->env_off[TABBY_ENV_PITCH] = ENV_NEVER_RAN;
 }
 
 /* a new note on the channel; returns 0 if it plays nothing */
@@ -1039,7 +1035,7 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 	int how)
 {
 	const int gxx_restart = how == START_BY_GXX;
-	const int carries = envelopes_carry(ch);
+	const int carries = !is_xm(en) && envelopes_carry(ch);
 	int note, smpnum, past, i;
 	const struct bass_sample_info *si;
 	const struct bass_smp *s;
@@ -1143,20 +1139,21 @@ static int trigger_note(struct bass_engine *en, struct bass_chan *ch, int n, uin
 		ch->sgv_smp = smpnum;
 	}
 
-	/* envelopes restart unless they carry */
-	if (!is_xm(en))
+	if (is_xm(en)) {
+		if (ch->ip && ch->ip->mute) {
+			carry_on(ch);
+			return 1;
+		}
+	} else if (ch->ip) {
+		/* envelopes restart unless they carry */
 		restart_it_envelopes(ch, carries);
-	/* a Gxx that brings in another sample leaves the filter as the last tick had it */
-	if (is_it(en) && ch->ip && !gxx_restart) {
-		if (ch->ip->cutoff & 0x80)
-			ch->cutoff = ch->ip->cutoff & 0x7F;
-		if (ch->ip->resonance & 0x80)
-			ch->resonance = ch->ip->resonance & 0x7F;
-	}
-
-	if (is_xm(en) && ch->ip && ch->ip->mute) {
-		carry_on(ch);
-		return 1;
+		/* a Gxx that brings in another sample leaves the filter as the last tick had it */
+		if (is_it(en) && !gxx_restart) {
+			if (ch->ip->cutoff & 0x80)
+				ch->cutoff = ch->ip->cutoff & 0x7F;
+			if (ch->ip->resonance & 0x80)
+				ch->resonance = ch->ip->resonance & 0x7F;
+		}
 	}
 	if (offset == 0xFFFFFFFF) {
 		ch->v.on = 0;
@@ -1218,25 +1215,28 @@ static int has_vol_env(const struct bass_chan *ch)
 /* XM: the envelopes that are on and the key, as at the start of a note */
 static void restart_envelopes(struct bass_chan *ch)
 {
+	const struct bass_instrument *const ip = ch->ip;
 	int i;
 
 	ch->keyon = 1;
 	ch->fading = 0;
-	if (ch->ip) {
-		ch->ins_started = ch->vol_env_started = 1;
-		ch->fade_ip = ch->ip;
-	}
-	for (i = 0; ch->ip && i < 3; i++)
-		if (ch->ip->env[i].flags & BASS_ENV_ON)
-			xm_env_restart(&ch->env[i], &ch->ip->env[i]);
+	if (!ip)
+		return;
+	ch->ins_started = ch->vol_env_started = 1;
+	ch->fade_ip = ip;
+	for (i = 0; i < 3; i++)
+		if (ip->env[i].flags & BASS_ENV_ON)
+			xm_env_restart(&ch->env[i], &ip->env[i]);
 }
 
 /* XM: the autovibrato of the instrument in use, from its first step */
 static void restart_autovibrato(struct bass_chan *ch)
 {
-	ch->av_ip = ch->ip;
-	ch->av_pos = ch->ip ? ch->ip->vib_rate : 0;
-	ch->av_sweep = ch->ip ? ch->ip->vib_sweep : 0;
+	const struct bass_instrument *const ip = ch->ip;
+
+	ch->av_ip = ip;
+	ch->av_pos = ip ? ip->vib_rate : 0;
+	ch->av_sweep = ip ? ip->vib_sweep : 0;
 }
 
 /* XM: what an instrument number does, or an EDx that plays the last note again
@@ -1277,27 +1277,26 @@ static void note_off(struct bass_engine *en, struct bass_chan *ch, int with_inst
 	/* every format without the IT flag: without a volume envelope and an
 	 * instrument number on the row the volume drops to 0 over a short ramp */
 	if (!is_it(en)) {
+		const struct bass_instrument *const ip = ch->ip;
+		const int vol_env = has_vol_env(ch);
+
 		if (is_xm(en)) {
 			/* a pan envelope that waits stays where it is: BASS lets go of one
 			 * only when it's off */
-			if (has_vol_env(ch))
-				xm_env_release(&ch->env[0], &ch->ip->env[0]);
-			if (ch->ip && !(ch->ip->env[1].flags & BASS_ENV_ON))
-				xm_env_release(&ch->env[1], &ch->ip->env[1]);
+			if (vol_env)
+				xm_env_release(&ch->env[0], &ip->env[0]);
+			if (ip && !(ip->env[1].flags & BASS_ENV_ON))
+				xm_env_release(&ch->env[1], &ip->env[1]);
 			if (with_instr && ch->keyon)
 				ch->fade = bass_full_fade(en);
 		}
 		ch->keyon = 0;
-		if (ch->ip && (ch->ip->env[0].flags & BASS_ENV_ON)) {
-			ch->fading = 1;
-		} else {
-			ch->fading = 1;
-			/* before an XM channel's first note it leaves the volume alone */
-			if (!with_instr && !(is_xm(en) && !ch->has_sample && !ch->failed)) {
-				ch->vol = 0;
-				ch->short_ramp = 1;
-				volume_set(ch);
-			}
+		ch->fading = 1;
+		/* before an XM channel's first note it leaves the volume alone */
+		if (!vol_env && !with_instr && !(is_xm(en) && !ch->has_sample && !ch->failed)) {
+			ch->vol = 0;
+			ch->short_ramp = 1;
+			volume_set(ch);
 		}
 		return;
 	}
@@ -2658,7 +2657,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 				break;
 			case 8: case 10: case 12:
 				/* there's nothing to run in one without points */
-				if (!ch->ip || !env_at_top(&ch->ip->env[(x - 8) / 2]))
+				if (!ch->ip || !(ch->ip->env[(x - 8) / 2].flags & BASS_ENV_TOP))
 					ch->env_off[(x - 8) / 2] = 0;
 				break;
 			}
@@ -2861,99 +2860,107 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 {
 	const int xm = is_xm(en), mod = is_mod(en), mtm = is_mtm(en);
 	const struct bass_sample_info *si;
-	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, n, note, smpnum, i;
+	const int off = c->note == BASS_NOTE_OFF;
+	int porta = 0, has_offset = 0, tuned = 0, late = 0, given = c->note, unplayed = 0, n, note, smpnum = -1, i;
 	uint32_t offset, tune = 0;
 
 	/* most cells are blank */
 	if (!c->note && !c->instr && !c->ncmd)
 		return;
 	for (i = 0; i < c->ncmd; i++) {
-		const int extra = c->cmd[i][0] == BC_XMEXTRA ? c->cmd[i][1] : 0;
+		const int cmd = c->cmd[i][0], x = c->cmd[i][1];
 
-		if (extra >> 4 == 5) {
-			tuned = 1;
-			tune = (uint32_t)(xm ? extra & 15 : ((extra & 15) ^ 8) + (mtm ? 8 : 0)) * 16;
-		}
-		/* a delay of 0 ticks counts as one only when the row repeats */
-		if (extra >> 4 == 13 && ((extra & 15) || !first))
-			late = 1;
-		if (c->cmd[i][0] == BC_TONEPORTA || c->cmd[i][0] == BC_TONEPORTAVOL)
+		if (cmd == BC_XMEXTRA) {
+			if (x >> 4 == 5) {
+				tuned = 1;
+				tune = (uint32_t)(xm ? x & 15 : ((x & 15) ^ 8) + (mtm ? 8 : 0)) * 16;
+			}
+			/* a delay of 0 ticks counts as one only when the row repeats */
+			if (x >> 4 == 13 && ((x & 15) || !first))
+				late = 1;
+		} else if (cmd == BC_TONEPORTA || cmd == BC_TONEPORTAVOL) {
 			porta = 1;
-		if (c->cmd[i][0] == BC_OFFSET) {
-			if (c->cmd[i][1])
-				ch->mem_o = c->cmd[i][1];
+		} else if (cmd == BC_OFFSET) {
+			if (x)
+				ch->mem_o = x;
 			has_offset = 1;
 		}
 	}
+	/* without a note, a number, or a delay only an MTM's 9xx does something here */
+	if (!given && !c->instr && !late && !mtm)
+		return;
 	offset = (uint32_t)ch->mem_o * 256;
 	/* The effect column has the delay, so the slide is an XM's volume column's. It
 	 * doesn't hold a delayed note back. */
 	if (xm && late)
 		porta = 0;
-	if (given > notes_end(en) && given < BASS_NOTE_CUT) {
-		if (!xm)
-			porta = 0; /* it stops the voice beside a slide too */
-		else if (porta)
-			given = 121; /* an XM slides to this one for all of them */
-		else if (!c->instr || instrument_of(en, c->instr))
-			unplayed = 1; /* and else has no note there, unless the number doesn't exist */
-	}
-	/* nor has it one that the sample's relative note takes out of the range. A slide
-	 * goes by the sample that the channel has. */
-	if (xm && given && given <= notes_end(en)) {
-		si = porta && ch->has_sample ? ch->si
-			: sample_info(en, map_note(en, c->instr ? c->instr : ch->ins, given - 1, &note));
-		if (out_of_range(en, si, given - 1, porta))
-			unplayed = 1;
+	if (given > notes_end(en)) {
+		if (given < BASS_NOTE_CUT) {
+			if (!xm)
+				porta = 0; /* it stops the voice beside a slide too */
+			else if (porta)
+				given = 121; /* an XM slides to this one for all of them */
+			else if (!c->instr || instrument_of(en, c->instr))
+				unplayed = 1; /* and else has no note there, unless the number doesn't exist */
+		}
+	} else if (xm && given) {
+		/* nor has it one that the sample's relative note takes out of the range. A slide
+		 * goes by the sample that the channel has. */
+		if (porta && ch->has_sample) {
+			si = ch->si;
+		} else {
+			smpnum = map_note(en, c->instr ? c->instr : ch->ins, given - 1, &note);
+			si = sample_info(en, smpnum);
+		}
+		unplayed = out_of_range(en, si, given - 1, porta);
 	}
 	if (unplayed)
 		given = 0;
-	if (xm && (unplayed || c->note == BASS_NOTE_OFF))
-		ch->no_note = 1;
-	else if (given && !porta)
-		ch->no_note = 0;
-	/* a delay with no note in the cell plays the last one again, if the sample has room for it */
-	if (xm && late && !given && !unplayed && out_of_range(en, sample_info(en, map_note(en, c->instr ? c->instr : ch->ins,
-	    ch->start_note, &note)), ch->start_note, 0)) {
-		unplayed = 1;
-		if (!ch->no_note)
-			ch->start_note = 0;
+	/* a note ends the one before that wasn't played, but not beside a slide */
+	if (xm && (off || !given || !porta))
+		ch->no_note = off || unplayed || (!given && ch->no_note);
+	n = given < BASS_NOTE_CUT ? given - 1 : -1;
+	/* a delay with no note in the cell plays the last one again, if an XM's sample has room for it */
+	if (late && !given && !unplayed) {
+		n = ch->start_note;
+		if (xm && out_of_range(en, sample_info(en, map_note(en, c->instr ? c->instr : ch->ins, n, &note)), n, 0)) {
+			n = -1;
+			unplayed = 1;
+			if (!ch->no_note)
+				ch->start_note = 0;
+		}
 	}
-	n = late && !given && !unplayed ? ch->start_note : given < BASS_NOTE_CUT ? given - 1 : -1;
 
 	if (c->instr) {
 		ch->ins = c->instr;
 		if (!xm)
 			ch->ip = instrument_of(en, ch->ins);
-		/* The number asks for the short ramp, unless the row has a key off. It
-		 * only shows where the voice carries on, since a note start has its own
-		 * ramp. IT and S3M numbers never do. */
-		if (c->note != BASS_NOTE_OFF)
-			ch->short_ramp = 1;
 		volume_set(ch);
-		/* the number of a key off leaves the vibrato and tremor alone */
-		if (c->note != BASS_NOTE_OFF) {
-			restart_vibrato(ch);
-			restart_tremor(ch);
-		}
-		/* a note alone leaves an XM's Rxy count as it is, and so does a key off */
-		if (xm && c->note != BASS_NOTE_OFF)
-			ch->retrig = 1;
 	}
-	/* a delay restarts the tremolo as a number does */
-	if ((late || c->instr) && c->note != BASS_NOTE_OFF)
-		restart_tremolo(ch);
-	if (late && c->note != BASS_NOTE_OFF)
+	/* A key off leaves the rest as it is, with a number or a delay too */
+	if (!off && (late || c->instr)) {
+		if (c->instr) {
+			/* The number asks for the short ramp. It only shows where the voice carries on, since
+			 * a note start has its own ramp. IT and S3M numbers never do. */
+			ch->short_ramp = 1;
+			restart_tremor(ch);
+			/* a note alone leaves an XM's Rxy count as it is */
+			if (xm)
+				ch->retrig = 1;
+		}
 		restart_vibrato(ch);
+		restart_tremolo(ch);
+	}
 	if (n >= 0)
 		ch->vc_vib = ch->vib_ofs = 0;
-	else if (late || (c->instr && c->note != BASS_NOTE_OFF))
+	else if (late || (c->instr && !off))
 		end_vc_vibrato(ch);
 
 	if (n >= 0) {
 		int past, other, period = 0, last = 0;
 
-		smpnum = map_note(en, ch->ins, n, &note);
+		if (smpnum < 0)
+			smpnum = map_note(en, ch->ins, n, &note);
 		/* a MOD's slide to a note of another sample starts that sample */
 		other = mod && porta && ch->has_sample && ch->ins && smpnum != ch->slid_smp;
 		if (porta && !other && (ch->has_sample || xm)) {
@@ -3060,7 +3067,7 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 			ch->slide_dir = 0;
 		}
 		ch->gliss_pos = ch->period;
-	} else if (c->note == BASS_NOTE_OFF) {
+	} else if (off) {
 		note_off(en, ch, c->instr != 0);
 		if (c->instr)
 			number_defaults(en, ch, -1, 1);
@@ -3621,7 +3628,8 @@ static void ins_off_or_cut(struct bass_engine *en, struct bass_chan *ch, const s
 		bass_voice_stop(en, ch, 1);
 	instrument_defaults(en, ch, ch->start_note, 1);
 	hold_again(ch);
-	restart_it_envelopes(ch, envelopes_carry(ch));
+	if (ch->ip)
+		restart_it_envelopes(ch, envelopes_carry(ch));
 	take_over_note(en, ch);
 	ch->slid_smp = smpnum;
 	note_pass(en, ch, sample_info(en, ch->slid_smp), 1, 1, ch->start_note);
@@ -3722,7 +3730,8 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 			slide_to_note(en, ch, n, mapped);
 			return;
 		}
-		restart_it_envelopes(ch, 1);
+		if (ch->ip)
+			restart_it_envelopes(ch, 1);
 		ch->no_note = 1;
 		return;
 	}
@@ -3768,7 +3777,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 
 			hold_again(ch);
 			ch->off_plain = plain;
-			if (!shared)
+			if (!shared && ch->ip)
 				restart_it_envelopes(ch, envelopes_carry(ch));
 			take_over_note(en, ch);
 		}
@@ -3782,7 +3791,7 @@ static void ins_row_cell(struct bass_engine *en, struct bass_chan *ch, const str
 		 * channel's own */
 		instrument_defaults(en, ch, n, 0);
 		hold_again(ch);
-		if (slides ? shared : old)
+		if ((slides ? shared : old) && ch->ip)
 			restart_it_envelopes(ch, envelopes_carry(ch));
 		take_over_note(en, ch);
 		note_pass(en, ch, si, 1, slides ? shared : old, ch->start_note);

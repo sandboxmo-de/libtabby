@@ -115,8 +115,10 @@ struct bass_env {
 	uint8_t flags;          /* BASS_ENV_* */
 	uint8_t nodes;
 	uint8_t sus_start, sus_end, loop_start, loop_end;
+	uint8_t first;          /* XM: the node it starts at, the last of those at the first one's place */
 	uint16_t x[25];
 	int16_t y[25];
+	int32_t before;         /* XM: the place one tick before it, 0 without nodes */
 };
 
 enum {
@@ -125,6 +127,7 @@ enum {
 	BASS_ENV_LOOP = 0x04,
 	BASS_ENV_FILTER = 0x10,
 	BASS_ENV_CARRY = 0x20,
+	BASS_ENV_TOP = 0x40,    /* a filter envelope that is on with fewer than two nodes: it stays at 2048 */
 };
 
 struct bass_instrument {

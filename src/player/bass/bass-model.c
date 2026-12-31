@@ -33,9 +33,12 @@ void bass_song_release(struct bass_song *bs, struct tabby_song_mem *mem)
 
 static void copy_envelope(const struct tabby_bass_envelope *in, struct bass_env *out)
 {
+	const unsigned filter = BASS_ENV_ON | BASS_ENV_FILTER;
 	int i;
 
-	out->flags = (uint8_t)in->flags;
+	out->flags = (uint8_t)(in->flags & ~(unsigned)BASS_ENV_TOP);
+	if ((in->flags & filter) == filter && in->nodes < 2)
+		out->flags |= BASS_ENV_TOP;
 	out->nodes = (uint8_t)in->nodes;
 	out->sus_start = (uint8_t)in->sustain_start;
 	out->sus_end = (uint8_t)in->sustain_end;
@@ -45,6 +48,10 @@ static void copy_envelope(const struct tabby_bass_envelope *in, struct bass_env 
 		out->x[i] = in->ticks[i];
 		out->y[i] = (int16_t)in->values[i];
 	}
+	out->first = 0;
+	while (out->first + 1 < out->nodes && out->x[out->first + 1] == out->x[0])
+		out->first++;
+	out->before = out->nodes ? out->x[0] - 1 : 0;
 }
 
 void bass_copy_instrument(const struct tabby_bass_instrument *in, struct bass_instrument *out)
