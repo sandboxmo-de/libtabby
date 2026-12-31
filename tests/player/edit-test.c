@@ -10113,7 +10113,7 @@ static void raw_envelope(struct tabby_song_instrument *to, const struct tabby_so
 	env->nodes = raw->count;
 	for (k = 0; k < 12; k++) {
 		env->ticks[k] = raw->ticks[k];
-		env->values[k] = (uint8_t)raw->values[k];
+		env->values[k] = (uint8_t)(raw->values[k] < 255 ? raw->values[k] : 255);
 	}
 	env->sustain_start = env->sustain_end = raw->sustain;
 	env->loop_start = raw->loop_start;
@@ -10139,6 +10139,10 @@ static void take_instruments(const char *name, struct tabby_song *a, const struc
 		if (from->xm_env) {
 			for (k = 0; k < 2; k++)
 				raw_envelope(in, from, k);
+			in->vib_type = from->vib_type;
+			in->vib_sweep = from->vib_sweep;
+			in->vib_depth = from->vib_depth;
+			in->vib_rate = from->vib_rate;
 			continue;
 		}
 		in->flags = from->flags;

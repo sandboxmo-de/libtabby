@@ -539,7 +539,8 @@ if(TABBY_BUILD_TESTS AND BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
 			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-unch2-own-*-before.s3m
 			${PROJECT_SOURCE_DIR}/tests/player/case-rules/p-s3m-unch2-two-*.s3m)
 		add_test(NAME edit-unused-channels COMMAND tabby-edit-test unused-channels ${TABBY_UNUSED_CHANNEL_FILES})
-		foreach(k case-rules/p-xm-tick*-vol.xm case-rules/p-xm-tick*-pan.xm it-rules/p-it-left2-filt-*-f.it
+		foreach(k case-rules/p-xm-tick*-vol.xm case-rules/p-xm-tick*-pan.xm case-rules/p-xm-swenv-hi-*.xm
+			case-rules/p-xm-swenv-pan-hi-*.xm case-rules/p-xm-swvib-*-e92.xm it-rules/p-it-left2-filt-*-f.it
 			it-rules/p-it-left2-filt-*-p.it it-rules/p-it-left-old-*.it it-rules/p-it-left2-old-*.it
 			it-rules/p-it-plev-*-1-n.it it-rules/p-it-plev-*-8-n.it)
 			file(GLOB TABBY_SAME_CELL_FILES ${PROJECT_SOURCE_DIR}/tests/player/${k})

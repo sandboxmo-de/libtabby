@@ -538,6 +538,7 @@ OTHER_ENVELOPE_FILES = $(sort $(wildcard tests/player/it-rules/p-it-offqb-*-none
 WILD_SPEED_FILES = $(sort $(wildcard tests/player/mo3-rules/p-mo3-s3m-c2s-*-fast.mo3))
 # Instruments and mixing volumes between songs with the same cells
 NEXT_INSTRUMENTS_FILES = $(foreach k,vol pan,$(sort $(wildcard tests/player/case-rules/p-xm-tick*-$(k).xm))) \
+	$(foreach k,swenv-hi-* swenv-pan-hi-* swvib-*-e92,$(sort $(wildcard tests/player/case-rules/p-xm-$(k).xm))) \
 	$(foreach k,f p,$(sort $(wildcard tests/player/it-rules/p-it-left2-filt-*-$(k).it))) \
 	$(foreach k,left-old left2-old,$(sort $(wildcard tests/player/it-rules/p-it-$(k)-*.it))) \
 	$(foreach k,1 8,$(sort $(wildcard tests/player/it-rules/p-it-plev-*-$(k)-n.it)))
