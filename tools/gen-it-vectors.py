@@ -293,7 +293,8 @@ def edge_bass(points, ch, bits, length, loop, sus, xm=False):
 
 
 def bass_tune(c, rs):
-    if c == 0:
+    # 2.x has no tune for one with the top bit set (SPEC-load-it 11.5)
+    if c == 0 or (rs != 'bass18' and c >= 1 << 31):
         return 0
     if rs == 'bass18':
         a, b = 1536.0 / math.log(2.0), 1.0 / 8363.0
@@ -603,13 +604,19 @@ case('h14-macro-parse', f, [('bass20', ['[profile]', 'itmacro bass', '[derive ba
                                         'zxx 2 1 16', 'zxx 3 1 24', 'zxx 16 -']),
                             ('it', ['[profile]', 'itmacro it'])])
 
-# 15: DMO chunks
+# 15: DMO chunks. Only the numbers of the nine DirectX effects count (SPEC-load-it 11.3).
+DMO_IDS = (0xEFE6629C, 0xEF011F79, 0xEF114C90, 0xEF3E932C, 0xEFCA3D92, 0xDAFD8210, 0xEF985E71, 0x120CED89, 0x87FC0268)
+for i, n in enumerate(DMO_IDS):
+    f = build(after_tables=u16(0) + b'FX00' + u32(8) + b'OMXD' + u32(n))
+    case('h15-dmo-id-%d' % i, f, [('bass20', ['[profile]', 'itdmo 1', '[derive bass]',
+                                              'flags %08x' % bass_flags(0x09, dmo=True)]),
+                                  ('it', ['[profile]', 'itdmo 0'])])
 chunks = b'FX00' + u32(8) + b'OMXD\0\0\0\0'
 f = build(after_tables=u16(0) + chunks)
-case('h15-dmo', f, [('bass20', ['[profile]', 'itdmo 1', '[derive bass]',
-                               'flags %08x' % bass_flags(0x09, dmo=True)]),
+case('h15-dmo', f, [('bass20', ['[profile]', 'itdmo 0', '[derive bass]',
+                               'flags %08x' % bass_flags(0x09)]),
                     ('it', ['[profile]', 'itdmo 0'])])
-chunks = b'CNAM' + u32(4) + b'abcd' + b'XXXX' + u32(0) + b'FX01' + u32(8) + b'OMXD\0\0\0\0'
+chunks = b'CNAM' + u32(4) + b'abcd' + b'XXXX' + u32(0) + b'FX01' + u32(8) + b'OMXD' + u32(DMO_IDS[0])
 f = build(after_tables=u16(0) + chunks)
 case('h15-dmo-unreached', f, [('bass20', ['[profile]', 'itdmo 0'])])
 
@@ -683,7 +690,14 @@ case('h23-old-layout', f, [('it', ['[instruments]',
                                    'ins 2 fade 640 * nna 0 dct 0 dca 0 *',
                                    'volenv flags on nodes 7 loop 0 0 sus 0 0 ' + n7,
                                    'volenv flags - nodes 25 loop 0 0 sus 0 0 ' + n25]),
-                           ('bass20', ['[derive bass]', 'ins 1 320 128 -1 1 1 0 0 61 0 0 0 0 0 0 0 0 0'])])
+                           # an NNA above 3 is a cut there (SPEC-load-it 11.6)
+                           ('bass20', ['[derive bass]', 'ins 1 320 128 -1 0 1 0 0 61 0 0 0 0 0 0 0 0 0'])])
+# DNC is the duplicate check, and one above 3 is none. The IT rules have "note" for all but 0.
+f = build(ins=[instrument_old(nna=n, dnc=n, nodes=nodes0) for n in range(6)], cmwt=0x100, cwtv=0x100, flags=0x0D)
+case('h23-old-layout-checks', f, [
+    ('it', ['[instruments]'] + ['ins %d * nna %d dct %d dca 0 *' % (n + 1, n & 3, n > 0) for n in range(6)]),
+    ('bass20', ['[derive bass]'] + ['ins %d 0 128 -1 %d %d 0 0 61 0 0 0 0 0 0 0 0 0'
+                                    % (n + 1, n if n < 4 else 0, n if n < 4 else 0) for n in range(6)])])
 
 # 24..33: samples
 def s8(points):

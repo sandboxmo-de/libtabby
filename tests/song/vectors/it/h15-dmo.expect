@@ -1,8 +1,8 @@
 @ bass20
 [profile]
-itdmo 1
+itdmo 0
 [derive bass]
-flags 00110d09
+flags 00000d09
 @ it
 [profile]
 itdmo 0

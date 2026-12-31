@@ -804,7 +804,9 @@ for fl, name in ((0, 'xm'), (F_MOD | F_NOTXM, 'mod'), (F_IT | F_NOTXM, 'it')):
               samples=[(b'', b'', r, None) for r in smps])
     notes = ' '.join(str(5 if n == 5 else n) for n in range(120))
     smpmap = ' '.join(str({0: 0, 1: 1, 2: 0}.get(n, 1)) for n in range(120))
-    env0 = 'env 0 flags 25 nodes 25 sus 1 2 loop 3 4 ' + ' '.join('%d:%d' % (i * 3, i - 12) for i in range(25))
+    # an XM's values have no sign, so those below 0 are above the top, 64 (SPEC-player-bass 6.11, 7)
+    env0 = 'env 0 flags 25 nodes 25 sus 1 2 loop 3 4 ' + ' '.join(
+        '%d:%d' % (i * 3, min((i - 12) & 0xFFFF, 64) if fl == 0 else i - 12) for i in range(25))
     # XM-made files keep only bits 3..7 of the word
     tune = 0x1234567F & 0xF8 if fl == 0 else 0x1234567F
     case('d02-bass-records-%s' % name, container(m), all3([

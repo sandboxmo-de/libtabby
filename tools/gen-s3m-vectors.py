@@ -290,6 +290,13 @@ LETTER = {'A': 0x21, 'B': 0x0E, 'C': 0x10, 'D': 0x22, 'E': 0x23, 'F': 0x24, 'G':
           'S': 0x2B, 'T': 0x2C, 'U': 0x27, 'V': 0x16, 'W': 0x2D, 'X': 0x0B, 'Y': 0x2E, 'Z': 0x2F}
 
 
+# The volume bytes that are commands of an IT's volume column (SPEC-load-s3m 8.8, 1): first and last byte, the
+# BASS command, and its parameter for each. The others above 64 do nothing, but for the pans.
+GSPEEDS = (0, 1, 4, 8, 16, 32, 64, 96, 128, 255)
+VOLUME_COMMANDS = ((65, 104, 0x30, range(40)), (105, 114, 0x31, range(10)), (115, 124, 0x32, range(10)),
+                   (193, 202, 0x06, GSPEEDS), (203, 212, 0x07, range(10)))
+
+
 def bass(c, dropped, dropfx, rule1x):
     """SPEC-load-s3m 8.5 and 8.8 on a stored cell: (note, ins, [(cmd, param)])"""
     note, ins, vol, fx = c
@@ -303,8 +310,10 @@ def bass(c, dropped, dropfx, rule1x):
     cmds = []
     if vol:
         # a pan is an X with 4 times as much; 0xFF is libtabby's own, for the surround of XA4
-        if vol[0] != 'p':
-            cmds.append((0x0F, min(vol[1], 64)))
+        if vol[0] == 'sv':
+            cmds += [(cmd, params[vol[1] - lo]) for lo, hi, cmd, params in VOLUME_COMMANDS if lo <= vol[1] <= hi]
+        elif vol[0] != 'p':
+            cmds.append((0x0F, vol[1]))
         else:
             cmds.append((0xFF, 0) if vol[1] == 41 and not rule1x else (0x0B, min(vol[1] * 8, 255)))
     if fx and fx[0] != '-':
@@ -605,6 +614,9 @@ case('s12-ignored-used', f, [
 # 13: volume bytes
 VOLS = [0, 64, 65, 127, 128, 192, 193, 254, 255]
 one_pattern_case('s13-volumes', [[(0, 0x40, 1, v, None, None)] for v in VOLS])
+one_pattern_case('s13-volume-commands', [[(0, 0x40, 1, v, None, None)] for v in
+                                         (74, 75, 84, 85, 94, 95, 104, 105, 114, 115, 124, 125, 194, 195, 202, 203,
+                                          212, 213)], rulesets=('it', 'bass20', 'bass18'))
 
 # 14: commands
 rows = []

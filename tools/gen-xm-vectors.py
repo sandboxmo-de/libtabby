@@ -820,6 +820,7 @@ case('x22-blank-instrument', f, both([
     'samples ' + ' '.join(['3'] * 96 + ['0'] * 24)]))
 
 # 23 and 24: envelopes
+# BASS takes a point's value without a sign, and one above 64 as 64 (SPEC-player-bass 6.11, 7).
 def env_case(name, venv, penv, vcount, pcount, vsus=0, vls=0, vle=0, psus=0, pls=0, ple=0,
              vtype=0, ptype=0):
     ins = instrument(name=b'env', samples=[smp([1], name=b'a')], venv=venv, penv=penv, vcount=vcount,
@@ -835,17 +836,12 @@ def env_case(name, venv, penv, vcount, pcount, vsus=0, vls=0, vle=0, psus=0, pls
     bnodes = lambda c: 1 if c < 2 else min(c, 12)
     benv = lambda k, c, t, s, a, b, pts: 'env %d flags %02x nodes %d sus %d %d loop %d %d' % (
         k, (1 if t & 1 else 0) | (2 if t & 2 else 0) | (4 if t & 4 else 0), bnodes(c), s, s, a, b) + ''.join(
-        ' %d:%d' % (pts[i][0], s16(pts[i][1])) for i in range(bnodes(c)))
+        ' %d:%d' % (pts[i][0], min(pts[i][1] & 0xFFFF, 64)) for i in range(bnodes(c)))
     case(name, f, both(['[instruments]', env_text('volenv', ve), env_text('panenv', pe),
                         raw('xmvol', vcount, vtype, vsus, vls, vle, vp),
                         raw('xmpan', pcount, ptype, psus, pls, ple, pp),
                         '[derive bass]', benv(0, vcount, vtype, vsus, vls, vle, vp),
                         benv(1, pcount, ptype, psus, pls, ple, pp)]))
-
-
-def s16(v):
-    v &= 0xFFFF
-    return v - 65536 if v >= 32768 else v
 
 
 env_case('x23-ticks', [(0, 10), (0x010A, 20), (0x0005, 80), (0x0004, 30)],
@@ -854,6 +850,8 @@ for cnt in (0, 1, 12, 13, 255):
     env_case('x23-count-%d' % cnt, [(i * 10, 64 - i) for i in range(12)], [(0, 32), (10, 32)], cnt, cnt,
              vsus=20, vls=30, vle=40, vtype=7, ptype=7)
 env_case('x23-type-count0', [(0, 64)], [(0, 32)], 0, 0, vtype=1, ptype=1)
+env_case('x23-values', [(0, 64), (10, 65), (20, 255), (30, 32767), (40, 32768), (50, 65535), (60, 0)],
+         [(0, 63), (10, 65535)], 7, 2, vtype=1, ptype=1)
 env_case('x24-off', [(0, 64), (10, 40)], [], 2, 0, vtype=0)
 env_case('x24-loop-off', [(0, 64), (10, 40), (20, 0)], [], 3, 0, vsus=1, vtype=1 | 2)
 env_case('x24-loop-equal', [(0, 64), (10, 40), (20, 0)], [], 3, 0, vls=1, vle=1, vtype=1 | 4)
