@@ -702,6 +702,12 @@ static int same_points(const struct bass_env *a, const struct bass_env *b)
 		&& !memcmp(a->y, b->y, sizeof(a->y[0]) * a->nodes);
 }
 
+static int same_env(const struct bass_env *a, const struct bass_env *b)
+{
+	return a->flags == b->flags && a->sus_start == b->sus_start && a->sus_end == b->sus_end
+		&& a->loop_start == b->loop_start && a->loop_end == b->loop_end && same_points(a, b);
+}
+
 static int play_note_number(const struct bass_engine *en, const struct bass_chan *ch, int n)
 {
 	/* a MOD's or MTM's own samples have none */
@@ -788,6 +794,9 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 	for (k = 0; k < 3; k++) {
 		struct env_state *e = &ch->env[k];
 
+		/* a note that a number gave another instrument can run one that this instrument has off */
+		if (same_env(&was->env[k], &ip->env[k]))
+			continue;
 		/* one that S7x switched stays so */
 		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_ON)
 			ch->env_off[k] = 0;

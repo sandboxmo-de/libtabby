@@ -28,6 +28,9 @@
  *   edit-test mod-periods FILE...    a MOD's periods above BASS's highest note, in the IT form
  *   edit-test missing-e9 FILE...     an MTM's E9x after a number without a sample, under the BASS rules
  *   edit-test track-ends FILE...     MO3s that get each other's cells
+ *   edit-test running-envelopes FILE...  notes that run an envelope with other switches than their
+ *                                    instrument's, while instruments are added and taken out
+ *   edit-test mo3-tunings FILE...    C5 speeds in MO3s with the other kind of slides, for a new player too
  *   edit-test it-form-list FILE...   those cells, by kind
  *   edit-test samples FILE...        samples staged as they are, while playing, and changed ones
  *                                    against a player made after the edit
@@ -2641,6 +2644,105 @@ static void rebound(int ruleset, const char *r)
 	tabby_song_sequence_release(q);
 	tabby_song_release(&song);
 	tabby_song_release(&next);
+}
+
+/* A note can run an envelope with the switches of another instrument than its channel's: beside a
+ * Gxx a number changes the instrument and leaves the envelopes running. Instruments that come and go
+ * at the end of the list, on every call, change nothing about it. */
+static void running_envelopes(int n, char **files)
+{
+	unsigned long edits = 0;
+	int i, k, m;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES && bad < 20; k++) {
+			struct tabby_song a, b;
+			tabby_player *pa = open_song(files[i], rules[k].ruleset, 0, &a), *pb;
+			uint32_t count, s;
+
+			if (!pa)
+				continue;
+			pb = open_song(files[i], rules[k].ruleset, 0, &b);
+			count = tabby_song_instruments_count(b.instruments);
+			for (m = 0; m < 300 && count && count < 200; m++) {
+				uint32_t from[256];
+				tabby_edit *e;
+
+				if (!same_call(pa, pb, 700)) {
+					CHECK(0, "%s %s: an instrument at the end of the list changes call %d", files[i], rules[k].name, m);
+					break;
+				}
+				for (s = 0; s < count; s++)
+					from[s] = s + 1;
+				from[count] = 1;
+				tabby_edit_begin(&e, b.sequence);
+				tabby_edit_map_instruments(e, from, count + !(m & 1), 1);
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: edit %d", files[i], m);
+				edits++;
+			}
+			tabby_player_destroy(pa);
+			tabby_player_destroy(pb);
+			tabby_song_release(&a);
+			tabby_song_release(&b);
+		}
+	CHECK(bad || edits, "no instruments");
+	if (!bad)
+		printf("     %lu edits\n", edits);
+}
+
+/* MO3s with the other kind of slides, and then with C5 speeds that 1.8 and 2.x round differently with
+ * linear ones: a player that was there for the edits and a new one tune the samples alike */
+static void mo3_tunings(int n, char **files)
+{
+	static const uint32_t speeds[] = { 8363, 235, 470, 940, 18293, 36586, 52493, 68075 };
+	unsigned long songs = 0;
+	int i, k, j, m;
+
+	for (i = 0; i < n; i++)
+		for (k = 0; k < RULES && bad < 20; k++) {
+			const char *r = files[i];
+			struct tabby_song a;
+			int kind;
+
+			if (import(r, rules[k].ruleset, NULL, &a) != TABBY_SONG_OK)
+				continue;
+			if (tabby_song_sequence_profile(a.sequence)->format != TABBY_SONG_FORMAT_MO3) {
+				tabby_song_release(&a);
+				continue;
+			}
+			EDIT_SONG(a.sequence, st->flags ^= TABBY_SONG_LINEAR);
+			for (j = -1; j < (int)(sizeof(speeds) / sizeof(speeds[0])); j++) {
+				tabby_player *p = player_on(&a, rules[k].ruleset, 0, NULL), *q;
+				uint32_t s;
+				tabby_edit *e;
+
+				tabby_edit_begin(&e, a.sequence);
+				if (j < 0)
+					tabby_edit_settings(e)->global_volume ^= 1;
+				for (s = 1; j >= 0 && s <= tabby_song_bank_count(a.bank); s++) {
+					struct tabby_song_sample *smp = tabby_song_bank_sample(a.bank, s) ? tabby_edit_sample(e, s) : NULL;
+
+					if (smp)
+						smp->c5speed = speeds[j];
+				}
+				CHECK(tabby_edit_apply(e, NULL, NULL, NULL) == TABBY_SONG_OK, "%s: C5 speeds", r);
+				q = player_on(&a, rules[k].ruleset, 0, NULL);
+				for (m = 0; m < 40 && p && q; m++)
+					if (!same_call(p, q, 2000)) {
+						CHECK(0, "%s %s: a new player differs in call %d, C5 speed %u", r, rules[k].name, m,
+							j < 0 ? 0u : (unsigned)speeds[j]);
+						break;
+					}
+				tabby_player_destroy(p);
+				tabby_player_destroy(q);
+			}
+			kind = a.sequence->profile.made_from;
+			songs += kind == TABBY_SONG_FORMAT_S3M;
+			tabby_song_release(&a);
+		}
+	CHECK(bad || songs, "no MO3 made from an S3M");
+	if (!bad)
+		printf("     %lu songs made from S3Ms\n", songs);
 }
 
 /* The instruments in another order, with the cells renumbered: the same song, from a player
@@ -10301,7 +10403,7 @@ int main(int argc, char **argv)
 {
 	static const struct { const char *name; void (*run)(int, char **); } cases[] = {
 		{ "api", api }, { "position", position }, { "same", same }, { "fresh", fresh }, { "it-form", it_form },
-		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
+		{ "it-form-list", it_form_list }, { "slides", slides }, { "it-cell", it_cell }, { "it-cell-all", it_cell_all }, { "it-cell-sound", it_cell_sound }, { "add-channel", add_channel }, { "restart", restart }, { "form-back", form_back }, { "high-notes", high_notes }, { "ignored-notes", ignored_notes }, { "s3m-pans", s3m_pans }, { "mod-periods", mod_periods }, { "missing-e9", missing_e9 }, { "track-ends", track_ends }, { "running-envelopes", running_envelopes }, { "mo3-tunings", mo3_tunings }, { "long-periods", long_periods }, { "oom", oom }, { "samples", samples },
 		{ "voices", voices }, { "moves", moves }, { "instruments", instruments }, { "envelopes", envelopes }, { "settings", settings }, { "tuning", tuning }, { "previews", previews }, { "let-go", let_go }, { "held", held }, { "past-bank", past_bank }, { "volumes", volumes }, { "resend", resend }, { "fuzz", fuzz },
 #ifdef RT_THREADS
 		{ "threads", threads }, { "let-go-threads", let_go_threads },

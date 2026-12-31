@@ -2086,7 +2086,7 @@ void bass_pitch_tables(struct bass_engine *en)
 	en->pow_bits = x1 ? bass_pow_bits_1x : bass_pow_bits;
 }
 
-/* what the behaviour flags fix outside the play loop: the pitch tables,
+/* what the behavior flags fix outside the play loop: the pitch tables,
  * the IT tunings with linear slides, the piece size and the gain */
 static void apply_flags(struct bass_player *bp)
 {
@@ -2100,12 +2100,12 @@ static void apply_flags(struct bass_player *bp)
 			bp->bs->samples[i].tune = (uint32_t)tabby_bass_it_tune(tabby_song_bank_sample(bp->bank, (uint32_t)i)->c5speed,
 				ruleset);
 		}
-	} else if (bp->seq->profile.format == TABBY_SONG_FORMAT_MO3 && (bp->bs->flags & BASS_FMT_IT)
+	} else if (bp->seq->profile.format == TABBY_SONG_FORMAT_MO3 && (bp->bs->flags & BASS_FMT_NOTXM)
 		&& (bp->bs->flags & BASS_FMT_LINEAR)) {
 		struct tabby_bass_kind kind;
 		struct tabby_bass_sample info;
 
-		/* a version 5 file has C5 speeds here too */
+		/* a version 5 file has C5 speeds here too, and so has one that an edit gave linear slides */
 		bass_player_kind(bp, &kind);
 		for (i = 1; i <= bp->bs->nsamples && (uint32_t)i <= tabby_song_bank_count(bp->bank); i++) {
 			tabby_bass_sample_record(&kind, ruleset, tabby_song_bank_sample(bp->bank, (uint32_t)i), &info);

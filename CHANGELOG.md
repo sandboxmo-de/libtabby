@@ -34,6 +34,12 @@ the host against the headers of the libtabby it links.
 
 ### Playback under the BASS rules
 
+- IT: an edit that leaves an instrument's envelopes as they are, such as adding another instrument, no
+  longer changes how a sounding note's envelopes run. A note can run one with the on, sustain, and loop
+  switches of the instrument it had before. On 2.x that takes a number beside a Gxx without a note, and on
+  both builds a Gxx after a key off whose note a Qxy starts again.
+- On 1.8, a new player on an MO3 made from an S3M or MTM that an edit gave linear slides tunes edited C5 speeds
+  as 1.8 does. In 0.1.0 a few of them were up to a cent off, and only right in a player that was there for the edit.
 - An edit of an instrument in an MO3 made from an IT leaves its envelopes with fewer than two nodes as short
   as they are.
 - On 1.8, an edited channel of an MO3 pattern ends at its last filled cell, as in an MO3 that has these
