@@ -147,7 +147,7 @@ struct bass_chan {
 	int mem_d, mem_ef, mem_g, mem_o, mem_ohigh, mem_q, mem_s, mem_j, mem_vc, mem_n, mem_t, mem_p,
 		mem_i, mem_a, mem_1, mem_2, mem_e1, mem_e2, mem_ea, mem_eb, mem_x1, mem_x2, mem_r,
 		mem_xp, mem_y;
-	int no_note;            /* a note cut or off since the last note */
+	int no_note;            /* a note cut or off since the last note. In an XM a key off, or a note past the top */
 	/* IT: */
 	int off_smp;            /* 1.x, IT instrument mode: the sample that counts as the playing one after
 	                         * that, 0 for none */

@@ -316,7 +316,7 @@ static void read_instrument_new(struct tabby_rd *rd, struct tabby_song_instrumen
 	tabby_rd_seek_rel(rd, 4);
 }
 
-static void read_instrument_old(struct tabby_rd *rd, struct tabby_song_instrument *ins, int cp)
+static void read_instrument_old(struct tabby_rd *rd, struct tabby_song_instrument *ins, int cp, int ruleset)
 {
 	uint8_t id[4], file[12], z, flg, vls, vle, sls, sle, un2[2], fo[2], nna, dnc, tv[2], nos, un;
 	uint8_t name[26], un6[6], env[200], nodes[50];
@@ -328,12 +328,15 @@ static void read_instrument_old(struct tabby_rd *rd, struct tabby_song_instrumen
 	RD(&sle, 1); RD(un2, 2); RD(fo, 2); RD(&nna, 1); RD(&dnc, 1); RD(tv, 2); RD(&nos, 1);
 	RD(&un, 1); RD(name, 26); RD(un6, 6);
 #undef RD
-	if (memcmp(id, "IMPI", 4) != 0)
+	/* BASS doesn't look at the mark (11.6) */
+	if (ruleset == TABBY_SONG_RULES_IT && memcmp(id, "IMPI", 4) != 0)
 		return;
 
 	set_names(ins, name, 25, file, cp);
 	ins->nna = nna % 4;
-	if (dnc) {
+	if (ruleset != TABBY_SONG_RULES_IT) {
+		tabby_bass_note_actions(nna, dnc, 0, &ins->nna, &ins->dct, &ins->dca);
+	} else if (dnc) {
 		ins->dct = 1;  /* note */
 		ins->dca = 0;  /* note cut */
 	}
@@ -678,6 +681,21 @@ static void read_pattern(struct tabby_import *imp, uint32_t p, uint32_t offset, 
 /* ------------------------------------------------------------------------ */
 /* The BASS reading of the data after the offset tables (SPEC-load-it 11.2) */
 
+/* The effects that change the song's level, by the first 32 bits of their class ids: chorus, compressor,
+ * distortion, echo, flanger, gargle, I3DL2 reverb, parametric equalizer, and waves reverb */
+static int directx_effect(uint32_t id)
+{
+	static const uint32_t ids[] = {
+		0xEFE6629C, 0xEF011F79, 0xEF114C90, 0xEF3E932C, 0xEFCA3D92, 0xDAFD8210, 0xEF985E71, 0x120CED89, 0x87FC0268,
+	};
+	size_t i;
+
+	for (i = 0; i < sizeof(ids) / sizeof(ids[0]); i++)
+		if (ids[i] == id)
+			return 1;
+	return 0;
+}
+
 static void bass_walk(struct tabby_import *imp, const struct it_header *h)
 {
 	const uint8_t *d = imp->rd.d;
@@ -705,7 +723,8 @@ static void bass_walk(struct tabby_import *imp, const struct it_header *h)
 		uint32_t clen = le32(d + pos + 4);
 
 		if (id[0] == 'F' && id[1] == 'X') {
-			if (clen >= 4 && pos + 12 <= len && memcmp(d + pos + 8, "OMXD", 4) == 0)
+			if (clen >= 4 && pos + 16 <= len && memcmp(d + pos + 8, "OMXD", 4) == 0
+			    && directx_effect(le32(d + pos + 12)))
 				q->profile.it_dmo = 1;
 		} else if (memcmp(id, "CHFX", 4) != 0 && memcmp(id, "CNAM", 4) != 0
 			   && memcmp(id, "PNAM", 4) != 0) {
@@ -939,13 +958,13 @@ int tabby_import_it(struct tabby_import *imp)
 				if (h.cmwt >= 0x200)
 					read_instrument_new(rd, ins, cp, imp->ruleset);
 				else
-					read_instrument_old(rd, ins, cp);
+					read_instrument_old(rd, ins, cp, imp->ruleset);
 				continue;
 			}
 			if (h.cmwt >= 0x200)
 				read_instrument_new(rd, ins, cp, imp->ruleset);
 			else
-				read_instrument_old(rd, ins, cp);
+				read_instrument_old(rd, ins, cp, imp->ruleset);
 		}
 	}
 

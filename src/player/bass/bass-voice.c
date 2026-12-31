@@ -87,7 +87,7 @@ static double arp_factor(struct bass_engine *en, int k)
 /* gain and pan */
 
 /* BASS 1.x: n = max(nch, 6) in the logarithm and the divisor, a constant
- * of -44, and no plugin factor */
+ * of -44, and with plugins 10 less but no factor */
 static int gain_1x(int amp, int level, int nch, int *n)
 {
 	*n = MAX(nch, 6);
@@ -97,7 +97,7 @@ static int gain_1x(int amp, int level, int nch, int *n)
 void bass_gain_law(uint32_t b, uint32_t flags, int amp, int level, int nch, int *x_out, int *shift, int *multiplier)
 {
 	const int first = (b & BASS_B_GAIN_1X) != 0;
-	const int plugins = !first && (flags & BASS_FMT_PLUGINS) != 0;
+	const int plugins = (flags & BASS_FMT_PLUGINS) != 0;
 	int n = MAX(nch, 0) + 3, x, m;
 
 	if (first)
@@ -105,11 +105,11 @@ void bass_gain_law(uint32_t b, uint32_t flags, int amp, int level, int nch, int 
 	else
 		x = (int)(m_ln(n) * 20.0 + (double)(amp + level - 40));
 	if (plugins)
-		x += 20;
+		x += first ? -10 : 20;
 	if (x < 0)
 		x = 0;
 	m = 400 + ((x % 20) + 1) * 400 / 20;
-	if (plugins)
+	if (plugins && !first)
 		m = m * 3 / 7;
 	*x_out = x;
 	*shift = x / 20;
@@ -283,6 +283,12 @@ static int env_is_on(const struct bass_env *env)
 	return (env->flags & BASS_ENV_ON) && env->nodes >= 2;
 }
 
+/* But a filter envelope like that stays at the highest value */
+static int env_at_top(const struct bass_env *env)
+{
+	return (env->flags & BASS_ENV_ON) && (env->flags & BASS_ENV_FILTER) && env->nodes < 2;
+}
+
 static void env_switches(struct env_state *e, const struct bass_env *env)
 {
 	e->sus = (env->flags & BASS_ENV_SUSTAIN) && env->sus_end < env->nodes && env->sus_start <= env->sus_end;
@@ -293,7 +299,7 @@ static void env_switches(struct env_state *e, const struct bass_env *env)
 /* The instrument that an IT's envelope starts with, or that an edit gives it */
 static void env_take(struct env_state *e, const struct bass_env *env)
 {
-	e->on = env_is_on(env);
+	e->on = env_is_on(env) || env_at_top(env);
 	env_switches(e, env);
 	e->sus_end = env->sus_end < env->nodes ? env->x[env->sus_end] : 0;
 	e->loop_end = env->loop_end < env->nodes ? env->x[env->loop_end] : 0;
@@ -314,9 +320,13 @@ static void env_reset(struct env_state *e, const struct bass_env *env)
  * Otherwise the slope is added to the 16.16 value. */
 static void xm_env_restart(struct env_state *e, const struct bass_env *env)
 {
-	/* the next tick lands on node 0 */
+	int n = 0;
+
+	/* the next tick lands on node 0, or on the last one that has its place */
+	while (n + 1 < env->nodes && env->x[n + 1] == env->x[0])
+		n++;
 	e->pos = env->nodes ? env->x[0] - 1 : 0;
-	e->next = e->node = 0;
+	e->next = e->node = n;
 	e->value = e->slope = 0;
 }
 
@@ -350,11 +360,14 @@ static int xm_env_tick(struct env_state *e, const struct bass_env *env, int keyo
 }
 
 /* The key off, for an envelope that waits: the next tick lands on the sustain
- * point again and goes on from there */
+ * point again and goes on from there, or on the node after it when that has the same place */
 static void xm_env_release(struct env_state *e, const struct bass_env *env)
 {
-	if (e->next < env->nodes && e->pos >= env->x[e->next])
+	if (e->next < env->nodes && e->pos >= env->x[e->next]) {
 		e->pos = env->x[e->next] - 1;
+		if (e->next == e->node && e->next + 1 < env->nodes && env->x[e->next + 1] == env->x[e->next])
+			e->next++;
+	}
 }
 
 /* The next tick arrives at place p: for an Lxx, which moves the volume envelope only,
@@ -804,6 +817,8 @@ void bass_voice_follow_instrument(struct bass_engine *en, struct bass_chan *ch, 
 		/* one that S7x switched stays so */
 		if ((was->env[k].flags ^ ip->env[k].flags) & BASS_ENV_ON)
 			ch->env_off[k] = 0;
+		if (env_at_top(&was->env[k]) != env_at_top(&ip->env[k]))
+			ch->env_off[k] = env_at_top(&ip->env[k]) ? ENV_NEVER_RAN : 0;
 		env_take(e, &ip->env[k]);
 		if (same_points(&was->env[k], &ip->env[k]))
 			continue;
@@ -1012,7 +1027,7 @@ static void restart_it_envelopes(struct bass_chan *ch, int carries)
 		ch->env_starts[i] = !carries || !(ch->ip->env[i].flags & BASS_ENV_CARRY);
 		if (ch->env_starts[i]) {
 			env_reset(&ch->env[i], &ch->ip->env[i]);
-			ch->env_off[i] = 0;
+			ch->env_off[i] = env_at_top(&ch->ip->env[i]) ? ENV_NEVER_RAN : 0;
 		} else {
 			ch->env[i].ended = 0;
 		}
@@ -1991,7 +2006,7 @@ static void restart_tremolo(struct bass_chan *ch);
  * the channel named last and at the note's own pitch. Before the first note that's
  * C-0. The instrument comes into use, but starts nothing here. Returns 0 when it
  * has nothing to play: then a sounding channel is silent as after a note that found
- * nothing. */
+ * nothing. Returns -1 for a note past the top, which leaves the channel as it is. */
 static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 {
 	const struct bass_instrument *ip = instrument_of(en, ch->ins);
@@ -2000,10 +2015,10 @@ static int xm_retrigger(struct bass_engine *en, struct bass_chan *ch)
 
 	end_vc_vibrato(ch);
 	if (out_of_range(en, sample_info(en, s), note, 0)) {
-		/* the next one plays C-0, unless the cell has the note */
-		if (!ch->cell.note)
+		/* the next one plays C-0, unless the cell has the note or the channel has one it didn't play */
+		if (!ch->cell.note && !ch->no_note)
 			ch->start_note = 0;
-		return 0;
+		return -1;
 	}
 	/* A note from outside the song that named a sample leaves the channel without an
 	 * instrument, and so does an edit that removes it. The sample plays again then. */
@@ -2561,6 +2576,7 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 		case 9:
 			/* an E90 acts once, however often the row repeats */
 			if (x ? (moving && !(tick % x)) : (!tick && first)) {
+				/* past the top it plays nothing, but starts the rest again */
 				const int again = retrigger(en, ch);
 
 				take_named_sample(en, ch);
@@ -2641,7 +2657,9 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 					ch->env_off[(x - 7) / 2] = ch->env_starts[(x - 7) / 2] ? ENV_NEVER_RAN : ENV_STOPPED;
 				break;
 			case 8: case 10: case 12:
-				ch->env_off[(x - 8) / 2] = 0;
+				/* there's nothing to run in one without points */
+				if (!ch->ip || !env_at_top(&ch->ip->env[(x - 8) / 2]))
+					ch->env_off[(x - 8) / 2] = 0;
 				break;
 			}
 			break;
@@ -2890,7 +2908,17 @@ static void ft_row_cell(struct bass_engine *en, struct bass_chan *ch, const stru
 	}
 	if (unplayed)
 		given = 0;
-	/* a delay with no note in the cell plays the last one again */
+	if (xm && (unplayed || c->note == BASS_NOTE_OFF))
+		ch->no_note = 1;
+	else if (given && !porta)
+		ch->no_note = 0;
+	/* a delay with no note in the cell plays the last one again, if the sample has room for it */
+	if (xm && late && !given && !unplayed && out_of_range(en, sample_info(en, map_note(en, c->instr ? c->instr : ch->ins,
+	    ch->start_note, &note)), ch->start_note, 0)) {
+		unplayed = 1;
+		if (!ch->no_note)
+			ch->start_note = 0;
+	}
 	n = late && !given && !unplayed ? ch->start_note : given < BASS_NOTE_CUT ? given - 1 : -1;
 
 	if (c->instr) {

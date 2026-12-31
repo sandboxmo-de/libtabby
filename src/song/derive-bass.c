@@ -1150,9 +1150,12 @@ static int mo3_set_instrument(const tabby_song_instruments *set, uint32_t n, uin
 	}
 	/* and its envelopes have been fitted to them, so one that isn't edited is the record's:
 	 * with its volume envelope off, a note stops at the key off and not a tick later */
-	for (k = 0; k < 3 && r; k++)
-		if (!(in->edited & TABBY_EDITED_ENVELOPE << k))
+	for (k = 0; k < 3; k++) {
+		if (r && !(in->edited & TABBY_EDITED_ENVELOPE << k))
 			bass_envelope(r + 4 + 480 + 106 * k, &o->env[k]);
+		else
+			o->env[k].ticks[0] = 0;
+	}
 	o->vibtype = in->vib_type;
 	o->sweep = in->vib_sweep;
 	o->depth = in->vib_depth;
@@ -1532,6 +1535,7 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 				be->nodes = 1;
 			/* XM has nothing to carry them with */
 			be->flags &= ~(unsigned)TABBY_BE_CARRY;
+			be->ticks[0] = 0;
 			continue;
 		}
 		memset(&zero, 0, sizeof(zero));
@@ -1547,6 +1551,8 @@ static void xm_instrument(const struct tabby_song_instrument *in, struct tabby_b
 			be->ticks[k] = raw->ticks[k];
 			be->values[k] = (int16_t)raw->values[k];
 		}
+		/* BASS doesn't read the first point's place (SPEC-player-bass 6.11) */
+		be->ticks[0] = 0;
 	}
 	o->vibtype = in->vib_type;
 	o->sweep = in->vib_sweep;
