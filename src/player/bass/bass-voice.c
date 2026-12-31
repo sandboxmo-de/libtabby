@@ -2591,7 +2591,8 @@ static void run_command(struct bass_engine *en, struct bass_chan *ch, const stru
 			note_off(en, ch, 0, 0);
 		break;
 	case BC_ENVPOS:
-		if (!tick && ch->ip) {
+		/* it leaves alone what an earlier instrument's envelope has come to */
+		if (!tick && has_vol_env(ch)) {
 			xm_env_seek(&ch->env[0], &ch->ip->env[0], p);
 			ch->vol_env_started = 1;
 		}
