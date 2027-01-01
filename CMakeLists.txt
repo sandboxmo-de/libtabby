@@ -15,7 +15,7 @@
 
 cmake_minimum_required(VERSION 3.16)
 
-project(tabby VERSION 0.2.0 LANGUAGES C)
+project(tabby VERSION 0.3.0 LANGUAGES C)
 
 if(CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
 	set(TABBY_TOP_LEVEL ON)

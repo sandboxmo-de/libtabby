@@ -4,7 +4,7 @@ libtabby is still at 0.x, so any release can break a host's source or change its
 section says what did, and what a host has to do about it. The ABI isn't stable either: build
 the host against the headers of the libtabby it links.
 
-## Unreleased
+## 0.3.0 (2027-01-01)
 
 ### Breaking changes
 
@@ -72,6 +72,14 @@ the host against the headers of the libtabby it links.
   `fix_references`, and a channel whose last note is from before both. A later note without a number on that
   channel then plays another instrument, the number alone starts the sample again, and a note with the number
   starts an envelope with carry again. After that note the channel is right. 0.2.0 does the same.
+- Under the BASS rules, in S3M and IT, a T00 brings back the tempo that its channel set last. It should do nothing
+  then. You hear it when another channel has changed the tempo in between. 0.2.0 does the same.
+- Under the BASS rules, a slide to a note that starts on its target can make a later slide on that channel jump where
+  it should glide. 0.2.0 does the same.
+- Under the BASS rules, a few rarer cells don't play as on BASS yet, in 0.2.0 too: in an XM, notes far outside the
+  range beside a slide, and an E5x beside a number before the channel's first note or beside one that doesn't exist;
+  glissando in XM, IT, and S3M near the middle between two notes; and a tremolo's volume in a MOD when a slide starts
+  another sample.
 
 ## 0.2.0 (2026-12-31)
 
